@@ -43,6 +43,33 @@ class UsageStoreTest {
     }
 
     @Test
+    void keepsWhereARunCameFromAndHowItWentAndCanCorrectARecord() {
+        JdbcUsageStore store = new JdbcUsageStore(new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:usage-run-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")), JdbcUsageStore.MYSQL_DDL);
+        Instant t = Instant.parse("2026-11-28T00:00:00Z");
+        store.save(new UsageRecord("a", t, "ada", "chat", "dev", null, "s1", "claude", "opus", 10, 900, 0, 0, 50, 0, 400, 0.5,
+                null, "m1", "p1", null, 12, 9, 65_000, "stopped"));
+        store.save(new UsageRecord("b", t, "ada", "task", "dev", "t1", null, "claude", "opus", 1, 0, 0, 0, 1, 0, 0, 0.1,
+                null, "turn-1", "p1", "develop", 3, 2, 1000, "ok"));
+
+        assertThat(store.forMessages(java.util.List.of("m1", "nope"))).singleElement().satisfies(r -> {
+            assertThat(r.projectId()).isEqualTo("p1");
+            assertThat(r.requests()).isEqualTo(12);
+            assertThat(r.toolCalls()).isEqualTo(9);
+            assertThat(r.durationMs()).isEqualTo(65_000);
+            assertThat(r.outcome()).isEqualTo("stopped");
+        });
+        assertThat(store.forTask("t1").get(0).step()).isEqualTo("develop");
+
+        UsageRecord a = store.forMessages(java.util.List.of("m1")).get(0);
+        store.correct(new UsageRecord(a.id(), a.at(), a.user(), a.source(), a.agentId(), a.taskId(), a.sessionId(), a.cli(),
+                a.model(), 1, 100, 0, 0, 5, 0, a.contextTokens(), 0.05, null, a.messageId(), a.projectId(), a.step(),
+                a.requests(), a.toolCalls(), a.durationMs(), a.outcome()));
+        assertThat(store.forMessages(java.util.List.of("m1")).get(0).cacheRead()).isEqualTo(100);
+        TenantContext.run(InCompany.OTHER, () -> assertThat(store.forMessages(java.util.List.of("m1"))).isEmpty());
+    }
+
+    @Test
     void addsTheContextColumnToATableMadeBeforeIt() {
         String url = "jdbc:h2:mem:usage-old-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
