@@ -53,10 +53,57 @@ public class TokenUsageService implements UsageRecorder {
 
     private final com.superagent.core.task.TaskStore tasks;
     private com.superagent.core.task.TaskLinkStore links; // null in tests: no subtasks
+    private com.superagent.core.project.ProjectAccess projects; // null in tests: no project on the records
+    private com.superagent.core.project.ProjectStore projectStore; // null in tests: projects show by id
+    private com.superagent.platform.provider.ProviderService providers; // null in tests: no model status to keep
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviders(com.superagent.platform.provider.ProviderService providers) {
+        this.providers = providers;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLinks(com.superagent.core.task.TaskLinkStore links) {
         this.links = links;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjectStore(com.superagent.core.project.ProjectStore projectStore) {
+        this.projectStore = projectStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjects(com.superagent.core.project.ProjectAccess projects) {
+        this.projects = projects;
+    }
+
+    /**
+     * Project at record time: task's project first, else the agent's.
+     * Lookup failures must not drop the usage row (projects may live on MySQL while usage is on ClickHouse);
+     * missing {@link com.superagent.core.tenant.TenantContext} still fails fast.
+     */
+    private String projectOf(UsageContext context) {
+        if (projects == null || context == null) {
+            return null;
+        }
+        try {
+            if (context.taskId() != null) {
+                var fromTask = projects.projectOfTask(context.taskId());
+                if (fromTask.isPresent()) {
+                    return fromTask.get();
+                }
+            }
+            if (context.agentId() != null) {
+                return projects.projectOfAgent(context.agentId()).orElse(null);
+            }
+            return null;
+        } catch (IllegalStateException e) {
+            throw e; // no company context, etc. — do not record under the wrong tenant
+        } catch (RuntimeException e) {
+            log.warn("project lookup failed while recording {} usage; saving without projectId: {}",
+                    context.source(), e.toString());
+            return null;
+        }
     }
 
     /** The task a run counts toward: a subtask's runs count toward its complex task. */
@@ -79,32 +126,6 @@ public class TokenUsageService implements UsageRecorder {
     }
 
     // --- recording ---
-
-    private com.superagent.core.project.ProjectAccess projects; // null in tests: no project on the records
-    private com.superagent.core.project.ProjectStore projectStore; // null in tests: projects show by id
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setProjectStore(com.superagent.core.project.ProjectStore projectStore) {
-        this.projectStore = projectStore;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setProjects(com.superagent.core.project.ProjectAccess projects) {
-        this.projects = projects;
-    }
-
-    /** The project a run's work is in: its task's, else its agent's (null outside projects). */
-    private String projectOf(UsageContext context) {
-        if (projects == null) {
-            return null;
-        }
-        try {
-            Optional<String> p = context.taskId() == null ? Optional.empty() : projects.projectOfTask(context.taskId());
-            return p.or(() -> context.agentId() == null ? Optional.empty() : projects.projectOfAgent(context.agentId())).orElse(null);
-        } catch (RuntimeException e) {
-            return null; // a record without its project beats no record
-        }
-    }
 
     @Override
     public Double record(UsageContext context, String tokensJson) {
@@ -139,6 +160,10 @@ public class TokenUsageService implements UsageRecorder {
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;
             }
+            // A real run's answer is the model check, for free (the background's own checks record their result).
+            if (providers != null && !SYSTEM.equals(context.user())) {
+                providers.answered(context.cli(), u.model());
+            }
         }
         return total;
     }
@@ -147,7 +172,7 @@ public class TokenUsageService implements UsageRecorder {
     public void recordCost(UsageContext context, String model, double usd) {
         store.save(new UsageRecord(UUID.randomUUID().toString(), Instant.now(), context.user(), context.source(),
                 context.agentId(), context.taskId(), context.sessionId(), context.cli(), model, 0, 0, 0, 0, 0, 0, 0, usd,
-                null));
+                null, null, projectOf(context), null, 0, 0, 0, null));
     }
 
     /** USD by list price; null when the model has none. */
@@ -262,6 +287,20 @@ public class TokenUsageService implements UsageRecorder {
         List<UsageDtos.Total> byTask = group(forTasks, r -> root.apply(r.taskId()), id -> titles.get(id) == null ? "" : titles.get(id));
         List<UsageDtos.Total> byAgent = group(forAgents, r -> r.agentId() == null ? "" : r.agentId(),
                 a -> a.isEmpty() ? "" : agentNames.getOrDefault(a, ""));
+        Map<String, String> projectNames = projectNames(user);
+        boolean adminView = user == null;
+        List<UsageDtos.Total> byProject = group(people, r -> r.projectId() == null ? "" : r.projectId(),
+                id -> {
+                    if (id.isEmpty()) {
+                        return "";
+                    }
+                    String name = projectNames.get(id);
+                    if (name != null) {
+                        return name;
+                    }
+                    // Personal view: hide live names for projects the viewer is no longer in.
+                    return adminView ? id : "";
+                });
         java.time.Duration span = java.time.Duration.between(from, to);
         List<UsageRecord> before = store.between(user, from.minus(span), from).stream()
                 .filter(r -> !SYSTEM.equals(r.user())).toList();
@@ -271,7 +310,26 @@ public class TokenUsageService implements UsageRecorder {
         return new UsageDtos.Summary(from, to, total(records), total(forTasks), total(forAgents), byDay,
                 latestFirst(byTask), byAgent, group(records, UsageRecord::model, m -> m),
                 user == null ? group(people, r -> r.user() == null ? "" : r.user(), u -> names.getOrDefault(u, u)) : List.of(),
-                system, group(forSystem, r -> r.source() + "|" + r.model(), k -> k), analysis);
+                byProject, system, group(forSystem, r -> r.source() + "|" + r.model(), k -> k), analysis);
+    }
+
+    /**
+     * Admin ({@code viewer == null}): all company project names via {@link com.superagent.core.project.ProjectStore}.
+     * Personal: only membership via {@link com.superagent.core.project.ProjectAccess}; if that bean is absent,
+     * return no names (do not fall back to the company-wide store).
+     */
+    private Map<String, String> projectNames(String viewer) {
+        Map<String, String> names = new java.util.HashMap<>();
+        if (viewer != null) {
+            if (projects != null) {
+                projects.projectsOf(viewer).forEach(p -> names.put(p.id(), p.name()));
+            }
+            return names;
+        }
+        if (projectStore != null) {
+            projectStore.list().forEach(p -> names.put(p.id(), p.name()));
+        }
+        return names;
     }
 
     /** Names, tiers and the standard model's price, as the analysis reads them. */

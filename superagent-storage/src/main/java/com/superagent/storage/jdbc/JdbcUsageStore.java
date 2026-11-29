@@ -14,6 +14,39 @@ import java.util.List;
 /** Token usage on MySQL, or on ClickHouse as analytics data: rows are only appended, so the same SQL serves both. */
 public class JdbcUsageStore implements UsageStore {
 
+    /**
+     * Schema before {@code project_id} and the run-detail columns: used in upgrade tests. Includes
+     * {@code context_tokens} so the fixture matches deployments that already took that migration; production
+     * always uses {@link #MYSQL_DDL}.
+     */
+    static final String MYSQL_DDL_BEFORE_PROJECT = """
+            CREATE TABLE IF NOT EXISTS token_usage (
+              company_id     VARCHAR(64)  NOT NULL,
+              id             VARCHAR(64)  NOT NULL,
+              at             DATETIME(3)  NOT NULL,
+              user_name      VARCHAR(128),
+              source         VARCHAR(32)  NOT NULL,
+              agent_id       VARCHAR(64),
+              task_id        VARCHAR(64),
+              session_id     VARCHAR(64),
+              cli            VARCHAR(32),
+              model          VARCHAR(128),
+              input_tokens   BIGINT NOT NULL,
+              cache_read     BIGINT NOT NULL,
+              cache_write    BIGINT NOT NULL,
+              cache_write_1h BIGINT NOT NULL,
+              output_tokens  BIGINT NOT NULL,
+              reasoning      BIGINT NOT NULL,
+              context_tokens BIGINT,
+              cost_usd       DOUBLE,
+              cli_cost_usd   DOUBLE,
+              PRIMARY KEY (company_id, id),
+              KEY idx_usage_task (company_id, task_id),
+              KEY idx_usage_user_at (company_id, user_name, at),
+              KEY idx_usage_at (company_id, at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """;
+
     static final String MYSQL_DDL = """
             CREATE TABLE IF NOT EXISTS token_usage (
               company_id     VARCHAR(64)  NOT NULL,
@@ -44,6 +77,7 @@ public class JdbcUsageStore implements UsageStore {
               outcome        VARCHAR(16),
               PRIMARY KEY (company_id, id),
               KEY idx_usage_task (company_id, task_id),
+              KEY idx_usage_project_at (company_id, project_id, at),
               KEY idx_usage_user_at (company_id, user_name, at),
               KEY idx_usage_at (company_id, at),
               KEY idx_usage_message (company_id, message_id)
@@ -80,7 +114,8 @@ public class JdbcUsageStore implements UsageStore {
         this.clickHouse = ddl.contains("MergeTree");
         TenantSchema.create(jdbc, ddl);
         // Columns added after the table first went out: CREATE TABLE IF NOT EXISTS won't add them to an existing one.
-        // The rows already there stay empty, which reads as unknown.
+        // The rows already there stay empty, which reads as unknown. The catalog is checked first, so deployments
+        // that already took the migration need no ALTER privilege; only "already exists" is ignored.
         ensureColumn("context_tokens", "BIGINT", "Nullable(Int64)");
         ensureColumn("message_id", "VARCHAR(64)", "Nullable(String)");
         ensureColumn("project_id", "VARCHAR(64)", "Nullable(String)");
@@ -89,16 +124,115 @@ public class JdbcUsageStore implements UsageStore {
         ensureColumn("tool_calls", "INT", "Nullable(Int32)");
         ensureColumn("duration_ms", "BIGINT", "Nullable(Int64)");
         ensureColumn("outcome", "VARCHAR(16)", "Nullable(String)");
+        ensureIndex("idx_usage_project_at", "(company_id, project_id, at)");
+        ensureIndex("idx_usage_message", "(company_id, message_id)");
     }
 
     private void ensureColumn(String column, String mysqlType, String clickHouseType) {
-        try {
-            jdbc.queryForList("SELECT " + column + " FROM token_usage WHERE 1 = 0");
-            return;
-        } catch (org.springframework.dao.DataAccessException missing) {
-            // the table predates the column
+        if (clickHouse) {
+            ensureClickHouseColumn(column, clickHouseType);
+        } else {
+            ensureMysqlColumn(column, mysqlType);
         }
-        jdbc.execute("ALTER TABLE token_usage ADD COLUMN " + column + " " + (clickHouse ? clickHouseType : mysqlType));
+    }
+
+    private void ensureIndex(String name, String columns) {
+        if (!clickHouse) {
+            ensureMysqlIndex(name, columns);
+        }
+    }
+
+    private void ensureClickHouseColumn(String column, String type) {
+        if (clickHouseColumnPresent(column)) {
+            return;
+        }
+        try {
+            jdbc.execute("ALTER TABLE token_usage ADD COLUMN IF NOT EXISTS " + column + " " + type);
+        } catch (RuntimeException e) {
+            if (alreadyExists(e)) {
+                return;
+            }
+            throw e;
+        }
+    }
+
+    /** {@code true} when {@code system.columns} says the column is there. */
+    private boolean clickHouseColumnPresent(String column) {
+        try {
+            Integer present = jdbc.queryForObject(
+                    "SELECT count() FROM system.columns WHERE database = currentDatabase() "
+                            + "AND table = 'token_usage' AND name = ?",
+                    Integer.class, column);
+            return present != null && present > 0;
+        } catch (RuntimeException e) {
+            // Catalog query failed: fall through to ALTER; real migration errors still abort.
+            return false;
+        }
+    }
+
+    private void ensureMysqlColumn(String column, String type) {
+        if (mysqlObjectPresent(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA() "
+                        + "AND LOWER(table_name) = 'token_usage' AND LOWER(column_name) = LOWER(?)",
+                column)) {
+            return;
+        }
+        try {
+            jdbc.execute("ALTER TABLE token_usage ADD COLUMN " + column + " " + type);
+        } catch (RuntimeException e) {
+            if (alreadyExists(e)) {
+                return;
+            }
+            throw e;
+        }
+    }
+
+    private void ensureMysqlIndex(String name, String columns) {
+        if (mysqlObjectPresent(
+                "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = SCHEMA() "
+                        + "AND LOWER(table_name) = 'token_usage' AND LOWER(index_name) = LOWER(?)",
+                name)) {
+            return;
+        }
+        try {
+            jdbc.execute("ALTER TABLE token_usage ADD KEY " + name + " " + columns);
+        } catch (RuntimeException e) {
+            if (alreadyExists(e)) {
+                return;
+            }
+            throw e;
+        }
+    }
+
+    /** {@code true} when the catalog says the object is there; {@code false} if absent or the catalog query is unavailable (e.g. H2). */
+    private boolean mysqlObjectPresent(String sql, String name) {
+        try {
+            Integer present = jdbc.queryForObject(sql, Integer.class, name);
+            return present != null && present > 0;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** MySQL 1060/1061 and common "already exists" messages from H2 / drivers. */
+    static boolean alreadyExists(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException sql) {
+                int code = sql.getErrorCode();
+                if (code == 1060 || code == 1061) { // Duplicate column name / Duplicate key name
+                    return true;
+                }
+            }
+            String msg = t.getMessage();
+            if (msg != null) {
+                String m = msg.toLowerCase(java.util.Locale.ROOT);
+                if (m.contains("duplicate column") || m.contains("duplicate key")
+                        || m.contains("already exists") || m.contains("index collides")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override

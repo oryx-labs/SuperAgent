@@ -5,6 +5,7 @@ import java.time.Instant;
 /**
  * One model's tokens in one run, on the person who pays. {@code costUsd} is the estimate at the time, from list
  * prices (null when the model has no known price); {@code cliCostUsd} what the CLI said, when it says;
+ * {@code projectId} is the project the run belonged to when recorded (null when none / unknown);
  * {@code contextTokens} the largest context a single request read (0 when the CLI doesn't say), which is what tells
  * how big the conversation actually was, unlike the sum over its requests.
  *

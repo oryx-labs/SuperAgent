@@ -275,7 +275,7 @@
       "proj.editTitle": "Edit project",
       "proj.name": "Name",
       "proj.desc": "What it's for",
-      "proj.descPh": "Optional: the goal, the client, the deadline…",
+      "proj.descPh": "Optional, for people only: Agents don't read it. Put what they need in the project Brief.",
       "proj.searchPh": "Search projects and tasks",
       "proj.archivedGroup": "Archived · {n}",
       "proj.moreTasks": "{n} more…",
@@ -555,6 +555,11 @@
       "us.hintAgents": "Chatting and thinking with your agents: chats, the SuperAgent and its background, keeping agents' memory.",
       "us.inputAll": "Input (all)",
       "us.kindTasks": "Tasks",
+      "us.kindProjects": "Projects",
+      "us.hintProjects": "Token usage by the project stamped when each model run was recorded (chat, tasks, …). Not the same as Overview’s task-spend table.",
+      "us.colProject": "Project",
+      "us.noProject": "No project",
+      "us.hiddenProject": "Project",
       "us.kindSystem": "System background",
       "us.hintSystem": "What the system's own background checks (are the models and keys working?) used; nobody's.",
       "us.colCheck": "Check",
@@ -732,6 +737,10 @@
       "an.failed": "Failed",
       "an.models": "By model",
       "an.model": "Model",
+      "an.projects": "By project (task spend)",
+      "an.project": "Project",
+      "an.noProject": "No project",
+      "an.projectsHint": "Sum of each task’s spend in its project. Differs from Usage → Projects (token rows).",
       "an.tasks": "Tasks",
       "an.spend": "Spend",
       "an.users": "Users",
@@ -1163,6 +1172,7 @@
       "cred.fLabelPh": "e.g. Official / Relay A",
       "cred.fUrl": "Endpoint",
       "cred.fUrlPh": "Blank = the vendor's default (e.g. https://relay.example.com)",
+      "cred.fUrlPhQoder": "Enterprise Dedicated only: your console's address, https://<instance>.vpc.qoder.com.cn. Blank for Personal / Enterprise Standard",
       "cred.fKey": "API key",
       "cred.fBearer": "Send as Bearer token (most relays / gateways); off = the vendor's x-api-key header",
       "cred.keepKey": "Leave blank to keep {hint}",
@@ -2392,7 +2402,7 @@
       "proj.editTitle": "编辑项目",
       "proj.name": "名称",
       "proj.desc": "用途",
-      "proj.descPh": "选填:目标、客户、截止时间……",
+      "proj.descPh": "选填，只给人看，Agent 读不到；要让 Agent 知道的内容写在「项目说明」里",
       "proj.searchPh": "搜索项目和任务",
       "proj.archivedGroup": "已归档 · {n}",
       "proj.moreTasks": "还有 {n} 个…",
@@ -2672,6 +2682,11 @@
       "us.hintAgents": "和 Agent 聊天、思考的消耗：对话、SuperAgent 对话和后台、Agent 记忆整理。",
       "us.inputAll": "输入（全部）",
       "us.kindTasks": "任务",
+      "us.kindProjects": "项目",
+      "us.hintProjects": "按记账时打上的项目汇总 token 用量（含对话、任务等）。与分析总览的「任务花费」不是同一口径。",
+      "us.colProject": "项目",
+      "us.noProject": "未归属项目",
+      "us.hiddenProject": "项目",
       "us.kindSystem": "系统后台",
       "us.hintSystem": "系统自己在后台检测模型和 Key 是否可用的消耗，不属于任何人。",
       "us.colCheck": "检测",
@@ -2849,6 +2864,10 @@
       "an.failed": "失败",
       "an.models": "按模型",
       "an.model": "模型",
+      "an.projects": "按项目（任务花费）",
+      "an.project": "项目",
+      "an.noProject": "未归属项目",
+      "an.projectsHint": "各任务花费按所属项目汇总。与「用量 → 项目」的 token 口径不同。",
       "an.tasks": "任务数",
       "an.spend": "花费",
       "an.users": "用户",
@@ -3280,6 +3299,7 @@
       "cred.fLabelPh": "例如：官方 / 中转 A",
       "cred.fUrl": "访问地址",
       "cred.fUrlPh": "留空 = 官方默认地址（例如 https://relay.example.com）",
+      "cred.fUrlPhQoder": "仅企业专属版填：组织控制台地址 https://<实例名>.vpc.qoder.com.cn；个人版、企业标准版留空",
       "cred.fKey": "API Key",
       "cred.fBearer": "以 Bearer Token 发送（多数中转 / 网关）；不勾选 = 官方 x-api-key 头",
       "cred.keepKey": "留空则保留 {hint}",
@@ -4239,13 +4259,36 @@
   const STORE_KEY = "superagent.lang";
   const DEFAULT = "en";
 
-  function getLang() {
+  function isSupportedLang(lang) {
+    return lang === "en" || lang === "zh";
+  }
+
+  function detectBrowserLang() {
+    let preferences = [];
     try {
-      const l = localStorage.getItem(STORE_KEY);
-      if (l && DICT[l]) return l;
+      if (Array.isArray(navigator.languages)) preferences = Array.from(navigator.languages);
+      if (navigator.language) preferences.push(navigator.language);
     } catch (e) { /* storage blocked */ }
+
+    for (const preference of preferences) {
+      if (typeof preference !== "string") continue;
+      const primary = preference.trim().replace(/_/g, "-").split("-")[0].toLowerCase();
+      if (isSupportedLang(primary)) return primary;
+    }
     return DEFAULT;
   }
+
+  function readSavedLang() {
+    try {
+      const lang = localStorage.getItem(STORE_KEY);
+      if (isSupportedLang(lang)) return lang;
+    } catch (e) { /* storage blocked */ }
+    return "";
+  }
+
+  let currentLang = readSavedLang() || detectBrowserLang();
+
+  function getLang() { return currentLang; }
 
   function t(key, vars) {
     const lang = getLang();
@@ -4266,17 +4309,22 @@
   }
 
   function setLang(lang) {
-    if (!DICT[lang]) return;
-    try { localStorage.setItem(STORE_KEY, lang); } catch (e) { /* ignore */ }
+    if (!isSupportedLang(lang)) return;
+    currentLang = lang;
+    let persisted = false;
+    try {
+      localStorage.setItem(STORE_KEY, lang);
+      persisted = true;
+    } catch (e) { /* keep the selection for this page session */ }
     document.documentElement.setAttribute("lang", lang === "zh" ? "zh-CN" : "en");
     apply(document);
+    return persisted;
   }
 
   // Changing language re-renders everything cleanly (dynamic lists included).
   function switchTo(lang) {
     if (lang === getLang()) return;
-    setLang(lang);
-    location.reload();
+    if (setLang(lang)) location.reload();
   }
 
   global.I18N = { t, apply, getLang, setLang, switchTo, langs: Object.keys(DICT) };
