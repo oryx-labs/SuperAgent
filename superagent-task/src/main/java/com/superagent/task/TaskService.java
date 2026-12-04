@@ -2382,7 +2382,9 @@ public class TaskService implements TaskRecovery {
 
         // The turn was cut at its tool-call budget (not by the person): what it said so far is still kept.
         boolean hitBudget = turnScope != cancellation && turnScope.cancelledOnItsOwn();
-        String finalText = result.get() != null ? result.get() : text.toString();
+        // A RESULT with no text (the CLI sometimes streams the answer and leaves the result empty) must not
+        // throw away what was said: the streamed text is the answer then.
+        String finalText = result.get() != null && !result.get().isBlank() ? result.get() : text.toString();
         if (!cancellation.isCancelled() && !hitBudget && error.get() != null && finalText.isBlank()) {
             // The agent itself failed (couldn't start, couldn't resume, crashed) and produced nothing.
             // Fail the task with the real reason instead of letting a gate read the empty output as

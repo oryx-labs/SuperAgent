@@ -42,7 +42,6 @@ const mel = {
   detailView: document.getElementById("modelDetailView"),
   rows: document.getElementById("modelRows"),
   empty: document.getElementById("modelsEmpty"),
-  catalog: document.getElementById("modelCatalog"),
   addBtn: document.getElementById("modelAddBtn"),
   back: document.getElementById("modelBackBtn"),
   title: document.getElementById("modelDetailTitle"),
@@ -78,20 +77,43 @@ function showModelList() {
   loadCatalog();
 }
 
+const mpl = {
+  modal: document.getElementById("modelPickModal"),
+  form: document.getElementById("modelPickForm"),
+  list: document.getElementById("modelPickList"),
+  error: document.getElementById("modelPickError"),
+};
+
+/** Fills the add dialog: one row per catalogue entry, those already added ticked and not pickable. */
 async function loadCatalog() {
   let list = [];
   try { const res = await api.providerCatalog(); list = (res && res.data) || []; } catch (e) { /* ignore */ }
-  mel.catalog.innerHTML = "";
+  mpl.list.innerHTML = "";
+  let firstFree = null;
   list.forEach(c => {
-    const opt = document.createElement("option");
-    opt.value = c.key;
-    const tag = c.supported ? "" : c.installable ? (c.preview ? " · " + L("models.preview") : "") : " · " + L("models.displayOnly");
-    opt.textContent = c.name + tag + (c.added ? " ✓" : "");
-    opt.disabled = c.added;
-    mel.catalog.appendChild(opt);
+    const row = document.createElement("label");
+    row.className = "model-pick__item" + (c.added ? " is-added" : " is-free");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "model-pick";
+    radio.value = c.key;
+    radio.disabled = !!c.added;
+    const body = document.createElement("span");
+    body.className = "model-pick__body";
+    const name = document.createElement("span");
+    name.className = "model-pick__name";
+    name.textContent = c.name;
+    const tag = document.createElement("span");
+    tag.className = "model-pick__tag";
+    const note = c.supported ? "" : c.installable ? (c.preview ? L("models.preview") : "") : L("models.displayOnly");
+    tag.textContent = c.added ? L("models.alreadyAdded") : (note || L("models.canAdd"));
+    tag.classList.toggle("is-free", !c.added);
+    body.append(name, tag);
+    row.append(radio, body);
+    mpl.list.appendChild(row);
+    if (!c.added && !firstFree) firstFree = radio;
   });
-  const firstFree = list.find(c => !c.added);
-  if (firstFree) mel.catalog.value = firstFree.key;
+  if (firstFree) firstFree.checked = true;
   mel.addBtn.disabled = !firstFree;
 }
 
@@ -322,12 +344,35 @@ async function removeProvider(p) {
 }
 
 mel.addBtn.addEventListener("click", async () => {
-  const key = mel.catalog.value;
-  if (!key) return;
-  mel.addBtn.disabled = true;
-  try { await api.addProvider(key); } catch (e) { /* ignore */ }
-  await loadCatalog();
-  await loadModels();
+  await loadCatalog(); // fresh: what is already added may have changed
+  mpl.error.hidden = true;
+  mpl.modal.hidden = false;
+});
+
+function closeModelPick() {
+  mpl.modal.hidden = true;
+}
+
+mpl.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeModelPick));
+
+mpl.form.addEventListener("submit", async e => {
+  e.preventDefault();
+  const picked = mpl.list.querySelector("input[type=radio]:checked");
+  if (!picked) return;
+  const submit = mpl.form.querySelector("[type=submit]");
+  submit.disabled = true;
+  mpl.error.hidden = true;
+  try {
+    await api.addProvider(picked.value);
+    closeModelPick();
+    await loadCatalog();
+    await loadModels();
+  } catch (err) {
+    mpl.error.textContent = err.message;
+    mpl.error.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
 });
 
 function openModelDetail(id) {
@@ -497,6 +542,8 @@ const cel2 = {
   rows: document.getElementById("credRows"),
   add: document.getElementById("credAddBtn"),
   importBtn: document.getElementById("credImportBtn"),
+  modal: document.getElementById("credModal"),
+  title: document.getElementById("credModalTitle"),
   form: document.getElementById("credForm"),
   label: document.getElementById("credLabel"),
   url: document.getElementById("credUrl"),
@@ -642,6 +689,7 @@ async function moveCredential(index, delta) {
 
 function openCredentialForm(c) {
   credEditing = c ? c.id : "new";
+  cel2.title.textContent = L(c ? "cred.editTitle" : "cred.addTitle");
   cel2.label.value = c ? c.label : "";
   cel2.url.value = c ? c.baseUrl || "" : "";
   const official = (credList.find(x => x.defaultBaseUrl) || {}).defaultBaseUrl;
@@ -653,18 +701,25 @@ function openCredentialForm(c) {
   cel2.bearer.checked = c ? c.bearer : true;
   cel2.bearerField.hidden = credProviderKey !== "claude"; // the others' header is fixed by their API
   cel2.error.hidden = true;
-  cel2.form.hidden = false;
+  cel2.modal.hidden = false;
   cel2.label.focus();
 }
 
 function closeCredentialForm() {
   credEditing = null;
-  cel2.form.hidden = true;
+  cel2.modal.hidden = true;
   cel2.key.value = ""; // never keep a typed key around in the page
 }
 
 cel2.add.addEventListener("click", () => openCredentialForm(null));
 cel2.cancel.addEventListener("click", closeCredentialForm);
+cel2.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeCredentialForm));
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!cel2.modal.hidden) closeCredentialForm();
+  else if (!mpl.modal.hidden) closeModelPick();
+});
 
 // Import the keys this server already has — the CLI's own config (where a switcher like cc-switch keeps them) and
 // the environment. Keys already in the pool are left alone, so pressing it twice changes nothing.

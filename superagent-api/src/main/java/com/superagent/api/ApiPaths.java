@@ -41,6 +41,9 @@ public final class ApiPaths {
     public static final String AUTOMATIONS = V1 + "/automations";
 
     public static final String AUTH = V1 + "/auth";
+    public static final String AUTH_PHONE_CODE = AUTH + "/phone/code";
+    public static final String AUTH_PHONE_LOGIN = AUTH + "/phone/login";
+    public static final String AUTH_LOGIN_OPTIONS = AUTH + "/login-options";
     /** The signed-in user's own account (avatar, password). */
     public static final String ACCOUNT = V1 + "/account";
 
@@ -80,6 +83,7 @@ public final class ApiPaths {
 
     /** Company model-gateway policy (managed CLI list); admin write, same auth as other settings writes. */
     public static final String SETTINGS_GATEWAY = SETTINGS + "/gateway";
+    public static final String LOGIN_SETTINGS = SETTINGS + "/login";
     /** Company-wide settings for outside systems (GitHub, Feishu); administrators only. */
     public static final String INTEGRATIONS = V1 + "/admin/integrations";
     /** The company logo; public, since the sign-in page shows it. */

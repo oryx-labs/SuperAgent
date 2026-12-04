@@ -550,6 +550,7 @@
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.settings">System Settings</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Basic</span></a>
+            <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login configuration</span></a>
             <a class="nav__item nav__item--sub" href="#environment-software" data-view="environment-software"><span data-i18n="environment.nav">Software</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
@@ -778,11 +779,8 @@
         <div class="admin__head">
           <div>
             <h2 class="admin__title" data-i18n="models.title">Models</h2>
-            <p class="admin__sub" data-i18n="models.sub">The model-vendor CLIs the runtime calls on this machine.</p>
-            <p class="admin__sub model-disable-note" data-i18n="models.disableHint">Disable hides a CLI's models and stops checks while keeping it installed. Remove takes it out of this list; it does not uninstall the CLI.</p>
           </div>
           <div class="model-add">
-            <select id="modelCatalog" aria-label="Add model CLI"></select>
             <button class="btn btn--primary" id="modelAddBtn" type="button" data-i18n="models.add">+ Add</button>
           </div>
         </div>
@@ -844,19 +842,6 @@
               <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
               <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
             </div>
-            <form class="cred-form" id="credForm" hidden>
-              <div class="field-row">
-                <label class="field"><span data-i18n="cred.fLabel">Name</span><input type="text" id="credLabel" maxlength="100" data-i18n-ph="cred.fLabelPh" /></label>
-                <label class="field cred-form__url"><span data-i18n="cred.fUrl">Endpoint</span><input type="url" id="credUrl" data-i18n-ph="cred.fUrlPh" /></label>
-              </div>
-              <label class="field"><span data-i18n="cred.fKey">API key</span><input type="password" id="credKey" autocomplete="off" /></label>
-              <label class="check-field" id="credBearerField"><input type="checkbox" id="credBearer" checked /><span data-i18n="cred.fBearer">Send as Bearer token (relays / gateways)</span></label>
-              <p class="field-hint kb-modal__error" id="credError" hidden></p>
-              <div class="modal__actions">
-                <button type="button" class="btn" id="credCancel" data-i18n="common.cancel">Cancel</button>
-                <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
-              </div>
-            </form>
             <table class="ctable cred-table">
               <thead>
                 <tr>
@@ -871,6 +856,40 @@
         </div>
       </div>
     </section>
+
+    <!-- Add a model CLI: pick one from the catalogue in a dialog, then add it. -->
+    <div class="modal" id="modelPickModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="modelPickForm">
+        <h3 class="modal__title" data-i18n="models.addTitle">Add a model CLI</h3>
+        <p class="modal__hint" data-i18n="models.addHint">Choose the vendor CLI to add. Ones already added are marked ✓.</p>
+        <div class="model-pick" id="modelPickList" role="radiogroup" aria-label="Model CLI"></div>
+        <p class="field-hint kb-modal__error" id="modelPickError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.add">Add</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- A CLI's API key: endpoints + key, in the dialog its row or the add button opens. -->
+    <div class="modal" id="credModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="credForm">
+        <h3 class="modal__title" id="credModalTitle" data-i18n="cred.addTitle">Add API key</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cred.fLabel">Name</span><input type="text" id="credLabel" maxlength="100" data-i18n-ph="cred.fLabelPh" /></label>
+          <label class="field"><span data-i18n="cred.fUrl">Endpoint</span><input type="url" id="credUrl" data-i18n-ph="cred.fUrlPh" /></label>
+        </div>
+        <label class="field"><span data-i18n="cred.fKey">API key</span><input type="password" id="credKey" autocomplete="off" /></label>
+        <label class="check-field" id="credBearerField"><input type="checkbox" id="credBearer" checked /><span data-i18n="cred.fBearer">Send as Bearer token (relays / gateways)</span></label>
+        <p class="field-hint kb-modal__error" id="credError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" id="credCancel" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
 
     <!-- Company-wide settings for outside systems (the GitHub OAuth app, the Feishu app). -->
     <!-- Where Files keeps content: pick a store, fill in its settings, test, save. -->
@@ -897,6 +916,79 @@
           <p class="fs-channels__sub" data-i18n="fs.channelsSub">A channel is a store at one location. Changing the location opens a new channel; changing only the keys updates the current one.</p>
           <ul class="fs-channel-list" id="fsChannelList"></ul>
         </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="login-config" aria-label="Login configuration" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="lc.title">Login configuration</h2>
+          <p class="admin__sub" data-i18n="lc.sub">Sign-in methods, SMS provider parameters and verification limits for this company.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <form class="settings-form" id="loginConfigForm">
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secMethods">Sign-in methods</h3>
+            <label class="field field--check"><input type="checkbox" id="lcPasswordEnabled" checked />
+              <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
+            <label class="field field--check"><input type="checkbox" id="lcPhoneEnabled" />
+              <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
+            <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
+          </section>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.smsProvider">Active SMS provider</span>
+                <select id="lcSmsProvider">
+                  <option value="aliyun" data-i18n="lc.providerAliyun">Alibaba Cloud SMS</option>
+                </select></label>
+              <label class="field"><span data-i18n="lc.signName">SMS signature</span>
+                <input type="text" id="lcSignName" maxlength="64" data-i18n-ph="lc.signNamePh" autocomplete="off" /></label>
+              <label class="field"><span data-i18n="lc.templateCode">Template code</span>
+                <input type="text" id="lcTemplateCode" maxlength="64" data-i18n-ph="lc.templateCodePh" autocomplete="off" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.accessKeyId">AccessKey ID</span>
+                <input type="text" id="lcAccessKeyId" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="off" /></label>
+              <label class="field"><span data-i18n="lc.accessKeySecret">AccessKey Secret</span>
+                <input type="password" id="lcAccessKeySecret" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="new-password" /></label>
+            </div>
+            <p class="field-hint" id="lcCredHint"></p>
+          </section>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secRules">Verification code limits</h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.codeTtl">Code validity (minutes)</span>
+                <input type="number" id="lcCodeTtl" min="1" max="60" step="1" value="5" /></label>
+              <label class="field"><span data-i18n="lc.resendInterval">Resend interval (seconds)</span>
+                <input type="number" id="lcResendInterval" min="10" max="600" step="1" value="60" /></label>
+              <label class="field"><span data-i18n="lc.dailyLimit">Daily limit per number</span>
+                <input type="number" id="lcDailyLimit" min="1" max="100" step="1" value="10" /></label>
+            </div>
+          </section>
+          <p class="field-hint kb-modal__error" id="lcError" hidden></p>
+          <div class="settings-actions">
+            <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
+            <span class="settings-status" id="lcStatus"></span>
+          </div>
+        </form>
+        <section class="settings-card" style="margin-top:16px">
+          <h3 class="settings-card__title" data-i18n="lc.secLogs">Change log</h3>
+          <table class="ctable" id="lcLogTable">
+            <thead>
+              <tr>
+                <th data-i18n="lc.colTime">Time</th>
+                <th data-i18n="lc.colActor">Admin</th>
+                <th data-i18n="lc.colField">Setting</th>
+                <th data-i18n="lc.colOld">Previous</th>
+                <th data-i18n="lc.colNew">New</th>
+              </tr>
+            </thead>
+            <tbody id="lcLogRows"></tbody>
+          </table>
+          <p class="admin__empty" id="lcLogEmpty" data-i18n="lc.logEmpty" hidden>No changes recorded yet.</p>
+        </section>
       </div>
     </section>
 
@@ -2092,6 +2184,7 @@
   <script src="/js/auth.js"></script>
   <script src="/js/models.js"></script>
   <script src="/js/settings.js"></script>
+  <script src="/js/login-config.js"></script>
   <script src="/js/requirement-source.js"></script>
   <script src="/js/model-prices.js"></script>
   <script src="/js/integrations.js"></script>

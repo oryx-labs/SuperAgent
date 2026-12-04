@@ -20,8 +20,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -324,7 +326,57 @@ public class ProviderModelFetcher {
 
     // --- codex ---
 
+    /**
+     * Codex pointed at a relay / gateway: the endpoint's own list is the truth. Codex's built-in catalogue is
+     * OpenAI's, so using it would hide what the relay actually serves — and nothing could be picked for a run
+     * through it. The endpoint's ids keep the catalogue's metadata where the CLI knows them.
+     */
     private Result fetchCodex(com.superagent.core.chat.RunCredential credential) throws IOException, InterruptedException {
+        if (customBase("codex", credential)) {
+            Result remote = fetchVendor("codex", credential);
+            if (remote.models().isEmpty()) {
+                // Some relays take no model list: fall back to what the CLI knows rather than leaving the page empty.
+                try {
+                    Result catalogue = fetchCodexCatalogue(credential);
+                    return new Result(catalogue.models(), catalogue.source() + "（端点没有模型列表）");
+                } catch (IOException e) {
+                    return remote; // no CLI either: the caller keeps whatever it had
+                }
+            }
+            return new Result(withCodexCatalogue(remote.models(), credential), remote.source());
+        }
+        return fetchCodexCatalogue(credential);
+    }
+
+    private List<ProviderModelDto> withCodexCatalogue(List<ProviderModelDto> models,
+                                                      com.superagent.core.chat.RunCredential credential) {
+        try {
+            Map<String, ProviderModelDto> known = new HashMap<>();
+            fetchCodexCatalogue(credential).models().forEach(m -> known.put(m.id(), m));
+            return models.stream().map(m -> known.getOrDefault(m.id(), m)).toList();
+        } catch (IOException e) {
+            return models; // no CLI on this host to enrich from; the endpoint's list stands on its own
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return models;
+        }
+    }
+
+    /** True when the credential points somewhere other than the provider's own default endpoint (a relay/gateway). */
+    private static boolean customBase(String providerKey, com.superagent.core.chat.RunCredential credential) {
+        if (credential == null || credential.baseUrl() == null || credential.baseUrl().isBlank()) {
+            return false;
+        }
+        String fallback = com.superagent.core.provider.ProviderCatalog.find(providerKey)
+                .map(e -> e.access().defaultBaseUrl()).orElse(null);
+        return fallback == null || !stripSlash(credential.baseUrl()).equals(stripSlash(fallback));
+    }
+
+    private static String stripSlash(String url) {
+        return url.strip().replaceAll("/+$", "");
+    }
+
+    private Result fetchCodexCatalogue(com.superagent.core.chat.RunCredential credential) throws IOException, InterruptedException {
         Path codex = probe.findBinary("codex").orElseThrow(() -> new IOException("codex is not installed"));
         List<String> argv = new ArrayList<>(List.of(codex.toString(), "debug", "models"));
         if (credential != null) {

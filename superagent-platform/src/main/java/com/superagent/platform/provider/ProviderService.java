@@ -596,7 +596,12 @@ public class ProviderService {
                 before.forEach(m -> known.add(m.id()));
                 added.set(newList.stream().anyMatch(m -> !known.contains(m.id())));
             }
-            return cur.withModels(newList == null ? null : toJson(keepInference(newList, before)), newError);
+            boolean empty = newList != null && newList.isEmpty() && !before.isEmpty();
+            return cur.withModels(
+                    newList == null ? null
+                            : empty ? toJson(before) // the endpoint listed nothing: keep what we had
+                            : toJson(keepInference(newList, before)),
+                    empty ? "端点没有返回模型列表，保留了上一次的列表" : newError);
         });
         if (added.get()) {
             // A model that appeared is offered to routing only once checked: now, not at the next hourly sweep.
