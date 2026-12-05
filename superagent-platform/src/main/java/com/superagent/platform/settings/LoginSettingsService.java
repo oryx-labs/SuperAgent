@@ -5,7 +5,6 @@ import com.superagent.api.settings.LoginSettingsDto;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.sms.SmsConfig;
 import com.superagent.core.verification.LoginConfigLog;
-import com.superagent.core.verification.LoginConfigLogStore;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.LoginSettings;
 import com.superagent.platform.sms.SmsService;
@@ -33,19 +32,19 @@ public class LoginSettingsService implements LoginPolicy {
 
     private final SystemSettingStore store;
     private final SmsService smsService;
-    private final LoginConfigLogStore logStore;
+    private final SettingsChangeLogService changeLog;
 
-    public LoginSettingsService(SystemSettingStore store, SmsService smsService, LoginConfigLogStore logStore) {
+    public LoginSettingsService(SystemSettingStore store, SmsService smsService, SettingsChangeLogService changeLog) {
         this.store = store;
         this.smsService = smsService;
-        this.logStore = logStore;
+        this.changeLog = changeLog;
     }
 
     public LoginSettingsDto get() {
         Map<String, String> all = store.all();
         SmsConfig sms = smsService.config().orElse(null);
         boolean credsSet = sms != null && notBlank(sms.accessKeyId()) && notBlank(sms.accessKeySecret());
-        List<LoginSettingsDto.LogEntry> logs = logStore.listRecent(LOG_LIMIT).stream()
+        List<LoginSettingsDto.LogEntry> logs = changeLog.recent("login", LOG_LIMIT).stream()
                 .map(e -> new LoginSettingsDto.LogEntry(e.id(), e.actor(), e.field(), e.oldValue(), e.newValue(), e.changedAt()))
                 .toList();
         return new LoginSettingsDto(
@@ -150,8 +149,7 @@ public class LoginSettingsService implements LoginPolicy {
         }
 
         for (LoginConfigLog c : changes) {
-            logStore.append(c);
-            log.info("login config changed by {}: {} {} -> {}", c.actor(), c.field(), c.oldValue(), c.newValue());
+            changeLog.record(c.actor(), "login", c.field(), c.oldValue(), c.newValue());
         }
         return get();
     }

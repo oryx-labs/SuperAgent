@@ -976,10 +976,10 @@ class CodingHarnessTest {
             assertThat(s.conflictHint).isNull(); // not taken for an instruction either
         }
 
-        host.deliveryReplies.add("好，合并到 main。\nACTION: MERGE main");
+        // "继续" is a terse, unambiguous confirmation: acted on without a model turn.
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
-        assertThat(host.calls(CodingHarness.DELIVERY_CHAT)).hasSize(replies.size() + 1);
+        assertThat(host.calls(CodingHarness.DELIVERY_CHAT)).hasSize(replies.size());
         assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
     }
 

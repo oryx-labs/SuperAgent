@@ -757,11 +757,21 @@
               <p class="field-hint" id="mtStatus"></p>
             </div>
             <div class="mt-panel__actions">
-              <button type="button" class="btn btn--sm" id="mtRefresh" data-i18n="mp.refresh">Update prices</button>
+              <button type="button" class="btn btn--sm" id="mtRefresh" data-i18n="mp.refresh">Refresh prices &amp; tiers</button>
+              <button type="button" class="btn btn--sm" id="mtAddAll" data-i18n="mp.addAll" data-i18n-title="mp.addAllHint">Add all runnable</button>
               <button type="button" class="btn btn--sm btn--primary" id="mtAdd" data-i18n="mp.add">+ Add model</button>
             </div>
           </div>
+          <div class="mt-bulk" id="mtBulk" hidden>
+            <span class="mt-bulk__count" id="mtBulkCount"></span>
+            <button type="button" class="btn btn--sm" data-bulk="enable" data-i18n="mp.bulkEnable">Turn on</button>
+            <button type="button" class="btn btn--sm" data-bulk="disable" data-i18n="mp.bulkDisable">Turn off</button>
+            <button type="button" class="btn btn--sm" data-bulk="tasks-on" data-i18n="mp.bulkTasksOn">For tasks: on</button>
+            <button type="button" class="btn btn--sm" data-bulk="tasks-off" data-i18n="mp.bulkTasksOff">For tasks: off</button>
+            <button type="button" class="btn btn--sm btn--danger" data-bulk="remove" data-i18n="mp.bulkDelete">Remove</button>
+          </div>
           <div class="mt-table-wrap"><table class="ctable mt-table"><thead><tr>
+            <th class="mt-select"><input type="checkbox" id="mtSelectAll" aria-label="Select all" /></th>
             <th data-i18n="mp.colModel">Model</th><th data-i18n="mp.colCli">Runs on</th>
             <th data-i18n="mp.colTier" data-i18n-title="mp.tierHint">Tier</th>
             <th class="num" data-i18n="mp.colPrice" data-i18n-title="mp.unitHint">Input / output</th>
@@ -778,13 +788,15 @@
       <div class="task-list-view" id="modelListView">
         <div class="admin__head">
           <div>
-            <h2 class="admin__title" data-i18n="models.title">Models</h2>
-          </div>
-          <div class="model-add">
-            <button class="btn btn--primary" id="modelAddBtn" type="button" data-i18n="models.add">+ Add</button>
+            <h2 class="admin__title" data-i18n="models.title">API Keys</h2>
           </div>
         </div>
         <div class="admin__body">
+          <div class="auto-tabs model-region-tabs" id="modelRegionTabs" role="tablist">
+            <button type="button" class="auto-tab is-active" data-region="domestic" data-i18n="models.tabDomestic">Domestic</button>
+            <button type="button" class="auto-tab" data-region="intl" data-i18n="models.tabIntl">International</button>
+            <button type="button" class="auto-tab" data-region="oss" data-i18n="models.tabOss">Open source</button>
+          </div>
           <table class="ctable">
             <thead>
               <tr>
@@ -797,7 +809,7 @@
             </thead>
             <tbody id="modelRows"></tbody>
           </table>
-          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No model CLIs yet — add one from the top right.</p>
+          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No CLI in this tab.</p>
         </div>
       </div>
 
@@ -813,32 +825,12 @@
         <div class="model-tabs" id="modelTabs">
           <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
           <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
-          <button type="button" class="model-tab" data-tab="keys" id="modelKeysTab" data-i18n="cred.tab" hidden>API Key</button>
         </div>
         <div class="admin__body">
           <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
-          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="modelModelsMeta"></span>
-              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
-            </div>
-            <p class="model-error" id="modelModelsError" hidden></p>
-            <table class="ctable model-table">
-              <thead>
-                <tr>
-                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
-                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
-                  <th data-i18n="models.colInference">Inference</th>
-                </tr>
-              </thead>
-              <tbody id="modelModels"></tbody>
-            </table>
-            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
-          </div>
           <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
-          <div class="model-panel" id="modelKeysPanel" data-panel="keys" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="credHint" data-i18n="cred.hint"></span>
+          <div class="model-panel" id="modelKeysPanel" data-panel="info" hidden>
+            <div class="model-panel__head model-panel__head--end">
               <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
               <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
             </div>
@@ -852,6 +844,31 @@
               </thead>
               <tbody id="credRows"></tbody>
             </table>
+          </div>
+          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
+            <div class="model-panel__head">
+              <span class="model-panel__meta" id="modelModelsMeta"></span>
+              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
+            </div>
+            <p class="model-error" id="modelModelsError" hidden></p>
+            <div class="model-status-bar">
+              <span class="model-status-summary" id="modelStatusSummary"></span>
+              <div class="auto-tabs" id="modelStatusTabs">
+                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
+                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
+              </div>
+            </div>
+            <table class="ctable model-table">
+              <thead>
+                <tr>
+                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
+                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
+                  <th data-i18n="models.colInference">Inference</th>
+                </tr>
+              </thead>
+              <tbody id="modelModels"></tbody>
+            </table>
+            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
           </div>
         </div>
       </div>
@@ -930,9 +947,9 @@
         <form class="settings-form" id="loginConfigForm">
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secMethods">Sign-in methods</h3>
-            <label class="field field--check"><input type="checkbox" id="lcPasswordEnabled" checked />
+            <label class="check-field"><input type="checkbox" id="lcPasswordEnabled" checked />
               <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
-            <label class="field field--check"><input type="checkbox" id="lcPhoneEnabled" />
+            <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" />
               <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
             <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
           </section>
@@ -973,22 +990,6 @@
             <span class="settings-status" id="lcStatus"></span>
           </div>
         </form>
-        <section class="settings-card" style="margin-top:16px">
-          <h3 class="settings-card__title" data-i18n="lc.secLogs">Change log</h3>
-          <table class="ctable" id="lcLogTable">
-            <thead>
-              <tr>
-                <th data-i18n="lc.colTime">Time</th>
-                <th data-i18n="lc.colActor">Admin</th>
-                <th data-i18n="lc.colField">Setting</th>
-                <th data-i18n="lc.colOld">Previous</th>
-                <th data-i18n="lc.colNew">New</th>
-              </tr>
-            </thead>
-            <tbody id="lcLogRows"></tbody>
-          </table>
-          <p class="admin__empty" id="lcLogEmpty" data-i18n="lc.logEmpty" hidden>No changes recorded yet.</p>
-        </section>
       </div>
     </section>
 
@@ -1044,7 +1045,6 @@
         <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
         <button type="button" class="model-tab" data-settings-tab="inbox" data-i18n="settings.tabInbox">Inbox</button>
         <button type="button" class="model-tab" data-settings-tab="reqsource" data-i18n="rqsrc.tab">Requirement source</button>
-        <button type="button" class="model-tab" data-settings-tab="audit" data-i18n="settings.tabAudit">Confirm-for-me audit</button>
       </div>
       <div class="admin__body settings-body">
         <form class="settings-form" id="settingsForm">
@@ -1090,9 +1090,13 @@
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="settings.sectionAgent">Agent</h3>
               <div id="sfModelFields">
-                <label class="field"><span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
-                  <select id="sfAgentModel"></select>
-                </label>
+                <div class="field">
+                  <span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
+                  <div class="multi-select" id="sfAgentModel">
+                    <button type="button" class="multi-select__trigger" id="sfAgentModelTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
+                    <div class="multi-select__menu" id="sfAgentModelMenu" role="listbox" hidden></div>
+                  </div>
+                </div>
                 <p class="field-hint" id="sfAgentModelMissing" data-i18n="settings.modelsMissing" hidden></p>
                 <p class="field-hint" id="sfAgentModelFiltered" hidden></p>
                 <div class="field">
@@ -1177,13 +1181,6 @@
               </tr></thead><tbody id="rqsrcTrialRows"></tbody></table>
               <p class="field-hint" id="rqsrcTrialEmpty" data-i18n="rqsrc.trialEmpty" hidden>Nothing came back; check the mapping or the other side's project.</p>
             </div>
-          </section>
-        </div>
-        <!-- Read-only, so outside the form; loaded when its tab opens. -->
-        <div class="settings-panel" data-settings-panel="audit" hidden>
-          <section class="settings-card">
-            <p class="field-hint" data-i18n="settings.auditHint">Every decision an Agent confirmed on someone's behalf, and the ones they took back. Read-only.</p>
-            <div id="proxyAuditBody"></div>
           </section>
         </div>
       </div>
@@ -1623,7 +1620,7 @@
       <label class="field"><span data-i18n="users.handoverTo">Successor</span>
         <select id="hoTo" required></select>
       </label>
-      <label class="field field--check"><input type="checkbox" id="hoDisable" checked />
+      <label class="check-field"><input type="checkbox" id="hoDisable" checked />
         <span data-i18n="users.handoverDisable">Disable the leaving account after handover</span></label>
       <div class="field-hint" id="hoPreview" hidden></div>
       <ul class="field-hint" id="hoWarnings" hidden></ul>

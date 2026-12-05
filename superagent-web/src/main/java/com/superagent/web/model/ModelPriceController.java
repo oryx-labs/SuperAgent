@@ -59,6 +59,19 @@ public class ModelPriceController {
         return ApiResponse.ok(prices.addModel(model, body == null ? null : body.tier()));
     }
 
+    /** Adds every model the keys can run now, each in the tier its price gives it. */
+    @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/models/all")
+    public ApiResponse<ModelPricesDto> addAllRunnable() {
+        return ApiResponse.ok(prices.addAllRunnable());
+    }
+
+    /** Bulk enable / disable / tasks-on / tasks-off / remove from the list's checkboxes. */
+    @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/bulk")
+    public ApiResponse<ModelPricesDto> bulk(@RequestBody(required = false) ModelPricesDto.Bulk body) {
+        return ApiResponse.ok(prices.bulk(body == null ? null : body.action(),
+                body == null || body.models() == null ? java.util.List.of() : body.models()));
+    }
+
     @DeleteMapping(ApiPaths.ADMIN_MODEL_PRICES + "/models")
     public ApiResponse<ModelPricesDto> remove(@RequestParam String model) {
         return ApiResponse.ok(prices.removeModel(model));

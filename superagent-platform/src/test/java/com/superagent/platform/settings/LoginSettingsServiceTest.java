@@ -68,22 +68,24 @@ class LoginSettingsServiceTest {
             }
         };
 
-        Map<String, List<LoginConfigLog>> logsByCompany = new HashMap<>();
-        LoginConfigLogStore logStore = new LoginConfigLogStore() {
+        Map<String, List<com.superagent.core.settings.SettingsChangeLog>> logsByCompany = new HashMap<>();
+        SettingsChangeLogService logService = new SettingsChangeLogService(
+                new com.superagent.core.settings.SettingsChangeLogStore() {
             @Override
-            public void append(LoginConfigLog entry) {
+            public void append(com.superagent.core.settings.SettingsChangeLog entry) {
                 logsByCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, entry);
             }
 
             @Override
-            public List<LoginConfigLog> listRecent(int limit) {
-                return List.copyOf(logsByCompany.getOrDefault(TenantContext.require(), List.of()));
+            public List<com.superagent.core.settings.SettingsChangeLog> listRecent(String area, int limit) {
+                return logsByCompany.getOrDefault(TenantContext.require(), List.of()).stream()
+                        .filter(e -> area == null || area.equals(e.area())).limit(limit).toList();
             }
-        };
+        });
 
         String testKey = Base64.getEncoder().encodeToString(new byte[32]);
         SmsService smsService = new SmsService(credStore, new SecretCipher(testKey, "unused"));
-        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, logStore);
+        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, logService);
 
         TenantContext.run("acme", () -> {
             LoginSettingsDto def = service.get();

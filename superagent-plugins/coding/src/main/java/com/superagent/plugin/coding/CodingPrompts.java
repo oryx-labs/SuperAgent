@@ -757,6 +757,43 @@ final class CodingPrompts {
     /** Last line only, so an example or a quote earlier in the reply can't be taken for the decision. */
     private static final Pattern ACTION = Pattern.compile("(?m)^\\s*ACTION:\\s*(MERGE(?:\\s+[^\\s`]+)?|HOLD)\\s*$");
 
+    /**
+     * A terse, unambiguous confirmation ("继续", "确认", "直接合并到 dev-9"): the platform can act without spending a
+     * model turn. Anything with a question, a negation, or extra instruction returns null and goes to the session.
+     */
+    static String quickDelivery(String reply) {
+        if (reply == null) {
+            return null;
+        }
+        String r = reply.strip().replaceAll("[。！!]+$", "").strip();
+        if (r.isEmpty() || r.contains("?") || r.contains("？") || r.contains("吗") || r.contains("呢")
+                || r.matches(".*(不|别|勿|先等|等一下|暂时).*")) {
+            return null;
+        }
+        Matcher merge = Pattern.compile("^(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
+        if (merge.matches()) {
+            return "MERGE" + (merge.group(1) == null || merge.group(1).isBlank() ? "" : " " + merge.group(1).strip());
+        }
+        Matcher yesMerge = Pattern.compile(
+                "^(?:继续|确认|好的?|可以|行)[，, ]*(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
+        if (yesMerge.matches()) {
+            return "MERGE" + (yesMerge.group(1) == null || yesMerge.group(1).isBlank() ? "" : " " + yesMerge.group(1).strip());
+        }
+        if (r.matches("(继续|确认|好的?|可以|行|ok|okay|交付)([，, ]*(继续|确认|合并|交付))?")) {
+            return "MERGE";
+        }
+        return null;
+    }
+
+    /** The short turn after the develop tool budget ran out: write now, stop exploring. */
+    static String developConclude() {
+        return """
+                工具调用预算到了，先停一下：不要再读文件、不要再搜索。
+                直接按已经确认的规格把改动写出来，能写多少写多少；写完用几句话说明改了哪些文件、哪些还没做。
+                如果确实因为缺信息写不了，直接说清楚缺什么，不要继续读代码。
+                """;
+    }
+
     static String section(String text, String heading) {
         Matcher m = Pattern.compile("(?ms)^#{1,3}\\s*" + heading + "\\s*$(.*?)(?=^#{1,3}\\s|\\z)").matcher(text);
         return m.find() ? m.group(1) : "";

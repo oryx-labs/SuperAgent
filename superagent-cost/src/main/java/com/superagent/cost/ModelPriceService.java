@@ -530,6 +530,56 @@ public class ModelPriceService implements ModelRouter {
         return overview();
     }
 
+    /**
+     * Adds every model the configured keys can run now, each with the tier its price gives it — one click instead of
+     * adding them one at a time. Already-listed models are left as they are.
+     */
+    public ModelPricesDto addAllRunnable() {
+        setUpList();
+        ModelPricesDto view = overview();
+        if (view.addable().isEmpty()) {
+            return view;
+        }
+        store.put(OPEN_SET_UP, "true");
+        view.addable().forEach(m -> store.put(OPEN + m.id(), "on"));
+        return overview();
+    }
+
+    /**
+     * One bulk change from the list's checkboxes: {@code enable}, {@code disable}, {@code tasks-on},
+     * {@code tasks-off} or {@code remove}. Unknown actions are refused rather than guessed.
+     */
+    public ModelPricesDto bulk(String action, java.util.List<String> models) {
+        if (models == null || models.isEmpty()) {
+            throw new IllegalArgumentException("Choose at least one model");
+        }
+        setUpList();
+        for (String raw : models) {
+            String id = requireModel(raw);
+            switch (action == null ? "" : action) {
+                case "enable" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, "on");
+                    }
+                }
+                case "disable" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, "off");
+                    }
+                }
+                case "tasks-on" -> store.put(TASK_OFF + id, null);
+                case "tasks-off" -> store.put(TASK_OFF + id, "true");
+                case "remove" -> {
+                    if (onList(store.all().get(OPEN + id))) {
+                        store.put(OPEN + id, null);
+                    }
+                }
+                default -> throw new IllegalArgumentException("Unknown bulk action: " + action);
+            }
+        }
+        return overview();
+    }
+
     /** Switches a model on the list on or off; off keeps it listed (with its tier and prices) but nobody uses it. */
     public ModelPricesDto setEnabled(String model, boolean on) {
         String id = requireModel(model);

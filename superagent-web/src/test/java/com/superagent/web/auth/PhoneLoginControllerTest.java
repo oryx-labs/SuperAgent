@@ -230,19 +230,21 @@ class PhoneLoginControllerTest {
         }
 
         @Bean
-        LoginConfigLogStore loginConfigLogStore() {
-            Map<String, List<LoginConfigLog>> byCompany = new ConcurrentHashMap<>();
-            return new LoginConfigLogStore() {
+        com.superagent.platform.settings.SettingsChangeLogService settingsChangeLogService() {
+            Map<String, List<com.superagent.core.settings.SettingsChangeLog>> byCompany = new ConcurrentHashMap<>();
+            return new com.superagent.platform.settings.SettingsChangeLogService(
+                    new com.superagent.core.settings.SettingsChangeLogStore() {
                 @Override
-                public void append(LoginConfigLog entry) {
+                public void append(com.superagent.core.settings.SettingsChangeLog entry) {
                     byCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, entry);
                 }
 
                 @Override
-                public List<LoginConfigLog> listRecent(int limit) {
-                    return List.copyOf(byCompany.getOrDefault(TenantContext.require(), List.of()));
+                public List<com.superagent.core.settings.SettingsChangeLog> listRecent(String area, int limit) {
+                    return byCompany.getOrDefault(TenantContext.require(), List.of()).stream()
+                            .filter(e -> area == null || area.equals(e.area())).limit(limit).toList();
                 }
-            };
+            });
         }
 
         @Bean
@@ -367,8 +369,8 @@ class PhoneLoginControllerTest {
         LoginSettingsService loginSettingsService(
                 SystemSettingStore settingStore,
                 SmsService smsService,
-                LoginConfigLogStore logStore) {
-            return new LoginSettingsService(settingStore, smsService, logStore);
+                com.superagent.platform.settings.SettingsChangeLogService changeLog) {
+            return new LoginSettingsService(settingStore, smsService, changeLog);
         }
 
         @Bean

@@ -42,6 +42,7 @@ const mel = {
   detailView: document.getElementById("modelDetailView"),
   rows: document.getElementById("modelRows"),
   empty: document.getElementById("modelsEmpty"),
+  regionTabs: document.getElementById("modelRegionTabs"),
   addBtn: document.getElementById("modelAddBtn"),
   back: document.getElementById("modelBackBtn"),
   title: document.getElementById("modelDetailTitle"),
@@ -52,6 +53,8 @@ const mel = {
   models: document.getElementById("modelModels"),
   modelsPanel: document.getElementById("modelModelsPanel"),
   modelsMeta: document.getElementById("modelModelsMeta"),
+  statusTabs: document.getElementById("modelStatusTabs"),
+  statusSummary: document.getElementById("modelStatusSummary"),
   modelsError: document.getElementById("modelModelsError"),
   modelsEmpty: document.getElementById("modelModelsEmpty"),
   refreshBtn: document.getElementById("modelRefreshBtn"),
@@ -114,16 +117,39 @@ async function loadCatalog() {
     if (!c.added && !firstFree) firstFree = radio;
   });
   if (firstFree) firstFree.checked = true;
-  mel.addBtn.disabled = !firstFree;
+  if (mel.addBtn) mel.addBtn.disabled = !firstFree; // the page lists every supported CLI; the dialog is gone
 }
+
+// The CLI list is split in two: domestic vendors and everyone else. No "all" view — the split is the point.
+const DOMESTIC_PROVIDERS = new Set(["deepseek", "glm", "kimi", "qwen", "minimax", "codebuddy", "qoder"]);
+const OPEN_SOURCE_PROVIDERS = new Set(["opencode"]);
+const regionOf = key => OPEN_SOURCE_PROVIDERS.has(key) ? "oss"
+  : DOMESTIC_PROVIDERS.has(key) ? "domestic" : "intl";
+let modelRegion = "domestic";
+let modelStatusView = "ok"; // the Models tab opens on the healthy ones
+try {
+  const saved = localStorage.getItem("superagent.models.region");
+  if (saved === "domestic" || saved === "intl") modelRegion = saved;
+} catch (e) { /* default */ }
 
 async function loadModels() {
   let list = [];
   try { const res = await api.listProviders(); list = (res && res.data) || []; } catch (e) { /* ignore */ }
-  mel.rows.innerHTML = "";
-  mel.empty.hidden = list.length > 0;
-  list.forEach(p => mel.rows.appendChild(modelRow(p)));
+  const shown = list.filter(p => regionOf(p.key) === modelRegion);
+  mel.rows.replaceChildren();
+  mel.empty.hidden = shown.length > 0;
+  shown.forEach(p => mel.rows.appendChild(modelRow(p)));
+  mel.regionTabs?.querySelectorAll(".auto-tab").forEach(t =>
+    t.classList.toggle("is-active", t.dataset.region === modelRegion));
 }
+
+mel.regionTabs?.addEventListener("click", e => {
+  const b = e.target.closest("[data-region]");
+  if (!b) return;
+  modelRegion = b.dataset.region;
+  try { localStorage.setItem("superagent.models.region", modelRegion); } catch (e) { /* not remembered */ }
+  loadModels();
+});
 
 // ---------- install / upgrade log ----------
 const iel = {
@@ -241,28 +267,45 @@ function modelRow(p) {
   const tdActions = document.createElement("td");
   const wrap = document.createElement("div");
   wrap.className = "cell-actions";
-  // Every action is a text link of the same size; the one that needs doing (install, upgrade) in the brand blue.
-  if (p.installable && !p.installed && p.status !== "installing") {
-    wrap.appendChild(linkBtn(L("models.install"), () => providerAction(p, "install")));
+  // Not installed yet: installing it is the only thing to do; nothing else applies until it is.
+  if (!p.installed) {
+    if (p.installable && p.status !== "installing") {
+      wrap.appendChild(linkBtn(L("models.install"), () => providerAction(p, "install")));
+    } else if (p.installable) {
+      wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
+        p.message ? "link-btn--danger" : "link-btn--muted"));
+    } else {
+      wrap.appendChild(linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"));
+    }
+  } else {
+    // Every action is a text link of the same size; the one that needs doing (upgrade) in the brand blue.
+    if (p.upgradeAvailable && p.status !== "installing") {
+      wrap.appendChild(linkBtn(L("models.upgrade"), () => providerAction(p, "upgrade")));
+    }
+    // No "check for updates" button: an hourly sweep finds new releases and the Upgrade button appears then.
+    if (p.hasInstallLog) {
+      wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
+        p.message ? "link-btn--danger" : "link-btn--muted"));
+    }
+    wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
+      p.enabled ? "link-btn--muted" : ""));
+    wrap.append(
+      linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"));
   }
-  if (p.installable && p.installed && p.upgradeAvailable && p.status !== "installing") {
-    wrap.appendChild(linkBtn(L("models.upgrade"), () => providerAction(p, "upgrade")));
-  }
-  // No "check for updates" button: an hourly sweep finds new releases and the Upgrade button appears then.
-  if (p.hasInstallLog) {
-    wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
-      p.message ? "link-btn--danger" : "link-btn--muted"));
-  }
-  wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
-    p.enabled ? "link-btn--muted" : ""));
-  wrap.append(
-    linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"),
-    linkBtn(L("mp.remove"), () => removeProvider(p), "link-btn--danger"));
   tdActions.appendChild(wrap);
 
+  const yesCell = (v, supported) => {
+    const td = document.createElement("td");
+    if (!supported) { td.textContent = "—"; return td; }
+    const s = document.createElement("span");
+    s.className = "yes-no " + (v ? "is-yes" : "is-no");
+    s.textContent = v ? "✓" : "✗";
+    td.appendChild(s);
+    return td;
+  };
   tr.append(tdName,
-    cell(yesNo(p.installed, p.installable)),
-    cell(yesNo(p.canInfer, p.supported)),
+    yesCell(p.installed, p.installable),
+    yesCell(p.canInfer, p.supported),
     cell(p.currentVersion || "—"),
     cell(p.latestVersion || "—"),
     modelCountCell(p),
@@ -343,7 +386,7 @@ async function removeProvider(p) {
   loadModels();
 }
 
-mel.addBtn.addEventListener("click", async () => {
+if (mel.addBtn) mel.addBtn.addEventListener("click", async () => {
   await loadCatalog(); // fresh: what is already added may have changed
   mpl.error.hidden = true;
   mpl.modal.hidden = false;
@@ -377,6 +420,8 @@ mpl.form.addEventListener("submit", async e => {
 
 function openModelDetail(id) {
   modelDetailId = id;
+  credLoadedFor = null;
+  modelStatusView = "ok";
   mel.listView.hidden = true;
   mel.detailView.hidden = false;
   closeCredentialForm();
@@ -390,7 +435,12 @@ async function loadModelDetail(id) {
   if (!p || modelDetailId !== id) return;
   mel.title.textContent = p.name;
   credProviderKey = p.key;
-  cel2.tab.hidden = !p.installable; // every installable CLI keeps its keys here
+  credApplicable = p.installable; // every installable CLI keeps its keys here
+  cel2.importBtn.hidden = !p.machineImport; // only the built-in company may read the server's own keys
+  if (!mel.info.hidden) {
+    cel2.panel.hidden = !credApplicable;
+    if (credApplicable && credLoadedFor !== id) loadCredentials();
+  }
   mel.meta.textContent = p.cli || "";
   paintModelStatus(mel.status, p);
 
@@ -412,24 +462,32 @@ async function loadModelDetail(id) {
     mel.info.append(dt, dd);
   });
 
-  mel.models.innerHTML = "";
+  mel.models.replaceChildren();
   const models = p.models || [];
+  const healthy = models.filter(m => m.inferStatus === "ok");
+  const failing = models.filter(m => m.inferStatus !== "ok");
+  const shown = modelStatusView === "ok" ? healthy : failing;
   const inferRank = m => ({ ok: 0, error: 2 }[m.inferStatus] ?? 1);
-  models.slice().sort((a, b) => inferRank(a) - inferRank(b))
+  shown.slice().sort((a, b) => inferRank(a) - inferRank(b))
     .forEach(m => mel.models.appendChild(modelItem(m, p.checkingSince)));
-  mel.modelsEmpty.hidden = models.length > 0;
-  mel.modelsEmpty.textContent = p.supported ? L("models.noModels") : L("models.modelsComingSoon");
+  mel.modelsEmpty.hidden = shown.length > 0;
+  mel.modelsEmpty.textContent = p.supported
+    ? (modelStatusView === "ok" ? L("models.noHealthy") : L("models.noFailing"))
+    : L("models.modelsComingSoon");
+  mel.statusSummary.textContent = p.supported
+    ? L("models.statusSummary", { ok: healthy.length, bad: failing.length }) : "";
+  mel.statusTabs?.querySelectorAll(".auto-tab").forEach(t =>
+    t.classList.toggle("is-active", t.dataset.ms === modelStatusView));
   mel.refreshBtn.hidden = !p.supported;
-  const inferOk = models.filter(m => m.inferStatus === "ok").length;
-  const inferError = models.filter(m => m.inferStatus === "error").length;
+  // Short on the page; where the list came from and what the checks cost on hover.
   mel.modelsMeta.textContent = p.supported
-    ? L("models.modelsMeta", {
-        count: models.length,
-        source: p.modelsSource || "—",
-        time: formatDateTime(p.modelsCheckedAt),
-      }) + (inferOk || inferError ? L("models.inferSummary", { ok: inferOk, error: inferError }) : "")
+    ? L("models.modelsMeta", { count: models.length, time: formatDateTime(p.modelsCheckedAt) })
       + (p.checkingSince ? L("models.checkingNow") : "")
-      + (p.checkTokens24h ? L("models.checkTokens", { n: Number(p.checkTokens24h).toLocaleString() }) : "")
+    : "";
+  mel.modelsMeta.title = p.supported
+    ? [L("models.modelsSource", { source: p.modelsSource || "—" }),
+       p.checkTokens24h ? L("models.checkTokens", { n: Number(p.checkTokens24h).toLocaleString() }) : null]
+        .filter(Boolean).join(" · ")
     : "";
   mel.refreshBtn.disabled = !!p.checkingSince;
   mel.modelsError.hidden = !p.modelsError;
@@ -531,13 +589,13 @@ function setModelTab(tab) {
   mel.tabs.querySelectorAll(".model-tab").forEach(b => b.classList.toggle("is-active", b.dataset.tab === tab));
   mel.info.hidden = tab !== "info";
   mel.modelsPanel.hidden = tab !== "models";
-  cel2.panel.hidden = tab !== "keys";
-  if (tab === "keys") loadCredentials();
+  // The keys live under Basic info now: the facts, then the key table and its two buttons.
+  cel2.panel.hidden = tab !== "info" || !credApplicable;
+  if (tab === "info" && credApplicable && credLoadedFor !== modelDetailId) loadCredentials();
 }
 
 // ---------- API keys: a CLI's endpoints + keys, in the order runs try them ----------
 const cel2 = {
-  tab: document.getElementById("modelKeysTab"),
   panel: document.getElementById("modelKeysPanel"),
   rows: document.getElementById("credRows"),
   add: document.getElementById("credAddBtn"),
@@ -554,6 +612,8 @@ const cel2 = {
   cancel: document.getElementById("credCancel"),
 };
 let credList = [];
+let credApplicable = false; // this CLI keeps keys in Basic info
+let credLoadedFor = null; // the provider whose keys are already on screen
 let credEditing = null; // null = closed, "new", or an id
 let credProviderKey = null;
 
@@ -563,6 +623,7 @@ async function loadCredentials() {
   try { credList = (await api.credentials(id)) || []; } catch (e) { showToast(e.message, true); return; }
   if (modelDetailId !== id) return;
   renderCredentials();
+  credLoadedFor = id;
 }
 
 function renderCredentials() {
@@ -656,8 +717,14 @@ function credRow(c, index, poolSize) {
       linkBtn(L("cred.check"), async () => {
         try {
           const r = await api.checkCredential(modelDetailId, c.id);
-          if (r && r.status === "ok") showToast(L("cred.checkOk"), false);
-          else if (r) showToast(L("cred.checkFailed", { reason: r.lastError || L("cred.status." + r.status) }), true);
+          if (r && r.status === "ok") {
+            showToast(L("cred.checkOk"), false);
+            // The key works: refresh the model list with it, so the Models tab is current without a second click.
+            try { await api.refreshProviderModels(modelDetailId); } catch (e) { /* the check itself stands */ }
+            loadModelDetail(modelDetailId);
+          } else if (r) {
+            showToast(L("cred.checkFailed", { reason: r.lastError || L("cred.status." + r.status) }), true);
+          }
         } catch (e) { showToast(e.message, true); }
         loadCredentials();
       }, "link-btn--muted"),
@@ -773,6 +840,12 @@ cel2.form.addEventListener("submit", async e => {
 mel.tabs.addEventListener("click", e => {
   const b = e.target.closest(".model-tab");
   if (b) setModelTab(b.dataset.tab);
+});
+mel.statusTabs?.addEventListener("click", e => {
+  const b = e.target.closest("[data-ms]");
+  if (!b) return;
+  modelStatusView = b.dataset.ms;
+  if (modelDetailId) loadModelDetail(modelDetailId);
 });
 mel.refreshBtn.addEventListener("click", async () => {
   const id = modelDetailId;

@@ -2595,6 +2595,18 @@ public class TaskService implements TaskRecovery {
         }
 
         @Override
+        public Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                           int maxTools, Cancellation c) {
+            Task on = model == null || !runners.containsKey(AgentType.fromString(model.cli())) ? task
+                    : task.withModel(model.model(), AgentType.fromString(model.cli()), task.tier());
+            TurnResult r = executeTurn(on, prompt, conversation, first, false, null, c,
+                    label == null ? null : (model == null ? label : label + " · " + model.model()),
+                    false, false, maxTools);
+            addSpend(task.id(), r.cost());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget());
+        }
+
+        @Override
         public java.util.Optional<Model> checkerModel(Task task) {
             if (selector == null) {
                 return java.util.Optional.empty();

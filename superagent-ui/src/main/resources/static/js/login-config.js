@@ -28,8 +28,6 @@ const lcel = {
   error: document.getElementById("lcError"),
   saveBtn: document.getElementById("lcSaveBtn"),
   status: document.getElementById("lcStatus"),
-  logRows: document.getElementById("lcLogRows"),
-  logEmpty: document.getElementById("lcLogEmpty"),
 };
 
 function renderLoginConfig(data) {
@@ -46,24 +44,6 @@ function renderLoginConfig(data) {
   lcel.resendInterval.value = data.resendIntervalSeconds ?? 60;
   lcel.dailyLimit.value = data.dailyLimit ?? 10;
 
-  const logs = data.logs || [];
-  lcel.logRows.replaceChildren(...logs.map(entry => {
-    const tr = document.createElement("tr");
-    const tdTime = document.createElement("td");
-    tdTime.textContent = entry.changedAt ? new Date(entry.changedAt).toLocaleString() : "—";
-    const tdActor = document.createElement("td");
-    tdActor.textContent = entry.actor || "—";
-    const tdField = document.createElement("td");
-    tdField.textContent = L("lc.field." + entry.field) !== ("lc.field." + entry.field)
-      ? L("lc.field." + entry.field) : entry.field;
-    const tdOld = document.createElement("td");
-    tdOld.textContent = entry.oldValue ?? "—";
-    const tdNew = document.createElement("td");
-    tdNew.textContent = entry.newValue ?? "—";
-    tr.append(tdTime, tdActor, tdField, tdOld, tdNew);
-    return tr;
-  }));
-  lcel.logEmpty.hidden = logs.length > 0;
 }
 
 async function loadLoginConfig() {

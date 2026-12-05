@@ -18,6 +18,10 @@ public record ModelPricesDto(List<Model> models, List<Model> addable, Instant pr
     /** Adding a model to the list; {@code tier} null leaves it to its price. */
     public record Add(String tier) {
     }
+
+    /** A bulk change from the list's checkboxes: enable / disable / tasks-on / tasks-off / remove. */
+    public record Bulk(String action, List<String> models) {
+    }
     public record SetEnabled(boolean enabled) {
     }
     /** A price set by hand; null input or output goes back to the list price. */

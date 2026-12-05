@@ -60,6 +60,8 @@ public class CodingHarness implements TaskHarness {
     // A conflict review reads the conflicted parts and both sides before it can judge: as much room as a full review.
     // 36: a 15-file change needed a second reviewer session when the first ran out at 24 (a whole extra model session).
     static final int REVIEW_TOOLS = 36, SMALL_REVIEW_TOOLS = 8, RESOLVE_REVIEW_TOOLS = 20, CONCLUDE_TOOLS = 3;
+    /** A working develop turn is bounded too: past this it stops exploring and writes what it has. */
+    static final int DEVELOP_TOOLS = 80, DEVELOP_CONCLUDE_TOOLS = 12;
     /** A change with no more lines than this is reviewed from the diff alone. */
     static final int SMALL_REVIEW_LINES = 80;
 
@@ -487,6 +489,12 @@ public class CodingHarness implements TaskHarness {
                             : CodingPrompts.develop(s, run.task().title(), run.task().brief(), requirement(run), lastFailure))
                             + extra,
                     DEVELOP);
+            if (turn.hitBudget()) {
+                // Stop the exploration and make it write: a second, short turn in the same conversation.
+                run.note("开发用到了工具调用上限（" + DEVELOP_TOOLS + " 次），先停下来让它直接改");
+                turn = run.workOn(null, CodingPrompts.developConclude(), s.conversation, false,
+                        DEVELOP + "·收尾", DEVELOP_CONCLUDE_TOOLS);
+            }
             if (turn.cancelled()) {
                 run.stopped(step);
                 return;
@@ -845,7 +853,11 @@ public class CodingHarness implements TaskHarness {
      */
     private Looked look(HarnessRun run, Workspace ws, String prompt, String label, int maxTools) {
         CodingState s = st(run);
-        HarnessHost.Model model = reviewer(run);
+        // A conflict review only judges the conflict hunks: the cheaper checker model is enough there, and the
+        // strongest reviewer is kept for the full change. Empty: the task's own model.
+        HarnessHost.Model model = RESOLVE_REVIEW.equals(label)
+                ? run.host().checkerModel(run.task()).orElseGet(() -> reviewer(run))
+                : reviewer(run);
         Workspace.Snapshot before = ws.snapshot(s);
         HarnessHost.Turn turn;
         try {
@@ -905,14 +917,23 @@ public class CodingHarness implements TaskHarness {
     private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) throws IOException {
         CodingState s = st(run);
         if (answer != null) {
-            // The user is talking to the developer, not to a keyword matcher: let it answer in its own words and
-            // name the action. The platform still performs the merge, and only where it checked out cleanly.
-            HarnessHost.Turn said = run.workOn(null,
-                    CodingPrompts.deliveryChat(s.baseBranch, s.branch, ws.localBranches(s), step.note, answer),
-                    s.conversation, !s.conversationStarted, DELIVERY_CHAT);
-            s.conversationStarted = true;
-            String spoken = CodingPrompts.withoutAction(said.text());
-            String action = said.cancelled() ? null : CodingPrompts.actionOf(said.text());
+            // A terse, unambiguous confirmation doesn't need a model turn; anything else goes to the developer,
+            // which answers in its own words and names the action. The platform still performs the merge.
+            String spoken;
+            String action;
+            String quick = CodingPrompts.quickDelivery(answer);
+            if (quick != null) {
+                spoken = "";
+                action = quick;
+                run.note("按你的明确指令交付：" + firstLine(answer));
+            } else {
+                HarnessHost.Turn said = run.workOn(null,
+                        CodingPrompts.deliveryChat(s.baseBranch, s.branch, ws.localBranches(s), step.note, answer),
+                        s.conversation, !s.conversationStarted, DELIVERY_CHAT);
+                s.conversationStarted = true;
+                spoken = CodingPrompts.withoutAction(said.text());
+                action = said.cancelled() ? null : CodingPrompts.actionOf(said.text());
+            }
             if (action == null || action.equals("HOLD")) {
                 run.waitFor(step, spoken.isBlank() ? "没有合并：没有看出你要交付。" : spoken);
                 return;
@@ -1388,7 +1409,11 @@ public class CodingHarness implements TaskHarness {
     private HarnessHost.Turn turn(HarnessRun run, String prompt, String label) {
         CodingState s = st(run);
         boolean first = !s.conversationStarted;
-        HarnessHost.Turn t = run.turn(prompt, s.conversation, first, label);
+        // A develop turn (and its fix/plan retries) gets a tool budget: the platform stops it and asks for the
+        // code, instead of letting an exploration run for an hour.
+        HarnessHost.Turn t = DEVELOP.equals(label)
+                ? run.workOn(null, prompt, s.conversation, first, label, DEVELOP_TOOLS)
+                : run.turn(prompt, s.conversation, first, label);
         s.conversationStarted = true;
         run.save();
         return t;
@@ -1583,8 +1608,13 @@ public class CodingHarness implements TaskHarness {
 
     /** A failure in the platform's own work (git, files) rather than the model's: another model would hit it too. */
     private static boolean platformFailure(Throwable e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
         return e instanceof Git.GitException || e instanceof java.io.IOException
-                || e instanceof java.io.UncheckedIOException;
+                || e instanceof java.io.UncheckedIOException
+                // The CLI/transport ended the turn (killed at a budget, a dropped stream, a trashed context): a
+                // stronger model won't fix it, so the failure must not move the task up a tier.
+                || m.contains("Agent run failed") || m.contains("stop_reason") || m.contains("Stream closed")
+                || m.contains("Autocompact is thrashing") || m.contains("执行被中断");
     }
 
     private static String firstLine(String text) {

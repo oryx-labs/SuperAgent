@@ -199,7 +199,33 @@ public class ProviderService {
     }
 
     public List<ProviderDto> list() {
+        seedSupported();
         return store.list().stream().map(this::toDto).toList();
+    }
+
+    /**
+     * Every CLI the platform supports is on the page from the start: there is nothing to "add" before a key can be
+     * configured. Rows only carry the catalogue's initial state; the checker fills in versions and models as it goes.
+     */
+    private void seedSupported() {
+        List<ModelProvider> created = new java.util.ArrayList<>();
+        for (ProviderCatalog.Entry entry : ProviderCatalog.all()) {
+            if (!entry.supported() || store.findByKey(entry.key()).isPresent()) {
+                continue;
+            }
+            Instant now = Instant.now();
+            ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), entry.key(), true, false, false, null, null,
+                    entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, now, now);
+            store.save(p);
+            created.add(p);
+        }
+        if (!created.isEmpty()) {
+            // Like a CLI added by hand: version and latest show up now, not at the next hourly sweep.
+            lookup.execute(TenantContext.wrap(() -> created.forEach(p -> {
+                refreshLatest(p);
+                refreshLocal(p);
+            })));
+        }
     }
 
     public ProviderDto detail(String id) {
@@ -933,7 +959,8 @@ public class ProviderService {
                 status, e.installCommand(), e.upgradeCommand(),
                 parseModels(p.modelsJson()), modelsSource.get(p.id()), p.modelsError(), p.modelsCheckedAt(),
                 lastError.get(p.id()), job == null ? null : job.currentStep(), job != null,
-                p.lastCheckedAt(), p.createdAt(), checking.get(p.id()), checkTokens24h(e.key()));
+                p.lastCheckedAt(), p.createdAt(), checking.get(p.id()), checkTokens24h(e.key()),
+                TenantContext.current().map(id -> com.superagent.core.tenant.Company.DEFAULT_ID.equals(id)).orElse(false));
     }
 
 
