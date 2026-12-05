@@ -310,6 +310,15 @@ public class ProviderModelFetcher {
         String url = access.modelsUrl(providerKey);
         HttpResponse<String> resp = http.send(access.authorizeBearer(HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(20)).GET()).build(), HttpResponse.BodyHandlers.ofString());
+        if (resp.statusCode() == 404) {
+            // A custom gateway usually serves the OpenAI catalog at /v1/models, while a vendor base may omit /v1.
+            String v1 = v1ModelsUrl(url);
+            if (v1 != null) {
+                url = v1;
+                resp = http.send(access.authorizeBearer(HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(20)).GET()).build(), HttpResponse.BodyHandlers.ofString());
+            }
+        }
         if (resp.statusCode() != 200) {
             throw new IOException("GET " + url + " returned HTTP " + resp.statusCode());
         }
@@ -322,6 +331,20 @@ public class ProviderModelFetcher {
         }
         out.sort(Comparator.comparing(ProviderModelDto::id));
         return new Result(out, "GET " + url);
+    }
+
+    /** {@code http://host/models} → {@code http://host/v1/models}; null when the URL already carries a version. */
+    private static String v1ModelsUrl(String url) {
+        try {
+            URI u = URI.create(url);
+            String path = u.getPath() == null ? "" : u.getPath();
+            if (path.endsWith("/models") && !path.contains("/v1/")) {
+                return u.getScheme() + "://" + u.getRawAuthority() + "/v1/models";
+            }
+        } catch (RuntimeException ignored) {
+            // not a URL: keep the original failure
+        }
+        return null;
     }
 
     // --- codex ---

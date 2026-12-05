@@ -85,6 +85,18 @@ let streaming = false;
 function clearEmptyState() { if (el.emptyState) el.emptyState.hidden = true; }
 function scrollToBottom() { el.messages.scrollTop = el.messages.scrollHeight; }
 
+/** Whether the conversation is at its bottom (within a few lines): the reader follows it, or has scrolled up. */
+function atMessageBottom(slack = 120) {
+  const box = el.messages;
+  return box.scrollHeight - box.scrollTop - box.clientHeight <= slack;
+}
+
+/** To the bottom once the browser has laid the new content out (markdown, images and cost lines change height). */
+function scrollToBottomSoon() {
+  if (typeof requestAnimationFrame !== "function") { scrollToBottom(); return; }
+  requestAnimationFrame(() => requestAnimationFrame(scrollToBottom));
+}
+
 if (window.marked && window.marked.setOptions) window.marked.setOptions({ gfm: true, breaks: true });
 
 // Render assistant/agent markdown to sanitized HTML. Raw HTML in the source is

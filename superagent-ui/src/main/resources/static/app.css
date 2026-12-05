@@ -1463,6 +1463,8 @@ button.stat-card:hover { border-color: var(--line-strong); }
   padding: 16px 20px 14px;
 }
 .auto-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.model-list__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cli-bulk { display: flex; gap: 8px; }
 .model-region-tabs { margin-bottom: 12px; }
 .auto-tab {
   border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer;
@@ -1936,6 +1938,7 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .model-count__chip.is-ok { background: #dcfce7; color: #15803d; }
 .model-count__chip.is-bad { background: #fee2e2; color: #b91c1c; }
 .yes-no { font-weight: 600; }
+.yes-no.is-unknown { color: var(--muted); font-size: 11.5px; font-weight: 400; }
 .yes-no.is-yes { color: #15803d; }
 .yes-no.is-no { color: #b91c1c; }
 .model-count__chip.is-pending { background: var(--line); color: var(--muted); }
@@ -2031,11 +2034,36 @@ button.stat-card:hover { border-color: var(--line-strong); }
 .node-card__hint.is-error { color: #b91c1c; }
 
 /* ---------- Model list (detail tab) ---------- */
+/* A model's detail: cost first, then the keys, then the CLI it may run on — nothing to edit here. */
+.mp-detail .model-facts { margin: 0; gap: 10px 18px; font-size: 13px; }
+.mp-detail__section { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.mp-detail__title { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+.mp-detail__cli { display: flex; align-items: center; gap: 12px; }
+.mp-detail__label { font-size: 12px; color: var(--muted); }
+.mp-detail .model-keys { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
+.mp-detail .model-keys li { font-size: 12.5px; background: var(--rail); border-radius: 6px; padding: 2px 10px; line-height: 1.6; }
+.ctable tr.is-clickable { cursor: pointer; }
+.ctable tr.is-clickable:hover td { background: var(--panel); }
 .model-panel { margin-top: 12px; }
 .model-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .model-panel__head--end { justify-content: flex-end; }
 #modelKeysPanel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 #modelKeysPanel .model-panel__head { margin-bottom: 12px; }
+.key-models { margin: 12px 0; }
+.key-models__meta { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+.mt-keys { margin-left: 6px; font-size: 10.5px; color: var(--brand-ink); background: var(--brand-soft);
+  border: 1px solid var(--brand-line); border-radius: 999px; padding: 1px 7px; cursor: pointer; }
+.model-keys { margin: 0; padding-left: 18px; font-size: 13px; }
+.model-keys li { line-height: 1.7; }
+.mp-detail-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 12px; }
+.mt-cli-select { font: inherit; font-size: 12px; padding: 3px 6px; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; max-width: 190px; }
+.mt-cli-missing { margin-left: 6px; font-size: 11px; color: #b91c1c; }
+.mt-cli-manual { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.mt-rec { margin-left: 6px; font-size: 10.5px; font-weight: 600; color: #15803d; background: #dcfce7;
+  border-radius: 999px; padding: 1px 7px; }
+.mp-cli-warning { margin: 0 0 10px; padding: 8px 12px; border: 1px solid #fecaca; background: #fef2f2;
+  color: #b91c1c; border-radius: 8px; font-size: 12.5px; }
 .model-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   flex-wrap: wrap; margin: 10px 0 12px; }
 .model-status-summary { font-size: 12.5px; color: var(--muted); }

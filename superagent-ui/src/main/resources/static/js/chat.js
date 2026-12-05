@@ -126,7 +126,7 @@ function addUserBubble(text, imageUrls, fileNames) {
   msg.appendChild(bubble);
   if (isShared(activeAgent)) addAuthor(msg, L("co.me"));
   el.messages.appendChild(msg);
-  scrollToBottom();
+  scrollToBottomSoon();
   return msg;
 }
 
@@ -153,7 +153,7 @@ function addAssistantBubble() {
   bubble.append(thinking, tools, text);
   msg.appendChild(bubble);
   el.messages.appendChild(msg);
-  scrollToBottom();
+  scrollToBottomSoon();
   return { thinking, thinkingBody, tools, text };
 }
 

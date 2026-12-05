@@ -127,7 +127,8 @@ public class MachineCredentials {
         String key = access == null || access.keyEnv() == null ? null : blankToNull(env.apply(access.keyEnv()));
         if (key != null) {
             String base = access.baseUrlEnv() == null ? null : blankToNull(env.apply(access.baseUrlEnv()));
-            out.add(new Found(providerKey, base, key, "glm".equals(providerKey), "服务器环境变量 " + access.keyEnv()));
+            boolean bearer = "glm".equals(providerKey) || "openai".equals(access.protocol());
+            out.add(new Found(providerKey, base, key, bearer, "服务器环境变量 " + access.keyEnv()));
         }
         // A vendor reached through Claude Code (Zhipu, DeepSeek, Kimi…): the same settings hold its key and endpoint.
         addVendorFromClaude(out, providerKey, env, "服务器环境变量（Claude Code 配置）");
@@ -173,7 +174,10 @@ public class MachineCredentials {
         String token = blankToNull(vars.apply("ANTHROPIC_AUTH_TOKEN"));
         String key = apiKey != null ? apiKey : token;
         if (key != null) {
-            out.add(new Found(providerKey, base, key, apiKey == null, where));
+            boolean bearer = apiKey == null || "glm".equals(providerKey)
+                    || com.superagent.core.provider.ProviderCatalog.find(providerKey)
+                        .map(e -> "openai".equals(e.access().protocol())).orElse(false);
+            out.add(new Found(providerKey, base, key, bearer, where));
         }
     }
 

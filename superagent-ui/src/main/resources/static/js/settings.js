@@ -265,8 +265,7 @@ function showSettingsTab(tab) {
     b.setAttribute("aria-selected", String(on));
   });
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
-  document.getElementById("settingsActions").hidden = tab === "reqsource";
-  if (tab === "reqsource") renderRequirementSourcePanel();
+  document.getElementById("settingsActions").hidden = false;
   if (tab === "changelog") renderChangeLog();
 }
 settingsTabs.addEventListener("click", e => {

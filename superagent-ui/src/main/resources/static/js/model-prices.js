@@ -22,6 +22,12 @@ Object.assign(api, {
   mpSetEnabled: (model, enabled) => fetch("/api/v1/admin/model-prices/enabled?model=" + encodeURIComponent(model), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
   }).then(kbJson),
+  mpSetCli: (model, cli) => fetch("/api/v1/admin/model-prices/cli?model=" + encodeURIComponent(model), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cli }),
+  }).then(kbJson),
+  mpSetRecommended: (model, recommended) => fetch("/api/v1/admin/model-prices/recommended?model=" + encodeURIComponent(model), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recommended }),
+  }).then(kbJson),
   mpSetTier: (model, tier) => fetch("/api/v1/admin/model-prices/tier?model=" + encodeURIComponent(model), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tier }),
   }).then(kbJson),
@@ -32,6 +38,7 @@ const mtEl = {
   status: document.getElementById("mtStatus"),
   summary: document.getElementById("mtSummary"),
   refresh: document.getElementById("mtRefresh"),
+  cliWarning: document.getElementById("mpCliWarning"),
   addAll: document.getElementById("mtAddAll"),
   add: document.getElementById("mtAdd"),
   selectAll: document.getElementById("mtSelectAll"),
@@ -87,6 +94,10 @@ function mpRender(view) {
     : tiers + " · " + L("mp.summaryUsable", { used: inUse.length, total: view.models.length });
   mtEl.add.title = (view.addable || []).length ? "" : L("mp.nothingToAdd");
   const def = systemSettings.agentDefaultModel; // loaded with the app (settings.js)
+  const missing = (view.models || []).filter(m => m.available && !m.cliInstalled);
+  const missingNames = [...new Set(missing.map(m => (mpCliNames && mpCliNames[m.cli]) || m.cli))];
+  mtEl.cliWarning.hidden = missingNames.length === 0;
+  mtEl.cliWarning.textContent = missingNames.length ? L("mp.cliWarning", { names: missingNames.join("、") }) : "";
   mtEl.rows.replaceChildren(...view.models.map(m => mpRow(m, def)));
   const ids = new Set(view.models.map(m => m.id));
   [...mpSelected].forEach(id => { if (!ids.has(id)) mpSelected.delete(id); });
@@ -143,6 +154,23 @@ function mpRow(m, def) {
   id.className = "mt-model";
   id.textContent = m.id;
   name.appendChild(id);
+  if (m.recommended) {
+    const tag = document.createElement("span");
+    tag.className = "mt-rec";
+    tag.textContent = L("mp.recommended");
+    name.appendChild(tag);
+  }
+  if (m.keys && m.keys.length) {
+    const keys = document.createElement("button");
+    keys.type = "button";
+    keys.className = "mt-keys";
+    keys.textContent = L("mp.keysCount", { n: m.keys.length });
+    keys.title = m.keys.join("、");
+    keys.addEventListener("click", () => openModelDetail(m));
+    name.appendChild(keys);
+  }
+  id.style.cursor = "pointer";
+  id.addEventListener("click", () => openModelDetail(m));
   if (m.id === def) {
     const tag = document.createElement("span");
     tag.className = "mt-use";
@@ -150,7 +178,37 @@ function mpRow(m, def) {
     name.appendChild(tag);
   }
   const cli = document.createElement("td");
-  cli.appendChild(mpCliChip(m.cli));
+  const cliSelect = document.createElement("select");
+  cliSelect.className = "mt-cli-select";
+  cliSelect.setAttribute("aria-label", L("mp.colCli"));
+  const cliName = k => (mpCliNames && mpCliNames[k]) || k;
+  const cliOptions = [...(m.cliOptions || [])];
+  if (m.cli && !cliOptions.includes(m.cli)) cliOptions.push(m.cli); // the current one, even when it isn't installed
+  cliOptions.sort((a, b) => cliName(a).localeCompare(cliName(b)));
+  cliOptions.forEach(k => cliSelect.add(new Option(cliName(k), k)));
+  cliSelect.value = m.cli;
+  cliSelect.addEventListener("change", async () => {
+    try {
+      mpRender(await api.mpSetCli(m.id, cliSelect.value));
+      showToast(L("mp.cliSaved"), false);
+    } catch (e) {
+      cliSelect.value = m.cli;
+      showToast(e.message, true);
+    }
+  });
+  cli.appendChild(cliSelect);
+  if (!m.cliInstalled) {
+    const tag = document.createElement("span");
+    tag.className = "mt-cli-missing";
+    tag.textContent = L("mp.cliMissing");
+    cli.appendChild(tag);
+  }
+  if (m.cliManual) {
+    const tag = document.createElement("span");
+    tag.className = "mt-cli-manual";
+    tag.textContent = L("mp.cliManual");
+    cli.appendChild(tag);
+  }
   const tier = document.createElement("td");
   tier.appendChild(mpTierChip(m));
   const price = mpCell(m.input == null ? L("mp.noPrice") : mpPair(m.input, m.output), "num mt-price" + (m.input == null ? " mt-none" : ""));
@@ -160,7 +218,6 @@ function mpRow(m, def) {
     tag.textContent = L("mp.manual");
     price.prepend(tag);
   }
-  const cache = mpCell(m.input == null ? "—" : mpPair(m.cacheRead, m.cacheWrite), "num mt-price kb-list__meta");
   const tasks = document.createElement("td");
   tasks.appendChild(mpSwitch(m.forTasks, L("mp.colTasks"), L(m.forTasks ? "mp.tasksOn" : "mp.tasksOff"),
     on => api.mpSetForTasks(m.id, on)));
@@ -186,6 +243,17 @@ function mpRow(m, def) {
     act.appendChild(b);
   };
   link("mp.edit", () => mpOpenEdit(m));
+  if (!m.recommended) {
+    link("mp.recommend", async () => {
+      try { mpRender(await api.mpSetRecommended(m.id, true)); showToast(L("mp.recommendSaved"), false); }
+      catch (e) { showToast(e.message, true); }
+    });
+  } else if (m.recommendedManual) {
+    link("mp.recommendAuto", async () => {
+      try { mpRender(await api.mpSetRecommended(m.id, false)); showToast(L("mp.recommendSaved"), false); }
+      catch (e) { showToast(e.message, true); }
+    });
+  }
   link("mp.remove", async () => {
     if (!(await uiConfirm({
       title: L("mp.removeTitle"),
@@ -196,7 +264,12 @@ function mpRow(m, def) {
     }))) return;
     try { mpRender(await api.mpRemove(m.id)); } catch (e) { showToast(e.message, true); }
   }, "link-btn--danger");
-  tr.append(pick, name, cli, tier, price, cache, tasks, state, act);
+  tr.append(pick, name, cli, tier, price, tasks, state, act);
+  tr.classList.add("is-clickable");
+  tr.addEventListener("click", e => {
+    if (e.target.closest("button, select, input, a, label, .mt-select")) return;
+    openModelDetail(m);
+  });
   return tr;
 }
 
@@ -358,6 +431,78 @@ mpAddEl.form.addEventListener("submit", async e => {
   }
 });
 mpAddEl.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { mpAddEl.modal.hidden = true; }));
+
+
+/** The models the shared keys can reach, each with the CLI that should run it. */
+
+const mpd = {
+  drawer: document.getElementById("mpDetailDrawer"),
+  title: document.getElementById("mpDetailTitle"),
+  facts: document.getElementById("mpFacts"),
+  keysMeta: document.getElementById("mpKeysMeta"),
+  keys: document.getElementById("mpDetailKeys"),
+  cli: document.getElementById("mpDetailCli"),
+};
+let mpDetail = null;
+
+function openModelDetail(m) {
+  mpDetail = m;
+  mpd.drawer.hidden = false;
+  mpd.title.textContent = m.id;
+  renderModelDetail();
+}
+function closeModelDetail() {
+  mpd.drawer.hidden = true;
+  mpDetail = null;
+}
+function renderModelDetail() {
+  const m = mpDetail;
+  if (!m) return;
+  const cliName = k => (mpCliNames && mpCliNames[k]) || k || "—";
+  mpd.facts.replaceChildren();
+  const facts = [
+    [L("mp.colTier"), mpTierName(m.tier) + (m.tierManual ? " · " + L("mp.manual") : " · " + L("mp.autoTag"))],
+    [L("mp.colPrice"), mpPair(m.input, m.output)],
+    [L("mp.colCache"), mpPair(m.cacheRead, m.cacheWrite)],
+    [L("mp.colSource"), (m.source || "—") + (m.released ? " · " + m.released : "")],
+    [L("mp.colState"), L(m.available ? "mp.detailReady" : "mp.detailUnavailable")],
+  ];
+  facts.forEach(([key, value]) => {
+    const dt = document.createElement("dt");
+    dt.textContent = key;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    mpd.facts.append(dt, dd);
+  });
+  mpd.keysMeta.textContent = L("mp.keysTitle", { n: (m.keys || []).length });
+  mpd.keys.replaceChildren(...(m.keys || []).map(k => {
+    const li = document.createElement("li");
+    li.textContent = k;
+    return li;
+  }));
+  const cliOptions = [...(m.cliOptions || [])];
+  if (m.cli && !cliOptions.includes(m.cli)) cliOptions.push(m.cli);
+  const sel = document.createElement("select");
+  sel.className = "mt-cli-select";
+  cliOptions.sort((a, b) => cliName(a).localeCompare(cliName(b)));
+  cliOptions.forEach(k => sel.add(new Option(cliName(k), k)));
+  sel.value = m.cli;
+  sel.addEventListener("change", async () => {
+    try {
+      const view = await api.mpSetCli(m.id, sel.value);
+      mpRender(view);
+      mpDetail = (view.models || []).find(x => x.id === m.id) || m;
+      renderModelDetail();
+      showToast(L("mp.cliSaved"), false);
+    } catch (e) {
+      sel.value = m.cli;
+      showToast(e.message, true);
+    }
+  });
+  mpd.cli.replaceChildren(sel);
+  // No edit or remove here: the row's own actions do that; this is the model's detail.
+}
+mpd.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeModelDetail));
 
 mtEl.refresh.addEventListener("click", async () => {
   mtEl.refresh.disabled = true;

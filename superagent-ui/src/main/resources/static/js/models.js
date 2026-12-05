@@ -15,6 +15,8 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
   }).then(kbJson),
   installProvider: id => fetch("/api/v1/providers/" + id + "/install", { method: "POST" }).then(r => r.json()),
+  installMissingProviders: () => fetch("/api/v1/providers/install-missing", { method: "POST" }).then(r => r.json()),
+  upgradeOutdatedProviders: () => fetch("/api/v1/providers/upgrade-outdated", { method: "POST" }).then(r => r.json()),
   upgradeProvider: id => fetch("/api/v1/providers/" + id + "/upgrade", { method: "POST" }).then(r => r.json()),
   refreshProviderModels: id => fetch("/api/v1/providers/" + id + "/models/refresh", { method: "POST" }).then(r => r.json()),
   nodeRuntime: () => fetch("/api/v1/providers/node").then(r => r.json()),
@@ -132,6 +134,26 @@ try {
   if (saved === "domestic" || saved === "intl") modelRegion = saved;
 } catch (e) { /* default */ }
 
+
+// The Software page holds the CLI list and the base software in two tabs.
+const swTabs = document.getElementById("softwareTabs");
+const swCli = document.getElementById("softwareCli");
+const swBase = document.getElementById("softwareBase");
+let modelListTimer = null;
+function setSoftwareTab(tab) {
+  if (!swCli || !swBase) return;
+  swCli.hidden = tab !== "cli";
+  swBase.hidden = tab !== "base";
+  swTabs?.querySelectorAll(".auto-tab").forEach(b => b.classList.toggle("is-active", b.dataset.sw === tab));
+  clearTimeout(modelListTimer);
+  modelListTimer = null;
+  if (tab === "cli") loadModels();
+}
+swTabs?.addEventListener("click", e => {
+  const b = e.target.closest("[data-sw]");
+  if (b) setSoftwareTab(b.dataset.sw);
+});
+
 async function loadModels() {
   let list = [];
   try { const res = await api.listProviders(); list = (res && res.data) || []; } catch (e) { /* ignore */ }
@@ -141,7 +163,35 @@ async function loadModels() {
   shown.forEach(p => mel.rows.appendChild(modelRow(p)));
   mel.regionTabs?.querySelectorAll(".auto-tab").forEach(t =>
     t.classList.toggle("is-active", t.dataset.region === modelRegion));
+  // A CLI still being probed (or never probed) would otherwise sit on a stale state until Refresh is pressed.
+  clearTimeout(modelListTimer);
+  modelListTimer = null;
+  const pending = shown.some(p => p.installable && (p.checkingSince != null || !p.lastCheckedAt));
+  if (pending && !swCli?.hidden) {
+    modelListTimer = setTimeout(loadModels, 3000);
+  }
 }
+
+
+// One click for every CLI: install the ones that aren't, update the ones that are behind. They queue behind each
+// other on the server (npm's global folder isn't safe to write concurrently), so this only starts them.
+async function bulkCli(button, call) {
+  button.disabled = true;
+  try {
+    const res = await call();
+    const n = ((res && res.data) || []).length;
+    showToast(n ? L("models.bulkStarted", { n }) : L("models.bulkNone"), false);
+  } catch (e) {
+    showToast(e.message, true);
+  } finally {
+    button.disabled = false;
+    loadModels();
+  }
+}
+document.getElementById("cliInstallMissing")?.addEventListener("click", e =>
+  bulkCli(e.currentTarget, () => api.installMissingProviders()));
+document.getElementById("cliUpgradeOutdated")?.addEventListener("click", e =>
+  bulkCli(e.currentTarget, () => api.upgradeOutdatedProviders()));
 
 mel.regionTabs?.addEventListener("click", e => {
   const b = e.target.closest("[data-region]");
@@ -248,20 +298,19 @@ function modelRow(p) {
 
   const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
 
-  const tdStatus = document.createElement("td");
-  tdStatus.appendChild(modelStatusBadge(p));
+  // Whether it installs, and how far that got, is the only state this page has: keys and models are configured elsewhere.
   if (p.installStep) {
     const st = document.createElement("small");
     st.className = "model-step";
     st.textContent = p.installStep;
     st.title = p.installStep;
-    tdStatus.appendChild(st);
+    tdName.appendChild(st);
   }
   if (p.message) {
     const m = document.createElement("small");
     m.className = "model-error";
     m.textContent = p.message;
-    tdStatus.appendChild(m);
+    tdName.appendChild(m);
   }
 
   const tdActions = document.createElement("td");
@@ -274,8 +323,6 @@ function modelRow(p) {
     } else if (p.installable) {
       wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
         p.message ? "link-btn--danger" : "link-btn--muted"));
-    } else {
-      wrap.appendChild(linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"));
     }
   } else {
     // Every action is a text link of the same size; the one that needs doing (upgrade) in the brand blue.
@@ -287,29 +334,33 @@ function modelRow(p) {
       wrap.appendChild(linkBtn(L("inst.log"), () => openInstallLog(p.name, () => api.installLog(p.id)),
         p.message ? "link-btn--danger" : "link-btn--muted"));
     }
-    wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
-      p.enabled ? "link-btn--muted" : ""));
-    wrap.append(
-      linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"));
   }
   tdActions.appendChild(wrap);
 
-  const yesCell = (v, supported) => {
+  const yesCell = (v, supported, checking) => {
     const td = document.createElement("td");
     if (!supported) { td.textContent = "—"; return td; }
+    if (checking) {
+      const s = document.createElement("span");
+      s.className = "yes-no is-unknown";
+      s.textContent = L("models.checking");
+      td.title = L("models.checkingHint");
+      td.appendChild(s);
+      return td;
+    }
     const s = document.createElement("span");
     s.className = "yes-no " + (v ? "is-yes" : "is-no");
     s.textContent = v ? "✓" : "✗";
     td.appendChild(s);
     return td;
   };
+  // Before the first probe finishes the row knows nothing yet: neither installed nor missing.
+  const checking = p.installable && (p.checkingSince != null || !p.lastCheckedAt);
   tr.append(tdName,
-    yesCell(p.installed, p.installable),
-    yesCell(p.canInfer, p.supported),
+    yesCell(p.installed, p.installable, checking),
     cell(p.currentVersion || "—"),
     cell(p.latestVersion || "—"),
-    modelCountCell(p),
-    tdStatus, tdActions);
+    tdActions);
   return tr;
 }
 

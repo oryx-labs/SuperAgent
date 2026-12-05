@@ -84,9 +84,20 @@ record ApiAccess(String base, String key, boolean bearer) {
         return b;
     }
 
-    /** Anthropic-compatible base the DeepSeek harness uses ({@code …/anthropic}). */
+    /** Anthropic-compatible base the DeepSeek harness uses ({@code …/anthropic}); a gateway states its own. */
     static String normalizeDeepseekAnthropicBase(String base) {
-        return deepseekApiRoot(base) + "/anthropic";
+        String b = blank(base) ? "https://api.deepseek.com" : base.strip().replaceAll("/+$", "");
+        if (b.endsWith("/anthropic")) {
+            return b;
+        }
+        String root = deepseekApiRoot(b);
+        try {
+            java.net.URI u = java.net.URI.create(root);
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(java.util.Locale.ROOT);
+            return host.endsWith("deepseek.com") ? root + "/anthropic" : root;
+        } catch (RuntimeException e) {
+            return root + "/anthropic";
+        }
     }
 
     boolean viaGateway() {

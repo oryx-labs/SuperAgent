@@ -71,6 +71,7 @@ public final class ApiPaths {
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
     /** What each model that can run costs (admins). */
     public static final String ADMIN_MODEL_PRICES = V1 + "/admin/model-prices";
+    public static final String ADMIN_API_KEYS = V1 + "/admin/api-keys";
     /** The models a chat may be switched to, for every signed-in user. */
     public static final String CHAT_MODELS = V1 + "/chat-models";
 

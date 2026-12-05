@@ -64,4 +64,12 @@ class MachineCredentialsTest {
 
         assertThat(mc.find("kimi")).extracting(MachineCredentials.Found::apiKey).contains("sk-kimi");
     }
+
+    @Test
+    void anOpenAiCompatibleVendorsEnvKeyIsSentAsBearer() throws Exception {
+        MachineCredentials mc = with(Map.of("KIMI_API_KEY", "sk-kimi",
+                "KIMI_CODE_HOME", tmp.resolve("kimi").toString()), null);
+
+        assertThat(mc.find("kimi")).extracting(MachineCredentials.Found::bearer).contains(true);
+    }
 }
