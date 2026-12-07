@@ -27,6 +27,9 @@ public class ApiKeyService {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ApiKeyService.class);
 
+    private static final String MODEL_STATUS = "apikey.modelStatus.";
+    private final java.util.Set<String> modelChecks = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private final ApiKeyStore store;
     private final SecretCipher cipher;
     /** Tests only: an explicit guard, so a fake local server can answer. */
@@ -466,17 +469,185 @@ public class ApiKeyService {
         java.util.Map<String, ApiKeyDto.Discovered> out = new java.util.LinkedHashMap<>();
         if (k.openaiBaseUrl() != null && !k.openaiBaseUrl().isBlank()) {
             for (String m : fetchModels(openaiModelsUrl(k.openaiBaseUrl()), secret, true)) {
-                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "openai", statusOf(nativeCli(m), m), k.name()));
+                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "openai", statusFor(k.id(), nativeCli(m), m), k.name()));
             }
         }
         if (k.anthropicBaseUrl() != null && !k.anthropicBaseUrl().isBlank()) {
             for (String m : fetchModels(anthropicModelsUrl(k.anthropicBaseUrl()), secret, k.anthropicBearer())) {
-                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "anthropic", statusOf(nativeCli(m), m), k.name()));
+                out.putIfAbsent(m, new ApiKeyDto.Discovered(m, cliOf(m), "anthropic", statusFor(k.id(), nativeCli(m), m), k.name()));
             }
         }
         return new java.util.ArrayList<>(out.values());
     }
 
+
+
+    /**
+     * 用这把 Key 自己的地址检测它列出的模型。后台执行，页面轮询 {@link #models} 即可看到结果。
+     * 不写进 CLI 的公共模型表，避免用到优先级更高的另一把 Key。
+     */
+    public void checkModels(String id) {
+        ApiKey k = require(id);
+        if (settings == null || !modelChecks.add(id)) {
+            return;
+        }
+        String company = com.superagent.core.tenant.TenantContext.require();
+        String secret;
+        try {
+            secret = cipher.decrypt(k.keyCipher());
+        } catch (RuntimeException e) {
+            modelChecks.remove(id);
+            return;
+        }
+        java.util.List<ModelTarget> targets = targetsOf(k, secret);
+        Thread worker = new Thread(() -> {
+            try {
+                com.superagent.core.tenant.TenantContext.run(company, () -> probeModels(id, secret, targets));
+            } finally {
+                modelChecks.remove(id);
+            }
+        }, "apikey-model-check");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private record ModelTarget(String id, String source, String url, boolean bearer) {
+    }
+
+    private java.util.List<ModelTarget> targetsOf(ApiKey k, String secret) {
+        java.util.Map<String, ModelTarget> targets = new java.util.LinkedHashMap<>();
+        if (k.openaiBaseUrl() != null && !k.openaiBaseUrl().isBlank()) {
+            String url = openaiChatUrl(k.openaiBaseUrl());
+            for (String m : fetchModels(openaiModelsUrl(k.openaiBaseUrl()), secret, true)) {
+                targets.putIfAbsent(m, new ModelTarget(m, "openai", url, true));
+            }
+        }
+        if (k.anthropicBaseUrl() != null && !k.anthropicBaseUrl().isBlank()) {
+            String url = anthropicMessagesUrl(k.anthropicBaseUrl());
+            for (String m : fetchModels(anthropicModelsUrl(k.anthropicBaseUrl()), secret, k.anthropicBearer())) {
+                targets.putIfAbsent(m, new ModelTarget(m, "anthropic", url, k.anthropicBearer()));
+            }
+        }
+        return new java.util.ArrayList<>(targets.values());
+    }
+
+    private void probeModels(String keyId, String secret, java.util.List<ModelTarget> targets) {
+        java.util.Map<String, Object> saved = readModelStatus(keyId);
+        for (ModelTarget target : targets) {
+            Probe result = target.source.equals("anthropic")
+                    ? probeAnthropic(target.url, secret, target.bearer, target.id)
+                    : probeChat(target.url, secret, target.id);
+            java.util.Map<String, String> one = new java.util.LinkedHashMap<>();
+            one.put("status", result.ok() ? "ok" : "error");
+            if (!result.ok() && result.error() != null) {
+                one.put("error", result.error());
+            }
+            saved.put(target.id, one);
+            writeModelStatus(keyId, saved);
+        }
+    }
+
+    private String statusFor(String keyId, String cli, String modelId) {
+        Object own = readModelStatus(keyId).get(modelId);
+        if (own instanceof java.util.Map<?, ?> map) {
+            Object status = map.get("status");
+            if (status != null && !status.toString().isBlank()) {
+                return status.toString();
+            }
+        }
+        return statusOf(cli, modelId);
+    }
+
+    private java.util.Map<String, Object> readModelStatus(String keyId) {
+        if (settings == null) {
+            return new java.util.LinkedHashMap<>();
+        }
+        String raw = settings.all().get(MODEL_STATUS + keyId);
+        if (raw == null || raw.isBlank()) {
+            return new java.util.LinkedHashMap<>();
+        }
+        try {
+            return JSON.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() { });
+        } catch (Exception e) {
+            return new java.util.LinkedHashMap<>();
+        }
+    }
+
+    private void writeModelStatus(String keyId, java.util.Map<String, Object> status) {
+        try {
+            settings.put(MODEL_STATUS + keyId, JSON.writeValueAsString(status));
+        } catch (Exception e) {
+            log.warn("cannot save model status for key {}: {}", keyId, e.getMessage());
+        }
+    }
+
+    private static String openaiChatUrl(String base) {
+        String models = openaiModelsUrl(base);
+        return models.endsWith("/models") ? models.substring(0, models.length() - "/models".length()) + "/chat/completions" : models;
+    }
+
+    private static String anthropicMessagesUrl(String base) {
+        String models = anthropicModelsUrl(base);
+        return models.endsWith("/models") ? models.substring(0, models.length() - "/models".length()) + "/messages" : models;
+    }
+
+    private Probe probeChat(String url, String key, String modelId) {
+        try {
+            guard().check(url);
+            com.fasterxml.jackson.databind.node.ObjectNode body = JSON.createObjectNode();
+            body.put("model", modelId);
+            body.put("max_tokens", 8);
+            body.putArray("messages").addObject().put("role", "user").put("content", "Reply with ok");
+            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                    .timeout(java.time.Duration.ofSeconds(30))
+                    .header("Authorization", "Bearer " + key)
+                    .header("content-type", "application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                    .build();
+            java.net.http.HttpResponse<String> res = HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            return res.statusCode() == 200 ? new Probe(true, null) : new Probe(false, brief(res.statusCode(), res.body()));
+        } catch (Exception e) {
+            return new Probe(false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    private Probe probeAnthropic(String url, String key, boolean bearer, String modelId) {
+        try {
+            guard().check(url);
+            com.fasterxml.jackson.databind.node.ObjectNode body = JSON.createObjectNode();
+            body.put("model", modelId);
+            body.put("max_tokens", 8);
+            body.putArray("messages").addObject().put("role", "user").put("content", "Reply with ok");
+            java.net.http.HttpRequest.Builder request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                    .timeout(java.time.Duration.ofSeconds(30))
+                    .header("anthropic-version", "2023-06-01")
+                    .header("content-type", "application/json")
+                    .header(bearer ? "Authorization" : "x-api-key", bearer ? "Bearer " + key : key)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+            java.net.http.HttpResponse<String> res = HTTP.send(request.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            return res.statusCode() == 200 ? new Probe(true, null) : new Probe(false, brief(res.statusCode(), res.body()));
+        } catch (Exception e) {
+            return new Probe(false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    private static String brief(int status, String body) {
+        String message = body == null ? "" : body;
+        try {
+            com.fasterxml.jackson.databind.JsonNode node = JSON.readTree(body == null ? "" : body);
+            String extracted = node.path("error").path("message").asText("");
+            if (!extracted.isBlank()) {
+                message = extracted;
+            }
+        } catch (Exception ignored) {
+            // 不是 JSON 就保留原文
+        }
+        message = message.replaceAll("\\s+", " ").strip();
+        if (message.length() > 240) {
+            message = message.substring(0, 240);
+        }
+        return "HTTP " + status + (message.isBlank() ? "" : ": " + message);
+    }
 
     /** The model's last inference result through its CLI; null when that CLI hasn't checked it. */
     private String statusOf(String cli, String modelId) {

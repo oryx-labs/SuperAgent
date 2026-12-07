@@ -63,6 +63,13 @@ public class ApiKeyController {
         return ApiResponse.ok(keys.models(id));
     }
 
+    /** 用这把 Key 自己的地址检测它列出的模型，不借用别的 Key。 */
+    @PostMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/models/check")
+    public ApiResponse<Void> checkModels(@PathVariable String id) {
+        keys.checkModels(id);
+        return ApiResponse.ok(null);
+    }
+
     /** One real call through the key's endpoint now; the result also updates its status. */
     @PostMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/check")
     public ApiResponse<ApiKeyDto> check(@PathVariable String id) {

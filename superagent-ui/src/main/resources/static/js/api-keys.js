@@ -11,6 +11,7 @@ Object.assign(api, {
   checkApiKey: id => fetch("/api/v1/admin/api-keys/" + id + "/check", { method: "POST" }).then(kbJson),
   importApiKeys: () => fetch("/api/v1/admin/api-keys/import", { method: "POST" }).then(kbJson),
   apiKeyModels: id => fetch("/api/v1/admin/api-keys/" + id + "/models").then(kbJson),
+  checkApiKeyModels: id => fetch("/api/v1/admin/api-keys/" + id + "/models/check", { method: "POST" }).then(kbJson),
   deleteApiKey: id => fetch("/api/v1/admin/api-keys/" + id, { method: "DELETE" }).then(kbJson),
   setApiKeyEnabled: (id, enabled) => fetch("/api/v1/admin/api-keys/" + id + "/enabled", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
@@ -319,8 +320,10 @@ async function refreshKeyDetail() {
       .map(m => (providerMap().get(m.cli) || {}).id)
       .filter(Boolean))];
     await Promise.all(providerIds.map(pid => api.refreshProviderModels(pid).catch(() => null)));
+    // 用这把 Key 自己的地址检测，不用 CLI 当前那把优先级更高的 Key。
+    await api.checkApiKeyModels(id).catch(() => null);
     // Checks run in the background: poll a few times so the page fills in without another click.
-    for (let i = 0; i < 10 && akDetailId === id; i++) {
+    for (let i = 0; i < 30 && akDetailId === id; i++) {
       await new Promise(r => setTimeout(r, 2000));
       if (akDetailId !== id) return;
       const fresh = (await api.apiKeyModels(id)) || [];
