@@ -93,8 +93,7 @@ const usSymbol = c => c === "CNY" ? "¥" : "$";
 const usZero = () => usSymbol(usDisplay.currency) + "0";
 /** An estimate; small amounts keep their digits; * when some model had no price. */
 function usCost(t) {
-  if (!t.total) return usZero();
-  if (t.costUsd == null) return "—";
+  if (t.costUsd == null) return t.costPartial || t.total || t.outcome === "usage_missing" ? "—" : usZero();
   const own = t.displayAmount != null && t.displayCurrency;
   const v = own ? t.displayAmount : t.costUsd * usDisplay.rate;
   return usSymbol(own ? t.displayCurrency : usDisplay.currency)
@@ -127,7 +126,7 @@ async function loadUsage() {
   }
   const big = document.createElement("div");
   big.className = "us-hero__cost";
-  big.textContent = t.total ? usCost(t) : usZero();
+  big.textContent = usCost(t);
   const info = document.createElement("span");
   info.className = "us-info";
   info.textContent = "ⓘ";
@@ -572,6 +571,13 @@ async function loadTaskUsage(taskId) {
   info.title = L("us.note") + (t.costPartial ? "\n" + L("us.partial") : "");
   sum.appendChild(info);
   box.appendChild(sum);
+  const missing = u.rows.filter(r => r.outcome === "usage_missing").length;
+  if (missing) {
+    const note = document.createElement("p");
+    note.className = "task-usage__sum";
+    note.textContent = L("us.missingRuns", { n: missing });
+    box.appendChild(note);
+  }
   // A complex task: what it cost itself (planning, summing up) and what each subtask cost.
   if ((u.byTask || []).length) {
     box.appendChild(usTable(L("us.bySubtask"), u.byTask.map(x => Object.assign({}, x,
@@ -582,14 +588,21 @@ async function loadTaskUsage(taskId) {
     box.appendChild(usTable(L("us.byStep"), u.byStep.map(x => Object.assign({}, x, { label: usStepName(x.key) }))));
   }
   box.appendChild(usTable(L("us.byModel"), u.byModel, { models: true }));
+  const references = [...new Set(u.rows.map(r => r.priceReference).filter(Boolean))];
+  if (references.length) {
+    const note = document.createElement("p");
+    note.className = "task-usage__sum";
+    note.textContent = L("us.referencePrice", { models: references.join(", ") });
+    box.appendChild(note);
+  }
   // Every run, oldest first: when, which step, which model, how many calls, its tokens and cost.
   box.appendChild(usTable(L("us.runsTitle"), u.rows, {
     textCols: 2,
     head: [L("us.colWhen"), L("us.colStep"), L("us.colModel"), L("us.colCalls"), L("us.colContext"), L("us.input"),
-      L("us.cacheRead"), L("us.cacheWrite"), L("us.output"), L("us.cost")],
+      L("us.cacheRead"), L("us.cacheWrite"), L("us.output"), L("us.cost"), L("us.cliCost")],
     cells: r => [formatDateTime(r.at), r.step ? usStepName(r.step) : usSource(r.source), usModels(r.model ? [r.model] : []),
       usCalls(r), r.contextTokens ? usShort(r.contextTokens) : "—", usW(r.input), usW(r.cacheRead),
-      usW(r.cacheWrite), usW(r.output), usCost(r)],
+      usW(r.cacheWrite), usW(r.output), usCost(r) + (r.priceReference ? " ≈" : ""), r.cliCostUsd == null ? "—" : "$" + r.cliCostUsd.toFixed(4)],
   }));
 }
 

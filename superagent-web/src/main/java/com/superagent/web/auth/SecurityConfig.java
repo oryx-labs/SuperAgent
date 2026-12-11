@@ -54,7 +54,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, AccountService account, UserStore users) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, AccountService account, UserStore users,
+                                    com.superagent.platform.settings.AuditService audit) throws Exception {
         http
                 .addFilterBefore(new OrgLoginFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
@@ -84,6 +85,7 @@ public class SecurityConfig {
                         // External callers: gated by the automation's own X-Automation-Token in AutomationService.
                         .requestMatchers(HttpMethod.POST, "/api/v1/automations/*/trigger").permitAll()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/org", "/api/v1/org/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/providers/**").hasRole("ADMIN") // runs install commands on the host
                         // Everyone sees the connectors and manages their own authorization (a personal token,
@@ -98,7 +100,7 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginProcessingUrl("/api/v1/auth/login")
-                        .successHandler(successHandler(users))
+                        .successHandler(successHandler(users, audit))
                         .failureHandler(failureHandler()))
                 .logout(logout -> logout
                         .logoutUrl("/api/v1/auth/logout")
@@ -107,12 +109,15 @@ public class SecurityConfig {
         return http.build();
     }
 
-    private AuthenticationSuccessHandler successHandler(UserStore users) {
+    private AuthenticationSuccessHandler successHandler(UserStore users, com.superagent.platform.settings.AuditService audit) {
         return (request, response, authentication) -> {
             HttpSession session = request.getSession(true);
             session.setAttribute(AuthController.SESSION_LOGIN_METHOD, PhoneLoginService.METHOD_PASSWORD);
             if (authentication.getPrincipal() instanceof TenantUser u) {
-                TenantContext.run(u.companyId(), () -> users.recordLastLoginMethod(u.getUsername(), PhoneLoginService.METHOD_PASSWORD));
+                TenantContext.run(u.companyId(), () -> {
+                    users.recordLastLoginMethod(u.getUsername(), PhoneLoginService.METHOD_PASSWORD);
+                    audit.recordLogin(u.getUsername(), u.loginName(), PhoneLoginService.METHOD_PASSWORD, true, null);
+                });
             }
             writeJson(response, HttpStatus.OK, Map.of(
                     "userId", authentication.getName(),

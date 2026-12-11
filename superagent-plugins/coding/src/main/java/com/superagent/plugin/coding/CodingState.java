@@ -36,6 +36,8 @@ public class CodingState extends HarnessState {
 
     /** A small change: one or two files; the spec step is skipped, the plan is written inside the develop step. */
     public boolean small;
+    /** The largest context one request of the last develop turn read; a long conversation is replaced before the next turn. */
+    public long developContext;
     public String mode;          // local | remote
     public String repo;          // the path or URL as given
     public String machine;       // the Worker it's done on (its repository, worktree, git); null: this server
@@ -54,6 +56,8 @@ public class CodingState extends HarnessState {
     public String deliveryBranch() {
         return deliveryTarget == null || deliveryTarget.isBlank() ? baseBranch : deliveryTarget;
     }
+    /** Requirement supplied by the user when an older task had no brief. */
+    public String supplementedBrief;
     public String spec;
     public boolean specApproved;
     public List<String> verifyCommands = new ArrayList<>();
@@ -102,6 +106,8 @@ public class CodingState extends HarnessState {
     public int reviewRetry;
     /** The verification that passed, by the tree it ran on: the same content is not verified twice. */
     public String verifiedTree;
+    public List<String> verifiedCommands;
+    public String verifiedWorkspace;
     public Round verifiedRound;
     /**
      * Where verification failures are fixed: a conversation of its own, not the developer's. That one carries the whole

@@ -191,6 +191,7 @@ async function watchLiveTurn(agent, live) {
     const resp = await fetch("/api/v1/sessions/" + activeSessionId + "/live/stream", { signal: abort.signal });
     if (resp.ok) await consumeSse(resp, handles);
   } catch (e) { /* switched away or the connection dropped: the poll picks the turn up again */ }
+  stopWorkClock(handles);
   handles.text.classList.remove("is-streaming");
   liveWatch = null;
   if (abort.signal.aborted) return; // stopLiveWatch already restored the composer

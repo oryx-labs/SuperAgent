@@ -38,6 +38,8 @@ async function initAuth() {
   isAdmin = showAdmin;
   document.getElementById("adminTopNav").hidden = !showAdmin;
   document.getElementById("addConnectorBtn").hidden = !showAdmin; // the list is for all; managing it is not
+  // Admins reach the audit log from Admin → Analytics; a member gets their own sign-ins in this menu instead.
+  document.getElementById("myAuditLink").hidden = showAdmin;
   return true;
 }
 
@@ -240,7 +242,6 @@ const uel = {
   rows: document.getElementById("userRows"),
   empty: document.getElementById("usersEmpty"),
   search: document.getElementById("userSearch"),
-  tabs: document.getElementById("usersTabs"),
   addBtn: document.getElementById("addUserBtn"),
   modal: document.getElementById("userModal"),
   form: document.getElementById("userForm"),
@@ -255,10 +256,6 @@ const uel = {
   role: document.getElementById("ufRole"),
   hint: document.getElementById("ufHint"),
   submit: document.getElementById("ufSubmit"),
-  orgTree: document.getElementById("orgTree"),
-  orgTitle: document.getElementById("orgTeamTitle"),
-  orgMembers: document.getElementById("orgMembers"),
-  orgEmpty: document.getElementById("orgEmpty"),
   identitiesField: document.getElementById("ufIdentitiesField"),
   identities: document.getElementById("ufIdentities"),
   identityProvider: document.getElementById("ufIdentityProvider"),
@@ -267,14 +264,10 @@ const uel = {
 };
 let allUsers = [];
 let userIdentities = [];
-let org = { members: [], teams: [] };
-let usersTab = "users";
-let orgTeam = null;          // the team picked in the organisation tab
 let editingUser = null;      // null = adding
 let userKind = "local";      // what's being added: local (username + password) or phone
 
 Object.assign(api, {
-  orgOverview: () => fetch("/api/v1/admin/org").then(r => r.json()),
   handoverPreview: body => fetch("/api/v1/admin/handover/preview", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
   }).then(r => r.json()),
@@ -290,21 +283,10 @@ Object.assign(api, {
 });
 
 async function loadUsers() {
-  const [usersRes, orgRes] = await Promise.all([api.listUsers().catch(() => null), api.orgOverview().catch(() => null),
-    loadUserQuotas()]);
+  const [usersRes] = await Promise.all([api.listUsers().catch(() => null), loadUserQuotas()]);
   allUsers = (usersRes && usersRes.data) || [];
-  org = (orgRes && orgRes.data) || { members: [], teams: [] };
   renderUsers();
-  renderOrg();
 }
-
-function showUsersTab(tab) {
-  usersTab = tab;
-  uel.tabs.querySelectorAll(".model-tab").forEach(b => b.classList.toggle("is-active", b.dataset.tab === tab));
-  document.querySelectorAll("[data-users-tab]").forEach(p => { p.hidden = p.dataset.usersTab !== tab; });
-  uel.addBtn.hidden = tab !== "users";
-}
-uel.tabs.querySelectorAll(".model-tab").forEach(b => b.addEventListener("click", () => showUsersTab(b.dataset.tab)));
 
 const userLabel = u => u.displayName || u.username;
 
@@ -428,58 +410,6 @@ async function deleteUser(u) {
   if (!window.confirm(L("users.deleteConfirm", { name: userLabel(u) }))) return;
   try { await api.deleteUser(u.id); } catch (e) { /* ignore */ }
   await loadUsers();
-}
-
-// ---- organisation (read-only) ----
-
-function renderOrg() {
-  const empty = !org.teams.length && !org.members.some(m => m.manager);
-  uel.orgEmpty.hidden = !empty;
-  uel.orgTree.hidden = empty;
-  uel.orgTree.parentElement.querySelector(".org-members").hidden = empty;
-  if (empty) return;
-  if (orgTeam && !org.teams.includes(orgTeam)) orgTeam = null;
-  if (!orgTeam) orgTeam = org.teams[0] || "";
-  const item = (label, team, depth, count) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "org-tree__item" + (team === orgTeam ? " is-selected" : "");
-    b.style.paddingLeft = (10 + depth * 16) + "px";
-    const name = document.createElement("span");
-    name.textContent = label;
-    const n = document.createElement("span");
-    n.className = "org-tree__count";
-    n.textContent = count;
-    b.append(name, n);
-    b.addEventListener("click", () => { orgTeam = team; renderOrg(); });
-    return b;
-  };
-  const members = team => org.members.filter(m => m.teams.some(t => t === team || t.startsWith(team + "/")));
-  const rows = org.teams.map(t => item(t.slice(t.lastIndexOf("/") + 1), t, t.split("/").length - 1, members(t).length));
-  const loose = org.members.filter(m => !m.teams.length);
-  if (loose.length) rows.push(item(L("org.noTeam"), "", 0, loose.length));
-  uel.orgTree.replaceChildren(...rows);
-
-  const shown = orgTeam ? members(orgTeam) : loose;
-  uel.orgTitle.textContent = orgTeam || L("org.noTeam");
-  uel.orgMembers.replaceChildren(...shown.map(m => {
-    const u = allUsers.find(x => x.id === m.username) || { username: m.username }; // org entries carry user ids
-    const boss = m.manager && allUsers.find(x => x.id === m.manager);
-    const li = document.createElement("li");
-    const initial = document.createElement("span");
-    initial.className = "member-initial";
-    paintAvatar(initial, m.username, userLabel(u));
-    const name = document.createElement("span");
-    name.className = "org-members__name";
-    name.textContent = userLabel(u);
-    const meta = document.createElement("span");
-    meta.className = "org-members__meta";
-    const sub = m.teams.filter(t => t !== orgTeam && orgTeam && t.startsWith(orgTeam + "/"));
-    meta.textContent = [m.manager ? L("org.reportsTo", { name: boss ? userLabel(boss) : m.manager }) : null,
-      sub.length ? sub.join("、") : null].filter(Boolean).join(" · ");
-    li.append(initial, name, meta);
-    return li;
-  }));
 }
 
 // ---- add / edit ----

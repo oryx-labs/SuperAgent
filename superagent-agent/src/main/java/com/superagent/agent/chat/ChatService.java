@@ -377,7 +377,10 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (current == null || memory.modelChanged(agent.id(), model)) {
             boolean switching = current != null;
             String previous = memory.lastModel(agent.id());
-            current = startSession(agent, current == null ? null : fits ? current.workspaceDir() : earlierWorkspace(agent, runOn, speaker),
+            String workspace = current == null ? null
+                    : fits && (placement == null || placement.usable(current.workspaceDir())) ? current.workspaceDir()
+                    : earlierWorkspace(agent, runOn, speaker);
+            current = startSession(agent, workspace,
                     model, !switching ? ChatSession.FIRST : modelDown ? ChatSession.MODEL_DOWN : ChatSession.MODEL_CHANGED,
                     speaker, runOn);
             log.info("agent {} starts session {} on model {}", agent.id(), current.id(), model);
@@ -496,7 +499,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 : placement.place("chats", id, null, owner, runOn);
     }
 
-    private com.superagent.worker.hub.RunLocations runLocations;
     private com.superagent.worker.hub.PersonalRuns personalRuns;
 
     /** Runs on employees' own computers: their own sign-in (absent, in tests: none). */
@@ -505,14 +507,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         this.personalRuns = personalRuns;
     }
 
-    /** Where people run their agents: the cloud, or their own computer (absent, in tests: the cloud). */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setRunLocations(com.superagent.worker.hub.RunLocations runLocations) {
-        this.runLocations = runLocations;
-    }
-
+    /** Chat execution is scheduled by the shared Worker pool; people never choose a machine in the conversation UI. */
     private String runOn(String user, String agentId) {
-        return runLocations == null ? com.superagent.worker.hub.RunLocations.CLOUD : runLocations.forAgent(user, agentId);
+        return com.superagent.worker.hub.RunLocations.CLOUD;
     }
 
     /** The newest workspace this agent had where {@code runOn} puts {@code user}'s turns, that can still take runs. */
@@ -1214,8 +1211,23 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             tools = new ArrayList<>(tools.stream().filter(t -> !t.startsWith("mcp__superagent__")).toList());
             tools.add("mcp__superagent__internal");
         }
+        ChatRepositoryAccess repoAccess = special == null ? chatRepositoryAccess(emitter.agent(), session, user)
+                : new ChatRepositoryAccess(List.of(), null);
+        List<String> chatRepos = repoAccess.paths();
+        if (!chatRepos.isEmpty() && special == null) {
+            tools = new ArrayList<>(tools);
+            if (!tools.contains("Edit")) tools.add("Edit");
+            if (!tools.contains("Write")) tools.add("Write");
+        }
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
+        if (special == null && !chatRepos.isEmpty()) {
+            sent += "\n\n本项目已配置以下可修改的仓库目录：\n- " + String.join("\n- ", chatRepos);
+        }
+        if (special == null && repoAccess.reason() != null) {
+            sent += "\n\n仓库写入权限状态：" + repoAccess.reason()
+                    + " 如果用户要求修改仓库，请如实解释此限制及解决方法，不要声称已完成修改，也不要绕过沙箱。";
+        }
         if (compactChat && grant != null) {
             sent += "\n\n本轮平台内部工具统一通过 internal(op,args) 调用。操作名保持原工具名；先用 describe 获取具体参数定义，再用该操作名执行。以工具实际返回的数据为准。";
         }
@@ -1231,6 +1243,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 injectPrompt ? systemPrompt : null, attached, agentMemory, runCredential,
                 // Only where this attempt's CLI takes it (a model that couldn't run may have moved the turn to another).
                 ReasoningEffort.accepts(agentType.cliName(), effortFor(agentType.cliName(), emitter.effort())) ? effortFor(agentType.cliName(), emitter.effort()) : null);
+        if (special == null && !chatRepos.isEmpty()) request = request.withAddDirs(chatRepos);
         try {
             runOnce(runner, request, sink, cancellation, error, session, emitter.timer());
             // The endpoint or key failed (auth, quota, server down) before anything was said: switch to the
@@ -1393,6 +1406,45 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private String chatMemoryContext(Agent agent, String messageId, String user) {
         return compactChat ? memory.chatContext(agent, Set.of(messageId))
                 : memory.context(agent, Set.of(messageId), user);
+    }
+
+    record ChatRepositoryAccess(List<String> paths, String reason) { }
+
+    List<String> chatRepositories(Agent agent, ChatSession session, String user) {
+        return chatRepositoryAccess(agent, session, user).paths();
+    }
+
+    ChatRepositoryAccess chatRepositoryAccess(Agent agent, ChatSession session, String user) {
+        if (agent == null || placement == null || projects == null || user == null) {
+            return new ChatRepositoryAccess(List.of(), "无法确认项目或执行机器的仓库权限，请联系管理员检查配置。");
+        }
+        var project = projects.projectOfAgent(agent.id());
+        if (project.isEmpty()) return new ChatRepositoryAccess(List.of(), "Agent 未关联项目，请先将 Agent 加入配置了仓库的项目。");
+        if (!projects.member(project.get(), user)) return new ChatRepositoryAccess(List.of(), "当前用户不是项目成员，请联系项目管理员授权。");
+        if (projects.projectArchived(project.get())) return new ChatRepositoryAccess(List.of(), "项目已归档，请恢复项目后再修改仓库。");
+        var repos = projects.reposOfAgent(agent.id());
+        if (repos.isEmpty()) return new ChatRepositoryAccess(List.of(), "项目未配置仓库，请在项目设置中添加仓库。");
+        List<String> paths = repos.stream().map(repo -> repo.remote()
+                ? projects.localRepoPath(repo.projectId(), repo.location(), user).orElse(null) : repo.location())
+                .filter(java.util.Objects::nonNull).toList();
+        List<String> allowed = placement.allowedChatRepositories(session.workspaceDir(), user, paths);
+        String reason = null;
+        if (paths.size() < repos.size()) {
+            reason = "部分仓库没有当前用户可用的本地检出目录，请在执行机器上配置或检出仓库。";
+        }
+        List<String> denied = paths.stream().filter(path -> !allowed.contains(path)).toList();
+        if (!denied.isEmpty()) {
+            reason = (reason == null ? "" : reason + " ") + "这些仓库未获当前 Worker 的目录权限或目录不存在："
+                    + String.join("、", denied) + "。请检查 Worker 的允许目录及项目仓库配置。";
+        }
+        // The turn loses --add-dir silently otherwise: nothing else on this path says why a turn could not write.
+        if (allowed.isEmpty()) {
+            log.warn("session {}: no writable repository for agent {} (project {}), configured={} denied={} workspace={}",
+                    session.id(), agent.id(), project.get(), paths, denied, session.workspaceDir());
+        } else if (reason != null) {
+            log.warn("session {}: writable repositories {} of {}, reason={}", session.id(), allowed, paths, reason);
+        }
+        return new ChatRepositoryAccess(allowed, reason);
     }
 
     /**

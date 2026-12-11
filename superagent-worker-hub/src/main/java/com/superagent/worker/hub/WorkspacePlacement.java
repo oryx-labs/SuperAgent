@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,10 +36,27 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
 
     private final WorkerStore workers;
     private final WorkerRegistry registry;
+    /**
+     * Directories on this server's disk the built-in Worker may run code from (single-machine installs): the operator
+     * lists them; none listed, the machine's own disk is allowed whole, which is what running on the control plane
+     * itself means (v0.4 §7, the default install). Set them to confine it: any employee could otherwise point a task
+     * at the server's own files, which a shared deployment shouldn't allow.
+     */
+    private final java.util.List<String> localRoots;
+    private volatile boolean warnedUnconfined;
 
     public WorkspacePlacement(WorkerStore workers, WorkerRegistry registry) {
+        this(workers, registry, "");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WorkspacePlacement(WorkerStore workers, WorkerRegistry registry,
+                              @org.springframework.beans.factory.annotation.Value("${superagent.worker.local.roots:}")
+                              String roots) {
         this.workers = workers;
         this.registry = registry;
+        this.localRoots = java.util.Arrays.stream((roots == null ? "" : roots).split("[,;]"))
+                .map(String::strip).filter(r -> !r.isEmpty()).toList();
     }
 
     private com.superagent.core.worker.WorkerPreferenceStore preferences; // null in tests: none kept
@@ -93,9 +111,13 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
             throw new IllegalArgumentException("only an employee's own work runs on their computer");
         }
         List<Worker> theirs = mine ? theirs(user, cli) : List.of();
+        if (mine && theirs.isEmpty()) {
+            theirs = localWorker(cli).map(List::of).orElseGet(List::of); // this machine, when it takes work
+        }
         List<Worker> free = theirs.stream().filter(w -> !busyWithItsOwner(w)).toList();
+        boolean noMachine = theirs.isEmpty();
         Worker best = (mine ? choose(free, user, runOn) : choose(candidates(cli), user, runOn))
-                .orElseThrow(() -> mine ? new MyComputerOfflineException(theirs.isEmpty() ? notOnline(cli) : IN_USE)
+                .orElseThrow(() -> mine ? new MyComputerOfflineException(noMachine ? unavailable(cli) : IN_USE)
                         : new BusyException(noWorker(cli == null ? "" : " " + cli)));
         String base = workspacesOf(best);
         String company = base + "/" + TenantContext.require() + "/";
@@ -145,7 +167,11 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
      * can run there on their own sign-in, whether or not the company has a key for it.
      */
     public List<String> runnersOnTheirComputer(String user) {
-        return runnersOn(theirs(user, null));
+        List<Worker> mine = theirs(user, null);
+        if (mine.isEmpty()) {
+            mine = localWorker(null).map(List::of).orElseGet(List::of);
+        }
+        return runnersOn(mine);
     }
 
     private static List<String> runnersOn(List<Worker> theirs) {
@@ -173,6 +199,30 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
 
     private static String notOnline(String cli) {
         return "你的电脑不在线" + (cli == null ? "" : "（或没装 " + cli + "）") + "：打开电脑上的 Worker，或改到云端执行";
+    }
+
+    /** Whether this machine's own Worker may take work (the company's switch). */
+    private boolean localAllowed() {
+        return personal != null && personal.localAllowed();
+    }
+
+    /**
+     * The Worker this server runs on, when the company lets this machine take work: a single-machine install runs
+     * everything here, including repositories on this machine's disk.
+     */
+    private Optional<Worker> localWorker(String cli) {
+        if (!localAllowed() || !registry.online().contains(WorkerService.EMBEDDED)) {
+            return Optional.empty();
+        }
+        return workers.find(WorkerService.EMBEDDED).filter(WorkspacePlacement::takesWork)
+                .filter(w -> !reported(w).path("workspaces").asText().isBlank())
+                .filter(w -> cli == null || !reported(w).has("clis") || has(reported(w).path("clis"), cli));
+    }
+
+    /** Why a run set to this machine can't go anywhere: the machine is off, or its execution is turned off. */
+    private String unavailable(String cli) {
+        return localAllowed() ? notOnline(cli)
+                : "这台机器上的执行已关闭（系统设置 → 执行机器），也没有别的 Worker 在线：打开「本机执行」，或接入一台 Worker";
     }
 
     private static String noWorker(String what) {
@@ -217,6 +267,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
                 .map(workers::find).flatMap(Optional::stream)
                 .filter(WorkspacePlacement::takesWork)
                 .filter(x -> !x.personal()) // an employee's own computer takes only what's sent to it (v0.4 §5)
+                .filter(x -> !WorkerService.EMBEDDED.equals(x.id()) || localAllowed()) // this machine's Worker, while it may take work
                 .filter(x -> !reported(x).path("workspaces").asText().isBlank())
                 .filter(x -> cli == null || !reported(x).has("clis") || has(reported(x).path("clis"), cli))
                 .filter(x -> !reported(x).has("clis") || has(reported(x).path("clis"), "git"))
@@ -232,23 +283,83 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         }
         List<Worker> theirs = theirs(user, cli).stream()
                 .filter(x -> !reported(x).has("clis") || has(reported(x).path("clis"), "git")).toList();
-        Worker w = choose(theirs, user, com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER)
-                .orElseThrow(() -> new MyComputerOfflineException(notOnline(cli)));
+        if (theirs.isEmpty()) {
+            // No computer of theirs: this machine's own Worker, when the company lets it take work (single-machine installs).
+            theirs = localWorker(cli).filter(x -> !reported(x).has("clis") || has(reported(x).path("clis"), "git"))
+                    .map(List::of).orElseGet(List::of);
+        }
+        List<Worker> able = theirs;
+        Worker w = choose(able, user, com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER)
+                .orElseThrow(() -> new MyComputerOfflineException(unavailable(cli)));
         List<String> allowed = new java.util.ArrayList<>();
         reported(w).path("allowedDirs").forEach(d -> allowed.add(d.asText()));
-        if (localPath != null && allowed.stream().noneMatch(d -> within(localPath, d))) {
+        // This machine's own Worker: the path is on its disk already, so there is no allowed-dirs list to check.
+        boolean local = WorkerService.EMBEDDED.equals(w.id());
+        if (localPath != null && local) {
+            // This machine: under the directories the operator listed, resolved through symlinks first. None listed
+            // (a single-machine install, which is the default): anywhere on its disk — said out loud once, because
+            // that includes the server's own files.
+            if (localRoots.isEmpty() && !warnedUnconfined) {
+                warnedUnconfined = true;
+                log.warn("superagent.worker.local.roots isn't set: runs on this machine's own Worker may use any local "
+                        + "repository path (first: {}). Set it to confine them to those directories.", localPath);
+            }
+            if (!localRoots.isEmpty() && !underLocalRoots(localPath)) {
+                throw new IllegalArgumentException(localPath + " 不在本机允许 Agent 使用的目录里（"
+                        + String.join("、", localRoots)
+                        + "）：让管理员在启动参数 superagent.worker.local.roots 里加上它所在的目录，或改用 git 仓库地址");
+            }
+        } else if (localPath != null && allowed.stream().noneMatch(d -> within(localPath, d))) {
             throw new IllegalArgumentException(localPath + " 不在你电脑上允许 Agent 使用的目录里（"
                     + (allowed.isEmpty() ? "没有设" : String.join("、", allowed))
                     + "）：在电脑上启动 Worker 时用 SUPERAGENT_ALLOWED_DIRS 加上它所在的目录");
         }
         String base = workspacesOf(w) + "/" + TenantContext.require() + "/" + person(user);
-        return new CodeMachine(w.id(), new WorkspaceRef(w.id(), base).text(), w.name(), List.copyOf(allowed));
+        return new CodeMachine(w.id(), new WorkspaceRef(w.id(), base).text(), w.name(), local ? localRoots : List.copyOf(allowed));
+    }
+
+    /** Whether {@code path}, with symlinks resolved, is under one of the local roots this server may run code from. */
+    private boolean underLocalRoots(String path) {
+        try {
+            java.nio.file.Path real = java.nio.file.Path.of(path).toRealPath();
+            // Match code placement: an unset local roots list leaves this machine unconfined.
+            if (localRoots.isEmpty()) return java.nio.file.Files.isDirectory(real);
+            for (String root : localRoots) {
+                try {
+                    if (real.startsWith(java.nio.file.Path.of(root).toRealPath())) {
+                        return true;
+                    }
+                } catch (java.io.IOException ignored) {
+                    // a root that isn't there allows nothing
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
     }
 
     /** {@code path} is {@code dir} or under it (as written; the repository's real place is checked on the machine). */
     private static boolean within(String path, String dir) {
         String p = path.replace('\\', '/').replaceAll("/+$", ""), d = dir.replace('\\', '/').replaceAll("/+$", "");
         return p.equals(d) || p.startsWith(d + "/");
+    }
+
+    /** Repository paths configured for this project and allowed by this employee's actual Worker. */
+    public List<String> allowedChatRepositories(String workspace, String user, List<String> paths) {
+        WorkspaceRef ws = WorkspaceRef.of(workspace);
+        if (ws == null || ws.isLocal() || user == null) return List.of();
+        Worker worker = workers.find(ws.worker()).orElse(null);
+        if (worker == null) return List.of();
+        boolean embedded = WorkerService.EMBEDDED.equals(ws.worker());
+        if (embedded && !localAllowed()) return List.of();
+        if (!embedded && (!worker.personal() || !user.equals(worker.ownerId())
+                || !TenantContext.require().equals(worker.companyId()))) return List.of();
+        List<String> roots = new ArrayList<>();
+        reported(worker).path("allowedDirs").forEach(d -> roots.add(d.asText()));
+        return paths.stream().filter(p -> p != null && (p.startsWith("/") || p.matches("(?i)^[a-z]:[/\\\\].*")))
+                .filter(p -> embedded ? underLocalRoots(p) : roots.stream().anyMatch(root -> within(p, root)))
+                .distinct().toList();
     }
 
     /** Where a check of {@code cli} runs: a Worker that can run it and its checks; empty: none can now. */
@@ -319,7 +430,13 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
             return !mine;
         }
         Optional<Worker> w = workers.find(ws.worker());
-        if (w.isEmpty() || !w.get().personal()) {
+        if (w.isEmpty()) {
+            return !mine;
+        }
+        if (WorkerService.EMBEDDED.equals(w.get().id())) {
+            return mine && localAllowed();
+        }
+        if (!w.get().personal()) {
             return !mine;
         }
         return mine && user != null && user.equals(w.get().ownerId())
@@ -330,6 +447,9 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         WorkspaceRef ws = WorkspaceRef.of(workspace);
         if (ws == null || ws.isLocal() || registry.link(ws.worker()).isEmpty()) {
             return false;
+        }
+        if (WorkerService.EMBEDDED.equals(ws.worker())) {
+            return localAllowed();
         }
         // An employee's own computer: only while its company still allows them (turned off: nothing more goes there).
         return workers.find(ws.worker()).filter(Worker::personal)
@@ -347,6 +467,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
                 .map(workers::find).flatMap(Optional::stream)
                 .filter(WorkspacePlacement::takesWork)
                 .filter(w -> !w.personal()) // an employee's own computer takes only what's sent to it (v0.4 §5)
+                .filter(w -> !WorkerService.EMBEDDED.equals(w.id()) || localAllowed())
                 .filter(w -> !reported(w).path("workspaces").asText().isBlank())
                 .filter(w -> cli == null || !reported(w).has("clis") || has(reported(w).path("clis"), cli)
                         || has(reported(w).path("programs"), cli))

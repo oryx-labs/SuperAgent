@@ -13,7 +13,8 @@ import java.util.List;
  */
 public record MyComputersDto(boolean allowed, List<WorkerDto> computers, Integer offlineWaitMinutes,
                              int companyOfflineWaitMinutes, java.util.Map<String, ComputerOptionsDto> options,
-                             boolean downloadable, String controlUrl, List<Cli> clis) {
+                             boolean downloadable, String controlUrl, List<Cli> clis,
+                             boolean localAllowed, boolean localOnline) {
 
     /** A program runs need: {@code cli} as a computer reports it, its {@code name}, and how to install it. */
     public record Cli(String cli, String name, String install) {

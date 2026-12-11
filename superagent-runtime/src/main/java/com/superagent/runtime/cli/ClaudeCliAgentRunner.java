@@ -222,6 +222,7 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
             // A first turn that failed (e.g. on a rejected key) already began this session's conversation, so a
             // retry under the same --session-id is refused: continue that conversation instead.
             log.info("session {}: conversation already started by an earlier attempt; resuming it", request.sessionId());
+            request = request.withRunKey(com.superagent.runtime.process.Processes.nextRetryKey(request.runKey()));
             retry = attempt(request.withAgentSessionId(request.sessionId()), sink, cancellation, seq);
         }
         if (retry == Retry.NEW_CONVERSATION && !cancellation.isCancelled()) {
@@ -234,6 +235,7 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
                     "Previous conversation for this session was not found; continuing in a new conversation "
                             + "(same session id, same workspace — earlier context is not available).",
                     Instant.now()));
+            request = request.withRunKey(com.superagent.runtime.process.Processes.nextRetryKey(request.runKey()));
             attempt(request.withAgentSessionId(null), sink, cancellation, seq);
         }
     }
@@ -261,10 +263,9 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
         StagedFile mcpConfig = mcpConfig(request);
         List<String> cmd = buildCommand(request, mcpConfig == null ? null : mcpConfig.path(),
                 settings == null ? null : settings.path());
-        // Never log the prompt: with images it's on stdin; otherwise it's the last argv entry.
-        log.info("session {} running: {} (cwd={}, images={})", request.sessionId(),
-                String.join(" ", stdinMessage != null ? cmd : cmd.subList(0, cmd.size() - 1)),
-                request.workspaceDir(), request.images().size());
+        // argv also carries the system prompt, MCP configuration and sometimes the user prompt: log metadata only.
+        log.info("session {} starting claude (cwd={}, model={}, images={})", request.sessionId(),
+                request.workspaceDir(), request.model(), request.images().size());
 
         com.superagent.core.process.LaunchedProcess process;
         try {
@@ -384,8 +385,27 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
     /** Usage the CLI didn't name a model for runs on the one requested (or, with none, the CLI's own default). */
     static List<com.superagent.core.usage.TokenUsage> withModel(List<com.superagent.core.usage.TokenUsage> usage, String model) {
         String fallback = model == null || model.isBlank() ? "default" : model;
-        return usage.stream().map(u -> u.model() != null ? u : new com.superagent.core.usage.TokenUsage(fallback, u.input(),
-                u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd())).toList();
+        java.util.Map<String, com.superagent.core.usage.TokenUsage> byModel = new java.util.LinkedHashMap<>();
+        for (var u : usage) {
+            String named = u.model() == null ? fallback : canonicalRelayModel(u.model(), fallback);
+            var normalized = new com.superagent.core.usage.TokenUsage(named, u.input(), u.cacheRead(), u.cacheWrite(),
+                    u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd(), u.contextTokens(), u.requests());
+            byModel.merge(named, normalized, (a, b) -> new com.superagent.core.usage.TokenUsage(named,
+                    a.input() + b.input(), a.cacheRead() + b.cacheRead(), a.cacheWrite() + b.cacheWrite(),
+                    a.cacheWrite1h() + b.cacheWrite1h(), a.output() + b.output(), a.reasoning() + b.reasoning(),
+                    a.cliCostUsd() != null && b.cliCostUsd() != null ? a.cliCostUsd() + b.cliCostUsd() : null,
+                    Math.max(a.contextTokens(), b.contextTokens()), a.requests() + b.requests()));
+        }
+        return List.copyOf(byModel.values());
+    }
+
+    /** Only map a relay alias when its family and version exactly match the requested Claude model. */
+    private static String canonicalRelayModel(String name, String requested) {
+        var alias = java.util.regex.Pattern.compile("(?i)^MaaS_Cl_(Opus|Sonnet|Haiku)_(\\d+)\\.(\\d+)(?:_.*)?$").matcher(name);
+        if (!alias.matches()) return name;
+        String canonical = "claude-" + alias.group(1).toLowerCase(java.util.Locale.ROOT)
+                + "-" + alias.group(2) + "-" + alias.group(3);
+        return canonical.equalsIgnoreCase(requested) ? requested : name;
     }
 
     /** Claude Code's own tools by name; an allowlist entry may narrow one, as in {@code Bash(git:*)}. */

@@ -14,6 +14,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Capacity by memory, and a CLI's version as its --version says it; one that hangs or says nothing has none. */
 class MachineReportTest {
 
+    @Test
+    void disabledQoderIsNotProbedButEnabledAndStandaloneWorkersKeepIt() {
+        var installed = java.util.Map.of("qoderclicn", Path.of("/qoder"), "git", Path.of("/git"));
+        assertThat(MachineReport.probeableClis(installed, "false")).containsOnlyKeys("git");
+        assertThat(MachineReport.probeableClis(installed, "true")).containsOnlyKeys("qoderclicn", "git");
+        assertThat(MachineReport.probeableClis(installed, null)).containsOnlyKeys("qoderclicn", "git");
+        assertThat(installed).containsKey("qoderclicn");
+    }
+
     private static final long GB = 1024L * 1024 * 1024;
 
     @Test

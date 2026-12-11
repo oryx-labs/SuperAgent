@@ -76,6 +76,13 @@ public class TaskModelRouter implements TaskModelSelector {
     }
 
     @Override
+    public List<TaskModelSelector.ModelOption> taskModels() {
+        return prices.candidates().stream().filter(Candidate::forTasks)
+                .filter(c -> c.id() != null && c.cli() != null)
+                .map(c -> new TaskModelSelector.ModelOption(c.id(), c.cli())).toList();
+    }
+
+    @Override
     public Optional<TaskModelChoice> choose(Task task) {
         List<String> fixed = settings.taskFixedModels();
         if (!fixed.isEmpty()) {

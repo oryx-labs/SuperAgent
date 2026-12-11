@@ -4,7 +4,7 @@ import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.auth.MeDto;
 import com.superagent.api.settings.SystemSettingsDto;
-import com.superagent.core.org.OrgStore;
+import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
@@ -30,11 +30,11 @@ public class AuthController {
     public static final String SESSION_LOGIN_METHOD = "sa.loginMethod";
 
     private final UserStore users;
-    private final OrgStore org;
+    private final OrgDirectory org;
     private final SettingsService settings;
     private final AccountService account;
 
-    public AuthController(UserStore users, OrgStore org, SettingsService settings, AccountService account) {
+    public AuthController(UserStore users, OrgDirectory org, SettingsService settings, AccountService account) {
         this.users = users;
         this.org = org;
         this.settings = settings;
@@ -57,7 +57,7 @@ public class AuthController {
         Object inSession = session == null ? null : session.getAttribute(SESSION_LOGIN_METHOD);
         String lastLoginMethod = inSession instanceof String s && !s.isBlank()
                 ? s : users.lastLoginMethod(id).orElse(null);
-        return ApiResponse.ok(new MeDto(id, username, displayName, roles, admin, org.teams(id), company.companyName(),
+        return ApiResponse.ok(new MeDto(id, username, displayName, roles, admin, org.departmentPaths(id), company.companyName(),
                 company.companyShortName(), account.avatarVersion(id), account.canChangePassword(id),
                 TenantContext.require(), me != null && me.mustChangePassword(), lastLoginMethod));
     }

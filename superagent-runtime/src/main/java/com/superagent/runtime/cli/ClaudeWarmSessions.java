@@ -117,8 +117,44 @@ final class ClaudeWarmSessions {
             all = new ArrayList<>(idleBySession.values());
             idleBySession.clear();
         }
-        all.forEach(Kept::close);
         timer.shutdownNow();
+        long started = System.nanoTime();
+        if (all.isEmpty()) {
+            log.info("shutdown: claude kept sessions: none (0 ms)");
+            return;
+        }
+        log.info("shutdown: closing {} claude kept session(s)", all.size());
+        // Close independent sessions together, with a shared deadline so a stuck process cannot
+        // extend shutdown by the per-process timeout for every conversation.
+        var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        var futures = all.stream().map(kept -> executor.submit(() -> {
+            long oneStarted = System.nanoTime();
+            try {
+                kept.closeForShutdown();
+            } finally {
+                log.info("shutdown: claude session pid={} closed in {} ms", kept.pid(),
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - oneStarted));
+            }
+        })).toList();
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(3, TimeUnit.SECONDS)) {
+                log.warn("shutdown: claude session cleanup exceeded 3000 ms; forcing remaining processes to stop");
+                for (int i = 0; i < futures.size(); i++) {
+                    if (!futures.get(i).isDone()) {
+                        all.get(i).process.kill();
+                        futures.get(i).cancel(true);
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            all.forEach(kept -> kept.process.kill());
+        } finally {
+            executor.shutdownNow();
+            log.info("shutdown: claude kept sessions finished in {} ms",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        }
     }
 
     int idleCount() {
@@ -182,7 +218,8 @@ final class ClaudeWarmSessions {
         List<String> cmd = runner.buildCommand(request, mcp == null ? null : mcp.path(),
                 settings == null ? null : settings.path(), true);
         com.superagent.core.process.LaunchedProcess process = runner.launch(cmd, request, settings, mcp);
-        log.info("session {}: started kept claude {} ({})", request.sessionId(), process.pid(), String.join(" ", cmd));
+        log.info("session {}: started kept claude {} (cwd={}, model={})", request.sessionId(), process.pid(),
+                request.workspaceDir(), request.model());
         Kept kept = new Kept(process, fingerprint, McpGrants.tokenIn(request.mcpConfig()), request.sessionId());
         com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir());
         kept.worker = ws == null || ws.isLocal() ? null : ws.worker();
@@ -197,7 +234,8 @@ final class ClaudeWarmSessions {
         StringBuilder sb = new StringBuilder();
         sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
                 .append(request.systemPrompt()).append('\n').append(request.allowedTools()).append('\n')
-                .append(request.skipPermissions()).append('\n').append(!request.images().isEmpty()).append('\n');
+                .append(request.skipPermissions()).append('\n').append(!request.images().isEmpty()).append('\n')
+                .append(request.addDirs()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());
         String mcp = request.mcpConfig() == null ? "" : request.mcpConfig();
         sb.append(token == null ? mcp : mcp.replace(token, "")).append('\n');
@@ -342,13 +380,21 @@ final class ClaudeWarmSessions {
         }
 
         void close() {
+            closeWithTimeout(java.time.Duration.ofSeconds(2));
+        }
+
+        void closeForShutdown() {
+            closeWithTimeout(java.time.Duration.ofMillis(500));
+        }
+
+        private void closeWithTimeout(java.time.Duration grace) {
             try {
                 in.close(); // the CLI ends when its input does
             } catch (IOException ignored) {
                 // already gone
             }
             try {
-                process.terminate(java.time.Duration.ofSeconds(2));
+                process.terminate(grace);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 process.kill();

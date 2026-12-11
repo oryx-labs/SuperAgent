@@ -326,8 +326,18 @@ public class ModelPriceService implements ModelRouter {
         }
         Map<String, String> saved = store.all();
         String id = model.strip();
-        return decode(saved.get(MANUAL + id)).or(() -> fact(id, saved))
-                .map(f -> new Price(f.input(), f.output(), f.cacheRead(), f.cacheWrite(), f.source()));
+        Optional<ModelCatalog.Fact> exact = decode(saved.get(MANUAL + id)).or(() -> fact(id, saved));
+        if (exact.isPresent()) {
+            ModelCatalog.Fact f = exact.get();
+            return Optional.of(new Price(f.input(), f.output(), f.cacheRead(), f.cacheWrite(), f.source()));
+        }
+        // A matching gateway family/version can be priced as a reference, not as a verified billing rate.
+        var alias = java.util.regex.Pattern.compile("(?i)^MaaS_Cl_(Opus|Sonnet|Haiku)_(\\d+)\\.(\\d+)_[A-Za-z0-9_]+$").matcher(id);
+        if (!alias.matches()) return Optional.empty();
+        String canonical = "claude-" + alias.group(1).toLowerCase(java.util.Locale.ROOT)
+                + "-" + alias.group(2) + "-" + alias.group(3);
+        return decode(saved.get(MANUAL + canonical)).or(() -> fact(canonical, saved))
+                .map(f -> new Price(f.input(), f.output(), f.cacheRead(), f.cacheWrite(), "reference:" + canonical));
     }
 
     @Override

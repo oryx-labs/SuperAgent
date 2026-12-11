@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The platform's Workers and its registration token. Not scoped to a company: a shared Worker is the platform's, and a
- * Worker connecting has only its credential, as a person logging in has only their password.
+ * The platform's Workers and the tokens new ones register with. Not scoped to a company: a shared Worker is the
+ * platform's, and a Worker connecting has only its credential, as a person logging in has only their password.
  */
 public interface WorkerStore {
 
@@ -31,14 +31,25 @@ public interface WorkerStore {
     /** It beat or connected: when. */
     void seen(String id, Instant at);
 
-    /** The hash of the token new Workers register with; empty until an admin makes one. */
-    Optional<String> registrationTokenHash();
+    /** Its record goes: a Worker still online with runs on it is refused before this. */
+    void delete(String id);
 
-    /** A new registration token replaces the one before. */
-    void setRegistrationToken(String hash, String createdBy, Instant at);
+    /** The registration tokens, oldest first (never their plaintext: only hashes are kept). */
+    List<RegistrationToken> registrationTokens();
 
-    /** When the registration token in use was made; empty when there's none. */
-    Optional<Instant> registrationTokenCreatedAt();
+    Optional<RegistrationToken> registrationToken(String id);
+
+    /** The token a new Worker is registering with: one that is enabled. */
+    Optional<RegistrationToken> enabledRegistrationTokenByHash(String hash);
+
+    void createRegistrationToken(RegistrationToken token);
+
+    void updateRegistrationToken(String id, String name, boolean disabled);
+
+    void deleteRegistrationToken(String id);
+
+    /** It registered a Worker (or was used with one): when. */
+    void registrationTokenUsed(String id, Instant at);
 
     /** Employee {@code userId}'s own computers in {@code companyId}, revoked ones too. */
     /** Its owner's options for an employee's own computer, as JSON (empty: none set). */

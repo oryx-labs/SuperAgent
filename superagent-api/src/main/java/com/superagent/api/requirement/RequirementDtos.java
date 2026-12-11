@@ -16,7 +16,7 @@ public final class RequirementDtos {
      */
     public record Card(String key, String label, String title, String status, String priority, List<String> tags,
                        String needsYou, String needsNote, String activity, int tasks, int tasksDone, String origin,
-                       Instant updatedAt, String projectId, String projectName, boolean writable) {
+                       Instant updatedAt, String projectId, String projectName, boolean writable, boolean hasPagePrd) {
     }
 
     /**
@@ -45,17 +45,17 @@ public final class RequirementDtos {
                         Instant at) {
     }
 
-    public record Detail(Card card, String description, String owner, String ownerName, String createdBy,
+    public record Detail(Card card, String description, String pagePrd, String owner, String ownerName, String createdBy,
                          String externalUrl, List<TaskRef> tasks, BigDecimal spend, List<Event> events,
                          Instant createdAt) {
     }
 
     /** A new requirement: a title is enough. */
-    public record Create(String title, String description, String priority, List<String> tags) {
+    public record Create(String title, String description, String pagePrd, String priority, List<String> tags) {
     }
 
     /** Only the fields given change; {@code tags} replaces the person-set tags. */
-    public record Update(String title, String description, String priority, List<String> tags) {
+    public record Update(String title, String description, String pagePrd, String priority, List<String> tags) {
     }
 
     /** approve / reject / done / not-done / continue / reopen / park / resume, with an optional note. */

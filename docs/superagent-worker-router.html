@@ -575,7 +575,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <h2><span class="num">4</span>Worker 注册与心跳</h2>
     <ol class="steps">
       <li><b>令牌</b>：公共 Worker 用管理员在「执行机器」页生成的<b>注册令牌</b>；个人 Worker 用员工在「我的电脑」页生成的<b>一次性绑定码</b>。部署时还要给控制面地址 <code>SUPERAGENT_CONTROL_URL</code>。</li>
-      <li><b>连接</b>：Worker 启动后用 WebSocket 连 <code>wss://控制面/api/v1/workers/connect</code>，第一条 <code>register</code>：名称、类型（公共 / 个人）、机器信息、版本、已装的 CLI 及版本、隔离方式、容量。</li>
+      <li><b>连接</b>：Worker 启动后用 WebSocket 连 <code>wss://控制面/api/v1/worker/connect</code>，第一条 <code>register</code>：名称、类型（公共 / 个人）、机器信息、版本、已装的 CLI 及版本、隔离方式、容量。</li>
       <li><b>换凭证</b>：控制面校验后发 <code>workerId</code> 和这台 Worker 专属的凭证，以后用它重连。个人 Worker 的凭证绑定到注册的员工。管理员可以吊销任意一台。</li>
       <li><b>心跳</b>：每 10 秒一次：正在跑的运行数、CPU / 内存 / 磁盘、个人 Worker 是否空闲。30 秒收不到标为失联，不再派新活。</li>
       <li><b>重连</b>：指数退避（1、2、4… 最长 60 秒）；重连后报告还在跑的运行，控制面接回输出流。</li>
@@ -652,7 +652,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </ol>
     <h3>公司的管控</h3>
     <ul class="tight">
-      <li>系统设置：是否允许员工接入个人 Worker（默认关）；允许用于哪些工作（对话 / 任务 / 编码任务）。</li>
+      <li>系统设置：是否允许员工接入个人 Worker（默认开）；允许用于哪些工作（对话 / 任务 / 编码任务）。</li>
       <li>「执行机器」页列出所有个人 Worker：属于谁、在线状态、最近运行；管理员可以吊销。员工被停用时自动吊销。</li>
       <li>运行日志里每次运行都记「在谁的电脑上执行」。</li>
     </ul>

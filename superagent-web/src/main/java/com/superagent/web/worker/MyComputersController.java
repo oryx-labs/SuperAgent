@@ -60,7 +60,7 @@ public class MyComputersController {
         });
         return ApiResponse.ok(new MyComputersDto(personal.allowed(), mine.stream().map(w -> shown.dto(w, online.contains(w.id()))).toList(),
                 own(auth.getName()), personal.offlineWaitMinutes(), options, program.file().isPresent(), settings.publicUrl(),
-                wanted()));
+                wanted(), personal.localAllowed(), online.contains(com.superagent.worker.hub.WorkerService.EMBEDDED)));
     }
 
     /** The CLIs the company's models run on (each once: a vendor reached through another's CLI is that CLI), then git. */
@@ -128,7 +128,7 @@ public class MyComputersController {
     @GetMapping(ApiPaths.SETTINGS + "/personal-workers")
     public ApiResponse<PersonalWorkerSettingsDto> settings() {
         return ApiResponse.ok(new PersonalWorkerSettingsDto(personal.allowed(), personal.offlineWaitMinutes(),
-                personal.defaultRunOn(), personal.companyPays()));
+                personal.defaultRunOn(), personal.companyPays(), personal.localAllowed()));
     }
 
     @PutMapping(ApiPaths.SETTINGS + "/personal-workers")
@@ -142,6 +142,9 @@ public class MyComputersController {
         }
         if (request.companyPays() != null) {
             personal.setCompanyPays(request.companyPays());
+        }
+        if (request.localAllowed() != null) {
+            personal.setLocalAllowed(request.localAllowed());
         }
         return settings();
     }

@@ -26,7 +26,8 @@ public final class UsageDtos {
     public record Row(Instant at, String source, String user, String agentId, String agentName, String cli, String model,
                       long input, long cacheRead, long cacheWrite, long output, long reasoning, long total,
                       Double costUsd, Double cliCostUsd, String taskId, String messageId, String projectId, String step,
-                      int requests, int toolCalls, long durationMs, long contextTokens, String outcome) {
+                      int requests, int toolCalls, long durationMs, long contextTokens, String outcome,
+                      String priceReference, boolean unpriced) {
     }
 
     /**

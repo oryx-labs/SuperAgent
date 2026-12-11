@@ -19,6 +19,17 @@ class CodingPromptsTest {
     }
 
     @Test
+    void theDevelopPromptCarriesTheSpecsFileListAndTheEditingRules() {
+        CodingState s = state();
+        assertThat(CodingPrompts.develop(s)).doesNotContain("本任务要改的文件");
+
+        s.spec += "\n\n## 实现思路\n- `a/B.java` — 加字段\n- `c/D.java` — 用它";
+        String prompt = CodingPrompts.develop(s);
+        assertThat(prompt).contains("## 本任务要改的文件", "`a/B.java` — 加字段", "`c/D.java` — 用它")
+                .contains("Edit/Write", "sed -i", "grep -rn");
+    }
+
+    @Test
     void aRetryTellsTheDeveloperWhyTheStepFailedLastTime() {
         assertThat(CodingPrompts.develop(state(), null)).doesNotContain("上一次这一步没有跑完");
 
@@ -178,8 +189,32 @@ class CodingPromptsTest {
     }
 
     @Test
+    void onlyAnExplicitUnambiguousNaturalConclusionCanStandInForVerdict() {
+        assertThat(CodingPrompts.hasVerdict("结论：全部标准达成，无必须修问题。" )).isTrue();
+        assertThat(CodingPrompts.verdict("结论：全部标准达成，无必须修问题。" )).isEqualTo("PASS");
+        assertThat(CodingPrompts.hasVerdict("大致没问题" )).isFalse();
+        assertThat(CodingPrompts.verdict("结论：全部标准达成，无必须修问题。\nVERDICT: FAIL" )).isEqualTo("FAIL");
+    }
+
+    @Test
+    void developContinuationCarriesBoundedTaskContextAndCurrentChanges() {
+        String prompt = CodingPrompts.developConclude("标题", "a".repeat(12000), "规格", "M file.java", "进展");
+        assertThat(prompt).contains("标题", "规格", "M file.java", "进展", "已截短");
+        assertThat(prompt.length()).isLessThan(6000);
+    }
+
+    @Test
+    void diagnosticsKeepRealTestErrorsBeforeNoisyWarnings() {
+        String output = "[ERROR] FooTest.test:42 expected true\n  additional detail\n" + "warning\n".repeat(500);
+        assertThat(Git.diagnostic(output, 300)).contains("FooTest.test:42", "additional detail");
+        assertThat(Git.diagnostic("plain failure", 300)).isEqualTo("plain failure");
+    }
+
+    @Test
     void aTerseConfirmationIsActedOnWithoutAModelTurn() {
         assertThat(CodingPrompts.quickDelivery("继续")).isEqualTo("MERGE");
+        assertThat(CodingPrompts.quickDelivery("确认，按原目标合并")).isEqualTo("MERGE");
+        assertThat(CodingPrompts.quickDelivery("Confirmed. Go ahead as you proposed.")).isEqualTo("MERGE");
         assertThat(CodingPrompts.quickDelivery("确认")).isEqualTo("MERGE");
         assertThat(CodingPrompts.quickDelivery("好的，继续")).isEqualTo("MERGE");
         assertThat(CodingPrompts.quickDelivery("直接合并到 dev-9")).isEqualTo("MERGE dev-9");

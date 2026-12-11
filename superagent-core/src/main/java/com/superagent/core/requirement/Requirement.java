@@ -16,6 +16,7 @@ public record Requirement(
         String key,
         String title,
         String description,
+        String pagePrd,
         RequirementStatus status,
         NeedsYou needsYou,
         String needsNote,
@@ -49,30 +50,37 @@ public record Requirement(
     }
 
     public Requirement withStatus(RequirementStatus next) {
-        return new Requirement(id, projectId, source, key, title, description, next, next == RequirementStatus.DONE
+        return new Requirement(id, projectId, source, key, title, description, pagePrd, next, next == RequirementStatus.DONE
                 || next == RequirementStatus.PARKED ? null : needsYou, next == RequirementStatus.DONE
                 || next == RequirementStatus.PARKED ? null : needsNote, priority, approved, origin, owner, createdBy,
                 externalUrl, tags, createdAt, Instant.now());
     }
 
     public Requirement withNeeds(NeedsYou needs, String note) {
-        return new Requirement(id, projectId, source, key, title, description, status, needs, needs == null ? null : note,
+        return new Requirement(id, projectId, source, key, title, description, pagePrd, status, needs, needs == null ? null : note,
                 priority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
     }
 
     public Requirement approve() {
-        return new Requirement(id, projectId, source, key, title, description, status,
+        return new Requirement(id, projectId, source, key, title, description, pagePrd, status,
                 needsYou == NeedsYou.APPROVE ? null : needsYou, needsYou == NeedsYou.APPROVE ? null : needsNote,
                 priority, true, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
     }
 
     public Requirement withContent(String newTitle, String newDescription, RequirementPriority newPriority) {
-        return new Requirement(id, projectId, source, key, newTitle, newDescription, status, needsYou, needsNote,
+        return new Requirement(id, projectId, source, key, newTitle, newDescription, pagePrd, status, needsYou, needsNote,
                 newPriority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
     }
 
+    /** The page PRD is a HTML style draft shown as a sandboxed preview; blank means there is none. */
+    public Requirement withPagePrd(String newPagePrd) {
+        return new Requirement(id, projectId, source, key, title, description, newPagePrd == null || newPagePrd.isBlank()
+                ? null : newPagePrd, status, needsYou, needsNote, priority, approved, origin, owner, createdBy,
+                externalUrl, tags, createdAt, Instant.now());
+    }
+
     public Requirement withTags(List<String> newTags) {
-        return new Requirement(id, projectId, source, key, title, description, status, needsYou, needsNote, priority,
+        return new Requirement(id, projectId, source, key, title, description, pagePrd, status, needsYou, needsNote, priority,
                 approved, origin, owner, createdBy, externalUrl, newTags, createdAt, updatedAt);
     }
 }

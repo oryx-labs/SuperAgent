@@ -37,6 +37,40 @@ class CodexCliAgentRunnerTest {
                 "features.plugins=false", "skills.include_instructions=false");
     }
 
+    /** A resumed thread with no running total kept: still resumed (no re-read of the context), report skipped, counted. */
+    @Test
+    void aResumedThreadWithoutBaselineIsResumedAndItsTokenReportIsSkippedOnTheRecord(@TempDir Path dir) throws Exception {
+        com.superagent.core.tenant.TenantContext.run("c1", () -> {
+            try {
+            String thread = java.util.UUID.randomUUID().toString();
+            String session = "codex-nobase-" + java.util.UUID.randomUUID();
+            CliSessions.save(session, "codex", thread);
+            Path log = dir.resolve("calls.log");
+            Path fake = dir.resolve("codex");
+            Files.writeString(fake, String.join("\n", "#!/bin/sh", "echo \"$*\" >> '" + log + "'", "cat >/dev/null",
+                    "echo '{\"type\":\"thread.started\",\"thread_id\":\"" + thread + "\"}'",
+                    "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":500,\"cached_input_tokens\":100,"
+                            + "\"output_tokens\":50,\"reasoning_output_tokens\":0}}'", ""));
+            fake.toFile().setExecutable(true);
+            long before = CodexCliAgentRunner.noBaselineSkips();
+
+            List<com.superagent.core.chat.AgentEvent> events = new java.util.ArrayList<>();
+            new CodexCliAgentRunner(fake.toString(), 30).run(
+                    new AgentRunRequest(session, session, dir.toString(), "go on", null, List.of(), false, null, null),
+                    events::add, new Cancellation());
+
+            assertThat(Files.readString(log)).contains("resume " + thread);
+            assertThat(events).extracting(com.superagent.core.chat.AgentEvent::type).doesNotContain(AgentEventType.TOKENS);
+            assertThat(events).anyMatch(e -> e.type() == AgentEventType.SYSTEM && e.payload().contains("基线"));
+            assertThat(CodexCliAgentRunner.noBaselineSkips()).isEqualTo(before + 1);
+            assertThat(CliSessions.find(session, "codex-total")).isPresent(); // the next run has a baseline
+
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
     @Test
     void hostMcpOverridesParseInInstalledCodex(@TempDir Path home) throws Exception {
         String cli = installedCodex();

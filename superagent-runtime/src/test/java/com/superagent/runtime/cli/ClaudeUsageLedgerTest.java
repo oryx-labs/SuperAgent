@@ -57,6 +57,15 @@ class ClaudeUsageLedgerTest {
     }
 
     @Test
+    void exactRelayAliasUsesRequestedModelWithoutDroppingDifferentModels() {
+        var used = ClaudeCliAgentRunner.withModel(List.of(
+                new TokenUsage("claude-opus-5-5", 2, 10, 0, 0, 1, 0, null),
+                new TokenUsage("MaaS_Cl_Opus_5.5_20260922_ULT", 3, 20, 0, 0, 2, 0, null),
+                new TokenUsage("MaaS_Cl_Sonnet_5.5_20260922_ULT", 4, 0, 0, 0, 3, 0, null)), "claude-opus-5-5");
+        assertThat(counts(used)).isEqualTo("claude-opus-5-5 5/30/0/3, MaaS_Cl_Sonnet_5.5_20260922_ULT 4/0/0/3");
+    }
+
+    @Test
     void aResumedTurnIsBilledItsOwnShareAndTheTurnsAddUpToTheCliTotal() {
         ClaudeUsageLedger ledger = new ClaudeUsageLedger();
         var first = ledger.settle(result(TURN1), true);

@@ -13,7 +13,6 @@ Object.assign(api, {
   putPersonalWorkers: body => fetch("/api/v1/settings/personal-workers", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
-  changeLog: q => fetch("/api/v1/admin/settings/log?" + new URLSearchParams(q)).then(kbJson),
   updateInboxSettings: body => fetch("/api/v1/settings/inbox", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
@@ -119,10 +118,6 @@ const sel = {
   inboxDigest: document.getElementById("sfInboxDigest"),
   inboxUpgradeNotify: document.getElementById("sfInboxUpgradeNotify"),
   inboxUpgradeTodo: document.getElementById("sfInboxUpgradeTodo"),
-  personalWorkers: document.getElementById("sfPersonalWorkers"),
-  personalWait: document.getElementById("sfPersonalWait"),
-  personalDefault: document.getElementById("sfPersonalDefault"),
-  personalCompanyPays: document.getElementById("sfPersonalCompanyPays"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
@@ -144,7 +139,6 @@ function showSettingsTab(tab) {
   });
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
   document.getElementById("settingsActions").hidden = false;
-  if (tab === "changelog") renderChangeLog();
 }
 settingsTabs.addEventListener("click", e => {
   const b = e.target.closest("[data-settings-tab]");
@@ -161,13 +155,14 @@ async function loadSettingsForm() {
   const ok = groups.reduce((n, g) => n + g.models.length, 0);
   const current = systemSettings.agentDefaultModel || "";
   sel.companyName.value = systemSettings.companyName || "";
+  loadOrgSuite();
   refreshLogo();
   sel.companyShortName.value = systemSettings.companyShortName || "";
   sel.userQuota.value = systemSettings.userMonthlyQuotaUsd ?? 500;
   fillDisplayCurrency();
   sel.publicUrl.value = systemSettings.publicUrl || "";
   loadPluginSettings();
-  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
+  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
   try {
@@ -178,13 +173,6 @@ async function loadSettingsForm() {
     sel.inboxUpgradeNotify.checked = s.upgradeNotify !== false;
     sel.inboxUpgradeTodo.checked = s.upgradeTodo !== false;
   } catch (e) { /* keep the defaults */ }
-  try {
-    const p = await api.getPersonalWorkers();
-    sel.personalWorkers.checked = !!(p && p.data && p.data.allowed);
-    sel.personalWait.value = p && p.data ? p.data.offlineWaitMinutes : 120;
-    sel.personalDefault.value = p && p.data && p.data.defaultRunOn === "my_computer" ? "my_computer" : "cloud";
-    sel.personalCompanyPays.checked = !(p && p.data && p.data.companyPays === false);
-  } catch (e) { /* off */ }
 
   renderModelChoices(groups, listed, failed, current);
   backupModels = (systemSettings.backupModels || []).slice();
@@ -219,40 +207,6 @@ function renderModelChoices(groups, listed, failed, current) {
   sel.missing.hidden = !none;
   sel.filtered.hidden = !ok || ok === listed;
   sel.filtered.textContent = L("settings.modelsFiltered", { ok, total: listed });
-}
-
-// Every admin configuration change in one list: who, which area, what moved, and from what to what.
-let chgAreasBuilt = false;
-async function renderChangeLog() {
-  const areaSel = document.getElementById("chgArea");
-  const rows = document.getElementById("chgRows");
-  const empty = document.getElementById("chgEmpty");
-  if (!chgAreasBuilt) {
-    chgAreasBuilt = true;
-    [["", "chg.area.all"], ["company", "chg.area.company"], ["login", "chg.area.login"],
-      ["inbox", "chg.area.inbox"], ["tasks", "chg.area.tasks"]]
-      .forEach(([v, k]) => areaSel.append(new Option(L(k), v)));
-    areaSel.addEventListener("change", () => renderChangeLog());
-  }
-  let list = [];
-  try { list = (await api.changeLog(areaSel.value ? { area: areaSel.value, limit: 200 } : { limit: 200 })) || []; }
-  catch (e) { showToast(e.message, true); }
-  empty.hidden = list.length > 0;
-  rows.replaceChildren(...list.map(e => {
-    const tr = document.createElement("tr");
-    const cell = text => {
-      const td = document.createElement("td");
-      td.textContent = text;
-      return td;
-    };
-    const area = L("chg.area." + e.area);
-    const field = L("chg.field." + e.field);
-    tr.append(cell(e.at ? new Date(e.at).toLocaleString() : "—"), cell(e.actor || "—"),
-      cell(area === "chg.area." + e.area ? e.area : area),
-      cell(field === "chg.field." + e.field ? e.field : field),
-      cell(e.oldValue ?? "—"), cell(e.newValue ?? "—"));
-    return tr;
-  }));
 }
 
 // Opened right after a start, the models may not have passed their check yet: look again for a while, and refresh
@@ -511,18 +465,8 @@ sel.form.addEventListener("submit", async e => {
       sel.inboxUpgradeNotify.checked = inbox.data.upgradeNotify !== false;
       sel.inboxUpgradeTodo.checked = inbox.data.upgradeTodo !== false;
     }
-    // Employees' own computers: their own endpoint too.
-    const personal = await api.putPersonalWorkers({ allowed: sel.personalWorkers.checked,
-      offlineWaitMinutes: sel.personalWait.value === "" ? null : Number(sel.personalWait.value),
-      defaultRunOn: sel.personalDefault.value, companyPays: sel.personalCompanyPays.checked });
-    if (personal && personal.data) {
-      sel.personalWorkers.checked = !!personal.data.allowed;
-      sel.personalWait.value = personal.data.offlineWaitMinutes;
-      sel.personalDefault.value = personal.data.defaultRunOn === "my_computer" ? "my_computer" : "cloud";
-      sel.personalCompanyPays.checked = personal.data.companyPays !== false;
-    }
     systemSettings = res.data;
-  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 60;
+  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
     sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
     fillDocStyleSkills(systemSettings.docStyleSkill || "");
     backupModels = (systemSettings.backupModels || []).slice();
@@ -687,3 +631,41 @@ async function savePluginSettings() {
     await api.savePluginSettings(kind, values);
   }
 }
+
+// Office suite card: saved on change (it is the Connections integration plus the organisation's sync mode).
+async function suiteCall(path, options) {
+  const res = await fetch("/api/v1/org" + path, options).then(r => r.json().catch(() => null));
+  if (!res || res.code !== "ok") throw new Error((res && res.message) || L("org.failed"));
+  return res.data;
+}
+
+async function loadOrgSuite() {
+  try {
+    const [suite, org] = await Promise.all([suiteCall("/suite"), suiteCall("")]);
+    renderOrgSuite(suite, org);
+  } catch (e) { /* not an administrator: the card stays as it is */ }
+}
+
+function renderOrgSuite(suite, org) {
+  document.getElementById("sfSuite").value = suite.provider || "";
+  document.getElementById("sfSuiteAutoField").hidden = !suite.provider;
+  document.getElementById("sfSuiteAuto").checked = !!suite.autoSync;
+  const status = document.getElementById("sfSuiteStatus");
+  status.textContent = !suite.provider ? "" : !org || !org.lastSyncAt ? L("org.neverSynced")
+    : org.lastSyncStatus === "failed" ? L("suite.failed", { time: new Date(org.lastSyncAt).toLocaleString(), error: org.lastSyncError || "" })
+    : L("org.lastSync", { time: new Date(org.lastSyncAt).toLocaleString(), added: org.lastSyncAdded || 0, updated: org.lastSyncUpdated || 0 });
+}
+
+async function saveOrgSuite() {
+  const body = { provider: document.getElementById("sfSuite").value, autoSync: document.getElementById("sfSuiteAuto").checked };
+  try {
+    const suite = await suiteCall("/suite", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    renderOrgSuite(suite, await suiteCall(""));
+    showToast(L("org.saved"), false);
+  } catch (e) {
+    showToast(e.message, true);
+    loadOrgSuite();
+  }
+}
+document.getElementById("sfSuite").addEventListener("change", saveOrgSuite);
+document.getElementById("sfSuiteAuto").addEventListener("change", saveOrgSuite);

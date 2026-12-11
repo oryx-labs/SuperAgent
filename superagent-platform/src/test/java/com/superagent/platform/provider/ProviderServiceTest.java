@@ -26,6 +26,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ProviderServiceTest {
 
     @Test
+    void scheduledCheckWithoutCredentialDoesNotSelectAKeyOrCallTheModel() {
+        InMemoryStore store = new InMemoryStore();
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        FakeInference inference = new FakeInference();
+        ProviderService service = new ProviderService(store, new FakeProbe(true, true), new FakeFetcher(), inference, credentials);
+        ModelProvider provider = new ModelProvider("no-key", "codex", true, true, true, "1.2.3", null,
+                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+        assertThat(service.refreshInference(provider)).isTrue();
+        assertThat(inference.calls).isZero();
+        org.mockito.Mockito.verify(credentials, org.mockito.Mockito.never()).current("codex");
+    }
+
+    @Test
     void theSweepChecksAWorkingModelDailyAndBacksOffAFailingOne() {
         java.time.Instant t = java.time.Instant.parse("2026-11-27T00:00:00Z");
         ProviderModelDto fresh = new ProviderModelDto("m", "m", List.of(), null, "none", null, true);
@@ -294,10 +307,38 @@ class ProviderServiceTest {
     }
 
     @Test
+    void workerReconnectionRefreshesLocalCodexAndReplacesOldFailure() throws Exception {
+        InMemoryStore store = new InMemoryStore();
+        FakeFetcher fetcher = new FakeFetcher();
+        FakeInference inference = new FakeInference();
+        ProviderProbe probe = org.mockito.Mockito.mock(ProviderProbe.class);
+        org.mockito.Mockito.when(probe.codexLoggedIn()).thenReturn(true);
+        CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
+        org.mockito.Mockito.when(credentials.allowsCliLogin("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
+        ProviderService service = new ProviderService(store, probe, fetcher, inference, credentials);
+        var now = java.time.Instant.now();
+        ModelProvider provider = new ModelProvider("codex-worker", "codex", true, true, true, "1", null,
+                "ok", null, null, null, null, now, now);
+        store.save(provider);
+        ModelProvider old = service.refreshModels(provider);
+        service.markModelsUnavailable(old);
+        assertThat(service.detail(provider.id()).models()).singleElement().satisfies(m -> assertThat(m.canInfer()).isFalse());
+        org.mockito.Mockito.when(probe.codexLoggedIn())
+                .thenThrow(new ProbeUnreachableException("Worker offline")).thenReturn(true);
+        assertThat(service.refreshLocalLoginWhenReady()).isFalse();
+        assertThat(service.refreshLocalLoginWhenReady()).isTrue();
+        assertThat(service.detail(provider.id()).models()).singleElement().satisfies(m -> assertThat(m.canInfer()).isTrue());
+        assertThat(fetcher.lastCredential).isNull();
+        assertThat(inference.calls).isEqualTo(1);
+    }
+
+    @Test
     void losingTheLastApiKeyMakesPreviouslyProbedModelsUnavailable() {
         InMemoryStore store = new InMemoryStore();
         CredentialService credentials = org.mockito.Mockito.mock(CredentialService.class);
         org.mockito.Mockito.when(credentials.hasOwnKey("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.hasHealthyKey("codex")).thenReturn(true);
         org.mockito.Mockito.when(credentials.canChoose("codex")).thenReturn(true);
         org.mockito.Mockito.when(credentials.current("codex"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("key", null, "secret", true)));
@@ -312,6 +353,7 @@ class ProviderServiceTest {
         assertThat(service.detail(provider.id()).models()).singleElement().satisfies(m -> assertThat(m.canInfer()).isTrue());
 
         org.mockito.Mockito.when(credentials.hasOwnKey("codex")).thenReturn(false);
+        org.mockito.Mockito.when(credentials.hasHealthyKey("codex")).thenReturn(false);
         org.mockito.Mockito.when(credentials.canChoose("codex")).thenReturn(false);
         service.refreshModels(store.findById(provider.id()).orElseThrow());
 

@@ -88,7 +88,7 @@ class McpRequirementSourceTest {
         w.authorize("bob", "company-token"); // what the company credential hands the fake
         assertThat(w.source.list(BINDING).requirements()).hasSize(3);
 
-        Requirement created = w.source.create(BINDING, new RequirementSource.Draft("新需求", "描述",
+        Requirement created = w.source.create(BINDING, new RequirementSource.Draft("新需求", "描述", null,
                 RequirementPriority.HIGH, RequirementOrigin.EXTERNAL, true, null, null));
 
         assertThat(created.key()).isEqualTo("EXT-9");
@@ -111,7 +111,7 @@ class McpRequirementSourceTest {
         assertThat(w.source.list(bobs).requirements()).hasSize(3);
         assertThat(w.fake.authorizations).contains("Bearer company-token");
 
-        assertThatThrownBy(() -> w.source.create(bobs, new RequirementSource.Draft("新需求", null,
+        assertThatThrownBy(() -> w.source.create(bobs, new RequirementSource.Draft("新需求", null, null,
                 RequirementPriority.NORMAL, RequirementOrigin.EXTERNAL, true, null, null)))
                 .isInstanceOf(RequirementForbiddenException.class)
                 .hasMessageContaining("请先授权 Jira，授权后就能继续");
@@ -165,7 +165,7 @@ class McpRequirementSourceTest {
         assertThatThrownBy(() -> w.source.list(BINDING)).isInstanceOf(MappingException.class);
         assertThat(w.events).hasSize(1); // the administrators hear about it once
 
-        assertThatThrownBy(() -> w.source.create(BINDING, new RequirementSource.Draft("新需求", null,
+        assertThatThrownBy(() -> w.source.create(BINDING, new RequirementSource.Draft("新需求", null, null,
                 RequirementPriority.NORMAL, RequirementOrigin.EXTERNAL, true, null, null)))
                 .isInstanceOf(MappingException.class)
                 .hasMessageContaining("需求来源需要重新确认，暂时不能写");

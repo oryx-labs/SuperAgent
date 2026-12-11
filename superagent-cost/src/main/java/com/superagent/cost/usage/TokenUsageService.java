@@ -36,7 +36,7 @@ import java.util.function.Function;
  * bill differently), kept with each record so past totals don't shift.
  */
 @Service
-public class TokenUsageService implements UsageRecorder {
+public class TokenUsageService implements UsageRecorder, com.superagent.core.usage.UsageSpend {
 
     private static final Logger log = LoggerFactory.getLogger(TokenUsageService.class);
     /** Without a listed cache price: what the main vendors charge relative to input (reads ~10%, writes 1.25×, 1h 2×). */
@@ -231,7 +231,7 @@ public class TokenUsageService implements UsageRecorder {
                     u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.contextTokens(), usd,
                     theirs ? null : u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
                     first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome(), context.runId(),
-                    theirs ? UsageRecord.LOCAL : null));
+                    theirs ? UsageRecord.LOCAL : usd == null ? UsageRecord.UNPRICED : null));
             first = false;
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;
@@ -249,6 +249,15 @@ public class TokenUsageService implements UsageRecorder {
             }
         }
         return total;
+    }
+
+    @Override
+    public void recordMissing(UsageContext context, String model, com.superagent.core.usage.RunMeter.Stats stats) {
+        boolean theirs = context.localAccount() && !companyPaysOwnAccounts();
+        store.save(new UsageRecord(UUID.randomUUID().toString(), Instant.now(), context.user(), context.source(),
+                context.agentId(), context.taskId(), context.sessionId(), context.cli(), model, 0, 0, 0, 0, 0, 0, 0,
+                null, null, context.messageId(), projectOf(context), context.step(), 0, stats.toolCalls(),
+                stats.durationMs(), "usage_missing", context.runId(), theirs ? UsageRecord.LOCAL : null));
     }
 
     @Override
@@ -283,7 +292,7 @@ public class TokenUsageService implements UsageRecorder {
         List<UsageDtos.Turn> out = new ArrayList<>();
         Display display = byMessage.isEmpty() ? Display.USD : display();
         byMessage.forEach((id, rows) -> {
-            boolean partial = rows.stream().anyMatch(r -> r.costUsd() == null && r.total() > 0);
+            boolean partial = rows.stream().anyMatch(r -> r.costUsd() == null && (r.total() > 0 || "usage_missing".equals(r.outcome())));
             Double usd = rows.stream().allMatch(r -> r.costUsd() == null) ? null
                     : rows.stream().map(UsageRecord::costUsd).filter(java.util.Objects::nonNull).mapToDouble(Double::doubleValue).sum();
             out.add(new UsageDtos.Turn(id, usd, partial, rows.stream().mapToLong(UsageRecord::total).sum(),
@@ -330,6 +339,8 @@ public class TokenUsageService implements UsageRecorder {
         List<UsageRecord> records = new java.util.ArrayList<>(store.forTask(taskId));
         kids.forEach(k -> records.addAll(store.forTask(k)));
         records.removeIf(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()));
+        // A historical unpriced alias can be shown using a reference price without changing stored spend or quotas.
+        records.replaceAll(this::withReferenceEstimate);
         records.sort(Comparator.comparing(UsageRecord::at));
         Map<String, String> agentNames = agentNames();
         List<UsageDtos.Total> byTask = kids.isEmpty() ? List.of() : group(records, UsageRecord::taskId,
@@ -340,6 +351,20 @@ public class TokenUsageService implements UsageRecorder {
         return new UsageDtos.Task(records.stream().map(r -> row(r, agentNames)).toList(),
                 d.totals(group(records, UsageRecord::model, m -> m)), d.total(total(records)), d.totals(byTask),
                 d.totals(byStep), d.currency(), d.rate());
+    }
+
+    private UsageRecord withReferenceEstimate(UsageRecord r) {
+        if (r.costUsd() != null || r.localAccount() || r.model() == null || r.total() == 0) return r;
+        Optional<ModelPriceService.Price> price = prices.price(r.model());
+        if (price.isEmpty() || price.get().source() == null || !price.get().source().startsWith("reference:")) return r;
+        TokenUsage tokens = new TokenUsage(r.model(), r.input(), r.cacheRead(), r.cacheWrite(), r.cacheWrite1h(),
+                r.output(), r.reasoning(), null, r.contextTokens(), r.requests());
+        Double estimate = cost(tokens);
+        if (estimate == null) return r;
+        return new UsageRecord(r.id(), r.at(), r.user(), r.source(), r.agentId(), r.taskId(), r.sessionId(), r.cli(),
+                r.model(), r.input(), r.cacheRead(), r.cacheWrite(), r.cacheWrite1h(), r.output(), r.reasoning(),
+                r.contextTokens(), estimate, r.cliCostUsd(), r.messageId(), r.projectId(), r.step(), r.requests(),
+                r.toolCalls(), r.durationMs(), r.outcome(), r.runId(), r.account());
     }
 
     /**
@@ -506,7 +531,22 @@ public class TokenUsageService implements UsageRecorder {
     private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
         return store.between(user, from, to).stream()
                 .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
+                // A historical unpriced alias shows the same reference price the task page does, so the pages agree.
+                .map(this::withReferenceEstimate)
                 .toList();
+    }
+
+    /**
+     * What a person's runs cost in a window, priced as the usage page prices them: an unpriced model still uses up
+     * their month, or a model with no price would be free and the quota would never bite.
+     */
+    @Override
+    public double spend(String user, Instant from, Instant to) {
+        return store.between(user, from, to).stream()
+                .filter(r -> !r.localAccount())
+                .map(this::withReferenceEstimate)
+                .map(UsageRecord::costUsd).filter(java.util.Objects::nonNull)
+                .mapToDouble(Double::doubleValue).sum();
     }
 
     /**
@@ -581,11 +621,15 @@ public class TokenUsageService implements UsageRecorder {
         return names;
     }
 
-    private static UsageDtos.Row row(UsageRecord r, Map<String, String> agentNames) {
+    private UsageDtos.Row row(UsageRecord r, Map<String, String> agentNames) {
+        String reference = r.costUsd() == null || r.model() == null ? null : prices.price(r.model())
+                .map(ModelPriceService.Price::source).filter(source -> source != null && source.startsWith("reference:"))
+                .map(source -> source.substring("reference:".length())).orElse(null);
         return new UsageDtos.Row(r.at(), r.source(), r.user(), r.agentId(),
                 r.agentId() == null ? null : agentNames.get(r.agentId()), r.cli(), r.model(), r.input(), r.cacheRead(),
                 r.cacheWrite(), r.output(), r.reasoning(), r.total(), r.costUsd(), r.cliCostUsd(), r.taskId(), r.messageId(),
-                r.projectId(), r.step(), r.requests(), r.toolCalls(), r.durationMs(), r.contextTokens(), r.outcome());
+                r.projectId(), r.step(), r.requests(), r.toolCalls(), r.durationMs(), r.contextTokens(), r.outcome(), reference,
+                r.unpriced());
     }
 
     /** Totals per key, the most tokens first. */

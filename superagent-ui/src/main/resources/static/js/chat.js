@@ -147,14 +147,24 @@ function addAssistantBubble() {
   const tools = document.createElement("div");
   tools.className = "tools";
   tools.hidden = true;
+  // While a turn works through tool calls, say what it is on and for how long, so a long build or grep never looks
+  // like a frozen page.
+  const progress = document.createElement("div");
+  progress.className = "work-progress";
+  progress.hidden = true;
+  const progressDot = document.createElement("span");
+  progressDot.className = "work-progress__dot";
+  const progressText = document.createElement("span");
+  progressText.className = "work-progress__text";
+  progress.append(progressDot, progressText);
   const text = document.createElement("div");
   text.className = "text is-streaming";
   text.dataset.waiting = L("chat.waiting");
-  bubble.append(thinking, tools, text);
+  bubble.append(thinking, tools, progress, text);
   msg.appendChild(bubble);
   el.messages.appendChild(msg);
   scrollToBottomSoon();
-  return { thinking, thinkingBody, tools, text };
+  return { thinking, thinkingBody, tools, progress, progressText, text };
 }
 
 // ---------- agents (sidebar) ----------
@@ -545,7 +555,6 @@ async function selectAgent(agent) {
   activeAgent = agent;
   rememberAgent(agent.id);
   renderAgentPanel(agent);
-  loadRunOn(agent.id);
   markActiveThread();
   setSuperMode(agent.kind === "super");
   if (!agent.sessionId) {

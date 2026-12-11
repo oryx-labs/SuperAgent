@@ -27,7 +27,8 @@ public class SettingsService {
     static final String CODEBUDDY_INTERNET_ENV = "codebuddy.internet-environment";
     private static final java.util.Set<String> CODEBUDDY_INTERNET_ENVS =
             java.util.Set.of("internal", "public", "ioa", "cloudhosted", "selfhosted");
-    public static final int DEFAULT_CHAT_TURN_MAX_TOOL_CALLS = 60;
+    /** No cap unless an admin sets one: a long reply finished beats one stopped halfway. */
+    public static final int DEFAULT_CHAT_TURN_MAX_TOOL_CALLS = 0;
     static final String DISPLAY_CURRENCY = "usage.display-currency";
     static final String CNY_RATE = "usage.cny-rate";
     public static final String USD = "USD", CNY = "CNY";
@@ -41,11 +42,11 @@ public class SettingsService {
         this.providerService = providerService;
     }
 
-    private SettingsChangeLogService changeLog; // null in tests: nothing is logged
+    private AuditService audit; // null in tests: nothing is logged
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setChangeLog(SettingsChangeLogService changeLog) {
-        this.changeLog = changeLog;
+    void setAudit(AuditService audit) {
+        this.audit = audit;
     }
 
     private com.superagent.core.tenant.CompanyStore companies; // null in tests: no fallback name
@@ -205,7 +206,7 @@ public class SettingsService {
 
     /** What changed, old against new; the log is skipped when there's none (tests) or nothing moved. */
     private void diff(String actor, String area, java.util.Map<String, String> before, String... keys) {
-        if (changeLog == null) {
+        if (audit == null) {
             return;
         }
         java.util.Map<String, String> after = store.all();
@@ -213,7 +214,7 @@ public class SettingsService {
             String old = before.get(key) == null ? "" : before.get(key).strip();
             String now = after.get(key) == null ? "" : after.get(key).strip();
             if (!old.equals(now)) {
-                changeLog.record(actor, area, key, old, now);
+                audit.recordChange(actor, area, key, old, now);
             }
         }
     }

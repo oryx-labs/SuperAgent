@@ -67,6 +67,8 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     private static final Logger log = LoggerFactory.getLogger(RequirementService.class);
     static final int MAX_TAGS = 5;
+    /** The page PRD is a whole HTML style draft; 64 KB is enough for one page and keeps the detail light. */
+    static final int MAX_PAGE_PRD_BYTES = 64 * 1024;
     static final int TAG_CHARS = 32;
     /** Done requirements stay on the board this long; older ones are only in "earlier". */
     static final java.time.Duration DONE_SHOWN = java.time.Duration.ofDays(14);
@@ -226,7 +228,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
                         actorName(e.actor()), e.at())).toList());
         java.util.Collections.reverse(events); // newest first
         var card = card(r, its, projectName(projectId, user), canEdit(r, user, writable(projectId), projectId == null && admin(user)));
-        return new RequirementDtos.Detail(card, r.description(), r.owner(), personName(r.owner()), r.createdBy(),
+        return new RequirementDtos.Detail(card, r.description(), r.pagePrd(), r.owner(), personName(r.owner()), r.createdBy(),
                 r.externalUrl(), taskRefs, spend, events, r.createdAt());
     }
 
@@ -294,7 +296,8 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         List<RequirementDtos.Card> open = b.cards().stream()
                 .filter(c -> !"done".equals(c.status()) && !"parked".equals(c.status())).limit(30).toList();
         StringBuilder sb = new StringBuilder("## 项目的需求\n需求 = 项目里要做的一件事（做什么、做完了没有），用 requirement_* 工具读写。"
-                + "读写项目需求时传 project=" + projectId.get() + "。用户提到要做的事时，先看是不是已有的需求；建任务时在参数表「所属需求」里写上编号。\n");
+                + "读写项目需求时传 project=" + projectId.get() + "。用户提到要做的事时，先看是不是已有的需求；"
+                + "不要自己建需求，用户让你记才建。建任务时在参数表「所属需求」里写上编号。\n");
         if (open.isEmpty()) {
             sb.append("现在没有未完成的需求。");
         } else {
@@ -327,8 +330,12 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         RequirementSource.SourceBinding binding = local ? RequirementSource.SourceBinding.builtin(projectId) : b.binding;
         String title = title(c.title());
         boolean approved = !proposed || !target.capabilities().approval();
+        if (c.pagePrd() != null && !RequirementSource.BUILTIN.equals(target.key())) {
+            throw new IllegalArgumentException("页面 PRD 只能存在内置需求上；这个项目的需求来源不支持");
+        }
         Requirement r = target.create(binding, new RequirementSource.Draft(title, blankToNull(c.description()),
-                priority(c.priority(), RequirementPriority.NORMAL), origin, approved, owner(projectId, user), user));
+                pagePrd(c.pagePrd()), priority(c.priority(), RequirementPriority.NORMAL), origin, approved,
+                owner(projectId, user), user));
         List<RequirementTrailStore.Tag> tags = tagsOf(c.tags(), !actor.startsWith("agent:"));
         if (!tags.isEmpty()) {
             trail.setTags(scopeOf(projectId), r.ref(), tags);
@@ -353,10 +360,16 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         requirePoolEditor(r, user);
         Bound target = proposal.isPresent() ? new Bound(sources.builtin(), RequirementSource.SourceBinding.builtin(projectId)) : b;
         boolean person = !actor.startsWith("agent:");
-        if (u.title() != null || u.description() != null || u.priority() != null) {
+        if (u.pagePrd() != null && !RequirementSource.BUILTIN.equals(target.source.key())) {
+            throw new IllegalArgumentException("页面 PRD 只能存在内置需求上；这个需求来自外部需求来源");
+        }
+        if (u.title() != null || u.description() != null || u.priority() != null || u.pagePrd() != null) {
             RequirementPriority p = priority(u.priority(), r.priority());
             Requirement changed = r.withContent(u.title() == null ? r.title() : title(u.title()),
                     u.description() == null ? r.description() : blankToNull(u.description()), p);
+            if (u.pagePrd() != null) {
+                changed = changed.withPagePrd(pagePrd(u.pagePrd()));
+            }
             r = persist(target, changed);
             record(r, "EDITED", changedFields(u), null, null, actor);
         }
@@ -448,7 +461,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         switch (a) {
             case "approve" -> {
                 try {
-                    Requirement created = b.source.create(b.binding, new RequirementSource.Draft(p.title(), p.description(),
+                    Requirement created = b.source.create(b.binding, new RequirementSource.Draft(p.title(), p.description(), p.pagePrd(),
                             p.priority(), RequirementOrigin.EXTERNAL, true, p.owner(), p.createdBy()));
                     trail.repoint(scopeOf(projectId), p.ref(), created.ref());
                     sources.builtin().delete(local, p.key());
@@ -868,7 +881,8 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         int done = (int) its.stream().filter(t -> t.status() == TaskStatus.DONE).count();
         return new RequirementDtos.Card(r.key(), r.label(), r.title(), lower(r.status()), lower(r.priority()), r.tags(),
                 r.needsYou() == null ? null : lower(r.needsYou()), r.needsNote(), activity, its.size(), done,
-                lower(r.origin()), r.updatedAt(), r.projectId(), projectName, writable);
+                lower(r.origin()), r.updatedAt(), r.projectId(), projectName, writable,
+                r.pagePrd() != null && !r.pagePrd().isBlank());
     }
 
     /** Waiting on a person first, then by priority, then most recently touched. */
@@ -1084,6 +1098,9 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         if (u.priority() != null) {
             what.add("优先级");
         }
+        if (u.pagePrd() != null) {
+            what.add("页面 PRD");
+        }
         return "改了" + String.join("、", what);
     }
 
@@ -1118,6 +1135,20 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.strip();
+    }
+
+    /** Blank means there is none; anything over the limit is refused before it reaches the row. */
+    private static String pagePrd(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String html = raw.strip();
+        int bytes = html.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > MAX_PAGE_PRD_BYTES) {
+            throw new IllegalArgumentException("页面 PRD 有 " + bytes + " 字节，超过上限 64KB（" + MAX_PAGE_PRD_BYTES
+                    + " 字节），请删减后再保存");
+        }
+        return html;
     }
 
     private static String clip(String s, int n) {

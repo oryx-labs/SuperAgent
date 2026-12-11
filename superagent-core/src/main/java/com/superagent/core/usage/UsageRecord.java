@@ -25,6 +25,8 @@ public record UsageRecord(String id, Instant at, String user, String source, Str
                           int toolCalls, long durationMs, String outcome, String runId, String account) {
 
     public static final String LOCAL = "local";
+    /** Tokens were used but no price for the model was found: the cost is unknown (null), not zero. */
+    public static final String UNPRICED = "unpriced";
 
     public UsageRecord(String id, Instant at, String user, String source, String agentId, String taskId,
                        String sessionId, String cli, String model, long input, long cacheRead, long cacheWrite,
@@ -39,6 +41,10 @@ public record UsageRecord(String id, Instant at, String user, String source, Str
     /** On the employee's own account on their computer: theirs, not the company's to count against a quota. */
     public boolean localAccount() {
         return LOCAL.equals(account);
+    }
+
+    public boolean unpriced() {
+        return UNPRICED.equals(account);
     }
 
     /** Rows / callers without the where-from / how-it-went details or a managed run id. */

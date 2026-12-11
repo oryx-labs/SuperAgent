@@ -26,6 +26,7 @@ final class RunningProcess {
 
     private final String run;
     private final LaunchedProcess process;
+    private volatile ProcessPermissionDiagnostics permissionDiagnostics;
     private final Consumer<Message> out;
     private final Deque<Message.ProcOutput> unacked = new ArrayDeque<>();
     private long seq;
@@ -62,6 +63,10 @@ final class RunningProcess {
         this.spoolComplete = w != null;
     }
 
+    void enablePermissionDiagnostics(com.superagent.core.process.LaunchSpec spec) {
+        permissionDiagnostics = ProcessPermissionDiagnostics.start(run, process, spec);
+    }
+
     /** For a control plane that restarted: whose run it is and whether all its output can be sent again. */
     synchronized Message.Held held() {
         return new Message.Held(run, company, spoolComplete);
@@ -80,7 +85,10 @@ final class RunningProcess {
             try (in) {
                 int n;
                 while ((n = in.read(buf)) > 0) {
-                    emit(stream, java.util.Arrays.copyOf(buf, n));
+                    byte[] data = java.util.Arrays.copyOf(buf, n);
+                    ProcessPermissionDiagnostics diagnostics = permissionDiagnostics;
+                    if (diagnostics != null) diagnostics.observe(data);
+                    emit(stream, data);
                 }
             } catch (IOException e) {
                 // the process ended under it: what was read went out
@@ -118,6 +126,9 @@ final class RunningProcess {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            ProcessPermissionDiagnostics diagnostics = permissionDiagnostics;
+            if (diagnostics != null) diagnostics.close();
         }
     }
 

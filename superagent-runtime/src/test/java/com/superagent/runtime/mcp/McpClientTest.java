@@ -172,7 +172,7 @@ class McpClientTest {
                 new McpServerSpec("x", ConnectorTransport.STDIO, null, Map.of(), SH, List.of(server.toString()), Map.of()),
                 Duration.ofSeconds(10)));
 
-        assertThat(tools.get(0).path("name").asText()).startsWith(root.resolve("mcp-").toString());
+        assertThat(tools.get(0).path("name").asText()).startsWith(root.toRealPath().resolve("mcp-").toString());
         assertThat(asked).as("sh isn't a program Workers report: any machine").containsExactly("null");
         try (var left = Files.list(root)) {
             assertThat(left).as("its scratch directory is removed").isEmpty();

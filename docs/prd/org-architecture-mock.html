@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>组织架构页 · 样式稿</title>
+<style>
+  :root { --ink:#111; --muted:#6b6b6b; --line:#e5e5e5; --bg:#fafafa; --brand:#2f6bff; --ok:#1f7a3a; --bad:#b42318; --soft:#f5f8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13.5px/1.65 -apple-system,"PingFang SC",sans-serif; color:var(--ink); background:var(--bg); }
+  .app { display:flex; min-height:100vh; }
+  .side { width:196px; flex:none; background:#fff; border-right:1px solid var(--line); padding:14px 10px; }
+  .brand { font-weight:600; font-size:14px; padding:0 10px 14px; }
+  .nav { display:flex; flex-direction:column; gap:2px; }
+  .nav a { display:block; padding:6px 10px; border-radius:6px; color:var(--ink); text-decoration:none; font-size:13px; }
+  .nav a:hover { background:#f2f2f2; }
+  .nav a.on { background:var(--ink); color:#fff; }
+  .nav .g { color:var(--muted); font-size:11.5px; padding:12px 10px 4px; letter-spacing:.02em; }
+  .nav a.sub { padding-left:22px; }
+  .main { flex:1; min-width:0; padding:22px 26px 40px; }
+  .switch { margin-bottom:14px; color:var(--muted); font-size:12px; }
+  .switch button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:3px 10px; cursor:pointer; margin-right:4px; }
+  .switch button.on { border-color:var(--ink); color:var(--ink); }
+  .head { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:4px; }
+  h1 { font-size:19px; margin:0; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:16px; }
+  .spacer { flex:1; }
+  .btn { border:1px solid var(--line); background:#fff; border-radius:7px; padding:5px 12px; font-size:13px; cursor:pointer; }
+  .btn.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btn:disabled { color:#b9b9b9; cursor:not-allowed; }
+  .badge { display:inline-block; padding:0 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); vertical-align:1px; }
+  .badge.auto { border-color:var(--brand); color:var(--brand); }
+  .badge.manual { border-color:var(--ink); }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:18px 0 0; }
+  .tabs button { border:0; background:none; padding:8px 12px; cursor:pointer; color:var(--muted); border-bottom:2px solid transparent; font-size:13.5px; }
+  .tabs button.on { color:var(--ink); border-bottom-color:var(--brand); font-weight:600; }
+  .tabs .count { font-size:11px; color:var(--brand); margin-left:4px; }
+  .layout { display:grid; grid-template-columns:250px 1fr; gap:16px; margin-top:14px; align-items:start; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:10px; }
+  .panel-h { padding:10px 14px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; }
+  .panel-h b { font-size:13px; font-weight:600; }
+  .search { width:100%; border:1px solid var(--line); border-radius:7px; padding:5px 9px; font-size:12.5px; }
+  .tree { padding:8px 6px 12px; }
+  .tree .row { display:flex; align-items:center; gap:6px; padding:5px 8px; border-radius:6px; cursor:pointer; font-size:13px; }
+  .tree .row:hover { background:#f4f4f4; }
+  .tree .row.on { background:var(--soft); color:var(--brand); }
+  .tree .row .n { color:var(--muted); font-size:11.5px; margin-left:auto; }
+  .tree .row .caret { width:10px; color:var(--muted); font-size:10px; }
+  .tree .lv1 { padding-left:8px; } .tree .lv2 { padding-left:26px; } .tree .lv3 { padding-left:44px; }
+  .tree .dot { width:6px; height:6px; border-radius:50%; background:var(--line); }
+  .tree .row.on .dot { background:var(--brand); }
+  .tablewrap { overflow:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:middle; font-size:13px; }
+  th { font-size:11.5px; color:var(--muted); font-weight:500; background:#fcfcfc; position:sticky; top:0; }
+  tr:last-child td { border-bottom:0; }
+  .who { display:flex; align-items:center; gap:8px; }
+  .ava { width:26px; height:26px; border-radius:50%; background:#eee; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted); flex:none; }
+  .dept { font-weight:600; }
+  .chip { display:inline-block; font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:0 6px; margin-left:6px; }
+  .muted { color:var(--muted); }
+  .tag { font-size:11px; border:1px dashed var(--brand); color:var(--brand); border-radius:8px; padding:0 6px; }
+  .tag.gray { border-color:var(--line); color:var(--muted); }
+  .empty { padding:44px 16px; text-align:center; color:var(--muted); font-size:13px; }
+  .empty b { display:block; color:var(--ink); font-weight:600; margin-bottom:4px; }
+  .drawer { position:fixed; top:0; right:0; width:360px; height:100%; background:#fff; border-left:1px solid var(--line); box-shadow:-10px 0 30px rgba(0,0,0,.07); padding:20px 22px; display:none; }
+  .drawer.on { display:block; }
+  .drawer h3 { font-size:15px; margin:0 0 2px; }
+  .drawer .sub { margin-bottom:16px; }
+  .field { margin-bottom:14px; }
+  .field label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .field input, .field select { width:100%; border:1px solid var(--line); border-radius:7px; padding:6px 9px; font-size:13px; background:#fff; }
+  .multidept { border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .multidept .item { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:6px; font-size:13px; }
+  .multidept .item:hover { background:#f6f6f6; }
+  .multidept .item .star { color:var(--brand); font-size:12px; }
+  .multidept .item .star.off { color:#ccc; }
+  .hint { font-size:11.5px; color:var(--muted); margin-top:4px; }
+  .note { border-left:3px solid var(--brand); background:var(--soft); padding:8px 12px; font-size:12.5px; margin:12px 0; }
+  .toolbar-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .demo { border:1px dashed var(--line); border-radius:8px; padding:8px 12px; font-size:12px; color:var(--muted); margin-bottom:14px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- source: 需求 #34 讨论稿, summary: 组织架构页静态样式稿，仅演示菜单位置、布局与三种状态 -->
+  <aside class="side">
+    <div class="brand">SuperAgent</div>
+    <nav class="nav">
+      <a href="#">Users</a>
+      <a href="#" class="sub on">组织架构</a>
+      <a href="#" class="sub">通讯录</a>
+      <div class="g">Models</div>
+      <a href="#" class="sub">API Keys</a>
+      <a href="#" class="sub">Prices</a>
+      <div class="g">Analytics</div>
+      <a href="#" class="sub">Overview</a>
+      <div class="g">System Settings</div>
+      <a href="#" class="sub">Basic</a>
+      <a href="#" class="sub">Login</a>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <div class="demo">样式稿演示：
+      <button class="on" onclick="scene('auto')">自动同步</button>
+      <button onclick="scene('manual')">手工维护</button>
+      <button onclick="scene('pending')">待处理成员</button>
+      <button onclick="scene('empty')">空部门</button>
+    </div>
+
+    <div class="head">
+      <h1>组织架构</h1>
+      <span id="modeBadge" class="badge auto">自动同步</span>
+      <div class="spacer"></div>
+      <div class="toolbar-row">
+        <span id="lastSync" class="muted" style="font-size:12px">上次同步：今天 03:00 · 新增 3 · 更新 12</span>
+        <button class="btn" id="syncBtn">立即同步</button>
+        <button class="btn primary" id="newDeptBtn">新建部门</button>
+      </div>
+    </div>
+    <div class="sub">部门、成员与直接上级。自动同步时组织信息以外部通讯录为准；手工维护时可在此编辑。</div>
+
+    <div class="tabs">
+      <button class="on">成员</button>
+      <button id="pendingTab">待处理<span class="count" id="pendingCount">3</span></button>
+      <button>冲突<span class="count">1</span></button>
+    </div>
+
+    <div class="layout">
+      <div class="panel">
+        <div class="panel-h"><b>部门</b><div class="spacer"></div><span class="muted" style="font-size:11.5px" id="treeHint">只读</span></div>
+        <div style="padding:10px 12px 4px"><input class="search" placeholder="搜索部门"></div>
+        <div class="tree" id="tree">
+          <div class="row lv1 on" onclick="pick(this)"><span class="caret">▾</span><span class="dot"></span>全部成员<span class="n">128</span></div>
+          <div class="row lv1" onclick="pick(this)"><span class="caret">▾</span><span class="dot"></span>技术中心<span class="n">46</span></div>
+          <div class="row lv2" onclick="pick(this)"><span class="caret">▾</span><span class="dot"></span>后端组<span class="n">18</span></div>
+          <div class="row lv3" onclick="pick(this)"><span class="caret"></span><span class="dot"></span>平台小组<span class="n">6</span></div>
+          <div class="row lv3" onclick="pick(this)"><span class="caret"></span><span class="dot"></span>数据小组<span class="n">5</span></div>
+          <div class="row lv2" onclick="pick(this)"><span class="caret">▾</span><span class="dot"></span>前端组<span class="n">12</span></div>
+          <div class="row lv1" onclick="pick(this)"><span class="caret">▾</span><span class="dot"></span>市场部<span class="n">21</span></div>
+          <div class="row lv2" onclick="pick(this)"><span class="caret"></span><span class="dot"></span>内容组<span class="n">9</span></div>
+          <div class="row lv1" onclick="pick(this)"><span class="caret"></span><span class="dot"></span>未分配<span class="n">4</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-h"><b id="listTitle">全部成员</b><div class="spacer"></div><span class="muted" style="font-size:11.5px">共 128 人</span></div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th style="width:180px">成员</th><th>部门</th><th>职务</th><th>直接上级</th><th>角色</th><th>状态</th></tr></thead>
+            <tbody id="rows">
+              <tr><td><div class="who"><span class="ava">林</span><div><b>林一鸣</b><div class="muted" style="font-size:11.5px">lin.yiming@acme.com</div></div></div></td>
+                <td><span class="dept">后端组</span><span class="chip">+1</span></td><td>技术负责人</td><td>陈立</td><td><span class="tag gray">管理员</span></td><td>在职</td></tr>
+              <tr><td><div class="who"><span class="ava">周</span><div><b>周晚</b><div class="muted" style="font-size:11.5px">zhou.wan@acme.com</div></div></div></td>
+                <td><span class="dept">前端组</span><span class="chip">+2</span></td><td>工程师</td><td>林一鸣</td><td><span class="tag gray">成员</span></td><td>在职</td></tr>
+              <tr><td><div class="who"><span class="ava">陈</span><div><b>陈立</b><div class="muted" style="font-size:11.5px">chen.li@acme.com</div></div></div></td>
+                <td><span class="dept">技术中心</span></td><td>中心负责人</td><td class="muted">—</td><td><span class="tag gray">成员</span></td><td>在职</td></tr>
+              <tr><td><div class="who"><span class="ava">吴</span><div><b>吴桐</b><div class="muted" style="font-size:11.5px">wu.tong@acme.com</div></div></div></td>
+                <td><span class="muted">未分配</span></td><td class="muted">—</td><td class="muted">—</td><td><span class="tag gray">成员</span></td><td>待激活</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="note" id="hintNote">自动同步模式下，部门与成员以外部通讯录为准，此页只读；要手工调整，请在「系统设置 → 组织同步」关掉自动同步。</div>
+  </main>
+</div>
+
+<!-- 成员编辑抽屉 -->
+<div class="drawer" id="drawer">
+  <h3>编辑成员归属</h3>
+  <div class="sub">周晚 · zhou.wan@acme.com</div>
+  <div class="field"><label>部门（可多选，★ 为主部门）</label>
+    <div class="multidept">
+      <div class="item"><span class="star">★</span>前端组<span class="spacer" style="flex:1"></span><span class="muted" style="font-size:11.5px">主部门</span></div>
+      <div class="item"><span class="star off">☆</span>平台小组<span style="flex:1"></span><span class="muted" style="font-size:11.5px">兼职</span></div>
+      <div class="item"><span class="star off">☆</span>内容组<span style="flex:1"></span><span class="muted" style="font-size:11.5px">兼职</span></div>
+      <div class="item" style="color:var(--brand)">＋ 添加部门</div>
+    </div>
+    <div class="hint">可见范围与通知按主部门计算</div>
+  </div>
+  <div class="field"><label>职务</label><input value="工程师"></div>
+  <div class="field"><label>直接上级</label><select><option>林一鸣</option><option>陈立</option><option>无</option></select></div>
+  <div class="field"><label>角色</label><select><option>成员</option><option>管理员</option></select></div>
+  <div class="toolbar-row" style="margin-top:22px"><button class="btn primary">保存</button><button class="btn" onclick="document.getElementById('drawer').classList.remove('on')">取消</button></div>
+</div>
+
+<script>
+function pick(el){ document.querySelectorAll('#tree .row').forEach(r=>r.classList.remove('on')); el.classList.add('on'); document.getElementById('listTitle').textContent = el.textContent.trim().replace(/\d+$/,'').trim(); }
+function scene(s){
+  document.querySelectorAll('.demo button').forEach(b=>b.classList.remove('on'));
+  event.target.classList.add('on');
+  const badge=document.getElementById('modeBadge'), sync=document.getElementById('syncBtn'), nd=document.getElementById('newDeptBtn'), hint=document.getElementById('treeHint'), note=document.getElementById('hintNote');
+  const rows=document.getElementById('rows');
+  document.getElementById('pendingTab').classList.toggle('on', s==='pending');
+  document.querySelectorAll('.tabs button')[0].classList.toggle('on', s!=='pending');
+  document.getElementById('drawer').classList.remove('on');
+  if(s==='auto'){
+    badge.textContent='自动同步'; badge.className='badge auto'; sync.style.display=''; sync.disabled=false; nd.style.display='none'; hint.textContent='只读'; note.style.display='';
+    rows.innerHTML = rowsAuto;
+  } else if(s==='manual'){
+    badge.textContent='手工维护'; badge.className='badge manual'; sync.style.display='none'; nd.style.display=''; hint.textContent='可编辑'; note.style.display='none';
+    rows.innerHTML = rowsManual;
+  } else if(s==='pending'){
+    badge.textContent='自动同步'; badge.className='badge auto'; sync.style.display=''; nd.style.display='none'; hint.textContent='只读'; note.style.display='none';
+    rows.innerHTML = rowsPending;
+  } else {
+    badge.textContent='自动同步'; badge.className='badge auto'; sync.style.display=''; nd.style.display='none'; hint.textContent='只读'; note.style.display='';
+    rows.innerHTML = '<tr><td colspan="6"><div class="empty"><b>这个部门还没有成员</b>同步后会自动出现；也可以把成员拖进来（手工维护模式）。</div></td></tr>';
+  }
+}
+const rowsAuto = document.getElementById('rows').innerHTML;
+const rowsManual = rowsAuto.replace(/<td>在职<\/td>/g,'<td>在职 · <a href="#" onclick="document.getElementById(\'drawer\').classList.add(\'on\');return false" style="color:var(--brand);text-decoration:none">编辑</a></td>');
+const rowsPending = `
+  <tr><td><div class="who"><span class="ava">吴</span><div><b>吴桐</b><div class="muted" style="font-size:11.5px">wu.tong@acme.com</div></div></div></td><td>内容组</td><td>编辑</td><td>陈立</td><td><span class="tag">待激活</span></td><td class="muted">外部通讯录新增</td></tr>
+  <tr><td><div class="who"><span class="ava">许</span><div><b>许默</b><div class="muted" style="font-size:11.5px">xu.mo@acme.com</div></div></div></td><td>后端组</td><td>工程师</td><td>林一鸣</td><td><span class="tag">待激活</span></td><td class="muted">外部通讯录新增</td></tr>
+  <tr><td><div class="who"><span class="ava">何</span><div><b>何雨</b><div class="muted" style="font-size:11.5px">he.yu@acme.com</div></div></div></td><td>市场部</td><td>实习生</td><td>周晚</td><td><span class="tag">待激活</span></td><td class="muted">外部通讯录新增</td></tr>`;
+</script>
+</body>
+</html>

@@ -257,6 +257,13 @@ public class CredentialService {
                 || (POOLED.contains(providerKey) && store.list(providerKey).stream().anyMatch(ProviderCredential::enabled));
     }
 
+    /** Whether a completed key check found a usable credential for a background model check. */
+    public boolean hasHealthyKey(String providerKey) {
+        return (apiKeys != null && apiKeys.hasHealthyPoolCredential(providerKey))
+                || (POOLED.contains(providerKey) && store.list(providerKey).stream()
+                .anyMatch(c -> c.enabled() && ProviderCredential.OK.equals(c.status())));
+    }
+
     boolean allowsCliLogin(String providerKey) {
         // A CLI login on this machine is the operator's account: only a company running as the operator may use it.
         if (!com.superagent.runtime.cli.CliHomes.runsAsOperator()) {

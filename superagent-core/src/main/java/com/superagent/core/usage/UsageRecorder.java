@@ -19,6 +19,10 @@ public interface UsageRecorder {
         return record(context, tokensJson);
     }
 
+    /** Records a real model turn whose provider did not report token usage; its cost is unknown. */
+    default void recordMissing(UsageContext context, String model, RunMeter.Stats stats) {
+    }
+
     /**
      * A call priced by something other than tokens (minutes of audio transcribed, say): kept as a record with no tokens
      * and this cost, so it shows on the person, the task and the usage page like any other.

@@ -241,6 +241,14 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         return left;
     }
 
+    /**
+     * A Worker refuses a run key it has seen, and a message can run more than one turn (a verify round after a reply),
+     * so each fresh start gets its own key; only a taken-back turn keeps the old one.
+     */
+    private static String freshRunKey(String messageId) {
+        return messageId + "-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    }
+
     /** Keeps {@code task}'s turn as running under {@code runKey} on {@code worker}; nothing when it isn't on one. */
     private void keepTurn(Task task, String messageId, String runKey, String worker, String step, String session,
                           String mcpHash, String gatewayHash) {
@@ -1102,6 +1110,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         kinds.addAll(splitters.values());
         String kind = parentId != null ? TaskKind.GENERAL.storageName() : resolveKind(request, kinds);
         com.superagent.plugin.api.TaskHarness harness = harnesses.get(kind);
+        if ("coding".equals(kind) && blankToNull(request.brief()) == null
+                && (parentId != null || requirements(request.requirement()).isEmpty())) {
+            throw new IllegalArgumentException("编码任务需要说明要做什么、怎样算完成，或者关联一条需求");
+        }
         // A task belongs to the project of the agent that set it off; a subtask or follow-on, to its origin's.
         String from = parentId != null ? parentId : continuesFrom;
         String repo = blankToNull(request.repo());
@@ -1180,8 +1192,20 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             placed = runLocations.decideForTask(id, runOn, who, agentId, from);
         }
         boolean ownComputer = com.superagent.worker.hub.RunLocations.MY_COMPUTER.equals(placed);
-        if (ownComputer && task.model() != null) {
-            // On their own sign-in the CLI runs its own default model: a company model shown here would not be what ran.
+        if (selector != null && selector.taskModels() != null) {
+            var offered = selector.taskModels();
+            String cli = task.agentType().cliName();
+            String requestedModel = task.model();
+            if (requestedModel != null && offered.stream().noneMatch(m -> taskModelMatches(m, requestedModel, cli))) {
+                throw new IllegalArgumentException("模型 " + requestedModel + " 未启用、不可用或未允许用于任务，请在 Supported models 中检查配置。");
+            }
+            if (ownComputer && task.model() == null) {
+                String chosen = offered.stream().filter(m -> cli.equalsIgnoreCase(m.cli())).map(com.superagent.core.task.TaskModelSelector.ModelOption::model)
+                        .findFirst().orElseThrow(() -> new IllegalArgumentException("没有可用于任务的 " + cli + " 模型，请在 Supported models 中启用模型并打开 For tasks。"));
+                task = task.withModel(chosen, task.agentType(), null);
+            }
+        } else if (ownComputer && task.model() != null) {
+            // Legacy selectors do not expose a task-model allowlist.
             task = task.withModel(null, task.agentType(), null);
         }
         try {
@@ -1454,7 +1478,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** None of the company's Keys or model choices go to an employee's computer (v0.4 §7). */
     private AgentRunRequest onTheirAccount(AgentRunRequest request) {
-        return personalRuns == null ? request : personalRuns.onTheirAccount(request);
+        return personalRuns == null ? request : request.model() == null
+                ? personalRuns.onTheirAccount(request) : personalRuns.onTheirAccountForTask(request);
     }
 
     /** Where tasks run: the cloud, or their owner's computer (absent, in tests: the cloud). */
@@ -1659,6 +1684,17 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private java.util.Optional<com.superagent.core.task.TaskModelChoice> ownReviewer(
             Task task, java.util.Optional<com.superagent.core.task.TaskModelChoice> picked, List<String> able) {
         String dev = task.agentType().cliName();
+        var taskModels = selector == null ? null : selector.taskModels();
+        if (taskModels != null) {
+            var usable = taskModels.stream().filter(m -> able.contains(m.cli()))
+                    .filter(m -> placement != null && placement.modelsOnTheirComputer(task.createdBy(), m.cli()).contains(m.model()))
+                    .toList();
+            var other = usable.stream().filter(m -> !m.model().equals(task.model()) || !m.cli().equals(dev)).findFirst();
+            var selected = other.or(() -> usable.stream().findFirst());
+            return selected.map(m -> new com.superagent.core.task.TaskModelChoice(task.id(), 0,
+                    com.superagent.core.task.TaskModelChoice.BY_REVIEWER, null, null, m.model(), m.cli(), null,
+                    null, "评审使用这台电脑可运行且允许用于任务的模型 " + m.model() + "。", Instant.now()));
+        }
         if (picked.filter(c -> c.cli() != null && !c.cli().equals(dev)).isPresent()) {
             return picked.map(c -> ownReview(task, c));
         }
@@ -1698,12 +1734,17 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 c.createdAt());
     }
 
+    private static boolean taskModelMatches(com.superagent.core.task.TaskModelSelector.ModelOption option, String model, String cli) {
+        return model.equals(option.model()) && cli.equalsIgnoreCase(option.cli());
+    }
+
     private com.superagent.core.task.TaskModelChoice ownComputerChoice(Task task, boolean named, Instant at) {
         String cli = task.agentType().cliName();
         return new com.superagent.core.task.TaskModelChoice(task.id(), 1, com.superagent.core.task.TaskModelChoice.BY_USER,
-                null, null, cli + " 自己的默认模型", cli, null, null, "在员工自己的电脑上跑，用"
-                + (named ? "创建时指定的 " : "默认的 ") + cli + "，用员工本机登录的账号和它自己的默认模型（不用公司的 Key），"
-                + "所以不按公司的档位挑模型。", at);
+                null, null, task.model() == null ? cli + " 自己的默认模型" : task.model(), cli, null, null,
+                task.model() == null
+                        ? "在员工自己的电脑上跑，用" + (named ? "创建时指定的 " : "默认的 ") + cli + "，用本机登录账号的默认模型。"
+                        : "在员工自己的电脑上跑，用 " + cli + " 执行任务允许的模型 " + task.model() + "。", at);
     }
 
     /** Every model that passed its check, per CLI: what the task could have run on. */
@@ -2710,7 +2751,14 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
     }
 
-    private record TurnResult(String finalText, BigDecimal cost, boolean cancelled, boolean hitBudget) {
+    private record TurnResult(String finalText, BigDecimal cost, boolean cancelled, boolean hitBudget, boolean permissionDenied,
+                              long contextTokens) {
+        TurnResult(String finalText, BigDecimal cost, boolean cancelled, boolean hitBudget, boolean permissionDenied) {
+            this(finalText, cost, cancelled, hitBudget, permissionDenied, 0);
+        }
+        TurnResult(String finalText, BigDecimal cost, boolean cancelled, boolean hitBudget) {
+            this(finalText, cost, cancelled, hitBudget, false);
+        }
         TurnResult(String finalText, BigDecimal cost, boolean cancelled) {
             this(finalText, cost, cancelled, false);
         }
@@ -2792,6 +2840,13 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         AtomicReference<BigDecimal> estimated = new AtomicReference<>();
         String cli = task.agentType().cliName();
         String model = effectiveModel(task);
+        if (selector != null && selector.taskModels() != null) {
+            var offered = selector.taskModels();
+            if (model == null || offered.stream().noneMatch(m -> taskModelMatches(m, model, cli))) {
+                throw new IllegalArgumentException("任务模型 " + (model == null ? "未指定" : model)
+                        + " 不在已启用、可运行且允许任务使用的模型列表中，请在 Supported models 配置后重试。");
+            }
+        }
         // On an employee's own computer: their own sign-in, and their usage (v0.4 §7): no company Key is looked for, the
         // company needn't have one for that CLI at all.
         java.util.Optional<String> computerOf = personalRuns == null ? java.util.Optional.empty()
@@ -2826,6 +2881,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         // asks the model for its conclusion in the same conversation. The person's own stop goes through the parent.
         Cancellation turnScope = maxTools > 0 ? cancellation.child() : cancellation;
         AtomicInteger toolCalls = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicLong contextSeen = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicBoolean permissionDenied = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean usageReported = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean modelResponded = new java.util.concurrent.atomic.AtomicBoolean();
         // Whatever the run prints is shown and kept for everyone on the task: mask secrets first.
         com.superagent.core.security.SecretRedactor redactor = new com.superagent.core.security.SecretRedactor();
         // Taken back: its output comes again from the start; what was kept before the restart isn't kept twice.
@@ -2854,6 +2913,19 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 return; // let go at shutdown (it runs on, to be taken back), or said before the restart
             }
             if (event.type() == AgentEventType.TOKENS) {
+                java.util.List<com.superagent.core.usage.TokenUsage> used;
+                try {
+                    used = com.superagent.runtime.cli.Tokens.parse(event.payload());
+                } catch (RuntimeException e) {
+                    // Unreadable: the turn's tokens are lost either way, so leave it to recordMissing to keep a
+                    // usage_missing row — otherwise the spend vanishes with no trace.
+                    log.warn("task {}: unreadable token usage, no row kept: {}", task.id(), e.getMessage());
+                    return;
+                }
+                usageReported.set(true);
+                for (com.superagent.core.usage.TokenUsage u : used) {
+                    contextSeen.accumulateAndGet(u.contextTokens(), Math::max);
+                }
                 Double usd = usage == null ? null : usage.record(paying, event.payload(), meter.stats());
                 if (usd != null) {
                     estimated.accumulateAndGet(BigDecimal.valueOf(usd), (a, b) -> a == null ? b : a.add(b));
@@ -2864,7 +2936,23 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 try { turnCost.set(new BigDecimal(event.payload())); } catch (RuntimeException ignore) { /* keep 0 */ }
                 return; // cost metadata, not part of the visible output stream
             }
+            if ((event.type() == AgentEventType.TOOL_RESULT || event.type() == AgentEventType.ERROR)
+                    && event.payload() != null) {
+                String detail = event.payload().toLowerCase(java.util.Locale.ROOT);
+                if (!permissionDenied.get() && (detail.contains("operation not permitted")
+                        || detail.contains("permission denied") || detail.contains("permissionerror")
+                        || detail.contains("eacces") || detail.contains("eperm"))) {
+                    permissionDenied.set(true);
+                    // The run itself keeps going; record it, so a turn that cannot write is explainable afterwards.
+                    log.warn("task {}: the CLI reported a permission denial ({} event) in {}", task.id(), event.type(),
+                            task.workspaceDir());
+                }
+            }
             meter.see(event);
+            if (event.type() == AgentEventType.TEXT || event.type() == AgentEventType.THINKING
+                    || event.type() == AgentEventType.RESULT || event.type() == AgentEventType.TOOL_USE) {
+                modelResponded.set(true);
+            }
             if (event.type() == AgentEventType.THINKING) {
                 return; // not kept: the run log says what was done, not what was considered
             }
@@ -2944,7 +3032,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 .withThinkingTokens(independentCheck ? REVIEW_THINKING_TOKENS : null);
         // On a Worker its process runs under a key kept with the turn, so a restart can take it back (v0.4 §11).
         String worker = turnRuns == null ? null : workerOf(task);
-        String runKey = worker == null ? null : prior != null ? prior.runKey() : messageId + ".1";
+        String runKey = worker == null ? null : prior != null ? prior.runKey() : freshRunKey(messageId) + ".1";
         if (prior != null) {
             if (grant != null) {
                 mcpGrants.standInAdopted(prior.mcpTokenHash(), grant.token());
@@ -2957,7 +3045,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         String mcpHash = grant == null ? null : com.superagent.core.process.RunAdoption.hash(grant.token());
         String gatewayHash = managedRun == null ? null : com.superagent.core.process.RunAdoption.hash(managedRun.revokeToken());
-        try {
+        try (var retryKeys = com.superagent.runtime.process.Processes.onRetryKey(
+                key -> keepTurn(task, messageId, key, worker, step, agentSessionId, mcpHash, gatewayHash))) {
             keepTurn(task, messageId, runKey, worker, step, agentSessionId, mcpHash, gatewayHash);
             timer.attemptStarted();
             try {
@@ -2975,7 +3064,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     redactor.add(next.get().credential());
                     log.info("task {}: retrying the turn on endpoint {}", task.id(), next.get().id());
                     error.set(null);
-                    String again = runKey == null ? null : messageId + ".2";
+                    String again = runKey == null ? null : runKey.replaceAll("\\.\\d+$", "") + ".2";
                     keepTurn(task, messageId, again, worker, step, agentSessionId, mcpHash, gatewayHash);
                     timer.attemptStarted();
                     try {
@@ -3007,6 +3096,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             return new TurnResult("", BigDecimal.ZERO, true, false); // runs on on its Worker; the next start takes it back
         }
 
+        if (usage != null && modelResponded.get() && !usageReported.get()) {
+            usage.recordMissing(paying, model, meter.stats());
+        }
+
         // The turn was cut at its tool-call budget (not by the person): what it said so far is still kept.
         boolean hitBudget = turnScope != cancellation && turnScope.cancelledOnItsOwn();
         // A RESULT with no text (the CLI sometimes streams the answer and leaves the result empty) must not
@@ -3028,7 +3121,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         // (a plan's own figure), which the company's books don't take.
         boolean ownSignIn = personalRuns != null && personalRuns.ownerOf(task.workspaceDir()).isPresent();
         BigDecimal cost = estimated.get() != null ? estimated.get() : ownSignIn ? BigDecimal.ZERO : turnCost.get();
-        return new TurnResult(finalText, cost, cancellation.isCancelled(), hitBudget);
+        return new TurnResult(finalText, cost, cancellation.isCancelled(), hitBudget, permissionDenied.get(),
+                contextSeen.get());
     }
 
     /** Single-pass execution for non-coding tasks: run the turn, then settle to a terminal/confirmation status. */
@@ -3239,7 +3333,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             TurnResult r = executeTurn(task, prompt, conversation, first, false, null, c, label);
             addSpend(task.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget(), r.permissionDenied(), r.contextTokens());
         }
 
         @Override
@@ -3249,7 +3343,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             // It judges what it's shown: it may read, never change the work or reach out (files, MCP, connectors).
             TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, true, true);
             addSpend(task.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget(), r.permissionDenied(), r.contextTokens());
         }
 
         @Override
@@ -3262,7 +3356,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             TurnResult r = executeTurn(on, prompt, conversation, first, false, null, c,
                     label == null ? null : label + " · " + model.model());
             addSpend(task.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget(), r.permissionDenied(), r.contextTokens());
         }
 
         @Override
@@ -3274,7 +3368,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     label == null ? null : (model == null ? label : label + " · " + model.model()),
                     false, false, maxTools);
             addSpend(task.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget(), r.permissionDenied(), r.contextTokens());
         }
 
         @Override
@@ -3509,7 +3603,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             // maxTools ends an exploration that goes round in circles before it costs a model call per file.
             TurnResult r = executeTurn(on, prompt, conversation, true, false, null, c, label, true, true, maxTools);
             addSpend(on.id(), r.cost());
-            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget());
+            return new Turn(r.finalText(), r.cost(), r.cancelled(), r.hitBudget(), r.permissionDenied(), r.contextTokens());
         }
 
         @Override

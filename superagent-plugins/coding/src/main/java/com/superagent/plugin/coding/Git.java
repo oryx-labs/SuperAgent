@@ -262,6 +262,27 @@ final class Git {
         }
     }
 
+    /** Preserve the actual compiler/test failure before the noisy tail of build output. */
+    static String diagnostic(String output, int limit) {
+        if (output == null || output.isBlank()) return "";
+        String[] lines = output.replaceAll("\\u001B\\[[;\\d]*m", "").split("\\R");
+        StringBuilder failures = new StringBuilder();
+        int context = 0;
+        for (String line : lines) {
+            if (line.contains("[ERROR]") || line.contains("<<< FAILURE") || line.contains("<<< ERROR")
+                    || line.contains("AssertionError") || line.contains("AssertionFailedError")
+                    || line.stripLeading().startsWith("expected:") || line.stripLeading().startsWith("but was:")) {
+                context = 3;
+            }
+            if (context > 0) {
+                failures.append(line).append('\n');
+                context--;
+                if (failures.length() >= limit) break;
+            }
+        }
+        return failures.isEmpty() ? tail(output, limit) : failures.substring(0, Math.min(limit, failures.length()));
+    }
+
     private static Thread pump(InputStream in, ByteArrayOutputStream sink) {
         Thread t = new Thread(() -> {
             try (in) {

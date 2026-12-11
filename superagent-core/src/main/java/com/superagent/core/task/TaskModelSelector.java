@@ -11,6 +11,11 @@ public interface TaskModelSelector {
 
     boolean enabled();
 
+    /** Runnable, enabled models open to tasks; null means this selector does not provide an allowlist. */
+    default java.util.List<ModelOption> taskModels() { return null; }
+
+    record ModelOption(String model, String cli) { }
+
     /**
      * Judges the task about to run and picks its model; never empty while enabled and some model can run (when the
      * judging fails the result says so and falls back to the default tier). Takes a while: it asks a model.

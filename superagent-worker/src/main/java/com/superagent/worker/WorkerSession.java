@@ -276,6 +276,7 @@ public final class WorkerSession implements Channel.Receiver {
                     timer.schedule(this::forgetEnded, grace.toMillis() + 1000, java.util.concurrent.TimeUnit.MILLISECONDS);
                 }
             }, s.spec().company(), spoolOf(s.run()));
+            p.enablePermissionDiagnostics(spec);
             p.fillFilesMcp(opened);
             if (spec.workdir() != null && !spec.workdir().toString().startsWith("${")) {
                 workdirs.put(s.run(), spec.workdir().toAbsolutePath().normalize());

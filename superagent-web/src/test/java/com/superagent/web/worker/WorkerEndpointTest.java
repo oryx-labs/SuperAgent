@@ -1,5 +1,6 @@
 package com.superagent.web.worker;
 
+import com.superagent.api.ApiPaths;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.runtime.process.LocalProcessLauncher;
@@ -40,7 +41,7 @@ class WorkerEndpointTest {
         if (auth != null) {
             b.header("Authorization", auth);
         }
-        Throwable t = catchThrowable(() -> b.buildAsync(URI.create("ws://127.0.0.1:" + port + "/api/v1/workers/connect"),
+        Throwable t = catchThrowable(() -> b.buildAsync(URI.create("ws://127.0.0.1:" + port + ApiPaths.WORKER_CONNECT),
                 new WebSocket.Listener() { }).join().abort());
         if (t == null) {
             return 101;
@@ -50,22 +51,25 @@ class WorkerEndpointTest {
     }
 
     @Test
-    void aWrongMissingReplacedOrRevokedSecretGetsNoSocket() throws Exception {
+    void aWrongMissingDisabledOrDeletedSecretGetsNoSocket() throws Exception {
         assertThat(status(null)).isEqualTo(401);
         assertThat(status("Bearer lwk_not-a-credential")).isEqualTo(401);
 
         WorkerOverWebSocket w = WorkerOverWebSocket.shared();
         WorkerService service = w.app.getBean(WorkerService.class);
-        String token = TenantContext.call(Company.DEFAULT_ID, () -> service.newRegistrationToken("root"));
-        assertThat(status("Bearer " + token)).as("the registration token").isEqualTo(101);
-        TenantContext.call(Company.DEFAULT_ID, () -> service.newRegistrationToken("root"));
-        assertThat(status("Bearer " + token)).as("replaced by a newer one").isEqualTo(401);
+        WorkerService.NewToken token = TenantContext.call(Company.DEFAULT_ID, () -> service.newToken("Default", "root"));
+        assertThat(status("Bearer " + token.secret())).as("a registration token").isEqualTo(101);
+        WorkerService.NewToken second = TenantContext.call(Company.DEFAULT_ID, () -> service.newToken("Other", "root"));
+        assertThat(status("Bearer " + token.secret())).as("several work at once").isEqualTo(101);
+        TenantContext.run(Company.DEFAULT_ID, () -> service.updateToken(token.token().id(), null, true));
+        assertThat(status("Bearer " + token.secret())).as("disabled").isEqualTo(401);
+        assertThat(status("Bearer " + second.secret())).as("the other still registers").isEqualTo(101);
 
-        // A second Worker registers, is given its credential, and is revoked.
-        String fresh = TenantContext.call(Company.DEFAULT_ID, () -> service.newRegistrationToken("root"));
+        // A second Worker registers, is given its credential, and is deleted.
+        String fresh = second.secret();
         int port = ((ServletWebServerApplicationContext) w.app).getWebServer().getPort();
         WorkerCredential credential = WorkerCredential.of(fresh);
-        URI server = URI.create("ws://127.0.0.1:" + port + "/api/v1/workers/connect");
+        URI server = URI.create("ws://127.0.0.1:" + port + ApiPaths.WORKER_CONNECT);
         try (WorkerClient other = new WorkerClient(server, credential, "other", List.of(), Map.of(),
                 () -> new WorkerSession(new LocalProcessLauncher(null), new LocalWorkspaceFiles()))) {
             other.start();
@@ -74,7 +78,7 @@ class WorkerEndpointTest {
             assertThat(status("Bearer " + credential.current())).isEqualTo(101);
             String id = w.app.getBean(WorkerRegistry.class).online().stream().filter(i -> !i.equals(w.workerId))
                     .findFirst().orElseThrow();
-            TenantContext.run(Company.DEFAULT_ID, () -> service.revoke(id));
+            TenantContext.run(Company.DEFAULT_ID, () -> service.delete(id));
             assertThat(status("Bearer " + credential.current())).isEqualTo(401);
             long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
             while (!other.stopped() && System.nanoTime() < until) {

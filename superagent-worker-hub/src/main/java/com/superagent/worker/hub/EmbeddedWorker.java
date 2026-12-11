@@ -36,6 +36,25 @@ public class EmbeddedWorker implements SmartLifecycle {
     private static final List<String> NOT_PASSED_ON = List.of("SUPERAGENT_STORAGE_", "SPRING_", "SUPERAGENT_WORKER_TOKEN");
 
     private final WorkerService workers;
+    private com.superagent.core.provider.ModelProviderStore providers;
+    private com.superagent.core.provider.ProviderCredentialStore providerCredentials;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviders(com.superagent.core.provider.ModelProviderStore providers) {
+        this.providers = providers;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProviderCredentials(com.superagent.core.provider.ProviderCredentialStore credentials) {
+        this.providerCredentials = credentials;
+    }
+
+    boolean probeQoder() {
+        return providers != null && providerCredentials != null && com.superagent.core.tenant.TenantContext.call(
+                com.superagent.core.tenant.Company.DEFAULT_ID,
+                () -> providers.findByKey("qoder").map(com.superagent.core.provider.ModelProvider::enabled).orElse(false)
+                        && providerCredentials.list("qoder").stream().anyMatch(com.superagent.core.provider.ProviderCredential::usable));
+    }
     private final boolean enabled;
     private final String binary;
     private final Path dataDir;
@@ -123,6 +142,7 @@ public class EmbeddedWorker implements SmartLifecycle {
         Map<String, String> env = pb.environment();
         env.keySet().removeIf(k -> NOT_PASSED_ON.stream().anyMatch(k::startsWith));
         env.put("SUPERAGENT_WORKER_CREDENTIAL", credential);
+        env.put("SUPERAGENT_WORKER_PROBE_QODER", Boolean.toString(probeQoder()));
         pb.inheritIO();
         log.info("starting the embedded Worker: {}", binary);
         return pb.start();
@@ -151,6 +171,8 @@ public class EmbeddedWorker implements SmartLifecycle {
     /** Asks it to stop (it ends its runs), forced after a while. */
     @Override
     public void stop() {
+        long started = System.nanoTime();
+        log.info("shutdown: stopping embedded Worker");
         stopping = true;
         running = false;
         Thread t = supervisor;
@@ -169,6 +191,7 @@ public class EmbeddedWorker implements SmartLifecycle {
                 p.destroyForcibly();
             }
         }
+        log.info("shutdown: embedded Worker stopped in {} ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
     @Override

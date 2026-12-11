@@ -6,8 +6,6 @@ import com.superagent.core.connector.ConnectorCredentialStore;
 import com.superagent.core.security.SecretCipher;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
-import com.superagent.core.verification.LoginConfigLog;
-import com.superagent.core.verification.LoginConfigLogStore;
 import com.superagent.platform.sms.SmsService;
 import org.junit.jupiter.api.Test;
 
@@ -68,24 +66,26 @@ class LoginSettingsServiceTest {
             }
         };
 
-        Map<String, List<com.superagent.core.settings.SettingsChangeLog>> logsByCompany = new HashMap<>();
-        SettingsChangeLogService logService = new SettingsChangeLogService(
-                new com.superagent.core.settings.SettingsChangeLogStore() {
+        Map<String, List<com.superagent.core.audit.AuditEvent>> auditByCompany = new HashMap<>();
+        AuditService auditService = new AuditService(new com.superagent.core.audit.AuditEventStore() {
             @Override
-            public void append(com.superagent.core.settings.SettingsChangeLog entry) {
-                logsByCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, entry);
+            public void append(com.superagent.core.audit.AuditEvent event) {
+                auditByCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, event);
             }
 
             @Override
-            public List<com.superagent.core.settings.SettingsChangeLog> listRecent(String area, int limit) {
-                return logsByCompany.getOrDefault(TenantContext.require(), List.of()).stream()
-                        .filter(e -> area == null || area.equals(e.area())).limit(limit).toList();
+            public AuditPage query(com.superagent.core.audit.AuditQuery q) {
+                List<com.superagent.core.audit.AuditEvent> all = auditByCompany.getOrDefault(TenantContext.require(), List.of());
+                List<com.superagent.core.audit.AuditEvent> hit = all.stream()
+                        .filter(e -> q.actions() == null || q.actions().isEmpty() || q.actions().contains(e.action()))
+                        .toList();
+                return new AuditPage(hit, hit.size(), Math.max(1, q.page()), Math.max(1, q.size()));
             }
         });
 
         String testKey = Base64.getEncoder().encodeToString(new byte[32]);
         SmsService smsService = new SmsService(credStore, new SecretCipher(testKey, "unused"));
-        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, logService);
+        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, auditService);
 
         TenantContext.run("acme", () -> {
             LoginSettingsDto def = service.get();
@@ -97,12 +97,12 @@ class LoginSettingsServiceTest {
             assertThat(def.dailyLimit()).isEqualTo(10);
 
             assertThatThrownBy(() -> service.update(new LoginSettingsDto(
-                    false, false, null, null, null, null, null, null, null, null, null, null), "alice"))
+                    false, false, null, null, null, null, null, null, null, null, null), "alice"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("不能同时关闭");
 
             LoginSettingsDto updated = service.update(new LoginSettingsDto(
-                    true, true, "aliyun", "AcmeSign", "SMS_999", "AK_1", "SK_1", null, 10, 90, 15, null), "alice");
+                    true, true, "aliyun", "AcmeSign", "SMS_999", "AK_1", "SK_1", null, 10, 90, 15), "alice");
             assertThat(updated.phoneEnabled()).isTrue();
             assertThat(updated.signName()).isEqualTo("AcmeSign");
             assertThat(updated.loginTemplateCode()).isEqualTo("SMS_999");
@@ -112,21 +112,21 @@ class LoginSettingsServiceTest {
             assertThat(service.codeTtl()).isEqualTo(Duration.ofMinutes(10));
             assertThat(service.resendInterval()).isEqualTo(Duration.ofSeconds(90));
             assertThat(service.dailyLimit()).isEqualTo(15);
-            assertThat(updated.logs()).extracting(LoginSettingsDto.LogEntry::field)
-                    .contains("phoneEnabled", "signName", "loginTemplateCode", "codeTtlMinutes", "resendIntervalSeconds", "dailyLimit");
-            assertThat(updated.logs()).filteredOn(l -> "phoneEnabled".equals(l.field())).first()
-                    .satisfies(l -> {
-                        assertThat(l.oldValue()).isEqualTo("false");
-                        assertThat(l.newValue()).isEqualTo("true");
-                        assertThat(l.actor()).isEqualTo("alice");
-                    });
+            assertThat(auditByCompany.get("acme")).extracting(com.superagent.core.audit.AuditEvent::action)
+                    .contains("login.update");
+            assertThat(auditByCompany.get("acme")).anySatisfy(e -> {
+                assertThat(e.action()).isEqualTo("login.update");
+                assertThat(e.targetId()).isEqualTo("phoneEnabled");
+                assertThat(e.actor()).isEqualTo("alice");
+                assertThat(e.detail()).contains("false → true");
+            });
         });
 
         TenantContext.run("other", () -> {
             LoginSettingsDto other = service.get();
             assertThat(other.phoneEnabled()).isFalse();
             assertThat(other.signName()).isEmpty();
-            assertThat(other.logs()).isEmpty();
+            assertThat(other.phoneEnabled()).isFalse();
         });
     }
 }

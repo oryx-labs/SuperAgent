@@ -231,4 +231,15 @@ class ModelPriceServiceTest {
                 .map(com.superagent.api.provider.ModelPricesDto.Model::id)
                 .findFirst().orElse(null);
     }
+    @Test
+    void gatewayAliasesUseClearlyMarkedReferencePricesOnlyForMatchingFamilyAndVersion() {
+        prices.setPrice("claude-opus-5-5", 4.0, 20.0, null, null);
+        assertThat(prices.price("MaaS_Cl_Opus_5.5_20260922_ULT")).get()
+                .satisfies(p -> { assertThat(p.input()).isEqualTo(4.0); assertThat(p.source()).isEqualTo("reference:claude-opus-5-5"); });
+        assertThat(prices.price("MaaS_Cl_Opus_99.9_unknown")).isEmpty();
+        prices.setPrice("MaaS_Cl_Opus_5.5_20260922_ULT", 8.0, 30.0, null, null);
+        assertThat(prices.price("MaaS_Cl_Opus_5.5_20260922_ULT")).get()
+                .satisfies(p -> { assertThat(p.input()).isEqualTo(8.0); assertThat(p.source()).doesNotStartWith("reference:"); });
+    }
+
 }

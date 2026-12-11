@@ -34,11 +34,14 @@ public final class ApiPaths {
     public static final String ADMIN_REQUIREMENT_SOURCE = V1 + "/admin/requirement-source";
     /** How the company's and each project's names and terms are written (subtitles spell by it). */
     public static final String GLOSSARY = V1 + "/glossary";
-    /** The company's Workers (admins); {@code /connect} is where a Worker connects, with its token. */
+    /** The company's Workers, managed by admins. */
     public static final String WORKERS = V1 + "/workers";
+    /** The tokens new Workers register with (the platform operator's; several may exist). */
+    public static final String WORKER_TOKENS = WORKERS + "/registration-tokens";
     /** The signed-in employee's own computers (personal Workers). */
     public static final String MY_COMPUTERS = V1 + "/my-computers";
-    public static final String WORKER_CONNECT = WORKERS + "/connect";
+    /** The WebSocket endpoint for Worker registration and heartbeats; kept outside the Worker resource namespace. */
+    public static final String WORKER_CONNECT = V1 + "/worker/connect";
     /** A large file between the control plane and a Worker: a one-time slot, with the Worker's token. */
     public static final String WORKER_TRANSFER = WORKERS + "/transfer";
     /** A run's files, for its Worker's file MCP: with the run's own token (v0.4 §3). */
@@ -77,7 +80,7 @@ public final class ApiPaths {
     public static final String ADMIN_USAGE = V1 + "/admin/usage";
 
     /** The organisation: managers and teams (admin). */
-    public static final String ORG = V1 + "/admin/org";
+    public static final String ORG = V1 + "/org";
     /** Where Files keeps content: the store new files go to, and each store's settings (admin). */
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
     /** What each model that can run costs (admins). */
@@ -113,6 +116,9 @@ public final class ApiPaths {
 
     /** The signed-in user's to-do home page: decisions, actions, finished work, heads-ups. */
     public static final String NOTICES = V1 + "/notices";
+
+    /** The company's audit trail: admins see all of it, a member only their own sign-ins. */
+    public static final String AUDIT = V1 + "/audit";
 
     /** Admin employee handover: preview and execute ownership transfer. */
     public static final String HANDOVER = V1 + "/admin/handover";

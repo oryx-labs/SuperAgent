@@ -42,17 +42,20 @@ public class PhoneLoginController {
     private final LoginSettingsService loginSettings;
     private final CompanyService companies;
     private final CompanyStore companyStore;
+    private final com.superagent.platform.settings.AuditService audit;
     private final SecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
     public PhoneLoginController(
             PhoneLoginService phoneLogin,
             LoginSettingsService loginSettings,
             CompanyService companies,
-            CompanyStore companyStore) {
+            CompanyStore companyStore,
+            com.superagent.platform.settings.AuditService audit) {
         this.phoneLogin = phoneLogin;
         this.loginSettings = loginSettings;
         this.companies = companies;
         this.companyStore = companyStore;
+        this.audit = audit;
     }
 
     @PostMapping(ApiPaths.AUTH_PHONE_CODE)
@@ -87,6 +90,8 @@ public class PhoneLoginController {
         session.setAttribute(AuthController.SESSION_LOGIN_METHOD, PhoneLoginService.METHOD_PHONE);
         securityContextRepository.saveContext(context, request, response);
 
+        TenantContext.run(account.companyId(), () ->
+                audit.recordLogin(u.id(), u.username(), PhoneLoginService.METHOD_PHONE, true, null));
         List<String> roles = principal.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .map(a -> a.startsWith("ROLE_") ? a.substring(5) : a)

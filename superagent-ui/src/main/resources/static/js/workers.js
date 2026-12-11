@@ -2,48 +2,124 @@
 // Classic script sharing one global scope with the others; index.html loads them in order.
 "use strict";
 
-// The registration token is shown once, inside the command that starts a Worker; the server keeps only its hash.
-// Only the platform operator's admins manage Workers (others get a 403 for the list and see a note instead).
-// Everything a Worker reported about itself is shown as text (textContent), never as markup.
+// Three tabs: the company's own rules for its people's computers (admins of any company), the platform's Workers, and
+// the registration tokens new ones register with (the platform operator's admins). A registration token is shown once,
+// inside the command that starts a Worker; the server keeps only its hash. Everything a Worker reported about itself
+// is shown as text (textContent), never as markup.
 Object.assign(api, {
   wkList: () => fetch("/api/v1/workers"),
-  wkNewToken: () => kbPost("/api/v1/workers/registration-token", {}),
-  wkToken: () => fetch("/api/v1/workers/registration-token"),
-  wkDrain: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/drain", {}),
-  wkResume: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/resume", {}),
-  wkRevoke: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/revoke", {}),
+  wkDisable: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/disable", {}),
+  wkEnable: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/enable", {}),
+  wkDeleteWorker: id => fetch("/api/v1/workers/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
+  wkTokens: () => fetch("/api/v1/workers/registration-tokens"),
+  wkNewToken: body => kbPost("/api/v1/workers/registration-tokens", body),
+  wkUpdateToken: (id, body) => fetch("/api/v1/workers/registration-tokens/" + encodeURIComponent(id), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  wkDeleteToken: id => fetch("/api/v1/workers/registration-tokens/" + encodeURIComponent(id),
+    { method: "DELETE" }).then(kbJson),
+  wkBasic: () => fetch("/api/v1/settings/personal-workers").then(kbJson),
+  wkSaveBasic: body => fetch("/api/v1/settings/personal-workers", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
 });
 
 const wkEl = {
-  add: document.getElementById("wkAdd"),
+  tabs: document.getElementById("wkTabs"),
   operatorOnly: document.getElementById("wkOperatorOnly"),
+  tokenOnly: document.getElementById("wkTokenOnly"),
   manage: document.getElementById("wkManage"),
+  tokensManage: document.getElementById("wkTokensManage"),
+  add: document.getElementById("wkAdd"),
   created: document.getElementById("wkCreated"),
   cmd: document.getElementById("wkCmd"),
   copy: document.getElementById("wkCopy"),
   done: document.getElementById("wkCreatedDone"),
   rows: document.getElementById("wkRows"),
-  token: document.getElementById("wkToken"),
+  tokenRows: document.getElementById("wkTokenRows"),
+  tokensEmpty: document.getElementById("wkTokensEmpty"),
   empty: document.getElementById("wkEmpty"),
 };
 
+// Which machines take work: this server's own Worker, and employees' own computers (saved on their own endpoint).
+const wkBasic = {
+  local: document.getElementById("wkLocalWorker"),
+  personal: document.getElementById("wkPersonalWorkers"),
+  wait: document.getElementById("wkPersonalWait"),
+  defaultRun: document.getElementById("wkPersonalDefault"),
+  companyPays: document.getElementById("wkPersonalCompanyPays"),
+  save: document.getElementById("wkBasicSave"),
+};
+
+async function loadWkBasic() {
+  const p = await api.getPersonalWorkers();
+  const s = (p && p.data) || {};
+  wkBasic.local.checked = s.localAllowed !== false;
+  wkBasic.personal.checked = !!s.allowed;
+  wkBasic.wait.value = s.offlineWaitMinutes ?? "";
+  wkBasic.defaultRun.value = s.defaultRunOn === "my_computer" ? "my_computer" : "cloud";
+  wkBasic.companyPays.checked = s.companyPays !== false;
+}
+
+wkBasic.save.addEventListener("click", async () => {
+  try {
+    const res = await api.putPersonalWorkers({
+      localAllowed: wkBasic.local.checked,
+      allowed: wkBasic.personal.checked,
+      offlineWaitMinutes: wkBasic.wait.value === "" ? null : Number(wkBasic.wait.value),
+      defaultRunOn: wkBasic.defaultRun.value,
+      companyPays: wkBasic.companyPays.checked,
+    });
+    if (!res || !res.data) throw new Error((res && res.message) || "no data");
+    await loadWkBasic();
+    showToast(L("settings.saved"));
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// ---------- the three tabs ----------
+
+let wkTab = "basic";
+
+function wkShowTab(tab) {
+  wkTab = tab;
+  wkEl.tabs.querySelectorAll("[data-wk-tab]").forEach(b => {
+    const on = b.dataset.wkTab === tab;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll("[data-wk-panel]").forEach(p => { p.hidden = p.dataset.wkPanel !== tab; });
+}
+wkEl.tabs.addEventListener("click", e => {
+  const b = e.target.closest("[data-wk-tab]");
+  if (b) wkShowTab(b.dataset.wkTab);
+});
+
+// ---------- loading: the basic configuration, then (the operator's) Workers and tokens ----------
+
 async function loadWorkers() {
+  wkShowTab(wkTab);
+  // The basic configuration is any company admin's; the list of machines only the platform operator's (v0.4 §7).
+  try { await loadWkBasic(); } catch (e) { showToast(e.message, true); }
   try {
     const res = await api.wkList();
-    const manages = res.status !== 403;
-    wkEl.add.hidden = !manages;
+    const manages = res.status !== 403; // the service refuses every other company's admins
     wkEl.manage.hidden = !manages;
+    wkEl.tokensManage.hidden = !manages;
     wkEl.operatorOnly.hidden = manages;
+    wkEl.tokenOnly.hidden = manages;
+    wkEl.add.hidden = !manages;
     if (manages) {
       renderWorkers(await kbJson(res));
-      const token = await kbJson(await api.wkToken());
-      wkEl.token.textContent = token && token.createdAt
-        ? L("wk.tokenAt", { time: new Date(token.createdAt).toLocaleString() }) : L("wk.tokenNone");
+      renderTokens(await kbJson(await api.wkTokens()));
     }
   } catch (e) {
     showToast(e.message, true);
   }
 }
+
+// ---------- the Workers ----------
 
 function renderWorkers(workers) {
   wkEl.empty.hidden = workers.length > 0;
@@ -65,10 +141,11 @@ function wkRow(w) {
   const dot = document.createElement("span");
   dot.className = "wk-dot" + (w.online ? " is-on" : "");
   status.append(dot, document.createTextNode(L(w.online ? "wk.online" : "wk.offline")));
-  if (w.state === "DRAINING" || w.state === "REVOKED") {
+  if (!w.online && w.id === "embedded") status.appendChild(wkTip("wk.embeddedOfflineTip"));
+  if (w.state === "DRAINING") {
     const s = document.createElement("div");
     s.className = "wk-labels";
-    s.textContent = L("wk.status." + w.state);
+    s.textContent = L("wk.status.DRAINING");
     status.appendChild(s);
   }
   const refused = wkInfo(w).refused;
@@ -98,9 +175,15 @@ function wkRow(w) {
   seen.textContent = w.lastSeenAt ? relativeTime(w.lastSeenAt) : L("wk.never");
   const actions = document.createElement("td");
   actions.className = "ctable__actions-col";
-  if (w.state !== "DRAINING" && w.state !== "REVOKED") actions.appendChild(wkButton("wk.drain", () => wkDrain(w)));
-  if (w.state === "DRAINING") actions.appendChild(wkButton("wk.resume", async () => { await api.wkResume(w.id); loadWorkers(); }));
-  if (w.state !== "REVOKED") actions.appendChild(wkButton("wk.revoke", () => wkRevoke(w), true));
+  const acts = document.createElement("div");
+  acts.className = "cell-actions";
+  if (w.state === "DRAINING") {
+    acts.appendChild(wkButton("wk.enable", () => wkChange(() => api.wkEnable(w.id))));
+  } else {
+    acts.appendChild(wkButton("wk.disable", () => wkDisable(w)));
+  }
+  acts.appendChild(wkButton("wk.delete", () => wkDeleteWorker(w), true));
+  actions.appendChild(acts);
   tr.append(name, status, machine, seen, actions);
   return tr;
 }
@@ -135,6 +218,16 @@ function wkInfo(w) {
   try { return (w.info && JSON.parse(w.info)) || {}; } catch (e) { return {}; }
 }
 
+/** Runs a token/Worker change; a refusal (say, tasks still running) is shown, not swallowed. */
+async function wkChange(fn) {
+  try {
+    await fn();
+    await loadWorkers();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
 function wkButton(key, onClick, danger) {
   const btn = document.createElement("button");
   btn.type = "button";
@@ -144,31 +237,106 @@ function wkButton(key, onClick, danger) {
   return btn;
 }
 
-function wkDrain(w) {
+function wkTip(key) {
+  const tip = document.createElement("span");
+  tip.className = "tip";
+  tip.tabIndex = 0;
+  tip.setAttribute("role", "button");
+  tip.setAttribute("aria-label", "?");
+  const bubble = document.createElement("span");
+  bubble.className = "tip__bubble";
+  bubble.setAttribute("role", "tooltip");
+  bubble.textContent = L(key);
+  tip.append("?", bubble);
+  return tip;
+}
+
+/** No new tasks; what it runs goes on (a run there is never taken from it). */
+function wkDisable(w) {
   kbOpenModal({
-    title: L("wk.drainTitle", { name: w.name }), submit: L("wk.drain"), message: L("wk.drainMsg"),
-    action: async () => { await api.wkDrain(w.id); loadWorkers(); },
+    title: L("wk.disableTitle", { name: w.name }), submit: L("wk.disable"), message: L("wk.disableMsg"),
+    action: async () => { await api.wkDisable(w.id); loadWorkers(); },
   });
 }
 
-function wkRevoke(w) {
+/** Off the list; the server refuses while it still runs anything (say so, with what to do). */
+function wkDeleteWorker(w) {
   kbOpenModal({
-    title: L("wk.revokeTitle", { name: w.name }), submit: L("wk.revoke"), danger: true, message: L("wk.revokeMsg"),
-    action: async () => { await api.wkRevoke(w.id); loadWorkers(); },
+    title: L("wk.deleteWorkerTitle", { name: w.name }), submit: L("wk.delete"), danger: true,
+    message: L("wk.deleteWorkerMsg"),
+    action: async () => { await api.wkDeleteWorker(w.id); loadWorkers(); },
+  });
+}
+
+// ---------- the registration tokens ----------
+
+function renderTokens(tokens) {
+  wkEl.tokensEmpty.hidden = tokens.length > 0;
+  wkEl.tokenRows.replaceChildren(...tokens.map(wkTokenRow));
+}
+
+function wkTokenRow(t) {
+  const tr = document.createElement("tr");
+  if (t.disabled) tr.classList.add("is-disabled");
+  const name = document.createElement("td");
+  const b = document.createElement("b");
+  b.textContent = t.name;
+  name.appendChild(b);
+  const creator = document.createElement("td");
+  creator.textContent = t.createdBy || "—";
+  const status = document.createElement("td");
+  const dot = document.createElement("span");
+  dot.className = "wk-dot" + (t.disabled ? "" : " is-on");
+  status.append(dot, document.createTextNode(L(t.disabled ? "wk.tokenOff" : "wk.tokenOn")));
+  const created = document.createElement("td");
+  created.textContent = t.createdAt ? new Date(t.createdAt).toLocaleString() : "—";
+  const used = document.createElement("td");
+  used.textContent = t.lastUsedAt ? relativeTime(t.lastUsedAt) : L("wk.neverUsed");
+  const actions = document.createElement("td");
+  actions.className = "ctable__actions-col";
+  const tacts = document.createElement("div");
+  tacts.className = "cell-actions";
+  tacts.appendChild(wkButton("wk.rename", () => wkRenameToken(t)));
+  tacts.appendChild(wkButton(t.disabled ? "wk.enable" : "wk.disable",
+    () => wkChange(() => api.wkUpdateToken(t.id, { disabled: !t.disabled }))));
+  tacts.appendChild(wkButton("wk.delete", () => wkDeleteToken(t), true));
+  actions.appendChild(tacts);
+  tr.append(name, status, creator, created, used, actions);
+  return tr;
+}
+
+/** Only the name changes (the token can't: make another one instead). */
+function wkRenameToken(t) {
+  kbOpenModal({
+    title: L("wk.renameTitle"), submit: L("common.save"), name: t.name, nameLabel: L("wk.tokenName"),
+    action: async () => {
+      const value = kel.nameInput.value.trim();
+      if (!value) throw new Error(L("wk.tokenName"));
+      await api.wkUpdateToken(t.id, { name: value, disabled: t.disabled });
+      loadWorkers();
+    },
+  });
+}
+
+function wkDeleteToken(t) {
+  kbOpenModal({
+    title: L("wk.deleteTokenTitle", { name: t.name }), submit: L("wk.delete"), danger: true,
+    message: L("wk.deleteTokenMsg"),
+    action: async () => { await api.wkDeleteToken(t.id); loadWorkers(); },
   });
 }
 
 wkEl.add.addEventListener("click", () => {
   kbOpenModal({
-    title: L("wk.addTitle"), submit: L("wk.create"), message: L("wk.addMsg"),
+    title: L("wk.addTitle"), submit: L("wk.create"), message: L("wk.addMsg"), name: "", nameLabel: L("wk.tokenName"),
     action: async () => {
-      const made = await api.wkNewToken();
+      const made = await api.wkNewToken({ name: kel.nameInput.value.trim() });
       wkShowCommand(made.token);
     },
   });
 });
 
-/** The one time the token is seen: in the lines that go into a Worker's config/worker.env. */
+/** The one time a token is seen: in the lines that go into a Worker's config/worker.env. */
 function wkShowCommand(token) {
   wkEl.cmd.textContent = "# " + L("wk.cmdEnv") + "\n"
     + "SUPERAGENT_CONTROL_URL=" + location.origin + "\n"
@@ -224,6 +392,12 @@ async function loadMyComputers() {
     const d = await kbJson(await api.mcList());
     mcEl.add.hidden = !d.allowed;
     mcEl.off.hidden = d.allowed;
+    const local = document.getElementById("mcLocal");
+    if (local) {
+      local.hidden = false;
+      local.textContent = d.localAllowed === false
+        ? L("mc.localOff") : (d.localOnline ? L("mc.localOn") : L("mc.localWaiting"));
+    }
     const mine = d.computers || [];
     mcEl.table.hidden = mine.length === 0;
     mcEl.empty.hidden = mine.length > 0 || !d.allowed;
@@ -386,55 +560,6 @@ mcEl.done.addEventListener("click", () => {
   mcEl.created.hidden = true;
   loadMyComputers();
 });
-
-// ---------- Where I run an agent: the cloud or my own computer (v0.4 §7) ----------
-
-const runOnEl = { btn: document.getElementById("runOnBtn"), label: document.getElementById("runOnLabel") };
-let runOnAgent = null;
-let runOnNow = "cloud";
-
-function showRunOn(d) {
-  runOnNow = d.runOn;
-  runOnEl.btn.hidden = !d.allowed;
-  runOnEl.label.textContent = L(d.runOn === "my_computer" ? "runon.mine" : "runon.cloud");
-}
-
-async function loadRunOn(agentId) {
-  runOnAgent = agentId;
-  runOnEl.btn.hidden = true;
-  try {
-    const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(agentId) + "/run-location"));
-    if (runOnAgent === agentId) showRunOn(d);
-  } catch (e) { /* stays hidden: the cloud */ }
-}
-
-runOnEl.btn.addEventListener("click", async () => {
-  if (!runOnAgent) return;
-  const next = runOnNow === "my_computer" ? "cloud" : "my_computer";
-  try {
-    const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(runOnAgent) + "/run-location", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runOn: next }),
-    }));
-    showRunOn(d);
-    showToast(L(d.runOn === "my_computer" ? "runon.toMine" : "runon.toCloud"));
-  } catch (e) {
-    showToast(e.message, true);
-  }
-});
-
-/** The person's computer is offline for this agent: offer to run it in the cloud and send the message again. */
-function offerCloud(message) {
-  kbOpenModal({
-    title: L("runon.offlineTitle"), submit: L("runon.toCloudAndSend"), message: message,
-    action: async () => {
-      const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(runOnAgent) + "/run-location", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runOn: "cloud" }),
-      }));
-      showRunOn(d);
-      setTimeout(() => document.getElementById("composer").requestSubmit(), 0); // the text was given back to the box
-    },
-  });
-}
 
 // How long my tasks wait for my computer before running in the cloud: mine, or the company's.
 const mcWait = { input: document.getElementById("mcWait"), save: document.getElementById("mcWaitSave"),

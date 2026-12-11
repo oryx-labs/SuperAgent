@@ -5,5 +5,7 @@ public enum UserSource {
     LOCAL,
     PHONE,
     SSO,
-    WECHAT
+    WECHAT,
+    /** Created by the office-suite directory sync. */
+    DIRECTORY
 }

@@ -89,8 +89,11 @@ class PersonalWorkerTest {
             service.setPersonal(bindings, personal);
             WorkspacePlacement placement = new WorkspacePlacement(store, registry);
 
-            TenantContext.run(company, () -> assertThatThrownBy(() -> service.newBindingCode("ada"))
-                    .as("off by default").isInstanceOf(ForbiddenException.class));
+            TenantContext.run(company, () -> {
+                personal.setAllowed(false);
+                assertThatThrownBy(() -> service.newBindingCode("ada"))
+                        .as("a company that turned it off").isInstanceOf(ForbiddenException.class);
+            });
             WorkerService.BindingCode code = TenantContext.call(company, () -> {
                 personal.setAllowed(true);
                 return service.newBindingCode("ada");
@@ -232,7 +235,9 @@ class PersonalWorkerTest {
         PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
         RunLocations locations = new RunLocations(store, personal);
         TenantContext.run(company, () -> {
-            assertThatThrownBy(() -> locations.setForAgent("ada", "a1", "my_computer")).as("not allowed yet")
+            assertThat(personal.allowed()).as("on by default").isTrue();
+            personal.setAllowed(false);
+            assertThatThrownBy(() -> locations.setForAgent("ada", "a1", "my_computer")).as("turned off")
                     .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
             personal.setAllowed(true);
             assertThat(locations.setForAgent("ada", "a1", "my_computer")).isEqualTo("my_computer");

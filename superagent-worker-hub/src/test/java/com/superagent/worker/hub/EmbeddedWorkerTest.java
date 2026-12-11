@@ -14,6 +14,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EmbeddedWorkerTest {
 
     @Test
+    void embeddedWorkerChecksTheDefaultCompanysQoderEnablement() {
+        var providers = org.mockito.Mockito.mock(com.superagent.core.provider.ModelProviderStore.class);
+        var provider = org.mockito.Mockito.mock(com.superagent.core.provider.ModelProvider.class);
+        var credentials = org.mockito.Mockito.mock(com.superagent.core.provider.ProviderCredentialStore.class);
+        var key = org.mockito.Mockito.mock(com.superagent.core.provider.ProviderCredential.class);
+        var embedded = new EmbeddedWorker(null, true, "worker", ".", "auto", false);
+        embedded.setProviders(providers);
+        embedded.setProviderCredentials(credentials);
+        org.mockito.Mockito.when(providers.findByKey("qoder")).thenReturn(java.util.Optional.of(provider));
+        assertThat(embedded.probeQoder()).isFalse();
+        org.mockito.Mockito.when(provider.enabled()).thenReturn(true);
+        assertThat(embedded.probeQoder()).isFalse();
+        org.mockito.Mockito.when(credentials.list("qoder")).thenReturn(List.of(key));
+        org.mockito.Mockito.when(key.usable()).thenReturn(true);
+        assertThat(embedded.probeQoder()).isTrue();
+        org.mockito.Mockito.when(providers.findByKey("qoder")).thenReturn(java.util.Optional.empty());
+        assertThat(embedded.probeQoder()).isFalse();
+    }
+
+    @Test
     void itRunsWithACredentialOfItsOwnIsStartedAgainAndEndsWithTheControlPlane(@TempDir Path dir) throws Exception {
         InMemoryWorkerStore store = new InMemoryWorkerStore();
         try (WorkerRegistry registry = new WorkerRegistry()) {

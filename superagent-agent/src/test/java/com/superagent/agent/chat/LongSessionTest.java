@@ -32,15 +32,36 @@ import static org.mockito.Mockito.when;
  */
 class LongSessionTest {
 
+    @Test
+    void projectRepositoriesAreGrantedOnlyToActiveProjectMembersOnTheirWorker() {
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        var projects = mock(com.superagent.core.project.ProjectAccess.class);
+        chat.setPlacement(placement);
+        chat.setProjects(projects);
+        when(projects.projectOfAgent("a1")).thenReturn(java.util.Optional.of("project"));
+        when(projects.member("project", "alice")).thenReturn(true);
+        var repo = new com.superagent.core.project.ProjectRepo("r", "project", "repo", "/configured/repo",
+                "main", "merge", null, 0, Instant.now(), Instant.now());
+        when(projects.reposOfAgent("a1")).thenReturn(List.of(repo));
+        when(placement.allowedChatRepositories("/tmp/ws", "alice", List.of("/configured/repo")))
+                .thenReturn(List.of("/configured/repo"));
+        assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "alice")))
+                .containsExactly("/configured/repo");
+        assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "bob"))).isEmpty();
+        when(projects.projectArchived("project")).thenReturn(true);
+        assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "alice"))).isEmpty();
+    }
+
     private final List<ChatSession> sessions = new ArrayList<>();
     private final List<ChatMessage> messages = new ArrayList<>();
     private final ChatStore store = mock(ChatStore.class);
     private final AgentLogService runLog = mock(AgentLogService.class);
+    private boolean modelChanged;
 
     private final AgentMemoryService memory = new AgentMemoryService(null, store, null, null, null, List.of(),
             10, 2, 30, 3, "Asia/Shanghai", 10, 60000, runLog) {
         @Override public String lastModel(String agentId) { return "opus"; }
-        @Override public boolean modelChanged(String agentId, String model) { return false; }
+        @Override public boolean modelChanged(String agentId, String model) { return modelChanged; }
         @Override public void recordModel(Agent agent, String model) { }
         @Override public void consolidateSoon(Agent agent) { }
     };
@@ -72,6 +93,36 @@ class LongSessionTest {
         assertThat(sessions).hasSize(1);
     }
 
+    @Test
+    void switchingModelMovesAnUnusableOldWorkspaceToAWorker() {
+        modelChanged = true;
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
+        when(placement.usable("/tmp/ws")).thenReturn(false);
+        when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
+                any(), anyString())).thenReturn("worker:embedded:/new-workspace");
+        chat.setPlacement(placement);
+        messages.add(new ChatMessage("m1", "old", MessageRole.USER, "之前的讨论", Instant.now()));
+
+        ChatSession fresh = TenantContext.call("A", () -> chat.sessionForTurn(agent, "sonnet"));
+        assertThat(fresh.workspaceDir()).isEqualTo("worker:embedded:/new-workspace");
+        assertThat(fresh.reason()).isEqualTo(ChatSession.MODEL_CHANGED);
+        assertThat(fresh.agentSessionId()).isNull();
+        assertThat(store.listMessages("old")).extracting(ChatMessage::content).containsExactly("之前的讨论");
+    }
+
+    @Test
+    void switchingModelKeepsAUsableWorkerWorkspace() {
+        modelChanged = true;
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
+        when(placement.usable("/tmp/ws")).thenReturn(true);
+        chat.setPlacement(placement);
+        ChatSession fresh = TenantContext.call("A", () -> chat.sessionForTurn(agent, "sonnet"));
+        assertThat(fresh.workspaceDir()).isEqualTo("/tmp/ws");
+        org.mockito.Mockito.verify(placement, org.mockito.Mockito.never()).place(anyString(), anyString(), any(), any(), anyString());
+    }
+
     /** Its workspace on this server (from before the Workers) or on a Worker that's gone: a new one, on a Worker. */
     @Test
     void aConversationWhoseMachineCantTakeRunsMovesToANewWorkspace(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) {
@@ -91,32 +142,23 @@ class LongSessionTest {
                 .isEqualTo(moved.id());
     }
 
-    /**
-     * v0.4 §7: a shared agent runs each member's turn where that member runs it: Bob's on his own computer, Alice's
-     * back in the cloud workspace it had, never Alice's on Bob's computer.
-     */
+    /** A conversation always uses the shared Worker pool, irrespective of who sends the next turn. */
     @Test
-    void eachSpeakersTurnRunsWhereTheyRunTheAgent() {
+    void eachSpeakersTurnUsesTheSharedWorkerPool() {
         com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
-        com.superagent.worker.hub.RunLocations locations = mock(com.superagent.worker.hub.RunLocations.class);
-        when(locations.forAgent("alice", "a1")).thenReturn("cloud");
-        when(locations.forAgent("bob", "a1")).thenReturn("my_computer");
         when(placement.usable(anyString())).thenReturn(true);
-        when(placement.fits(anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(0).equals("bob-pc")
-                ? "my_computer".equals(i.getArgument(1)) && "bob".equals(i.getArgument(2)) : "cloud".equals(i.getArgument(1)));
-        when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.eq("bob"), org.mockito.ArgumentMatchers.eq("my_computer"))).thenReturn("bob-pc");
+        when(placement.fits(anyString(), anyString(), any())).thenAnswer(i -> "cloud".equals(i.getArgument(1)));
         chat.setPlacement(placement);
-        chat.setRunLocations(locations);
 
         ChatSession bobs = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob"));
-        assertThat(bobs.workspaceDir()).isEqualTo("bob-pc");
-        assertThat(bobs.reason()).isEqualTo(ChatSession.PLACE);
+        assertThat(bobs.workspaceDir()).isEqualTo("/tmp/ws");
+        assertThat(bobs.reason()).isEqualTo(ChatSession.FIRST);
+        org.mockito.Mockito.verify(placement).fits("/tmp/ws", "cloud", "bob");
         assertThat(TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob")).id()).isEqualTo(bobs.id());
 
         ChatSession alices = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "alice"));
-        assertThat(alices.workspaceDir()).as("back to the cloud workspace it had").isEqualTo("/tmp/ws");
-        assertThat(alices.id()).isNotIn("old", bobs.id());
+        assertThat(alices.workspaceDir()).isEqualTo("/tmp/ws");
+        assertThat(alices.id()).isEqualTo(bobs.id());
     }
 
     /** v0.4 §7: the CLIs on their own computer that run here are theirs to pick there, key or none. */

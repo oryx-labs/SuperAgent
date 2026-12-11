@@ -47,6 +47,15 @@ public class PersonalRuns {
 
     /** {@code request} as it runs where its workspace is: on someone's own computer, on their own sign-in. */
     public AgentRunRequest onTheirAccount(AgentRunRequest request) {
+        return onTheirAccount(request, false);
+    }
+
+    /** Task models must stay inside the explicitly permitted model list. */
+    public AgentRunRequest onTheirAccountForTask(AgentRunRequest request) {
+        return onTheirAccount(request, true);
+    }
+
+    private AgentRunRequest onTheirAccount(AgentRunRequest request, boolean strict) {
         if (ownerOf(request.workspaceDir()).isEmpty()) {
             return request;
         }
@@ -54,6 +63,9 @@ public class PersonalRuns {
         String model = request.model();
         boolean theirs = model != null && workers.find(WorkspaceRef.of(request.workspaceDir()).worker())
                 .map(WorkspacePlacement::modelsOn).map(m -> m.contains(model)).orElse(false);
+        if (strict && model != null && !theirs) {
+            throw new IllegalArgumentException("模型 " + model + " 不在这台电脑的 CLI 可用模型列表中，请选择本机可运行且允许用于任务的模型。");
+        }
         return request.onLocalAccount(theirs ? model : null);
     }
 

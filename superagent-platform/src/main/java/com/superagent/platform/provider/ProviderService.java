@@ -155,6 +155,22 @@ public class ProviderService {
                 });
     }
 
+    /** Startup may precede Worker registration. Return false until its Codex login can actually be checked. */
+    boolean refreshLocalLoginWhenReady() {
+        if (credentials == null || !credentials.allowsCliLogin("codex")) return true;
+        var provider = store.findByKey("codex");
+        if (provider.isEmpty() || !provider.get().enabled()) return true;
+        try {
+            if (!probe.codexLoggedIn()) return false;
+        } catch (ProbeUnreachableException e) {
+            return false;
+        }
+        loginProbes.put("codex", new LoginProbe(Instant.now(), true));
+        ModelProvider refreshed = refreshModels(provider.get(), false);
+        if (refreshed.modelsError() != null || checking.containsKey(refreshed.id())) return false;
+        return refreshInference(refreshed, true);
+    }
+
     /**
      * Refreshes every enabled CLI's catalogue and re-checks every listed model before a UI offers them for use.
      * This is intentionally synchronous for an explicit Models-page refresh / bulk-add request: stale successes from
@@ -573,6 +589,7 @@ public class ProviderService {
         if (!p.enabled()) {
             return true;
         }
+        if (!hasCheckCredential(p.providerKey())) return true;
         java.time.Duration healthy = healthyRecheck(entryOf(p).key());
         return sweepDue(p, m -> dueForSweep(m, Instant.now(), healthy),
                 HEALTHY_RECHECK.minus(SWEEP_SLACK), FAILING_RECHECK.minus(SWEEP_SLACK));
@@ -580,7 +597,7 @@ public class ProviderService {
 
     /** How long a model that answered stays trusted: a week when checking it means running the CLI itself. */
     private java.time.Duration healthyRecheck(String providerKey) {
-        return ProviderInferenceProbe.checksThroughCli(providerKey, currentCredential(providerKey))
+        return ProviderInferenceProbe.checksThroughCli(providerKey, checkCredential(providerKey))
                 ? CLI_HEALTHY_RECHECK : HEALTHY_RECHECK;
     }
 
@@ -589,7 +606,19 @@ public class ProviderService {
         if (!p.enabled()) {
             return true;
         }
+        if (!hasCheckCredential(p.providerKey())) return true;
         return all ? refreshInference(p, java.time.Duration.ZERO) : refreshInference(p);
+    }
+
+    private boolean hasCheckCredential(String key) {
+        return credentials == null || credentials.hasHealthyKey(key)
+                || (credentials.allowsCliLogin(key) && ProviderCatalog.find(key)
+                .map(entry -> machineLogin(entry, true)).orElse(false));
+    }
+
+    private com.superagent.core.chat.RunCredential checkCredential(String key) {
+        // A signed-in local CLI must not inherit an enabled but failed legacy key.
+        return credentials != null && !credentials.hasHealthyKey(key) ? null : currentCredential(key);
     }
 
     /** The Refresh button: a model checked in the last minute keeps its result, so clicking again re-checks nothing. */
@@ -678,14 +707,14 @@ public class ProviderService {
 
     private boolean sweep(ModelProvider p, ProviderCatalog.Entry entry, java.util.function.Predicate<ProviderModelDto> due,
                           java.time.Duration speechOk, java.time.Duration speechFailing) {
-        if (credentials != null && !canAuthenticate(entry.key())) {
+        if (!hasCheckCredential(entry.key())) {
             return true; // neither an own key nor an enabled, logged-in local CLI can test these models
         }
         if (speechProbes != null && speechOk != null) {
             speechProbes.check(entry.key(), speechOk, speechFailing); // the speech models on this key: subtitle tasks use what answers
         }
         Map<String, ProviderModelDto> results = new java.util.concurrent.ConcurrentHashMap<>();
-        com.superagent.core.chat.RunCredential credential = currentCredential(entry.key());
+        com.superagent.core.chat.RunCredential credential = checkCredential(entry.key());
         java.util.concurrent.atomic.AtomicInteger unreachableCount = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicReference<String> lastUnreachableRef = new java.util.concurrent.atomic.AtomicReference<>();
         List<ProviderModelDto> dueModels = parseModels(p.modelsJson()).stream().filter(due).toList();

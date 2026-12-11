@@ -16,6 +16,24 @@ public class Processes {
     private static volatile ProcessLauncher launcher = local;
     /** Routing was put in front: it stays there whichever bean Spring makes first. */
     private static volatile boolean routed;
+    private static final ThreadLocal<java.util.function.Consumer<String>> retryKeyListener = new ThreadLocal<>();
+
+    /** Keep the owner informed before a runner starts another process for the same turn. */
+    public static Scope onRetryKey(java.util.function.Consumer<String> listener) {
+        var previous = retryKeyListener.get();
+        retryKeyListener.set(listener);
+        return () -> { if (previous == null) retryKeyListener.remove(); else retryKeyListener.set(previous); };
+    }
+
+    public static String nextRetryKey(String key) {
+        if (key == null) return null;
+        String next = key + "-" + java.util.UUID.randomUUID();
+        var listener = retryKeyListener.get();
+        if (listener != null) listener.accept(next);
+        return next;
+    }
+
+    public interface Scope extends AutoCloseable { @Override void close(); }
 
     @Autowired
     Processes(CliPaths cliPaths) {

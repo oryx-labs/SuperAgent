@@ -94,3 +94,12 @@ if (lcel.form) {
     }
   });
 }
+
+// The change history now lives in the audit log, narrowed to sign-in configuration changes.
+const lcHistoryLink = document.getElementById("lcHistoryLink");
+if (lcHistoryLink) {
+  lcHistoryLink.addEventListener("click", e => {
+    e.preventDefault();
+    openAudit("login.update");
+  });
+}

@@ -7,7 +7,7 @@ import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.inbox.InboxEventStore;
 import com.superagent.core.inbox.InboxNotifyRequested;
 import com.superagent.core.inbox.InboxProcessor;
-import com.superagent.core.org.OrgStore;
+import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
@@ -65,13 +65,9 @@ class InboxServiceTest {
     }
 
     /** ada reports to boss (shown as 老板 at the source); intern reports to ada. */
-    private static final class Org implements OrgStore {
-        @Override public Optional<String> manager(String u) { return Optional.ofNullable(managers().get(u)); }
+    private static final class Org implements OrgDirectory {
         @Override public Map<String, String> managers() { return Map.of("ada", "boss", "intern", "ada"); }
-        @Override public void setManager(String u, String m) { }
-        @Override public List<String> teams(String u) { return List.of(); }
-        @Override public Map<String, List<String>> memberships() { return Map.of(); }
-        @Override public void setTeams(String u, List<String> t) { }
+        @Override public List<String> departmentPaths(String userId) { return List.of(); }
     }
 
     private static final class Users implements UserStore {

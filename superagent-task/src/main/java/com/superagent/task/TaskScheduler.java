@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  * A complex task's subtasks are held back to its parallel limit, and a complex task whose subtasks have all finished
  * is set to sum them up.
  */
-@Component
+@Component("superagentTaskScheduler")
 class TaskScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(TaskScheduler.class);
@@ -34,6 +34,11 @@ class TaskScheduler {
         this.companies = companies;
         this.tasks = tasks;
         this.sweepSeconds = Math.max(1, sweepSeconds);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wakeOnWorkerOnline(com.superagent.worker.hub.WorkerRegistry registry) {
+        registry.onOnline(wake::release);
     }
 
     @EventListener(ApplicationReadyEvent.class)

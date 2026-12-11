@@ -50,7 +50,7 @@ public class BuiltinRequirementSource implements RequirementSource {
     public Requirement create(SourceBinding binding, Draft d) {
         Instant now = Instant.now();
         return store.create(RequirementSource.scopeOf(binding.projectId()), number -> new Requirement(
-                UUID.randomUUID().toString(), binding.projectId(), BUILTIN, String.valueOf(number), d.title(), d.description(), RequirementStatus.TODO,
+                UUID.randomUUID().toString(), binding.projectId(), BUILTIN, String.valueOf(number), d.title(), d.description(), d.pagePrd(), RequirementStatus.TODO,
                 d.approved() ? null : com.superagent.core.requirement.NeedsYou.APPROVE, null, d.priority(), d.approved(),
                 d.origin(), d.owner(), d.createdBy(), null, List.of(), now, now));
     }

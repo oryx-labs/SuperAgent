@@ -66,12 +66,22 @@ public class WorkerRegistry implements AutoCloseable {
         returns.forEach(r -> r.accept(link, seenBefore));
     }
 
+    private final java.util.List<Runnable> onlineListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Called after a Worker registers or reconnects, so pending work need not wait for a polling sweep. */
+    public void onOnline(Runnable listener) {
+        onlineListeners.add(listener);
+    }
+
     void attach(WorkerConnection c) {
         WorkerConnection before = online.put(c.workerId(), c);
         if (before != null && before != c) {
             log.info("Worker {} connected again: closing its previous connection", c.workerId());
             before.close();
         }
+        onlineListeners.forEach(listener -> {
+            try { listener.run(); } catch (RuntimeException e) { log.warn("Worker online listener failed", e); }
+        });
     }
 
     private volatile WorkerLink.Asks asks; // null in tests: what a Worker asks goes unanswered
@@ -144,6 +154,15 @@ public class WorkerRegistry implements AutoCloseable {
     public int running(String worker) {
         WorkerConnection c = online.get(worker);
         return c == null ? 0 : c.running();
+    }
+
+    /**
+     * The runs it has now: those this side holds (started ones, and ones waiting for it to come back), or those it
+     * said it was running in its last heartbeat.
+     */
+    public int runs(String worker) {
+        WorkerLink link = links.get(worker);
+        return Math.max(link == null ? 0 : link.running(), running(worker));
     }
 
     /** Its last heartbeat while connected (with its machine's load, since 1.10); empty when it isn't connected. */

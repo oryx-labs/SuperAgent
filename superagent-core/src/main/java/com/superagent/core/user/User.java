@@ -15,6 +15,9 @@ import java.util.Set;
  * <p>{@code username} is the login name. {@code passwordHash} is set for LOCAL users
  * (BCrypt), null otherwise. {@code phone} matches PHONE logins; {@code externalId}
  * matches an SSO subject / WeChat id. {@code roles} are bare role names (e.g. ADMIN).
+ *
+ * <p>{@code managerUserId} is their direct manager in the organisation; {@code leftAt} is when they left
+ * (set when the account is disabled), null while they are here.
  */
 public record User(
         String id,
@@ -28,11 +31,21 @@ public record User(
         UserSource source,
         Instant createdAt,
         Instant updatedAt,
-        boolean mustChangePassword) {
+        boolean mustChangePassword,
+        String managerUserId,
+        Instant leftAt) {
 
     public User(String id, String username, String displayName, Set<String> roles, boolean enabled, String passwordHash,
                 String phone, String externalId, UserSource source, Instant createdAt, Instant updatedAt) {
-        this(id, username, displayName, roles, enabled, passwordHash, phone, externalId, source, createdAt, updatedAt, false);
+        this(id, username, displayName, roles, enabled, passwordHash, phone, externalId, source, createdAt, updatedAt,
+                false, null, null);
+    }
+
+    public User(String id, String username, String displayName, Set<String> roles, boolean enabled, String passwordHash,
+                String phone, String externalId, UserSource source, Instant createdAt, Instant updatedAt,
+                boolean mustChangePassword) {
+        this(id, username, displayName, roles, enabled, passwordHash, phone, externalId, source, createdAt, updatedAt,
+                mustChangePassword, null, null);
     }
 
     public boolean isAdmin() {
@@ -41,12 +54,28 @@ public record User(
 
     public User withEnabled(boolean newEnabled) {
         return new User(id, username, displayName, roles, newEnabled, passwordHash, phone, externalId,
-                source, createdAt, Instant.now(), mustChangePassword);
+                source, createdAt, Instant.now(), mustChangePassword, managerUserId, leftAt);
     }
 
     /** The user's own new password: nothing left to change. */
     public User withPasswordHash(String newHash) {
         return new User(id, username, displayName, roles, enabled, newHash, phone, externalId,
-                source, createdAt, Instant.now(), false);
+                source, createdAt, Instant.now(), false, managerUserId, leftAt);
+    }
+
+    public User withManager(String newManagerUserId) {
+        return new User(id, username, displayName, roles, enabled, passwordHash, phone, externalId,
+                source, createdAt, Instant.now(), mustChangePassword, newManagerUserId, leftAt);
+    }
+
+    public User withRoles(Set<String> newRoles) {
+        return new User(id, username, displayName, newRoles, enabled, passwordHash, phone, externalId,
+                source, createdAt, Instant.now(), mustChangePassword, managerUserId, leftAt);
+    }
+
+    /** Marks them gone (or, with null, back); the timestamp is what the organisation page shows. */
+    public User withLeftAt(Instant newLeftAt) {
+        return new User(id, username, displayName, roles, enabled, passwordHash, phone, externalId,
+                source, createdAt, Instant.now(), mustChangePassword, managerUserId, newLeftAt);
     }
 }

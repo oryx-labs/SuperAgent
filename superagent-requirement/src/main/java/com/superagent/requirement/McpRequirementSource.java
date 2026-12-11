@@ -384,7 +384,7 @@ public class McpRequirementSource implements RequirementSource {
 
     private Requirement from(SourceBinding binding, MappingRunner.ExternalRequirement er) {
         return new Requirement(null, binding.projectId(), RequirementSourceConfig.MCP, er.key(), er.title(),
-                er.description(), er.status(), null, null, er.priority() == null ? RequirementPriority.NORMAL : er.priority(),
+                er.description(), null, er.status(), null, null, er.priority() == null ? RequirementPriority.NORMAL : er.priority(),
                 true, RequirementOrigin.EXTERNAL, null, null, null, List.of(), null, null);
     }
 

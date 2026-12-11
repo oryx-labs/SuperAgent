@@ -4,7 +4,6 @@ import com.superagent.api.auth.LoginOptionsDto;
 import com.superagent.api.settings.LoginSettingsDto;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.sms.SmsConfig;
-import com.superagent.core.verification.LoginConfigLog;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.LoginSettings;
 import com.superagent.platform.sms.SmsService;
@@ -13,40 +12,30 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 
-/**
- * Per-company login configuration: sign-in method switches, SMS provider/sign/template, verification limits,
- * and an operation audit log recording each changed item with its old and new value.
- */
+/** Per-company login configuration: sign-in method switches, SMS provider/sign/template and verification limits. */
 @Service
 public class LoginSettingsService implements LoginPolicy {
 
     private static final Logger log = LoggerFactory.getLogger(LoginSettingsService.class);
-    private static final int LOG_LIMIT = 50;
 
     private final SystemSettingStore store;
     private final SmsService smsService;
-    private final SettingsChangeLogService changeLog;
+    private final AuditService audit;
 
-    public LoginSettingsService(SystemSettingStore store, SmsService smsService, SettingsChangeLogService changeLog) {
+    public LoginSettingsService(SystemSettingStore store, SmsService smsService, AuditService audit) {
         this.store = store;
         this.smsService = smsService;
-        this.changeLog = changeLog;
+        this.audit = audit;
     }
 
     public LoginSettingsDto get() {
         Map<String, String> all = store.all();
         SmsConfig sms = smsService.config().orElse(null);
         boolean credsSet = sms != null && notBlank(sms.accessKeyId()) && notBlank(sms.accessKeySecret());
-        List<LoginSettingsDto.LogEntry> logs = changeLog.recent("login", LOG_LIMIT).stream()
-                .map(e -> new LoginSettingsDto.LogEntry(e.id(), e.actor(), e.field(), e.oldValue(), e.newValue(), e.changedAt()))
-                .toList();
         return new LoginSettingsDto(
                 LoginSettings.passwordEnabled(all),
                 LoginSettings.phoneEnabled(all),
@@ -58,8 +47,7 @@ public class LoginSettingsService implements LoginPolicy {
                 credsSet,
                 LoginSettings.codeTtlMinutes(all),
                 LoginSettings.resendIntervalSeconds(all),
-                LoginSettings.dailyLimit(all),
-                logs);
+                LoginSettings.dailyLimit(all));
     }
 
     public LoginOptionsDto options() {
@@ -102,33 +90,23 @@ public class LoginSettingsService implements LoginPolicy {
         String nextAkId = notBlank(request.accessKeyId()) ? request.accessKeyId().strip() : oldAkId;
         String nextAkSecret = notBlank(request.accessKeySecret()) ? request.accessKeySecret().strip() : oldAkSecret;
 
-        List<LoginConfigLog> changes = new ArrayList<>();
-        Instant now = Instant.now();
-        String who = notBlank(actor) ? actor : "admin";
-
         if (request.passwordEnabled() != null && nextPw != oldPw) {
             store.put(LoginSettings.PASSWORD_ENABLED, String.valueOf(nextPw));
-            changes.add(entry(who, "passwordEnabled", String.valueOf(oldPw), String.valueOf(nextPw), now));
         }
         if (request.phoneEnabled() != null && nextPh != oldPh) {
             store.put(LoginSettings.PHONE_ENABLED, String.valueOf(nextPh));
-            changes.add(entry(who, "phoneEnabled", String.valueOf(oldPh), String.valueOf(nextPh), now));
         }
         if (request.smsProvider() != null && !Objects.equals(nextProvider, oldProvider)) {
             store.put(LoginSettings.SMS_PROVIDER, nextProvider);
-            changes.add(entry(who, "smsProvider", oldProvider, nextProvider, now));
         }
         if (request.codeTtlMinutes() != null && nextTtl != oldTtl) {
             store.put(LoginSettings.CODE_TTL_MINUTES, String.valueOf(nextTtl));
-            changes.add(entry(who, "codeTtlMinutes", String.valueOf(oldTtl), String.valueOf(nextTtl), now));
         }
         if (request.resendIntervalSeconds() != null && nextResend != oldResend) {
             store.put(LoginSettings.RESEND_INTERVAL_SECONDS, String.valueOf(nextResend));
-            changes.add(entry(who, "resendIntervalSeconds", String.valueOf(oldResend), String.valueOf(nextResend), now));
         }
         if (request.dailyLimit() != null && nextDaily != oldDaily) {
             store.put(LoginSettings.DAILY_LIMIT, String.valueOf(nextDaily));
-            changes.add(entry(who, "dailyLimit", String.valueOf(oldDaily), String.valueOf(nextDaily), now));
         }
 
         boolean signChanged = request.signName() != null && !Objects.equals(nextSign, oldSign);
@@ -137,19 +115,18 @@ public class LoginSettingsService implements LoginPolicy {
         boolean akSecretChanged = notBlank(request.accessKeySecret()) && !Objects.equals(nextAkSecret, oldAkSecret);
         if (signChanged || tplChanged || akIdChanged || akSecretChanged) {
             smsService.save(new SmsConfig(nextAkId, nextAkSecret, nextSign, nextTpl));
-            if (signChanged) {
-                changes.add(entry(who, "signName", oldSign, nextSign, now));
-            }
-            if (tplChanged) {
-                changes.add(entry(who, "loginTemplateCode", oldTpl, nextTpl, now));
-            }
-            if (akIdChanged || akSecretChanged) {
-                changes.add(entry(who, "smsCredentials", oldAkId.isEmpty() ? "unset" : "***", "***", now));
-            }
         }
 
-        for (LoginConfigLog c : changes) {
-            changeLog.record(c.actor(), "login", c.field(), c.oldValue(), c.newValue());
+        audit.recordChange(actor, "login", "passwordEnabled", oldPw, nextPw);
+        audit.recordChange(actor, "login", "phoneEnabled", oldPh, nextPh);
+        audit.recordChange(actor, "login", "smsProvider", oldProvider, nextProvider);
+        audit.recordChange(actor, "login", "codeTtlMinutes", oldTtl, nextTtl);
+        audit.recordChange(actor, "login", "resendIntervalSeconds", oldResend, nextResend);
+        audit.recordChange(actor, "login", "dailyLimit", oldDaily, nextDaily);
+        audit.recordChange(actor, "login", "signName", oldSign, nextSign);
+        audit.recordChange(actor, "login", "loginTemplateCode", oldTpl, nextTpl);
+        if (akIdChanged || akSecretChanged) {
+            audit.recordChange(actor, "login", "smsCredentials", "previous", "updated");
         }
         return get();
     }
@@ -177,10 +154,6 @@ public class LoginSettingsService implements LoginPolicy {
     @Override
     public int dailyLimit() {
         return LoginSettings.dailyLimit(store.all());
-    }
-
-    private static LoginConfigLog entry(String actor, String field, String oldValue, String newValue, Instant now) {
-        return new LoginConfigLog(UUID.randomUUID().toString(), actor, field, oldValue, newValue, now);
     }
 
     private static boolean notBlank(String s) {

@@ -82,6 +82,8 @@ class CodingHarnessTest {
         Boolean escalated; // what the last settle said about moving to a stronger model
         String developText; // what the first develop turn answers (a small change's plan opens it)
         int developTurns;
+        boolean denyDevelop; // develop turns report a permission denial
+        long developContext; // the context the develop turns report having read
         boolean scribble; // the first review edits files, as a reviewer mustn't
         boolean budgetHit; // the next review turn reports it ran out of its tool-call budget
         final List<Integer> reviewBudgets = new ArrayList<>(); // the budget each review turn was given
@@ -150,7 +152,9 @@ class CodingHarnessTest {
         public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
                            String label, Cancellation c) {
             calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
-            return answer(task, label);
+            Turn t = answer(task, label);
+            return CodingHarness.DEVELOP.equals(label) && (denyDevelop || developContext > 0)
+                    ? new Turn(t.text(), t.cost(), false, false, denyDevelop, developContext) : t;
         }
 
         /** The cheaper model the first fix round runs on; null: the task's own. */
@@ -317,6 +321,48 @@ class CodingHarnessTest {
     }
 
     @Test
+    void aDevelopTurnThatWasDeniedWritingStopsAtOnceAndAnUnwritableWorkspaceNeverStartsOne() throws Exception {
+        CodingHarness harness = new CodingHarness(60);
+        Path repo = repo();
+        Task task = task("t-0301-aaaa", repo, "加 d.txt");
+        Host host = new Host("d.txt");
+        host.denyDevelop = true;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.ERROR);
+        assertThat(host.error).contains("权限拒绝");
+        assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(1); // no conclude turn, no commit of nothing
+
+        // The probe fails before any model call: the workspace directory is gone.
+        Host other = new Host("e.txt");
+        Task second = task("t-0302-aaaa", repo, "加 e.txt");
+        CodingState s2 = harness.start(second, (String) null);
+        harness.drive(new HarnessRun(other, second, s2, null, new Cancellation()));
+        assertThat(new Workspace(null).probeWrite(s2)).isNull();
+        s2.dir = Files.createTempFile("not-a-dir", ".txt").toString(); // a file: nothing can be written inside
+        assertThat(new Workspace(null).probeWrite(s2)).isNotNull();
+    }
+
+    @Test
+    void aDevelopConversationThatReadAHugeContextKeepsGoingInsteadOfStartingOver() throws Exception {
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0303-aaaa", repo(), "加 c.txt");
+        Host host = new Host("c.txt");
+        host.developContext = CodingHarness.DEVELOP_SOFT_TOKENS * 2; // well past what the prompt asks it to spend
+        host.idleDevelops = 1; // the first turn changes nothing: the step stops for the person, no ERROR retry
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "请新建 c.txt，内容写 hi", new Cancellation()));
+        List<Call> develops = host.calls(CodingHarness.DEVELOP);
+        assertThat(s.developContext).isGreaterThan(CodingHarness.DEVELOP_SOFT_TOKENS);
+        assertThat(develops.get(1).first()).isFalse();
+        assertThat(develops.get(1).conversation()).isEqualTo(develops.get(0).conversation());
+    }
+
+    @Test
     void aSpecTheUsersRulesConfirmGoesOnWithoutAskingAndOtherwiseWaits() throws Exception {
         Path repo = repo();
         CodingHarness harness = new CodingHarness(60);
@@ -476,6 +522,37 @@ class CodingHarnessTest {
         assertThat(Path.of(s.dir)).doesNotExist();
         assertThat(git(repo, "branch", "--list", s.branch)).isEmpty();
         assertThat(s.deliveryResult).isEqualTo(git(repo, "rev-parse", "HEAD"));
+    }
+
+    @Test
+    void failedVerificationAfterRebaseIsFixedAndMergedAutomatically() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-rebase-fix", repo, "加 rebase.txt");
+        Host host = new Host("rebase.txt");
+        host.spec = """
+                ## 目标
+                新建 rebase.txt。
+                ## 验收标准
+                1. 文件存在。
+                ## 验证命令
+                test -f rebase.txt
+                test ! -f trigger || grep -q hi rebase.txt
+                ## 实现思路
+                新建文件。
+                """;
+        CodingState state = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, state, null, new Cancellation()));
+        Files.writeString(repo.resolve("trigger"), "base changed\n");
+        git(repo, "add", "trigger");
+        git(repo, "commit", "-m", "base changes checks");
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(state.dir), state, "确认", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(Files.readString(repo.resolve("rebase.txt"))).isEqualTo("hi\n");
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(1);
+        assertThat(state.rounds).anyMatch(r -> !r.passed()).anyMatch(CodingState.Round::passed);
     }
 
     @Test
@@ -832,9 +909,10 @@ class CodingHarnessTest {
             assertThat(r.checks()).extracting(HarnessState.PlatformCheck::name).containsExactly("冲突标记", "继续变基", "验证命令", "审查");
             assertThat(r.checks()).allMatch(HarnessState.PlatformCheck::passed);
         });
-        // The developer, in its own conversation, saw the conflicted part and what main did; another model reviewed.
+        // Conflict resolution has its own compact conversation; another model reviews the result.
         Call resolve = host.calls(CodingHarness.RESOLVE).get(0);
-        assertThat(resolve.conversation()).isEqualTo(s.conversation);
+        assertThat(resolve.conversation()).isNotEqualTo(s.conversation);
+        assertThat(resolve.first()).isTrue();
         assertThat(resolve.prompt()).contains("shared.txt", "<<<<<<<", "main 改了 shared", "规格");
         assertThat(host.calls(CodingHarness.RESOLVE_REVIEW)).singleElement()
                 .satisfies(c -> assertThat(c.model()).isEqualTo("gpt-5"));
@@ -1244,6 +1322,13 @@ class CodingHarnessTest {
         assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
         assertThat(host.asks).singleElement().asString().contains("没有说明要做什么");
         assertThat(host.calls).isEmpty(); // no turn spent guessing
+        harness.drive(new HarnessRun(host, task, s, "确认", new Cancellation()));
+        assertThat(host.calls).isEmpty();
+        harness.drive(new HarnessRun(host, task, s, "新增 p.txt，内容为 hi，并验证文件存在", new Cancellation()));
+        assertThat(s.supplementedBrief).isEqualTo("新增 p.txt，内容为 hi，并验证文件存在");
+        assertThat(CodingState.fromJson(s.toJson()).supplementedBrief).isEqualTo(s.supplementedBrief);
+        assertThat(host.calls(CodingHarness.SPEC)).isNotEmpty();
+        assertThat(host.calls(CodingHarness.SPEC).get(0).prompt()).contains(s.supplementedBrief);
     }
 
     @Test
@@ -1286,6 +1371,11 @@ class CodingHarnessTest {
         assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
         assertThat(host.asks).last().asString().contains("和上一轮的失败完全一样");
         assertThat(s.fixBudget).isGreaterThan(0); // it stopped early, not by using the rounds up
+        int checksBeforeResume = s.rounds.size();
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(2);
+        assertThat(s.rounds).hasSizeGreaterThan(checksBeforeResume);
+        assertThat(s.rounds.get(s.rounds.size() - 1).passed()).isTrue();
     }
 
     @Test

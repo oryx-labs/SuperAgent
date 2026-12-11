@@ -176,8 +176,44 @@ final class AcpKeptSessions {
             all = new ArrayList<>(idleBySession.values());
             idleBySession.clear();
         }
-        all.forEach(Kept::close);
         timer.shutdownNow();
+        long started = System.nanoTime();
+        if (all.isEmpty()) {
+            log.info("shutdown: acp kept sessions: none (0 ms)");
+            return;
+        }
+        log.info("shutdown: closing {} acp kept session(s)", all.size());
+        // Close independent sessions together, with a shared deadline so a stuck process cannot
+        // extend shutdown by the per-process timeout for every conversation.
+        var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        var futures = all.stream().map(kept -> executor.submit(() -> {
+            long oneStarted = System.nanoTime();
+            try {
+                kept.closeForShutdown();
+            } finally {
+                log.info("shutdown: acp session pid={} closed in {} ms", kept.pid(),
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - oneStarted));
+            }
+        })).toList();
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(3, TimeUnit.SECONDS)) {
+                log.warn("shutdown: acp session cleanup exceeded 3000 ms; forcing remaining processes to stop");
+                for (int i = 0; i < futures.size(); i++) {
+                    if (!futures.get(i).isDone()) {
+                        all.get(i).process.kill();
+                        futures.get(i).cancel(true);
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            all.forEach(kept -> kept.process.kill());
+        } finally {
+            executor.shutdownNow();
+            log.info("shutdown: acp kept sessions finished in {} ms",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        }
     }
 
     int idleCount() {
@@ -339,10 +375,18 @@ final class AcpKeptSessions {
          * next one for this conversation stages the same paths.
          */
         void close() {
+            closeWithTimeout(Duration.ofSeconds(10));
+        }
+
+        void closeForShutdown() {
+            closeWithTimeout(Duration.ofSeconds(1));
+        }
+
+        private void closeWithTimeout(Duration timeout) {
             client.close();
             try {
-                if (!process.waitFor(Duration.ofSeconds(10))) {
-                    log.warn("kept {} {} did not end within 10s of being closed", profile.label(), process.pid());
+                if (!process.waitFor(timeout)) {
+                    log.warn("kept {} {} did not finish cleanup within {} ms of being closed", profile.label(), process.pid(), timeout.toMillis());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -498,12 +542,7 @@ final class AcpKeptSessions {
                     usageParams.set("usage", meta.path("usage").isObject() ? meta.get("usage") : meta);
                     reportUsage(request, sink, seq, usageParams, usageReported);
                 }
-                if (!usageReported.get()) {
-                    List<TokenUsage> tokens = profile.loggedTokens(request, logsBefore);
-                    if (!tokens.isEmpty() && !tokens.get(0).nothingUsed()) {
-                        Tokens.emit(sink, request.sessionId(), seq.getAndIncrement(), tokens);
-                    }
-                }
+                emitLoggedUsage(request, sink, seq, logsBefore, usageReported);
                 emit(sink, request, seq.getAndIncrement(), AgentEventType.RESULT, text.toString());
                 return true;
             } catch (RuntimeException e) {
@@ -513,11 +552,27 @@ final class AcpKeptSessions {
                 }
                 return false;
             } finally {
+                // Even a stopped, timed-out or failed turn may already have incurred billable calls.
+                emitLoggedUsage(request, sink, seq, logsBefore, usageReported);
                 deadline.cancel(false);
                 cancellation.onCancel(null);
                 if (grants != null && token != null) {
                     grants.release(token);
                 }
+            }
+        }
+
+        private void emitLoggedUsage(AgentRunRequest request, AgentEventSink sink, AtomicLong seq,
+                                     Object logsBefore, AtomicBoolean usageReported) {
+            if (usageReported.get()) return;
+            try {
+                List<TokenUsage> tokens = profile.loggedTokens(request, logsBefore);
+                if (tokens.stream().anyMatch(t -> t != null && !t.nothingUsed())
+                        && usageReported.compareAndSet(false, true)) {
+                    Tokens.emit(sink, request.sessionId(), seq.getAndIncrement(), tokens);
+                }
+            } catch (RuntimeException e) {
+                log.warn("{} usage could not be read for session {}: {}", profile.label(), request.sessionId(), e.toString());
             }
         }
 

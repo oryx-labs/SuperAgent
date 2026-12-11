@@ -216,4 +216,10 @@ class TaskModelRouterTest {
         return new Task("t1", title, "说明", TaskSource.WEB_CHAT, null, null, "general", TaskStatus.PENDING, 0,
                 BigDecimal.ZERO, model, AgentType.CLAUDE, null, "ada", null, Instant.now(), null, null, Instant.now(), null);
     }
+    @Test
+    void taskModelAllowlistExcludesModelsNotAllowedForTasks() {
+        assertThat(router.taskModels()).extracting(com.superagent.core.task.TaskModelSelector.ModelOption::model)
+                .contains("haiku", "sonnet", "opus").doesNotContain("gpt-big");
+    }
+
 }

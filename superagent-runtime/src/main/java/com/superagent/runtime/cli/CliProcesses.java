@@ -90,7 +90,10 @@ public class CliProcesses implements SmartLifecycle {
     @Override
     public void stop() {
         running = false;
-        destroyAll();
+        long started = System.nanoTime();
+        int count = destroyAll();
+        log.info("shutdown: CLI process cleanup: {} process(es), {} ms", count,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
     }
 
     @Override

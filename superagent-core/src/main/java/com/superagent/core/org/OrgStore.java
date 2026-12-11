@@ -1,30 +1,28 @@
 package com.superagent.core.org;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /**
- * The organisation, maintained one user at a time: each user's manager (at most one) and the teams they
- * belong to (any number). A team is a "/"-separated path such as {@code 技术中心/后端组}; its position in
- * the hierarchy is the path itself, and a team exists as long as someone belongs to it.
- * The active backend is chosen in superagent-storage.
+ * The company's departments (a tree) and who belongs to each. Every read and write is within the current
+ * company ({@link com.superagent.core.tenant.TenantContext}). The active backend is chosen in superagent-storage.
  */
 public interface OrgStore {
 
-    Optional<String> manager(String username);
+    List<Department> departments();
 
-    /** username → manager, for everyone who has one. */
-    Map<String, String> managers();
+    Optional<Department> department(String id);
 
-    /** null clears it. */
-    void setManager(String username, String manager);
+    /** Inserts the department, or replaces the row with the same id. */
+    Department saveDepartment(Department department);
 
-    List<String> teams(String username);
+    void deleteDepartment(String id);
 
-    /** username → their teams, for everyone in at least one. */
-    Map<String, List<String>> memberships();
+    /** Every membership in the company. */
+    List<DepartmentMember> memberships();
 
-    /** Replaces the user's teams. */
-    void setTeams(String username, List<String> teams);
+    /** Replaces one person's memberships: what is not passed is removed. */
+    void setMemberships(String userId, List<DepartmentMember> memberships);
+
+    boolean hasMembers(String departmentId);
 }

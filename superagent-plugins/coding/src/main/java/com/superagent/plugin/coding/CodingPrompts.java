@@ -41,7 +41,7 @@ final class CodingPrompts {
                 每行一条在仓库根目录执行、退出码为 0 才算通过的命令，例如 mvn -o -q test、npm test、node --check path/to/file.js
                 ```
                 验证命令优先用仓库说明（CLAUDE.md / AGENTS.md）里写的构建和测试命令；没写就按项目类型选（Maven、npm、go test……）。                只跑能证明这次改动的最小范围：先建依赖再跑改动模块的相关测试，例如
-                `mvn -q -pl superagent-x -am -DskipTests install` 之后 `mvn -q -pl superagent-x test -Dtest=A,B`；                不要整套全量跑。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
+                `mvn -q -pl superagent-x -am test -Dtest=A,B -Dsurefire.failIfNoSpecifiedTests=false`，始终使用当前工作区的依赖，不依赖本机 Maven 缓存中的旧模块；                不要整套全量跑。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
 
                 ## 实现思路
                 要改的文件，每个一行：`文件 — 改什么`（一句话）。
@@ -92,6 +92,7 @@ final class CodingPrompts {
             控制上下文和调用次数（每调用一次工具，都要把整段对话重新读一遍，次数越多越贵）：
             - 相关的几条命令放进同一次 Bash，用 `&&` 或 `;` 串起来（比如 `git status && git diff --stat`），不要一条一条分开跑；
             - 找代码先用一次 `grep -rn` 找全要改的地方，再动手，不要边改边找；
+            - 改文件用 Edit/Write，不要用 `sed -i`、python 脚本整块重写；批量替换前先 `grep -rn` 确认命中的每一行都该改；
             - 同一个文件的几处修改，想清楚后一次改完；整块重写比反复小改更省；
             - 构建和测试用安静模式，只看结尾和失败部分，如 `mvn -q ...`，或加 `| tail -n 80`、`| grep -E "FAIL|ERROR"` 过滤；
             - 读大文件用 grep 或指定行范围，不要整页读；已经读过、也没改过的文件不要重复读；
@@ -135,16 +136,26 @@ final class CodingPrompts {
 
                 规格已经确认。现在是【开发】这一步：在当前工作区按规格实现。
                 %s
+                - 这一轮大约可以读 %s token 的上下文：每读一个文件都会加进来，之后每一步都要重付一次。\
+                一次 grep / 读多个文件，别逐个 cat；读够了就动手改，别为了查清楚把整块代码库读完。
                 - 只在这个工作区里改，不要切换分支、不要动 %s 分支、不要推送。
                 - 每完成一块就 git commit（提交信息写清做了什么）；结束时没提交的改动平台会替你提交。
                 - 结束前先对照规格的验收标准逐条自查，每条都要做到；做不到就继续改，别带着缺口交付。
+                - 涉及界面时，核对新页面和组件引用的样式确实存在，并用可用的页面检查验证关键布局和交互；语法检查不能代替页面验证。无法验证要明确说明。
                 - 自查时只跑和这次改动相关的测试（单个测试类、单个模块），失败就修；全套验证命令交完后平台会自己跑，不用你反复跑全量：
                 %s
                 - 完成后写简短的交付说明（10 行以内）：改了哪些文件（每个一行：文件 — 改了什么）；\
                 有没做到的验收标准就写哪条、为什么；自测跑了什么、结果一句话。不用逐条举证，平台会自己跑验证，审查人会直接看代码。                写好后用 delivery_submit 交给平台；没有这个工具时直接写在回复里。
 
                 %s
-                """.formatted(criteria(s), s.baseBranch, commands(s), TOOL_USE) + failure;
+                """.formatted(criteria(s) + plannedFiles(s), (CodingHarness.DEVELOP_SOFT_TOKENS / 10_000) + " 万",
+                        s.baseBranch, commands(s), TOOL_USE) + failure;
+    }
+
+    /** The spec's "实现思路" (files and what to change), so the developer needn't search the repository again; empty without it. */
+    static String plannedFiles(CodingState s) {
+        String plan = s.spec == null ? "" : section(s.spec, "实现思路").strip();
+        return plan.isEmpty() ? "" : "\n## 本任务要改的文件\n" + shortContext(plan, 3000) + "\n";
     }
 
     /** The acceptance criteria as a short list, for a conversation that never saw the spec step. */
@@ -404,7 +415,7 @@ final class CodingPrompts {
         return taskSection(title, brief, requirement) + """
 
                 这是一个小改：改动落在 1–2 个文件里，不碰公共接口、数据结构、迁移和并发。平台跳过了单独的规格一步，\
-                所以开始改之前，先在回复里写清下面三节（平台按它们做验证和验收）：
+                所以开始改之前，先在回复里写清下面三节（平台按它们做验证和验收）。一次读多个文件、读够就改，别逐个 cat。
 
                 ## 改动点
                 - 文件路径 — 改什么（一行一处）
@@ -591,6 +602,9 @@ final class CodingPrompts {
             "(?m)^\\s*[-*]?\\s*\\[(严重|一般|建议)]\\s*(?:#(\\w+)\\s*)?(.+?)\\s*(?:\\|\\s*(.+?))?\\s*$");
     private static final Pattern RULING = Pattern.compile("(?m)裁定\\s*(?:#|验收\\s*)?(\\w+)\\s*[：:]\\s*(接受|驳回)\\s*(?:\\|\\s*(.+?))?\\s*$");
     private static final Pattern VERDICT = Pattern.compile("(?mi)^[\\s>*`_-]*VERDICT\\s*[：:]\\s*[*`_]*\\s*(PASS|FAIL)\\b");
+    // A strictly phrased final conclusion, equivalent to PASS; an incomplete or ambiguous answer still fails closed.
+    private static final Pattern CLEAR_PASS = Pattern.compile(
+            "(?m)^\\s*结论[：:]\\s*全部标准达成[，,]\\s*无必须修问题[。.]?\\s*$");
     private static final Pattern REBUTTAL = Pattern.compile("(?m)问题\\s*(#|验收\\s*)?(\\w+)\\s*[：:]\\s*不同意\\s*(?:\\|\\s*(.+?))?\\s*$");
     private static final Pattern CHECKED = Pattern.compile("(?m)^\\s*(?:验收\\s*)?(\\d+)\\s*[.、:：)）]?\\s*(✅|❌)[ \\t]*(?:[|｜][ \\t]*)?(.*?)[ \\t]*$"); // within the line: a bare ✅ must not swallow the next
 
@@ -613,7 +627,8 @@ final class CodingPrompts {
 
     /** Whether the answer had a VERDICT line at all (an answer cut short has none). */
     static boolean hasVerdict(String text) {
-        return VERDICT.matcher(text == null ? "" : text).find();
+        String value = text == null ? "" : text;
+        return VERDICT.matcher(value).find() || CLEAR_PASS.matcher(value).find();
     }
 
     /** Asked again when the last answer had neither a verdict nor findings: answer in the format, nothing else. */
@@ -636,10 +651,12 @@ final class CodingPrompts {
     static String verdict(String text) {
         Matcher v = VERDICT.matcher(text == null ? "" : text);
         String out = "FAIL";
+        boolean explicit = false;
         while (v.find()) {
+            explicit = true;
             out = v.group(1).toUpperCase(Locale.ROOT);
         }
-        return out;
+        return !explicit && CLEAR_PASS.matcher(text == null ? "" : text).find() ? "PASS" : out;
     }
 
     /** Each criterion as the review checked it; one the answer skipped counts as met (a review lists what's wrong). */
@@ -781,6 +798,13 @@ final class CodingPrompts {
         if (yesMerge.matches()) {
             return "MERGE" + (yesMerge.group(1) == null || yesMerge.group(1).isBlank() ? "" : " " + yesMerge.group(1).strip());
         }
+        if (r.matches("(?:确认|继续|好的)[，, ]*(?:按原目标|按原分支|按原方案)(?:继续|合并|交付)?")) {
+            return "MERGE";
+        }
+        if (r.equalsIgnoreCase("Confirmed. Go ahead as you proposed")
+                || r.equalsIgnoreCase("Confirmed. Go ahead as you proposed.")) {
+            return "MERGE";
+        }
         if (r.matches("(继续|确认|好的?|可以|行|ok|okay|交付)([，, ]*(继续|确认|合并|交付))?")) {
             return "MERGE";
         }
@@ -788,12 +812,24 @@ final class CodingPrompts {
     }
 
     /** The short turn after the develop tool budget ran out: write now, stop exploring. */
-    static String developConclude() {
+    static String developConclude(String title, String brief, String spec, String changes, String progress) {
         return """
-                工具调用预算到了，先停一下：不要再读文件、不要再搜索。
-                直接按已经确认的规格把改动写出来，能写多少写多少；写完用几句话说明改了哪些文件、哪些还没做。
-                如果确实因为缺信息写不了，直接说清楚缺什么，不要继续读代码。
-                """;
+                之前的开发轮达到工具调用上限，现从同一个工作区继续。先查看已有改动，再按任务和规格补完；
+                不要重复探索已完成的部分。若没有规格，先在回复中写「改动点」「验收标准」「验证命令」。
+                写完简要说明改动、未完成事项和验证情况。
+
+                任务：%s
+                任务说明：%s
+                规格：%s
+                当前改动概览：%s
+                上一轮的近期输出（可能不完整）：%s
+                """.formatted(shortContext(title, 500), shortContext(brief, 4000), shortContext(spec, 6000),
+                shortContext(changes, 3000), shortContext(progress, 3000));
+    }
+
+    private static String shortContext(String text, int limit) {
+        if (text == null || text.isBlank()) return "（无）";
+        return text.length() <= limit ? text : text.substring(0, limit) + "\n…（已截短，以工作区和规格为准）";
     }
 
     static String section(String text, String heading) {

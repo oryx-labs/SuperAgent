@@ -113,6 +113,19 @@ final class Workspace {
         });
     }
 
+    /** Writes and removes a temporary file in the workspace; null if it can be written, else why not. */
+    String probeWrite(CodingState s) {
+        String name = ".superagent-write-probe-" + java.util.UUID.randomUUID();
+        WorkspaceRef ref = WorkspaceRef.of(s.dir);
+        try {
+            files().write(ref, name, new byte[] {'0'});
+            files().delete(ref, name);
+            return null;
+        } catch (IOException | RuntimeException e) {
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+    }
+
     private static WorkspaceFiles files() {
         return Workspaces.files();
     }
@@ -434,9 +447,12 @@ final class Workspace {
      * How a local delivery went: merged as {@code commit}, or stopped for the user with {@code problem}; {@code conflicts}
      * (neither): the rebase ran into these files, for the flow to resolve.
      */
-    record Merge(String commit, String problem, boolean rebased, List<String> conflicts) {
+    record Merge(String commit, String problem, boolean rebased, List<String> conflicts, boolean recheckFailed) {
         Merge(String commit, String problem, boolean rebased) {
-            this(commit, problem, rebased, List.of());
+            this(commit, problem, rebased, List.of(), false);
+        }
+        Merge(String commit, String problem, boolean rebased, List<String> conflicts) {
+            this(commit, problem, rebased, conflicts, false);
         }
     }
 
@@ -518,7 +534,7 @@ final class Workspace {
                 // recheck left baseSha at the tip, so the owner's "继续" saw nothing to rebase and merged unverified.
                 if (!recheck.getAsBoolean()) {
                     return new Merge(null, "变基到 " + target + " 最新提交后，验证没有通过，所以没有合并。"
-                            + "改好之后回复「继续」，会重新变基、重新验证。", true);
+                            + "改好之后回复「继续」，会重新变基、重新验证。", true, List.of(), true);
                 }
                 s.baseSha = tip;
                 rebased = true;
@@ -779,6 +795,22 @@ final class Workspace {
         Git.Result r = git.git(Path.of(s.dir), "diff", "--stat", from + "..HEAD");
         String out = r.ok() ? r.out().strip() : "";
         return out.length() > 4000 ? out.substring(0, 4000) + "\n…（太长，只显示前面的）" : out;
+    }
+
+    /** A continuation must also see files the interrupted developer has not committed yet. */
+    String workingSummary(CodingState s) {
+        Path dir = Path.of(s.dir);
+        String diff = git.git(dir, "diff", "--stat", s.baseSha).out().strip();
+        String status = git.git(dir, "status", "--short").out().strip();
+        return Git.tail(diff + "\n" + status, 4000);
+    }
+
+    /** A HEAD tree cannot represent uncommitted edits or unknown untracked files. */
+    boolean cleanForVerificationCache(CodingState s) {
+        Path dir = Path.of(s.dir);
+        if (!git.git(dir, "diff", "--quiet").ok() || !git.git(dir, "diff", "--cached", "--quiet").ok()) return false;
+        return untracked(s).stream().allMatch(path -> path.startsWith(PLATFORM_DIR + "/")
+                || s.generated.stream().anyMatch(g -> path.equals(g) || (g.endsWith("/") && path.startsWith(g))));
     }
 
     /** The tree of HEAD: the content, whichever commits made it. Same tree, same verification result. */

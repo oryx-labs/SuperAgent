@@ -118,7 +118,9 @@ class SettingsServiceTest {
         service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, null, 0.0));
         assertThat(service.userMonthlyQuotaUsd()).isZero();
 
-        assertThat(service.chatTurnMaxToolCalls()).isEqualTo(60);
+        assertThat(service.chatTurnMaxToolCalls()).isZero(); // no cap unless an admin sets one
+        service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, 90, null));
+        assertThat(service.chatTurnMaxToolCalls()).isEqualTo(90);
         service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null, null, 0, null));
         assertThat(service.get().chatTurnMaxToolCalls()).isZero(); // no limit
         assertThatThrownBy(() -> service.update("admin", new SystemSettingsDto(null, "OKG", null, null, null, null, null, null, null,

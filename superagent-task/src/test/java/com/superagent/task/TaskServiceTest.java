@@ -183,6 +183,18 @@ class TaskServiceTest {
         assertThat(service.styleGuidePrompt(tasks.findTask(id).orElseThrow())).isNull(); // it said it doesn't write for people
     }
 
+    @Test
+    void codingTaskWithoutBriefOrRequirementIsRejectedAtCreation() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done."), tasks);
+        service.setHarnesses(List.of(new com.superagent.task.plugin.DemoFlow() {
+            @Override public String kind() { return "coding"; }
+        }));
+        assertThatThrownBy(() -> service.create(new CreateTaskRequest("只填标题", " ", null,
+                "my-repo", "main", null, null, null, "coding")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("需要说明要做什么");
+    }
+
     private static CreateTaskRequest coding(String title) {
         return new CreateTaskRequest(title, "实现并验收这个前端改动。", null, "my-repo", "main", null, null, null, "coding");
     }
@@ -2070,4 +2082,30 @@ class TaskServiceTest {
                 .isIn(com.superagent.core.task.TaskStatus.STOPPED, com.superagent.core.task.TaskStatus.DONE);
         assertThat(tasks.findTask(running).orElseThrow().createdBy()).isEqualTo("bob");
     }
+    @Test
+    void ownComputerTasksUseOnlyEnabledTaskModels() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        TaskService service = service(runner, tasks);
+        service.setModelSelection(new com.superagent.core.task.TaskModelSelector() {
+            @Override public boolean enabled() { return true; }
+            @Override public List<ModelOption> taskModels() { return List.of(new ModelOption("approved", "claude")); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> choose(Task t) { return Optional.empty(); }
+            @Override public Optional<com.superagent.core.task.TaskModelChoice> escalate(Task t, String failure) { return Optional.empty(); }
+        }, null);
+        var places = org.mockito.Mockito.mock(com.superagent.worker.hub.RunLocations.class);
+        org.mockito.Mockito.when(places.decideForTask(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.superagent.worker.hub.RunLocations.MY_COMPUTER);
+        service.setRunLocations(places);
+        service.useScheduler(() -> { });
+        String id = service.create(briefFor("create", "claude", null)).id();
+        assertThat(tasks.findTask(id).orElseThrow().model()).isEqualTo("approved");
+        assertThatThrownBy(() -> service.create(briefFor("blocked", "claude", "unlisted")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("未允许用于任务");
+    }
+
 }

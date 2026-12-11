@@ -24,6 +24,60 @@ import static org.mockito.Mockito.mock;
 class AgentMemoryWriteTest {
 
     @Test
+    void skipsUnavailableCandidateAndUsesSignedInCodex() {
+        var providers = mock(com.superagent.platform.provider.ProviderService.class);
+        var credentials = mock(com.superagent.platform.provider.CredentialService.class);
+        var router = mock(com.superagent.core.provider.ModelRouter.class);
+        org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.of(new com.superagent.core.provider.ModelRouter.ModelChoice("old", "claude")));
+        org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of("old", "codex-model"));
+        org.mockito.Mockito.when(providers.cliFor("old")).thenReturn(Optional.of("claude"));
+        org.mockito.Mockito.when(providers.cliFor("codex-model")).thenReturn(Optional.of("codex"));
+        org.mockito.Mockito.when(providers.canAuthenticate("codex")).thenReturn(true);
+        org.mockito.Mockito.when(credentials.current("codex", "codex-model"))
+                .thenReturn(new com.superagent.platform.provider.CredentialService.Choice(null));
+        var captured = new java.util.concurrent.atomic.AtomicReference<com.superagent.core.chat.AgentRunRequest>();
+        com.superagent.core.chat.AgentRunner runner = new com.superagent.core.chat.AgentRunner() {
+            public com.superagent.core.chat.AgentType type() { return com.superagent.core.chat.AgentType.CODEX; }
+            public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
+                            com.superagent.core.chat.Cancellation cancellation) {
+                captured.set(request);
+                sink.emit(new com.superagent.core.chat.AgentEvent(request.sessionId(), null, 0,
+                        com.superagent.core.chat.AgentEventType.RESULT, "NO_CHANGE", Instant.now()));
+            }
+        };
+        var service = new AgentMemoryService(null, null, states, providers, mock(com.superagent.platform.settings.SettingsService.class),
+                List.of(runner), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+        service.setModelRouter(router);
+        service.setCredentials(credentials);
+        try {
+            assertThat(service.summarize(agent, "test")).isEqualTo("NO_CHANGE");
+            assertThat(captured.get().model()).isEqualTo("codex-model");
+            assertThat(captured.get().credential()).isNull();
+        } finally { service.shutdown(); }
+    }
+
+    @Test
+    void noRunnableModelSkipsWithoutAdvancingMemoryCursor() {
+        var providers = mock(com.superagent.platform.provider.ProviderService.class);
+        var settings = mock(com.superagent.platform.settings.SettingsService.class);
+        var router = mock(com.superagent.core.provider.ModelRouter.class);
+        var log = mock(AgentLogService.class);
+        org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.empty());
+        org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of());
+        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("unavailable");
+        var service = new AgentMemoryService(null, null, states, providers, settings, List.of(),
+                10, 2, 30, 3, "Asia/Shanghai", 10, 10, log);
+        service.setModelRouter(router);
+        try {
+            service.consolidate(agent, List.of(new ChatMessage("m", "s", MessageRole.USER, "message", Instant.now())));
+            assertThat(states.find(agent.id())).isEmpty();
+            org.mockito.Mockito.verify(log).warn(org.mockito.ArgumentMatchers.eq(agent),
+                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("本次记忆整理已跳过"),
+                    org.mockito.ArgumentMatchers.contains("没有可用的模型及凭证"));
+        } finally { service.shutdown(); }
+    }
+
+    @Test
     void summarizerUsesTextOnlyProfileWithLocalLoginAndKeepsItsResult() {
         var providers = mock(com.superagent.platform.provider.ProviderService.class);
         var settings = mock(com.superagent.platform.settings.SettingsService.class);

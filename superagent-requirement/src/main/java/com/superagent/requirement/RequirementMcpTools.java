@@ -72,17 +72,20 @@ public class RequirementMcpTools implements McpToolProvider {
                                 opt("tag", "string", "只看带这个标签的")), (String[]) null),
                 tool("requirement_get", "读一条需求的全部：说明、标签、为它做的任务、推进记录。",
                         props(opt("project", "string", PROJECT), req("key", "string", "需求编号，如 #12")), "key"),
-                tool("requirement_create", "新建一条需求。用户明确让你记一条需求时直接建；你自己想到、用户没说要做的，带 proposed=true，"
-                                + "它会等用户批准。标题一句话说做什么；说明写清要做成什么、怎样算做完（可以不写，系统会补）。"
-                                + "标签 1–3 个短词，先用项目里已有的。",
+                tool("requirement_create", "新建一条需求。只建用户让你记的需求：你自己想到、用户没说要做的，先在对话里问一句要不要记成需求，"
+                                + "他同意后再建（你提议的带 proposed=true）。标题一句话说做什么。说明必须按六节写，缺一节会被拒绝：## 目标 / ## 使用角色 / "
+                                + "## 页面与交互 / ## 数据与接口 / ## 边界 / ## 验收。有界面改动时，页面与交互写清入口菜单、布局、"
+                                + "功能、状态与空态，并引用静态样式稿；无界面写「无界面改动」但不省略。标签 1–3 个短词，先用项目里已有的。",
                         props(opt("project", "string", PROJECT), req("title", "string", "做什么，一句话"),
-                                opt("description", "string", "要做成什么、怎样算做完（Markdown）"),
+                                opt("description", "string", "按六节模板写的说明（Markdown），缺节不建"),
+                                opt("page_prd", "string", "有界面时的一段 HTML 样式稿，需求详情里渲染成预览；上限 64KB"),
                                 opt("priority", "string", "high / normal / low，默认 normal"),
                                 opt("tags", "string", "标签，用逗号分隔"),
                                 opt("proposed", "boolean", "是你提议的（等用户批准）")), "title"),
                 tool("requirement_update", "修改需求的标题、说明、优先级，或给它加标签。只改你传的字段。",
                         props(opt("project", "string", PROJECT), req("key", "string", "需求编号"),
                                 opt("title", "string", "新标题"), opt("description", "string", "新说明（整段替换）"),
+                                opt("page_prd", "string", "新页面 PRD（HTML，整段替换；传空串清空）；上限 64KB"),
                                 opt("priority", "string", "high / normal / low"),
                                 opt("tags", "string", "要加的标签，逗号分隔（不会删掉人加的标签）")), "key"),
                 tool("requirement_transition", "改需求状态：todo / doing / parked / done。置为 done 必须先对照说明核对，"
@@ -113,13 +116,16 @@ public class RequirementMcpTools implements McpToolProvider {
                 case "requirement_create" -> {
                     boolean proposed = args.path("proposed").asBoolean(false);
                     Requirement r = requirements.create(projectId, user, actor, new RequirementDtos.Create(require(args, "title"),
-                            strOrNull(args, "description"), strOrNull(args, "priority"), tags(args)),
+                            checkedDescription(strOrNull(args, "description")), strOrNull(args, "page_prd"),
+                            strOrNull(args, "priority"), tags(args)),
                             proposed ? RequirementOrigin.PROPOSAL : RequirementOrigin.MANUAL, proposed);
                     yield "已新建需求 " + r.label() + "「" + r.title() + "」" + (proposed ? "，等用户批准。" : "。");
                 }
                 case "requirement_update" -> {
                     Requirement r = requirements.update(projectId, require(args, "key"), user, actor, new RequirementDtos.Update(
-                            strOrNull(args, "title"), strOrNull(args, "description"), strOrNull(args, "priority"),
+                            strOrNull(args, "title"), strOrNull(args, "description"),
+                            args.has("page_prd") ? args.path("page_prd").asText("") : null,
+                            strOrNull(args, "priority"),
                             args.has("tags") ? tags(args) : null));
                     yield "已更新需求 " + r.label() + "。";
                 }
@@ -157,6 +163,24 @@ public class RequirementMcpTools implements McpToolProvider {
                 .map(Project::id).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("用户不在叫「" + named + "」的项目里；他的项目："
                         + String.join("、", mine.stream().map(Project::name).toList())));
+    }
+
+    private static final List<String> TEMPLATE_SECTIONS =
+            List.of("目标", "使用角色", "页面与交互", "数据与接口", "边界", "验收");
+
+    /** A requirement's description follows the six-section template; an agent that skips a section is told which. */
+    private static String checkedDescription(String description) {
+        if (description == null || description.isBlank()) {
+            return null; // title alone is enough to start; the lead Agent fills in the rest
+        }
+        String text = description;
+        List<String> missing = TEMPLATE_SECTIONS.stream().filter(s -> !text.contains("## " + s)).toList();
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("需求说明缺少小节：" + String.join("、", missing)
+                    + "。按六节模板写全：## 目标 / ## 使用角色 / ## 页面与交互 / ## 数据与接口 / ## 边界 / ## 验收；"
+                    + "无界面改动的需求在「页面与交互」写「无界面改动」。");
+        }
+        return description;
     }
 
     private static List<String> tags(JsonNode args) {

@@ -76,8 +76,9 @@ class CliPlacesTest {
 
         List<String> out = run(spec.company("acme")).lines().toList();
         Path dir = Path.of(out.get(0));
-        assertThat(dir.toString()).startsWith(root.toAbsolutePath().resolve("acme/tmp") + "/run-");
-        assertThat(out.get(1)).isEqualTo("{}|" + dir.resolve("home"));
+        assertThat(dir.toString()).startsWith(root.toRealPath().resolve("acme/tmp") + "/run-");
+        assertThat(out.get(1)).isEqualTo("{}|" + root.toAbsolutePath().resolve(
+                root.toRealPath().relativize(dir.resolve("home"))));
         Thread.sleep(300);
         assertThat(dir).as("removed after the run").doesNotExist();
     }

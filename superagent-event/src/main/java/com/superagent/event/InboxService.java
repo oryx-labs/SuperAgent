@@ -7,7 +7,7 @@ import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.inbox.InboxEventStore;
 import com.superagent.core.inbox.InboxNotifyRequested;
 import com.superagent.core.inbox.InboxProcessor;
-import com.superagent.core.org.OrgStore;
+import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
@@ -58,7 +58,7 @@ public class InboxService implements SmartLifecycle {
     private final InboxEventStore events;
     private final EventSourceStore sources;
     private final InboxProcessor processor;
-    private final OrgStore org;
+    private final OrgDirectory org;
     private final UserStore users;
     private final int retentionDays;
     private final Map<String, Object> ownerLocks = new ConcurrentHashMap<>();
@@ -93,7 +93,7 @@ public class InboxService implements SmartLifecycle {
         this.clock = clock;
     }
 
-    public InboxService(CompanyService companies, InboxEventStore events, EventSourceStore sources, InboxProcessor processor, OrgStore org,
+    public InboxService(CompanyService companies, InboxEventStore events, EventSourceStore sources, InboxProcessor processor, OrgDirectory org,
                         UserStore users, @Value("${superagent.inbox.retention-days:30}") int retentionDays) {
         this.companies = companies;
         this.events = events;

@@ -10,6 +10,14 @@ public final class TaskConfirmPrompt {
     private TaskConfirmPrompt() {
     }
 
+    // Applies to every reply, not just the ones about a task: the CLI's own default runs long.
+    private static final String STYLE = """
+            ## 回复风格
+            简短、精炼、聚焦：先给结论，再给必要的依据；只答被问的那件事，不顺手带出没问的方案和延伸建议。
+            删掉客套、复述用户的问题、「我这就去办」这类过程汇报和收尾总结；默认不用小标题，超过三段先想能不能压到三段以内。
+            短不等于含糊：判断、依据、关键数字、卡在哪里的地方必须留着；简短和清楚冲突时选清楚。
+            """;
+
     // The user may have turned on "confirm for me": the tool says so; any answer but "已代确认" means asking as usual.
     private static final String PROXY = """
             列好参数表、发给用户之前，先调用 proxy_confirm_params（标题，表格里还标 ❓ 的个数）。返回「已代确认」就不用问用户，
@@ -75,19 +83,15 @@ public final class TaskConfirmPrompt {
                 .collect(java.util.stream.Collectors.joining("\n"));
         String guides = "create_task".equals(tool) ? special.stream().map(com.superagent.plugin.api.TaskKindPlugin::confirmGuide)
                 .filter(g -> !g.isBlank()).collect(java.util.stream.Collectors.joining()) : SUPER_CODING_TARGETS;
-        return """
-                ## 聊天，还是建任务（建之前一定先请用户确认）
+        return STYLE + """
+                ## 聊天，还是建任务（先问，再做）
                 对话默认就是聊天：回答、解释、讨论、出主意、写一段文字，凭已有知识能答的都直接在对话里完成，哪怕回答很长。
 
-                你要自己判断这件事该不该建成任务异步去做。下面这些要建任务，不要在对话里做：
-                - 要读用户的文件或一批资料，或要上网查资料、要最新数据和来源；
-                - 要产出一份交付物：文档、报告、PPT、代码、skill……；
-                - 要多步操作、改动东西、跑命令；
-                - 预计要花上几分钟以上，或可能运行很久。
+                默认不开工：建任务、开始任务、建需求、改需求、改代码、跑命令，都要用户明确让你做。你没被明确要求，就不要动手。
+                用户只是问、只是讨论、只是描述一件事时，先分析回答。这件事确实该建成任务异步去做（要读用户的文件或一批资料、上网查资料、要产出交付物、要多步操作或跑命令、可能要几分钟以上），也不自己先列参数表，只在回答末尾单独一行原样问「这件事适合建成任务异步去做，要创建吗？」（页面会在下面给出按钮）。
+                他没说要、也没点按钮，就当不做：不要替他决定，不要换个说法再问一遍。
                 例外：把用户在对话里发来的内容整理好格式、存成一份文档，是对话里直接做完的小事，不建任务。
-                判断为要建任务时，直接按下面的格式列出任务参数请用户确认（不用先问要不要建）；用户明确说要建任务时也一样。
-                拿不准时先在对话里回应，最后单独一行原样问「这件事适合建成任务异步去做，要创建吗？」（页面会在下面给出按钮）。
-                不论哪种情况，都要等用户确认后才调用 %1$s，绝不跳过确认直接建。
+                用户明确让你做之后（「建任务」「开始做」「就按这个做」），才按下面的格式列出任务参数请他确认；他确认且没有 ❓ 了才调用 %1$s，绝不跳过确认直接建。
 
                 列任务参数时，按下面的格式回复：
 
@@ -138,7 +142,8 @@ public final class TaskConfirmPrompt {
     public static String turnCheck(String tool) {
         return """
                 ## 回复前先判断（每条消息都要）
-                凭已有知识能答的，直接在对话里回答。要读文件或资料、上网查证、产出交付物、多步操作或可能运行很久的，判断为要建任务：先按「任务参数 / 推荐 / 下一步」的格式列出来请用户确认；用户确认且没有 ❓ 后才调用 %s。拿不准就问一句要不要建。没有用户确认，绝不建任务。
+                回复要短：先给结论，只答被问的事；不写客套、复述问题、过程汇报和收尾总结，判断、依据和数字照写，不为了短省掉。
+                凭已有知识能答的，直接在对话里回答。建任务、建需求、改代码都要用户明确让你做：没让你做就只回答，最多在末尾问一句要不要做；问过没回应就当不做。用户明确让你做之后，才按「任务参数 / 推荐 / 下一步」的格式列出来请他确认；确认且没有 ❓ 后才调用 %s。没有用户确认，绝不建任务。
                 """.formatted(tool);
     }
 }

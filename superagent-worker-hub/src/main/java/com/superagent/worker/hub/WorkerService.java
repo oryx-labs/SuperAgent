@@ -8,6 +8,8 @@ import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.worker.Worker;
 import com.superagent.core.worker.WorkerStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -31,6 +33,7 @@ import java.util.UUID;
 @Service
 public class WorkerService {
 
+    private static final Logger log = LoggerFactory.getLogger(WorkerService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     static final String CREDENTIAL = "lwk_";
     static final String REGISTRATION = "lwr_";
@@ -80,12 +83,18 @@ public class WorkerService {
     }
 
     /**
-     * Who connects: a Worker by its credential, or (none yet) a new one with the registration token, or an employee's
-     * computer with their binding code ({@code bindingHash}, {@code binding}: whose it becomes).
+     * Who connects: a Worker by its credential, or (none yet) a new one with a registration token ({@code token}: which
+     * one it is using), or an employee's computer with their binding code ({@code bindingHash}, {@code binding}: whose
+     * it becomes).
      */
-    public record Caller(Worker known, String bindingHash, com.superagent.core.worker.WorkerBindingStore.Binding binding) {
+    public record Caller(Worker known, String bindingHash, com.superagent.core.worker.WorkerBindingStore.Binding binding,
+                         String registrationToken) {
         public Caller(Worker known) {
-            this(known, null, null);
+            this(known, null, null, null);
+        }
+
+        public Caller(String bindingHash, com.superagent.core.worker.WorkerBindingStore.Binding binding) {
+            this(null, bindingHash, binding, null);
         }
 
         public boolean registering() {
@@ -232,29 +241,71 @@ public class WorkerService {
             String h = hash(secret);
             return bindings.find(h, Instant.now())
                     .filter(b -> personal != null && TenantContext.call(b.companyId(), personal::allowed))
-                    .map(b -> new Caller(null, h, b));
+                    .map(b -> new Caller(h, b));
         }
         if (secret.startsWith(REGISTRATION)) {
             byte[] given = hash(secret).getBytes(StandardCharsets.US_ASCII);
-            return store.registrationTokenHash()
-                    .filter(h -> MessageDigest.isEqual(h.getBytes(StandardCharsets.US_ASCII), given))
-                    .map(h -> new Caller(null));
+            return TenantContext.call(Company.DEFAULT_ID, () -> store.enabledRegistrationTokenByHash(hash(secret)))
+                    .filter(t -> MessageDigest.isEqual(t.tokenHash().getBytes(StandardCharsets.US_ASCII), given))
+                    .map(t -> new Caller(null, null, null, t.id()));
         }
         return Optional.empty();
     }
 
-    /** A new registration token, replacing the one before (Workers registered with it keep their credentials). */
-    public String newRegistrationToken(String createdBy) {
-        requireOperator();
-        String token = secret(REGISTRATION);
-        store.setRegistrationToken(hash(token), createdBy, Instant.now());
-        return token;
+    /** A registration token as the operator sees it: never the token itself. */
+    public record TokenView(String id, String name, boolean disabled, String createdBy, Instant createdAt,
+                            Instant lastUsedAt) {
+
+        static TokenView of(com.superagent.core.worker.RegistrationToken t) {
+            return new TokenView(t.id(), t.name(), t.disabled(), t.createdBy(), t.createdAt(), t.lastUsedAt());
+        }
     }
 
-    /** When the registration token in use was made; empty when none has been. */
-    public Optional<Instant> registrationTokenCreatedAt() {
+    /** A new registration token, and its plaintext: the only time it's seen (only its hash is kept). */
+    public record NewToken(TokenView token, String secret) {
+    }
+
+    public List<TokenView> tokens() {
         requireOperator();
-        return store.registrationTokenCreatedAt();
+        return store.registrationTokens().stream().map(TokenView::of).toList();
+    }
+
+    /** Another token Workers may register with; the ones before keep working. */
+    public NewToken newToken(String name, String createdBy) {
+        requireOperator();
+        String token = secret(REGISTRATION);
+        com.superagent.core.worker.RegistrationToken t = new com.superagent.core.worker.RegistrationToken(
+                UUID.randomUUID().toString(), tokenName(name), hash(token), false, createdBy, Instant.now(), null,
+                Company.DEFAULT_ID);
+        store.createRegistrationToken(t);
+        return new NewToken(TokenView.of(t), token);
+    }
+
+    /** Its name and whether it's enabled (either null: left as it is); the token itself can't change. */
+    public TokenView updateToken(String id, String name, Boolean disabled) {
+        requireOperator();
+        com.superagent.core.worker.RegistrationToken t = token(id);
+        String named = name == null ? t.name() : tokenName(name);
+        boolean off = disabled == null ? t.disabled() : disabled;
+        store.updateRegistrationToken(t.id(), named, off);
+        return TokenView.of(t.renamed(named).withDisabled(off));
+    }
+
+    /** Gone: Workers already registered with it keep their credentials. */
+    public void deleteToken(String id) {
+        requireOperator();
+        token(id);
+        store.deleteRegistrationToken(id);
+    }
+
+    private com.superagent.core.worker.RegistrationToken token(String id) {
+        return store.registrationToken(id)
+                .orElseThrow(() -> new NotFoundException("没有这个注册令牌：" + id));
+    }
+
+    private static String tokenName(String name) {
+        String n = name == null ? "" : name.strip();
+        return n.isEmpty() ? "Token" : n.length() > 128 ? n.substring(0, 128) : n;
     }
 
     /** The record of the Worker the control plane starts itself (single-machine installs): always the same one. */
@@ -271,6 +322,12 @@ public class WorkerService {
         }
         String credential = secret(CREDENTIAL);
         if (known.isPresent()) {
+            // Rotating while it is still connected means another SuperAgent is on this install: the older one's Worker
+            // loses its credential and every repository of its turns stops being writable, silently.
+            if (known.get().state() == Worker.State.ONLINE) {
+                log.warn("embedded Worker is still online and its credential is being replaced: another SuperAgent "
+                        + "instance is probably running on this machine; stop it before starting a new one");
+            }
             store.setCredential(EMBEDDED, hash(credential));
         } else {
             Instant now = Instant.now();
@@ -294,6 +351,10 @@ public class WorkerService {
                 isolation(info), capacity(info), Worker.State.ONLINE, version, json(info), now, now,
                 b == null ? null : b.companyId(), b == null ? null : b.userId());
         store.create(w, hash(credential));
+        if (caller.registrationToken() != null) {
+            // The token is needed once per machine; the page shows when each was last used.
+            TenantContext.run(Company.DEFAULT_ID, () -> store.registrationTokenUsed(caller.registrationToken(), now));
+        }
         return new Registered(w, credential);
     }
 
@@ -320,24 +381,33 @@ public class WorkerService {
         return store.list();
     }
 
-    /** Takes no new work; what it runs goes on. */
-    public void drain(String id) {
+    /** Disabled: takes no new work; what it runs goes on (equivalent to the old drain). */
+    public void disable(String id) {
         require(id);
         store.setState(id, Worker.State.DRAINING);
     }
 
-    /** A draining Worker takes work again: online if it's connected, else lost until it is. */
-    public void resume(String id) {
+    /** A disabled Worker takes work again: online if it's connected, else lost until it is. */
+    public void enable(String id) {
         require(id);
         if (store.find(id).orElseThrow().state() == Worker.State.DRAINING) {
             store.setState(id, registry.online().contains(id) ? Worker.State.ONLINE : Worker.State.LOST);
         }
     }
 
-    /** Its credential stops working, and it's disconnected now. */
-    public void revoke(String id) {
+    /**
+     * Gone from the list. Refused while it still runs anything: a run would be left without a machine to report to.
+     * Workers registered with it are not affected (they have credentials of their own).
+     */
+    public void delete(String id) {
         require(id);
-        revokeNow(id);
+        int running = registry.runs(id);
+        if (running > 0) {
+            throw new com.superagent.core.error.ConflictException(
+                    "这台 Worker 上还有 " + running + " 个任务在跑：先禁用它，等任务跑完再删除");
+        }
+        store.delete(id);
+        registry.disconnect(id);
     }
 
     private void revokeNow(String id) {

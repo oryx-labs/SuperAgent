@@ -156,7 +156,7 @@ class RequirementProposalTest {
     @Test
     void untilTheProjectIsBoundNothingIsWrittenThereAndTheBoardSaysSo() {
         assertThatThrownBy(() -> service.create("p1", "ada", "ada",
-                new RequirementDtos.Create("人写的需求", null, null, List.of()), RequirementOrigin.MANUAL, false))
+                new RequirementDtos.Create("人写的需求", null, null, null, List.of()), RequirementOrigin.MANUAL, false))
                 .isInstanceOf(MappingException.class)
                 .hasMessageContaining("还没对应外部需求系统的项目，先请项目负责人选一个");
         assertThat(external.created).isEmpty();
@@ -214,7 +214,7 @@ class RequirementProposalTest {
 
     private Requirement propose(String title, String description, List<String> tags) {
         return service.create("p1", "ada", "agent:a1",
-                new RequirementDtos.Create(title, description, null, tags), RequirementOrigin.PROPOSAL, true);
+                new RequirementDtos.Create(title, description, null, null, tags), RequirementOrigin.PROPOSAL, true);
     }
 
     private void linkTask(String id) {
@@ -233,7 +233,7 @@ class RequirementProposalTest {
         RuntimeException failure;
 
         void seed(String key, String title, String description) {
-            rows.put(key, new Requirement(null, "p1", RequirementSourceConfig.MCP, key, title, description,
+            rows.put(key, new Requirement(null, "p1", RequirementSourceConfig.MCP, key, title, description, null,
                     RequirementStatus.DOING, null, null, RequirementPriority.NORMAL, true, RequirementOrigin.EXTERNAL,
                     "ada", "ada", null, List.of(), Instant.now(), Instant.now()));
         }
@@ -272,7 +272,7 @@ class RequirementProposalTest {
             bindingsUsed.add(binding.externalProject());
             String key = "EXT-" + (rows.size() + 1);
             Requirement r = new Requirement(null, binding.projectId(), RequirementSourceConfig.MCP, key, draft.title(),
-                    draft.description(), RequirementStatus.TODO, null, null, draft.priority(), draft.approved(),
+                    draft.description(), draft.pagePrd(), RequirementStatus.TODO, null, null, draft.priority(), draft.approved(),
                     draft.origin(), draft.owner(), draft.createdBy(), null, List.of(), Instant.now(), Instant.now());
             rows.put(key, r);
             return r;

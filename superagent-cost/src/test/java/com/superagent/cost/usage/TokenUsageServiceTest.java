@@ -40,6 +40,33 @@ class TokenUsageServiceTest {
     private final TokenUsageService service = new TokenUsageService(store, prices, mock(AgentStore.class), mock(UserStore.class), tasks);
 
     @Test
+    void aTurnWithoutUsageIsRecordedAsUnknownRatherThanFree() {
+        var context = new UsageContext("ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "kimi");
+        service.recordMissing(context, "kimi-test", new com.superagent.core.usage.RunMeter.Stats(2, 1200, "ok"));
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(r.costUsd()).isNull();
+            assertThat(r.outcome()).isEqualTo("usage_missing");
+            assertThat(r.toolCalls()).isEqualTo(2);
+        });
+        assertThat(service.forTask("t1").total().costPartial()).isTrue();
+        assertThat(service.forTask("t1").total().costUsd()).isNull();
+    }
+
+    @Test
+    void tokensOfAModelWithoutAPriceAreMarkedUnpricedAndNeverZero() {
+        when(prices.price("no-price-model")).thenReturn(Optional.empty());
+        Double usd = service.record(new UsageContext("ada", UsageContext.SOURCE_TASK, null, "t9", null, "codex"),
+                "[{\"model\":\"no-price-model\",\"input\":10,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,\"output\":5,\"reasoning\":0}]");
+        assertThat(usd).isNull();
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(r.costUsd()).isNull();
+            assertThat(r.unpriced()).isTrue();
+        });
+        assertThat(service.forTask("t9").rows()).singleElement().satisfies(r -> assertThat(r.unpriced()).isTrue());
+        assertThat(service.forTask("t9").total().costPartial()).isTrue();
+    }
+
+    @Test
     void pricesLikeTheVendorAndAddsUpPerTaskAndPerPerson() {
         when(prices.price("claude-haiku-4-5")).thenReturn(Optional.of(new ModelPriceService.Price(1, 5, null, null, "anthropic")));
         when(prices.price("unknown-model")).thenReturn(Optional.empty());
@@ -343,4 +370,18 @@ class TokenUsageServiceTest {
             assertThat(t.total().displayAmount()).isCloseTo(1.0, within(1e-9));
         });
     }
+    @Test
+    void historicalUnpricedAliasGetsAReferenceEstimateWithoutChangingStoredSpend() {
+        String alias = "MaaS_Cl_Opus_5.5_20260922_ULT";
+        when(prices.price(alias)).thenReturn(Optional.empty());
+        service.record(new UsageContext("ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "claude"),
+                "[{\"model\":\"" + alias + "\",\"input\":1000000,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,\"output\":0,\"reasoning\":0}]");
+        assertThat(rows.get(0).costUsd()).isNull();
+        when(prices.price(alias)).thenReturn(Optional.of(new ModelPriceService.Price(4, 20, null, null, "reference:claude-opus-5-5")));
+        var shown = service.forTask("t1");
+        assertThat(shown.total().costUsd()).isEqualTo(4.0);
+        assertThat(shown.rows().get(0).priceReference()).isEqualTo("claude-opus-5-5");
+        assertThat(rows.get(0).costUsd()).isNull();
+    }
+
 }

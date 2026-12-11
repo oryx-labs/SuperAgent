@@ -36,6 +36,21 @@ class TaskConfirmPromptTest {
     }
 
     @Test
+    void theAgentAsksBeforeItEvenListsATaskAndDoesNothingTheUserDidNotAskFor() {
+        String rules = TaskConfirmPrompt.rules("create_task", "");
+        assertThat(rules).contains("默认不开工", "都要用户明确让你做", "就当不做", "这件事适合建成任务异步去做");
+        assertThat(rules).doesNotContain("不用先问要不要建");
+        assertThat(TaskConfirmPrompt.turnCheck("create_task")).contains("没让你做就只回答", "问过没回应就当不做");
+    }
+
+    @Test
+    void repliesStayShortWithoutLosingTheSubstance() {
+        String rules = TaskConfirmPrompt.rules("create_task", "");
+        assertThat(rules).contains("## 回复风格", "先给结论", "过程汇报", "不顺手带出没问的方案", "简短和清楚冲突时选清楚");
+        assertThat(TaskConfirmPrompt.turnCheck("create_task")).contains("回复要短", "不为了短省掉");
+    }
+
+    @Test
     void theSuperAgentsChatChoosesWorkTypesTheSameWay() {
         assertThat(TaskConfirmPrompt.rules("start_task", "")).contains("worktype_list", "kind=worktype").doesNotContain("%6$s");
     }

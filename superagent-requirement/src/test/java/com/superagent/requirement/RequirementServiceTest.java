@@ -73,7 +73,7 @@ class RequirementServiceTest {
     }
 
     private Requirement write(String project, String title, boolean proposed, List<String> tags) {
-        return service.create(project, "ada", proposed ? "agent:a1" : "ada", new RequirementDtos.Create(title, null, null, tags),
+        return service.create(project, "ada", proposed ? "agent:a1" : "ada", new RequirementDtos.Create(title, null, null, null, tags),
                 proposed ? RequirementOrigin.PROPOSAL : RequirementOrigin.MANUAL, proposed);
     }
 
@@ -99,7 +99,7 @@ class RequirementServiceTest {
         assertThat(service.board(null, "bob").cards()).hasSize(2).allMatch(c -> c.projectId() == null && !c.writable());
         assertThatThrownBy(() -> service.board("p1", "bob")).isInstanceOf(RequirementNotFoundException.class);
 
-        var change = new RequirementDtos.Update("已编辑", null, null, null);
+        var change = new RequirementDtos.Update("已编辑", null, null, null, null);
         assertThatThrownBy(() -> service.update(null, "#1", "bob", "bob", change))
                 .isInstanceOf(RequirementForbiddenException.class);
         service.update(null, "#1", "ada", "ada", change);
@@ -121,7 +121,12 @@ class RequirementServiceTest {
         var tools = new RequirementMcpTools(service);
         tools.setProjects(projects);
         var grant = new McpGrants.Grant("unused", McpGrants.Kind.CHAT, "ada", null, "a1", null, null, null);
-        tools.call(grant, "requirement_create", new ObjectMapper().createObjectNode().put("title", "池内需求"));
+        var create = new ObjectMapper().createObjectNode().put("title", "池内需求");
+        create.put("description", "## 目标\n记一条。");
+        assertThatThrownBy(() -> tools.call(grant, "requirement_create", create))
+                .hasMessageContaining("缺少小节");
+        create.remove("description"); // A title alone is accepted; a supplied description must have all six sections.
+        assertThat(tools.call(grant, "requirement_create", create).error()).isFalse();
 
         service.link("t1", "", "#1", "ada");
         task("t1", TaskStatus.RUNNING);
@@ -200,8 +205,8 @@ class RequirementServiceTest {
         assertThat(service.detail("p1", "#1", "ada").card().needsYou()).isNull();
 
         // A person's tags replace the person-set ones; what the agent added and the person kept stays the agent's.
-        service.update("p1", "#1", "ada", "ada", new RequirementDtos.Update(null, null, "high", List.of("技术债", "Q4")));
-        service.update("p1", "#1", "ada", "agent:a1", new RequirementDtos.Update(null, null, null, List.of("审计")));
+        service.update("p1", "#1", "ada", "ada", new RequirementDtos.Update(null, null, null, "high", List.of("技术债", "Q4")));
+        service.update("p1", "#1", "ada", "agent:a1", new RequirementDtos.Update(null, null, null, null, List.of("审计")));
         assertThat(service.detail("p1", "#1", "ada").card().tags()).containsExactly("技术债", "Q4", "审计");
         assertThat(service.board("p1", "ada").tags()).extracting(RequirementDtos.TagCount::tag).contains("Q4");
 
@@ -269,6 +274,73 @@ class RequirementServiceTest {
         assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1");
         trail.linkTask("t1", "p1", "builtin:2");
         assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1", "builtin:2");
+    }
+
+    @Test
+    void pagePrdIsSavedShownOnDetailAndMarkedOnTheBoard() {
+        Requirement plain = write("p1", "没有页面预览", false, List.of());
+        Requirement withPage = service.create("p1", "ada", "ada",
+                new RequirementDtos.Create("有页面预览", null, "<section>hi</section>", null, List.of()),
+                RequirementOrigin.MANUAL, false);
+
+        RequirementDtos.Detail d = service.detail("p1", withPage.label(), "ada");
+        assertThat(d.pagePrd()).isEqualTo("<section>hi</section>");
+        assertThat(d.card().hasPagePrd()).isTrue();
+        assertThat(service.detail("p1", plain.label(), "ada").card().hasPagePrd()).isFalse();
+        // The board carries the marker, never the HTML.
+        assertThat(service.board("p1", "ada").cards()).filteredOn(c -> c.key().equals(withPage.key()))
+                .singleElement().satisfies(c -> assertThat(c.hasPagePrd()).isTrue());
+    }
+
+    @Test
+    void pagePrdChangesOnItsOwnAndTooLargeIsRefused() {
+        Requirement r = write(null, "页面 PRD 需求", false, List.of());
+        service.update(null, r.label(), "ada", "ada", new RequirementDtos.Update(null, null, "<p>v1</p>", null, null));
+        RequirementDtos.Detail d = service.detail(null, r.label(), "ada");
+        assertThat(d.pagePrd()).isEqualTo("<p>v1</p>");
+        assertThat(d.card().title()).isEqualTo("页面 PRD 需求");
+        assertThat(d.description()).isNull();
+
+        String tooBig = "<div>" + "x".repeat(RequirementService.MAX_PAGE_PRD_BYTES) + "</div>";
+        assertThatThrownBy(() -> service.update(null, r.label(), "ada", "ada",
+                new RequirementDtos.Update(null, null, tooBig, null, null)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("64KB");
+        assertThat(service.detail(null, r.label(), "ada").pagePrd()).isEqualTo("<p>v1</p>");
+
+        // Only the creator (or an admin) may change it, and a blank value clears it.
+        assertThatThrownBy(() -> service.update(null, r.label(), "bob", "bob",
+                new RequirementDtos.Update(null, null, "<p>not mine</p>", null, null)))
+                .isInstanceOf(RequirementForbiddenException.class);
+        service.update(null, r.label(), "ada", "ada", new RequirementDtos.Update(null, null, "", null, null));
+        assertThat(service.detail(null, r.label(), "ada").pagePrd()).isNull();
+        assertThat(service.detail(null, r.label(), "ada").card().hasPagePrd()).isFalse();
+    }
+
+    @Test
+    void theMcpToolsCarryThePagePrdAndRefuseOneOverTheLimit() {
+        var tools = new RequirementMcpTools(service);
+        var grant = new McpGrants.Grant("unused", McpGrants.Kind.CHAT, "ada", null, "a1", null, null, null);
+        ObjectMapper json = new ObjectMapper();
+
+        tools.call(grant, "requirement_create", json.createObjectNode().put("title", "页面").put("page_prd", "<div>x</div>"));
+        assertThat(service.detail(null, "#1", "ada").pagePrd()).isEqualTo("<div>x</div>");
+
+        tools.call(grant, "requirement_update", json.createObjectNode().put("key", "#1").put("page_prd", "<div>y</div>"));
+        assertThat(service.detail(null, "#1", "ada").pagePrd()).isEqualTo("<div>y</div>");
+
+        String tooBig = "x".repeat(RequirementService.MAX_PAGE_PRD_BYTES + 1);
+        assertThatThrownBy(() -> tools.call(grant, "requirement_update",
+                json.createObjectNode().put("key", "#1").put("page_prd", tooBig)))
+                .isInstanceOf(com.superagent.runtime.mcp.McpToolException.class).hasMessageContaining("64KB");
+    }
+
+    @Test
+    void anOlderRowWithoutAPagePrdUpgradesToEmptyAndKeepsWorking() {
+        write("p1", "旧需求", false, List.of());
+        jdbc.execute("ALTER TABLE requirement DROP COLUMN page_prd");
+        MysqlRequirementStore upgraded = new MysqlRequirementStore(jdbc);
+        assertThat(upgraded.find("p1", "#1")).hasValueSatisfying(r -> assertThat(r.pagePrd()).isNull());
+        assertThat(upgraded.find("p1", "#1")).hasValueSatisfying(r -> assertThat(r.title()).isEqualTo("旧需求"));
     }
 
     @Test

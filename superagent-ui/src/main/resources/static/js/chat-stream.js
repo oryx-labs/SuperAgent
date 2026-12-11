@@ -50,7 +50,6 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
       showLocalError = true;
       handles.text.textContent = (err && err.message) || L("co.busy");
       handles.text.classList.add("is-error");
-      if (err && err.code === "my_computer_offline") { offerCloud(err.message); return; }
       return;
     }
     if (!resp.ok) {
@@ -67,6 +66,7 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
     showLocalError = true;
     if (!requestAccepted) el.input.value = text;
   } finally {
+    stopWorkClock(handles);
     if (me.detached) { loadAgents(); return; } // the sidebar shows it's still at work
     if (sending === me) sending = null;
     handles.text.classList.remove("is-streaming");
@@ -125,6 +125,7 @@ function handleFrame(frame, handles) {
       break;
     case "tool_use": {
       handles.tools.hidden = false;
+      startWorkClock(handles, ev.payload || "");
       // One chip per tool, with how many times it ran: a busy reply would otherwise be a wall of "Bash".
       const name = ev.payload || "";
       let chip = [...handles.tools.children].find(c => c.dataset.tool === name);
@@ -193,6 +194,27 @@ function handleFrame(frame, handles) {
 function toolChipName(name) {
   const m = /^mcp__[^_]+(?:_[^_]+)*?__(.+)$/.exec(name);
   return m ? m[1] : name;
+}
+
+// Shows "Bash · 12s" under the chips for as long as a turn keeps calling tools: a quiet page reads as a stuck one,
+// and a single command can run for minutes without printing anything.
+function startWorkClock(handles, tool) {
+  if (!handles.progress) return;
+  const started = handles.workStarted || (handles.workStarted = Date.now());
+  handles.lastTool = tool || handles.lastTool;
+  const paint = () => {
+    const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+    const what = handles.lastTool ? toolChipName(handles.lastTool) : L("chat.working");
+    handles.progressText.textContent = what + " · " + secs + "s";
+  };
+  paint();
+  handles.progress.hidden = false;
+  if (!handles.workTimer) handles.workTimer = setInterval(paint, 1000);
+}
+
+function stopWorkClock(handles) {
+  if (handles.workTimer) { clearInterval(handles.workTimer); handles.workTimer = null; }
+  if (handles.progress) handles.progress.hidden = true;
 }
 
 // Only create_task results carry this prefix, so other tool results stay out of the bubble.

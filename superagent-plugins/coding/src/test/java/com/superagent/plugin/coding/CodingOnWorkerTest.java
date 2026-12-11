@@ -54,7 +54,7 @@ class CodingOnWorkerTest {
     private static String online(WorkerRegistry registry, Path workspaces, Path codeDir) throws Exception {
         WorkerStore store = new MemoryStore();
         WorkerService service = new WorkerService(store, registry);
-        String token = TenantContext.call(com.superagent.core.tenant.Company.DEFAULT_ID, () -> service.newRegistrationToken("root"));
+        String token = TenantContext.call(com.superagent.core.tenant.Company.DEFAULT_ID, () -> service.newToken("Default", "root").secret());
         WorkerConnection conn = new WorkerConnection(service.authenticate(token).orElseThrow(), service, registry);
         WorkerSession machine = new WorkerSession(new LocalProcessLauncher(null), new LocalWorkspaceFiles());
         Loopback.Pair pair = Loopback.join(conn, machine);
@@ -125,7 +125,6 @@ class CodingOnWorkerTest {
 
         private final Map<String, Worker> workers = new ConcurrentHashMap<>();
         private final Map<String, String> credentials = new ConcurrentHashMap<>();
-        private volatile String registration;
 
         @Override public void create(Worker w, String hash) { workers.put(w.id(), w); credentials.put(hash, w.id()); }
         @Override public Optional<Worker> find(String id) { return Optional.ofNullable(workers.get(id)); }
@@ -144,8 +143,26 @@ class CodingOnWorkerTest {
                     at, w.createdAt()));
         }
         @Override public void seen(String id, Instant at) { }
-        @Override public Optional<String> registrationTokenHash() { return Optional.ofNullable(registration); }
-        @Override public Optional<java.time.Instant> registrationTokenCreatedAt() { return Optional.empty(); }
-        @Override public void setRegistrationToken(String hash, String createdBy, Instant at) { registration = hash; }
+        @Override public void delete(String id) { workers.remove(id); credentials.values().removeIf(id::equals); }
+        private final java.util.Map<String, com.superagent.core.worker.RegistrationToken> tokens =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        @Override public java.util.List<com.superagent.core.worker.RegistrationToken> registrationTokens() {
+            return java.util.List.copyOf(tokens.values());
+        }
+        @Override public Optional<com.superagent.core.worker.RegistrationToken> registrationToken(String id) {
+            return Optional.ofNullable(tokens.get(id));
+        }
+        @Override public Optional<com.superagent.core.worker.RegistrationToken> enabledRegistrationTokenByHash(String hash) {
+            return tokens.values().stream().filter(t -> !t.disabled() && t.tokenHash().equals(hash)).findFirst();
+        }
+        @Override public void createRegistrationToken(com.superagent.core.worker.RegistrationToken t) { tokens.put(t.id(), t); }
+        @Override public void updateRegistrationToken(String id, String name, boolean disabled) {
+            tokens.computeIfPresent(id, (k, t) -> new com.superagent.core.worker.RegistrationToken(t.id(), name,
+                    t.tokenHash(), disabled, t.createdBy(), t.createdAt(), t.lastUsedAt(), t.companyId()));
+        }
+        @Override public void deleteRegistrationToken(String id) { tokens.remove(id); }
+        @Override public void registrationTokenUsed(String id, Instant at) {
+            tokens.computeIfPresent(id, (k, t) -> t.usedAt(at));
+        }
     }
 }

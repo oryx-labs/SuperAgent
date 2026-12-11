@@ -49,6 +49,15 @@ public class UserQuotaService {
     private final UserQuotaStore store;
     private final SettingsService settings;
     private final ApplicationEventPublisher events;
+    /** Prices the month the way the usage page does (a reference price for an unpriced model); absent: records as stored. */
+    private org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageSpend> pricedSpend;
+
+    // A provider, not the bean: the usage service already leans on this one for a person's limit, so taking it
+    // eagerly would close a dependency cycle.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPricedSpend(org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageSpend> pricedSpend) {
+        this.pricedSpend = pricedSpend;
+    }
     private final ZoneId zone = ZoneId.systemDefault();
     private final Map<String, Spent> spent = new ConcurrentHashMap<>();
 
@@ -135,7 +144,12 @@ public class UserQuotaService {
         Instant now = Instant.now();
         Spent s = spent.get(key);
         if (fresh || s == null || !s.month().equals(month) || s.at().plus(FRESH).isBefore(now)) {
-            double usd = usage.between(user, month.atDay(1).atStartOfDay(zone).toInstant(), now).stream()
+            Instant from = month.atDay(1).atStartOfDay(zone).toInstant();
+            // An unpriced model still uses up the month: pricedSpend stands a reference price in for it, as the
+            // usage page does. Without it, records as stored (a null cost counts as nothing).
+            com.superagent.core.usage.UsageSpend priced = pricedSpend == null ? null : pricedSpend.getIfAvailable();
+            double usd = priced != null ? priced.spend(user, from, now)
+                    : usage.between(user, from, now).stream()
                     .filter(r -> !r.localAccount()) // on their own sign-in, on their own computer: not the company's money
                     .map(UsageRecord::costUsd).filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum();
             s = new Spent(month, usd, now);

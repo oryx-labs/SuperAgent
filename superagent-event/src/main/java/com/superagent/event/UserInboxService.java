@@ -176,7 +176,7 @@ public class UserInboxService {
             tags.add(clip(t.source(), 16));
         }
         var r = requirements.create(projectId, owner, actor, new com.superagent.api.requirement.RequirementDtos.Create(
-                t.title(), detail.isEmpty() ? null : detail.toString(), null, tags),
+                t.title(), detail.isEmpty() ? null : detail.toString(), null, null, tags),
                 com.superagent.core.requirement.RequirementOrigin.TODO, !written);
         InboxTodo next = t.asRequirement(projectId, r.label());
         todos.save(next);

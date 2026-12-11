@@ -257,6 +257,6 @@ public final class WorkerClient implements AutoCloseable {
         if (!"wss".equals(u.getScheme()) && !("ws".equals(u.getScheme()) && local)) {
             throw new IllegalArgumentException("a Worker connects over https (wss), except to this machine: " + server);
         }
-        return u.getPath() == null || u.getPath().isEmpty() ? URI.create(s + "/api/v1/workers/connect") : u;
+        return u.getPath() == null || u.getPath().isEmpty() ? URI.create(s + "/api/v1/worker/connect") : u;
     }
 }

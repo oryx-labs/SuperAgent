@@ -45,9 +45,9 @@ class SuperAgentDelegatesTest {
     void theChatPromptSaysToDelegate() {
         String prompt = SuperAgentPrompts.chat(6);
         // It chats by default; work that takes reading, producing or time becomes a task, only after the user confirms it.
-        assertThat(prompt).contains("默认就是聊天", "可能运行很久", "绝不跳过确认直接建", "任务参数", "执行者", "目前尚未创建任务",
+        assertThat(prompt).contains("默认就是聊天", "几分钟以上", "绝不跳过确认直接建", "任务参数", "执行者", "目前尚未创建任务",
                 "理解一下，后面会用到", "start_task", "propose_plan", "确认执行").doesNotContain("%d", "%1$s");
-        assertThat(SuperAgentPrompts.TURN_CHECK).contains("start_task", "绝不建任务", "直接列任务参数");
+        assertThat(SuperAgentPrompts.TURN_CHECK).contains("start_task", "绝不建任务", "先问一句要不要建任务");
         assertThat(SuperAgentPrompts.background(6)).contains("propose_plan");
     }
 

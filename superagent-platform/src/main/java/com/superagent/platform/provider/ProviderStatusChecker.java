@@ -49,6 +49,7 @@ public class ProviderStatusChecker {
     });
 
     private final CompanyService companies;
+    private final java.util.Set<String> localCodexReady = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public ProviderStatusChecker(CompanyService companies,
             ModelProviderStore store,
@@ -84,11 +85,25 @@ public class ProviderStatusChecker {
             refreshLatest();
             refreshInference();
         }));
+        // The embedded Worker connects after the server is ready. Keep retrying until the login can be checked,
+        // then refresh once per company; don't repeat paid model checks every polling interval.
+        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLocalCodexOnce),
+                0, 30, TimeUnit.SECONDS);
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLatest), latestSeconds, latestSeconds, TimeUnit.SECONDS);
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshInference), inferSeconds, inferSeconds, TimeUnit.SECONDS);
         // Every key in the pools, failing ones included: a recovered higher-priority key takes over again.
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::checkCredentials), 60, credentialSeconds, TimeUnit.SECONDS);
         log.info("provider checker started (local={}s, latest={}s, infer={}s)", localSeconds, latestSeconds, inferSeconds);
+    }
+
+    void refreshLocalCodexOnce() {
+        String company = TenantContext.require();
+        if (localCodexReady.contains(company)) return;
+        try {
+            if (service.refreshLocalLoginWhenReady()) localCodexReady.add(company);
+        } catch (RuntimeException e) {
+            log.warn("local Codex startup refresh failed for company {}; will retry: {}", company, e.getMessage());
+        }
     }
 
     private void refreshLocal() {
@@ -125,15 +140,16 @@ public class ProviderStatusChecker {
 
     private void refreshInference() {
         boolean reached = true;
-        try {
-            for (ModelProvider p : store.list()) {
-                if (!p.enabled()) {
-                    continue;
-                }
+        for (ModelProvider p : store.list()) {
+            if (!p.enabled()) continue;
+            try {
                 reached &= service.refreshInference(p);
+            } catch (CredentialService.NoCompanyKeyException e) {
+                // A key may disappear while a sweep is running; there is nothing to retry for this CLI.
+                log.debug("provider {} has no credential for model checks", p.providerKey());
+            } catch (RuntimeException e) {
+                log.warn("provider {} inference check failed: {}", p.providerKey(), e.getMessage());
             }
-        } catch (RuntimeException e) {
-            log.warn("provider inference check failed (will retry): {}", e.getMessage());
         }
         String company = TenantContext.require();
         if (!reached && retryPending.add(company)) {

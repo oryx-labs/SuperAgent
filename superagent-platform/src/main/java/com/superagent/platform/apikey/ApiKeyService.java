@@ -385,6 +385,12 @@ public class ApiKeyService {
         return pool(providerKey, null, null).isPresent();
     }
 
+    /** A completed key check, rather than a merely enabled or failing pool entry. */
+    public boolean hasHealthyPoolCredential(String providerKey) {
+        return pool(providerKey, null, null).flatMap(c -> store.find(c.keyId()))
+                .filter(k -> k.enabled() && ApiKey.OK.equals(k.status())).isPresent();
+    }
+
     /** A run on this key failed at the endpoint: keep the reason, so the next attempt starts with a lower-priority key. */
     public void markFailed(String keyId, String error) {
         String id = keyId != null && keyId.startsWith("pool:") ? keyId.substring(5) : keyId;

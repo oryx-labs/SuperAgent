@@ -53,14 +53,22 @@ public final class MachineReport {
         info.put("os", System.getProperty("os.name") + " " + System.getProperty("os.arch"));
         Map<String, Path> clis = found(CLIS, cliPaths);
         info.put("clis", List.copyOf(clis.keySet()));
-        info.put("cliVersions", versions(clis));
-        info.put("models", models(clis));
+        Map<String, Path> probed = probeableClis(clis, System.getenv("SUPERAGENT_WORKER_PROBE_QODER"));
+        info.put("cliVersions", versions(probed));
+        info.put("models", models(probed));
         info.put("programs", List.copyOf(found(PROGRAMS, cliPaths).keySet()));
         info.put("workspaces", o.dataDir().resolve("workspaces").toString());
         info.put("capacity", o.capacity() > 0 ? o.capacity() : capacity(totalMemory()));
         info.put("isolation", RunSandbox.current().isolation());
         info.put("capabilities", CAPABILITIES);
         return info;
+    }
+
+    /** Standalone workers retain discovery; the embedded worker supplies the platform's explicit enable state. */
+    static Map<String, Path> probeableClis(Map<String, Path> clis, String qoderEnabled) {
+        Map<String, Path> result = new LinkedHashMap<>(clis);
+        if ("false".equalsIgnoreCase(qoderEnabled)) result.remove("qoderclicn");
+        return result;
     }
 
     /** This program's version, from its jar ("dev" when it runs from classes, as in tests). */

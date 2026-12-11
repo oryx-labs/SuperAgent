@@ -95,15 +95,19 @@ public class UserService {
         String phone = request.phone() == null ? existing.phone() : storedPhone(request.phone(), id);
         boolean resetPassword = request.password() != null && !request.password().isBlank();
         String passwordHash = resetPassword ? encoder.encode(request.password()) : existing.passwordHash();
+        boolean enabled = request.enabled() == null ? existing.enabled() : request.enabled();
+        // Leaving marks when; coming back clears it.
+        java.time.Instant leftAt = enabled ? null : (existing.enabled() ? Instant.now() : existing.leftAt());
         User updated = new User(
                 existing.id(), username,
                 request.displayName() != null ? blankToNull(request.displayName()) : existing.displayName(),
                 request.roles() != null ? roles(request.roles()) : existing.roles(),
-                request.enabled() == null ? existing.enabled() : request.enabled(),
+                enabled,
                 passwordHash,
                 phone,
                 request.externalId() != null ? blankToNull(request.externalId()) : existing.externalId(),
-                source, existing.createdAt(), Instant.now(), resetPassword || existing.mustChangePassword());
+                source, existing.createdAt(), Instant.now(), resetPassword || existing.mustChangePassword(),
+                existing.managerUserId(), leftAt);
         requireAnAdminLeft(existing, updated);
         users.save(updated);
         if (existing.enabled() && !updated.enabled()) {

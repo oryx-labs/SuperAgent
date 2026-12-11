@@ -320,13 +320,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v0.2</div>
     <h1>多租户与权限</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 租户隔离与会话登录已有基础，SSO / 组织同步 / 细粒度权限待建</dd></div>
+      <div><dt>状态</dt><dd>方向已定 · 三档角色、多渠道 SSO、组织自动/手工同步、统一审计四项已拍板，待拆分任务</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 运维</dd></div>
-      <div><dt>范围</dt><dd>公司作为租户：公司与管理员、认证（账号 + 飞书/钉钉/企微 SSO）、组织信息同步、角色与资源权限、隔离与审计</dd></div>
-      <div><dt>边界</dt><dd>只设计公司维度。平台级系统管理员是另一套系统，不在本文内；不做跨公司共享</dd></div>
+      <div><dt>范围</dt><dd>公司作为租户：公司与超级管理员、认证（账号密码 / 手机验证码 / 多渠道 SSO）、组织信息自动或手工同步、三档角色与资源权限、统一隔离与审计</dd></div>
+      <div><dt>边界</dt><dd>只设计公司维度。公司内的超级管理员是「老板」，不是平台超管；平台级系统管理员是另一套系统，不在本文内；不做跨公司共享</dd></div>
     </dl>
   </header>
 
@@ -353,11 +353,11 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s1">
     <h2><span class="num">1</span>目标与边界</h2>
     <div class="stack-text prose">
-      <p><b>目标</b>：把「公司」作为唯一租户，给出公司内完整的身份与权限体系：公司怎么建、管理员怎么设、人怎么登录（账号密码 + 飞书/钉钉/企业微信授权登录）、组织架构怎么从外部同步进来、每个资源谁能看谁能改，以及租户之间怎么隔离。</p>
+      <p><b>目标</b>：把「公司」作为唯一租户，给出公司内完整的身份与权限体系：公司怎么建、超级管理员与管理员怎么设、人怎么登录（账号密码、手机验证码、飞书/钉钉/企业微信，以及企业自己的 OIDC SSO）、组织架构怎么自动或手工维护、每个资源谁能看谁能改，以及租户之间怎么隔离。</p>
       <p><b>三条硬边界</b>：</p>
       <ul>
         <li><b>一人一公司</b>：一个用户属于且只属于一个公司；不做跨公司成员、不做跨租户共享。</li>
-        <li><b>没有平台超管</b>：本系统只有公司管理员；平台级系统管理员是另一套系统，不在本文设计。</li>
+        <li><b>没有平台超管</b>：本系统内最高是公司的超级管理员（OWNER，即老板），不是平台超管；平台级系统管理员是另一套系统，不在本文设计。</li>
         <li><b>公司即隔离边界</b>：所有数据、配置、密钥、令牌、文件、任务都按公司隔离；跨公司一律拒绝。</li>
       </ul>
     </div>
@@ -368,12 +368,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>面</th><th>现在</th><th>差距</th></tr></thead>
       <tbody>
-        <tr><td><b>租户</b></td><td><code>Company</code>（启用、数据密钥、用户/任务/月 token 配额）；业务表带 <code>company_id</code>；<code>TenantContext.require()</code> fail-closed；每公司目录与配置</td><td>基本可用；缺公司生命周期与配额运营的完整页面</td></tr>
-        <tr><td><b>身份</b></td><td><code>User</code>（id、username、displayName、roles、enabled、passwordHash、phone、externalId、source）；用户名公司内唯一；登录带组织</td><td>外部身份只有单个 <code>externalId</code>，不能同时绑飞书/钉钉/企微</td></tr>
-        <tr><td><b>认证</b></td><td>会话登录（form login，<code>OrgLoginFilter</code>、<code>TenantFilter</code>）；OAuth 回调、微信登录、MCP token、自动化 token 已有</td><td>没有飞书/钉钉/企业微信 SSO；令牌没有统一的范围与吊销模型</td></tr>
-        <tr><td><b>组织</b></td><td><code>OrgStore</code> 只维护「上级 + 团队路径」；外部同步</td><td>没有部门树、在职状态、外部 id 映射；没有同步任务与冲突处理</td></tr>
-        <tr><td><b>角色</b></td><td>基本只有 <code>ADMIN</code> 一档，按路径拦截管理员端点</td><td>没有所有者/管理员/成员的区分；没有服务层权限检查；资源级靠各自的所有者判断</td></tr>
-        <tr><td><b>组织信息接入</b></td><td>每公司一套飞书/钉钉应用（加密配置）；飞书按手机号匹配、绑定码兜底</td><td>没有企业微信；没有组织同步；匹配规则写死在连接器里</td></tr>
+        <tr><td><b>租户</b></td><td><code>Company</code>（启用、数据密钥、用户/任务/月 token 配额）；业务表带 <code>company_id</code>；<code>TenantContext.require()</code> fail-closed；每公司目录（<code>TenantPaths</code>）与加密配置</td><td>隔离地基可用；缺公司生命周期与配额运营的完整页面</td></tr>
+        <tr><td><b>身份</b></td><td><code>User</code>（id、username、displayName、roles、enabled、passwordHash、phone、source）；用户名公司内唯一、手机号全局唯一；<code>user_identity</code> 表已落地，一个用户可绑多个外部身份（现支持 wecom / oidc）</td><td>角色只有单一的 <code>ADMIN</code>；没有超级管理员与普通成员的区分</td></tr>
+        <tr><td><b>认证</b></td><td>账号密码 + 手机验证码 + 微信登录；组织登录（<code>OrgLoginFilter</code>）；SSO 回调路径已放行但未接入 <code>oauth2Login</code></td><td>没有统一的多渠道 SSO 配置；令牌没有统一的范围与吊销模型</td></tr>
+        <tr><td><b>组织</b></td><td><code>OrgStore</code> 只维护「单个上级 + 团队路径」（<code>user_manager</code> / <code>user_team</code>），且是手动维护</td><td>没有部门树、多部门、在职状态、外部 id 映射；没有同步任务与冲突处理</td></tr>
+        <tr><td><b>角色</b></td><td>只有 <code>ADMIN</code> 一档（<code>User.isAdmin()</code>），按控制器路径拦截管理员端点</td><td>没有超级管理员/管理员/成员的区分；没有服务层权限检查；资源级靠各自的所有者判断</td></tr>
+        <tr><td><b>审计</b></td><td>没有统一审计表，只有 <code>settings_change_log</code>、<code>login_config_log</code> 等分散的日志表</td><td>没有统一的 <code>audit_event</code>；无法按公司集中查询与留痕</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -386,11 +386,11 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>对象</th><th>规则</th></tr></thead>
       <tbody>
-        <tr><td><b>公司</b></td><td>自助注册（可关）或由已有管理员创建；有启用/停用；停用后不能登录，数据保留</td></tr>
-        <tr><td><b>用户</b></td><td>一人一公司；用户 id 是身份；用户名在公司内唯一；<code>enabled</code> 控制能否登录</td></tr>
-        <tr><td><b>成员关系</b></td><td>公司内一个用户一条成员记录：角色（所有者/管理员/成员）、加入时间、来源（本地/同步）</td></tr>
-        <tr><td><b>外部身份</b></td><td>一个用户可绑多个渠道身份：飞书 open_id、钉钉 userid、企微 userid，各一条；<code>externalId</code> 字段迁移到这里</td></tr>
-        <tr><td><b>配额</b></td><td>公司级：最大用户数、并发任务、月 token；由平台配置，公司管理员只能看</td></tr>
+        <tr><td><b>公司</b></td><td>自助注册（可关）或由已有管理员创建；有启用/停用；停用后不能登录，数据保留；<code>owner_user_id</code> 记录唯一的超级管理员</td></tr>
+        <tr><td><b>用户</b></td><td>一人一公司；用户 id 是身份；用户名在公司内唯一、手机号全局唯一；<code>enabled</code> 控制能否登录；<code>left_at</code> 标记离职（与管理员误操作禁用区分）</td></tr>
+        <tr><td><b>角色</b></td><td>公司级单一角色 <code>OWNER</code> / <code>ADMIN</code> / <code>MEMBER</code>，存在用户上；超级管理员通过 <code>company.owner_user_id</code> 保证唯一，不另建成员表</td></tr>
+        <tr><td><b>外部身份</b></td><td><code>user_identity</code>：一个用户可绑多个渠道身份（飞书 open_id、钉钉 userid、企微 userid、OIDC sub），每个渠道一条；一个外部身份只属于一个人</td></tr>
+        <tr><td><b>配额</b></td><td>公司级：最大用户数、并发任务、月 token；由平台配置，公司内只读（谁能改见风险与待定）</td></tr>
         <tr><td><b>内置公司</b></td><td>superagent 公司保留；它和其他公司走同一套规则，没有额外特权通道</td></tr>
       </tbody>
     </table></div>
@@ -399,18 +399,21 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s4">
     <h2><span class="num">4</span>公司与管理员</h2>
     <div class="stack-text prose">
-      <p>公司内只有三种角色：</p>
+      <p>公司内三种角色，自上而下：</p>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>角色</th><th>能做</th></tr></thead>
+      <thead><tr><th>角色</th><th>能做</th><th>不能做</th></tr></thead>
       <tbody>
-        <tr><td><b>所有者</b></td><td>公司设置、成员、管理员授予/撤销、配额查看、归档/删除（若开放）、所有管理员能做的事</td></tr>
-        <tr><td><b>管理员</b></td><td>用户与组织、模型与 Key、连接器、系统设置、技能/工作类型等公司级管理；不能撤销所有者、不能移除最后一个管理员</td></tr>
-        <tr><td><b>成员</b></td><td>使用公司功能；自己名下的 Agent、任务、文件、记忆、授权</td></tr>
+        <tr><td><b>超级管理员（OWNER）</b></td><td>老板，独一档：管理员的全部能力；授予/撤销管理员；转让所有权；停用/删除公司（若开放）；吊销全员会话</td><td>不自动拥有项目、文件、Agent 等内容权限</td></tr>
+        <tr><td><b>管理员（ADMIN）</b></td><td>用户与组织、模型与 Key、连接器、系统设置、公司级技能/工作类型、审计查看；邀请普通成员</td><td>不能授予或撤销管理员；不能停用、改密、降级 OWNER 和其他管理员</td></tr>
+        <tr><td><b>成员（MEMBER）</b></td><td>使用公司功能；自己名下的 Agent、任务、文件、记忆、授权；看自己的登录记录</td><td>不能管理公司级设置</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>授予</b>：所有者可以授予/撤销管理员；管理员可以邀请/移除普通成员。第一个用户（注册公司的人）是所有者，同时是管理员。<b>最后管理员保护</b>：不能把公司里最后一个管理员降级或移除；所有者转移必须显式确认。<b>离职</b>：停用账号并吊销会话与令牌；名下资产转移到管理员指定的人。</p>
+      <p><b>OWNER 是公司属性</b>：存在 <code>company.owner_user_id</code>，一家公司有且只有一个。在「公司基本信息」页面展示，并由 OWNER 在该页面发起转让。</p>
+      <p><b>转让</b>：OWNER 选择一名成员 → 二次确认 → 对方成为 OWNER，原 OWNER 降为 ADMIN。转让是 OWNER 唯一的变更方式；OWNER 不能被停用、删除或直接降级，只能先转让。</p>
+      <p><b>授予</b>：注册公司的人成为 OWNER。只有 OWNER 能授予/撤销管理员，避免管理员自我繁殖、最后管理员保护形同虚设。管理员可以邀请/移除普通成员。<b>最后管理员保护</b>：降级公司最后一名管理员时拦截。</p>
+      <p><b>离职</b>：停用账号（<code>enabled=false</code> + <code>left_at</code>）并吊销会话与令牌；名下资产转交给管理员指定的人（沿用 <code>EmployeeLeft</code> 事件与交接记录）。</p>
       <p><b>平台管理</b>：不在这里。平台运维通过另一套系统管理公司生命周期与配额；本系统只暴露只读的配额与状态。</p>
     </div>
   </section>
@@ -418,43 +421,52 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s5">
     <h2><span class="num">5</span>认证</h2>
     <div class="stack-text prose">
-      <p>两条登录路径并存：账号密码（本地）和飞书 / 钉钉 / 企业微信授权登录（SSO）。</p>
+      <p>登录方式存在多条路径：账号密码、手机验证码、微信，以及 SSO。SSO 做成<b>可配置的多渠道</b>，一家公司可以同时启用多个服务商。</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>方式</th><th>流程</th></tr></thead>
       <tbody>
         <tr><td><b>账号密码</b></td><td>组织 + 用户名 + 密码；BCrypt 校验；登录成功建会话；失败统一提示，不区分组织/用户/密码</td></tr>
-        <tr><td><b>飞书 SSO</b></td><td>OAuth 授权 → 拿 open_id → 按外部身份找到公司用户 → 建会话；找不到按策略拒绝或自动建号</td></tr>
-        <tr><td><b>钉钉 SSO</b></td><td>同上，按 unionid/userid 映射</td></tr>
-        <tr><td><b>企业微信 SSO</b></td><td>扫码/授权 → userid → 映射；企业微信的「成员」与平台用户一一对应</td></tr>
-        <tr><td><b>会话</b></td><td>单会话或多会话按配置；空闲超时；停用/改密/离职即吊销；Cookie HttpOnly + SameSite</td></tr>
+        <tr><td><b>手机验证码</b></td><td>手机号 + 短信验证码；已实现</td></tr>
+        <tr><td><b>飞书 / 钉钉 / 企业微信 SSO</b></td><td>OAuth 授权 → 拿 open_id / unionid / userid → 按外部身份找到公司用户 → 建会话</td></tr>
+        <tr><td><b>自有 SSO（OIDC）</b></td><td>标准 Authorization Code + PKCE；按 issuer + client_id/secret 配置；用 sub 作为外部身份</td></tr>
+        <tr><td><b>会话</b></td><td>Cookie HttpOnly + SameSite；停用/改密/离职即吊销</td></tr>
         <tr><td><b>令牌</b></td><td>MCP、自动化、Worker、模型网关各一种；绑定公司 + 用户/Agent + 范围 + 过期；哈希存储；可吊销</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>身份绑定</b>：SSO 第一次登录时，按「外部身份 → 平台用户」查找；没有绑定则按公司策略处理：拒绝并提示绑定，或按手机号/邮箱自动匹配，或自动建号（仅限受信任的公司）。<b>一个用户可同时绑多个渠道</b>，任一渠道登录都落到同一个平台账号。</p>
-      <p><b>密码策略</b>：长度与复杂度由公司设置；管理员重置；首次登录改密（现有 <code>PasswordChangeFilter</code> 保留）。<b>可选 MFA</b> 作为后续项。</p>
+      <p><b>服务商配置</b>：独立表 <code>sso_provider</code>，不塞进连接器——连接器是 Agent/任务运行时的外部工具，要用户授权；SSO 是登录前的身份，没有用户授权这一环节。每个服务商一条：类型、显示名、启用、加密配置。飞书/钉钉/企微<b>复用已有的消息应用</b>，只配置一次，同一套应用凭据同时供消息与登录使用。</p>
+      <p><b>登录页</b>：<code>/api/v1/auth/login-options</code> 返回本公司启用的全部登录方式，前端按返回渲染入口，不写死；未启用的方式不显示。</p>
+      <p><b>强制 SSO 开关</b>：公司级 <code>passwordLoginEnabled</code>。关闭后登录页只显示 SSO 入口，账号密码与手机验证码登录一律拒绝。</p>
+      <p><b>身份绑定</b>：SSO 回调拿到外部身份后按 <code>user_identity</code> 查找；没有绑定则<b>拒绝登录并提示联系管理员</b>，不做按手机号/邮箱自动匹配，也不自动建号。一个用户可同时绑多个渠道，任一渠道登录都落到同一个平台账号。</p>
+      <p><b>动态注册</b>：多公司、多服务商无法用 Spring 静态的 <code>oauth2Login</code>；实现自定义 <code>ClientRegistrationRepository</code>，注册 id 形如 <code>type:companyId:providerId</code>，回调路径带公司，state / PKCE / id_token 验签仍由 Spring 负责。</p>
+      <p><b>密码策略</b>：长度与复杂度由公司设置；管理员重置；首次登录改密（现有 <code>PasswordChangeFilter</code> 保留）。MFA 作为后续项。</p>
     </div>
   </section>
 
   <section id="s6">
     <h2><span class="num">6</span>组织信息对接</h2>
     <div class="stack-text prose">
-      <p>从飞书、钉钉、企业微信同步组织信息：部门树、成员、上级、手机号/邮箱、在职状态。默认每家公司选一个「权威来源」，其他渠道作为补充（只补身份，不覆盖组织）。</p>
+      <p>组织架构默认由外部同步，通过公司级开关切换自动或手工：</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>项</th><th>设计</th></tr></thead>
       <tbody>
-        <tr><td><b>同步方式</b></td><td>全量定时（如每天）+ 增量事件/Webhook（成员加入、离开、调部门、改上级）；失败退避并告警</td></tr>
-        <tr><td><b>匹配</b></td><td>优先外部 id（open_id / userid），其次手机号，其次邮箱；匹配到已有用户就更新，匹配不到按策略建号或挂起</td></tr>
-        <tr><td><b>冲突</b></td><td>同一个人两个渠道、部门路径不一致、上级不在公司；记入待处理列表，由管理员确认，不自动覆盖</td></tr>
-        <tr><td><b>离职</b></td><td>外部标记离职/停用 → 平台停用账号、吊销会话与令牌；名下 Agent/任务/文件按规则转交</td></tr>
-        <tr><td><b>部门树</b></td><td>按外部部门 id 建树；部门有名称、父部门、负责人；成员有主部门与职务</td></tr>
+        <tr><td><b>同步模式</b></td><td><code>org_sync_mode = AUTO | MANUAL</code>，默认 AUTO。AUTO 需要至少一个可拉通讯录的来源（飞书/钉钉/企微）；没有来源时开关置灰并按 MANUAL 运行</td></tr>
+        <tr><td><b>同步方式</b></td><td>一期只做定时全量（默认每天一次）；Webhook 增量（成员加入、离开、调部门、改上级）后续；失败退避并记录</td></tr>
+        <tr><td><b>匹配</b></td><td>优先外部 id（open_id / userid），其次手机号，其次邮箱；匹配不到的人进入「待处理」列表，<b>不自动建号</b></td></tr>
+        <tr><td><b>激活</b></td><td>管理员在页面批量激活待处理的人：建立 <code>enabled</code> 用户、绑定外部身份、只能 SSO 登录。这是把名单变成账号的唯一入口</td></tr>
+        <tr><td><b>冲突</b></td><td>同名不同手机号、部门对不上、上级不在公司；记入冲突列表，由管理员确认，不自动覆盖</td></tr>
+        <tr><td><b>离职</b></td><td>外部标记离职 → 平台停用（<code>enabled=false</code> + <code>left_at</code>）、吊销会话与令牌；名下 Agent/任务/文件按规则转交</td></tr>
+        <tr><td><b>部门树</b></td><td>按外部部门 id 建树；部门有名称、父部门、排序、负责人；成员有主部门、兼职部门与职务</td></tr>
+        <tr><td><b>一人多部门</b></td><td>支持：一个用户可属多个部门，其中一个为主部门；可见性与通知以主部门为准</td></tr>
         <tr><td><b>权威来源</b></td><td>公司设置里选一个渠道作为组织与在职状态的权威；其他渠道只做登录与身份补充</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>用途</b>：通讯录与用户页、上下级关系（分拣与通知用）、部门可见性（初步规划：可把项目/文件/需求的可⻅范围限定到部门，默认不开启）、离职交接。</p>
+      <p><b>OIDC 不作为组织来源</b>：自有 SSO 通常只有身份、没有标准通讯录接口，组织信息要靠 SCIM（后续）或手工维护。接入自己的 SSO 不等于能同步部门，这一点在配置页要写明。</p>
+      <p><b>手工模式</b>：组织架构页面可编辑部门树、把成员移入部门、设直接上级。<b>AUTO 模式</b>下组织页面只读，提供「立即同步」、最后同步时间与冲突列表。AUTO ↔ MANUAL 切换保留现有数据；切回 AUTO 后，下次同步会覆盖组织字段，切换时明确提示。</p>
+      <p><b>用途</b>：通讯录与用户页、上下级关系（分拣与通知用）、离职交接。部门可见性（项目/文件/需求限定到部门）列为后续可选项，默认不开启。</p>
     </div>
   </section>
 
@@ -472,6 +484,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
     <div class="stack-text prose">
+      <p><b>公司级角色的判定</b>：<code>isOwner = company.owner_user_id == userId</code>；<code>isAdmin = isOwner || roles.contains("ADMIN")</code>。既有的 <code>User.isAdmin()</code> 判断统一按此口径覆盖 OWNER，避免各处漏判。</p>
       <p><b>资源级角色沿用现有语义</b>：项目所有者/成员（<code>ProjectAccess</code>）、Agent 所有者/协作者（<code>AgentMember</code>）、文件的可见范围、任务的发起人/Agent 成员。公司管理员不是自动拥有所有资源的内容权限——管理设置不等于能读写别人的文件，避免越权（需要显式支持的管理动作再逐项放开）。</p>
       <p><b>部门范围（初步规划）</b>：部门作为可选的可⻅范围绑定（项目、文件、需求可设「部门内可见」）；不开启时部门只用于展示与上下级关系。外部协作者（非公司成员）作为后续的 guest 概念，只能进被邀请的项目，没有公司级角色。</p>
     </div>
@@ -480,11 +493,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s8">
     <h2><span class="num">8</span>权限矩阵</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>资源</th><th>成员</th><th>管理员</th><th>所有者</th><th>说明</th></tr></thead>
+      <thead><tr><th>资源</th><th>成员</th><th>管理员</th><th>超级管理员</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>公司设置 / 配额</td><td>看</td><td>改</td><td>改</td><td>配额本身由平台定</td></tr>
-        <tr><td>用户与组织</td><td>看自己</td><td>管</td><td>管</td><td>邀请、停用、重置密码、组织同步</td></tr>
-        <tr><td>管理员授予</td><td>—</td><td>—</td><td>授予/撤销</td><td>最后管理员保护</td></tr>
+        <tr><td>公司基本信息 / 公司设置</td><td>看</td><td>改</td><td>改</td><td>OWNER 在公司基本信息页展示并可转让</td></tr>
+        <tr><td>配额（人数/并发/月 token）</td><td>看</td><td>看</td><td>看</td><td>配额由平台配置，公司内只读</td></tr>
+        <tr><td>用户与组织</td><td>看自己</td><td>管成员</td><td>管</td><td>邀请、停用、重置密码、组织同步；不能动 OWNER / 其他管理员</td></tr>
+        <tr><td>管理员授予</td><td>—</td><td>—</td><td>授予/撤销</td><td>只有 OWNER 能授予管理员</td></tr>
+        <tr><td>所有权转让</td><td>—</td><td>—</td><td>发起</td><td>二次确认；原 OWNER 降为 ADMIN</td></tr>
         <tr><td>模型与 Key / 连接器</td><td>用自己的授权</td><td>管</td><td>管</td><td>Key 加密、只显掩码</td></tr>
         <tr><td>项目</td><td>自己参与的</td><td>自己参与的</td><td>自己参与的</td><td>管理设置不等于看别人项目</td></tr>
         <tr><td>Agent</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>管理员不自动拥有</td></tr>
@@ -513,19 +528,31 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s10">
     <h2><span class="num">10</span>审计</h2>
     <div class="stack-text prose">
-      <p>安全相关动作都要留痕，按公司隔离，管理员可查：</p>
+      <p>安全相关动作统一写入 <code>audit_event</code>，按公司隔离。旧的 <code>settings_change_log</code>、<code>login_config_log</code> 直接废弃，不迁移历史数据，相关页面改为查审计。</p>
     </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>字段</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><b>主体</b></td><td><code>company_id</code>、操作人（用户 / SYSTEM / TOKEN）、操作人名快照</td></tr>
+        <tr><td><b>动作</b></td><td><code>action</code>（如 login.success、role.change、owner.transfer、org.sync、token.revoke、settings.change）、目标类型与 id、目标名快照</td></tr>
+        <tr><td><b>结果</b></td><td><code>SUCCESS / FAILURE</code>、IP、User-Agent、细节 JSON、时间</td></tr>
+      </tbody>
+    </table></div>
     <div class="table-wrap"><table>
       <thead><tr><th>事件</th><th>记录</th></tr></thead>
       <tbody>
-        <tr><td>登录 / 登出 / 失败</td><td>公司、用户、方式（密码/SSO 渠道）、IP、时间、结果</td></tr>
-        <tr><td>角色变更</td><td>谁把谁设成什么、时间</td></tr>
-        <tr><td>用户停用 / 删除 / 交接</td><td>动作人、原因、资产转给谁</td></tr>
-        <tr><td>组织同步</td><td>来源、全量/增量、新增/更新/停用人数、冲突列表</td></tr>
+        <tr><td>登录 / 登出 / 失败</td><td>公司、用户、方式（密码/验证码/SSO 渠道）、IP、结果</td></tr>
+        <tr><td>SSO 绑定 / 解绑</td><td>用户、渠道、外部身份</td></tr>
+        <tr><td>角色变更 / 所有权转让</td><td>谁把谁设成什么、时间</td></tr>
+        <tr><td>用户创建 / 停用 / 启用 / 删除 / 重置密码</td><td>动作人、原因</td></tr>
+        <tr><td>组织同步</td><td>来源、模式、新增/更新/停用人数、冲突数</td></tr>
         <tr><td>令牌签发 / 吊销</td><td>类型、范围、过期、签发人</td></tr>
-        <tr><td>管理员操作</td><td>Key 变更、连接器变更、设置变更</td></tr>
+        <tr><td>管理员操作</td><td>模型 Key 变更（只记掩码后四位）、连接器变更、设置变更、公司级技能/工作类型变更、配额变更</td></tr>
       </tbody>
     </table></div>
+    <div class="stack-text prose">
+      <p><b>写入</b>：<code>AuditService.record(...)</code> 同步写；审计写失败只记错误日志，不阻断业务。<b>查询</b>：OWNER / ADMIN 看全公司，MEMBER 只看自己的登录记录，按动作、时间、人筛选。<b>保留</b>：先不做自动清理。</p>
+    </div>
   </section>
 
   <section id="s11">
@@ -533,20 +560,20 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
-        <tr><td><code>company</code></td><td>公司、状态、数据密钥、配额</td><td>已有</td></tr>
-        <tr><td><code>user</code></td><td>平台用户：用户名、显示名、密码哈希、启用、手机号</td><td>唯一 (company, username)</td></tr>
-        <tr><td><code>company_member</code></td><td>角色（OWNER/ADMIN/MEMBER）、来源、加入时间</td><td>唯一 (company, user)</td></tr>
-        <tr><td><code>external_identity</code></td><td>渠道身份：provider（feishu/dingtalk/wecom）、external id、邮箱、手机号</td><td>唯一 (company, provider, external_id)</td></tr>
-        <tr><td><code>org_department</code></td><td>部门树：外部 id、名称、父部门、负责人</td><td>唯一 (company, provider, external_id)</td></tr>
-        <tr><td><code>org_member</code></td><td>成员与部门、职务、在职状态、上级</td><td>唯一 (company, user, department)</td></tr>
-        <tr><td><code>session</code></td><td>会话：用户、创建、过期、吊销</td><td>索引 (user)</td></tr>
+        <tr><td><code>company</code></td><td>公司、状态、数据密钥、配额、<code>owner_user_id</code></td><td>已有；新增 <code>owner_user_id</code></td></tr>
+        <tr><td><code>user</code></td><td>平台用户：用户名、显示名、密码哈希、启用、手机号、角色、上级、离职时间</td><td>唯一 (company, username)；手机号全局唯一；新增 <code>manager_user_id</code>、<code>left_at</code></td></tr>
+        <tr><td><code>user_identity</code></td><td>渠道身份：provider（feishu/dingtalk/wecom/oidc）、external id、显示名</td><td>唯一 (company, provider, external_id)；已有</td></tr>
+        <tr><td><code>sso_provider</code></td><td>SSO 服务商：类型、显示名、启用、加密配置</td><td>索引 (company)；新增</td></tr>
+        <tr><td><code>org_department</code></td><td>部门树：provider、外部 id、名称、父部门、排序、负责人</td><td>唯一 (company, provider, external_id)；新增</td></tr>
+        <tr><td><code>org_member</code></td><td>成员与部门：主部门标记、职务</td><td>唯一 (company, user, department)；新增，支持一人多部门</td></tr>
+        <tr><td><code>org_sync_run</code></td><td>同步记录：来源、模式、结果、冲突</td><td>索引 (company, at)；新增</td></tr>
+        <tr><td><code>audit_event</code></td><td>统一审计事件</td><td>索引 (company, created_at) / (company, action)；新增</td></tr>
+        <tr><td><code>session</code></td><td>会话：用户、创建、过期、吊销</td><td>规划中，当前为内存会话</td></tr>
         <tr><td><code>api_token</code></td><td>令牌：类型、范围、公司、用户/Agent、过期、哈希、吊销</td><td>唯一 (token_hash)</td></tr>
-        <tr><td><code>audit_event</code></td><td>审计事件</td><td>索引 (company, at)</td></tr>
-        <tr><td><code>org_sync_run</code></td><td>同步记录：来源、模式、结果、冲突</td><td>索引 (company, at)</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p>现有 <code>OrgStore</code> 的「上级 + 团队路径」迁到 <code>org_member</code> / <code>org_department</code>；单个 <code>externalId</code> 迁到 <code>external_identity</code>。迁移期间两套并存，读旧写新。</p>
+      <p>现有 <code>OrgStore</code> 的「上级 + 团队路径」改为 <code>user.manager_user_id</code> 与 <code>org_member</code> / <code>org_department</code>；<code>user_manager</code> / <code>user_team</code> 废弃，不做兼容。旧 <code>settings_change_log</code> / <code>login_config_log</code> 直接删除，历史数据不迁移。</p>
     </div>
   </section>
 
@@ -555,11 +582,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>页面 / 接口</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td><b>登录页</b></td><td>组织 + 账号密码；飞书 / 钉钉 / 企业微信授权登录按钮；按公司配置显示</td></tr>
-        <tr><td><b>注册</b></td><td>自助注册组织（可关）；创建公司与所有者</td></tr>
-        <tr><td><b>用户与组织</b></td><td>两个标签：通讯录（人、角色、状态）与组织（部门树、上级）；管理员可邀请、停用、移交</td></tr>
-        <tr><td><b>角色</b></td><td>成员列表里改角色（授予/撤销管理员）；最后管理员保护提示</td></tr>
-        <tr><td><b>连接与同步</b></td><td>飞书/钉钉/企微应用配置；选权威来源；手动同步；冲突待处理</td></tr>
+        <tr><td><b>登录页</b></td><td>组织 + 账号密码 / 手机验证码；按公司配置显示 SSO 入口（飞书 / 钉钉 / 企业微信 / 自有 OIDC）；强制 SSO 时只显示 SSO</td></tr>
+        <tr><td><b>注册</b></td><td>自助注册组织（可关）；创建公司与超级管理员</td></tr>
+        <tr><td><b>公司基本信息</b></td><td>公司名、Logo 等基本信息；展示超级管理员，由 OWNER 在此发起转让</td></tr>
+        <tr><td><b>用户与组织</b></td><td>通讯录（人、角色、状态、部门）与组织（部门树、成员、上级）；管理员可邀请、停用、移交、批量激活待处理成员</td></tr>
+        <tr><td><b>角色</b></td><td>成员列表里改角色；只有 OWNER 能授予/撤销管理员；最后管理员保护提示</td></tr>
+        <tr><td><b>登录与 SSO 配置</b></td><td>账号密码/手机/微信开关；SSO 服务商增删改（复用消息应用凭据）；强制 SSO 开关；连通性检查</td></tr>
+        <tr><td><b>组织同步</b></td><td>AUTO / MANUAL 开关；选权威来源；立即同步；同步状态；冲突与待处理列表</td></tr>
         <tr><td><b>审计</b></td><td>登录、角色、同步、令牌、管理员操作</td></tr>
       </tbody>
     </table></div>
@@ -570,10 +599,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>阶段</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td>P1</td><td>公司角色落地：所有者/管理员/成员；服务层权限检查；最后管理员保护；令牌范围与吊销；审计事件</td></tr>
-        <tr><td>P2</td><td>SSO：飞书、钉钉、企业微信授权登录；外部身份表；一个用户多渠道绑定；登录策略</td></tr>
-        <tr><td>P3</td><td>组织同步：部门树、成员、上级、在职状态；权威来源；冲突处理；离职停用与交接</td></tr>
-        <tr><td>P4</td><td>部门可见性（可选开启）；外部协作者（guest，仅项目内）；MFA 等增强</td></tr>
+        <tr><td>P1</td><td>三档角色落地（OWNER 作为公司属性、只有 OWNER 授予管理员、最后管理员保护、所有权转让）；公司基本信息页；统一审计表并替换旧日志表</td></tr>
+        <tr><td>P2</td><td>多渠道 SSO：服务商配置（复用消息应用）、自有 OIDC、动态 ClientRegistration、登录页多入口、强制 SSO 开关、登录落审计</td></tr>
+        <tr><td>P3</td><td>组织架构：部门树、一人多部门、上级、在职状态；AUTO/MANUAL 开关；定时全量同步；待处理与冲突；离职停用与交接</td></tr>
+        <tr><td>P4</td><td>服务层权限检查补齐；令牌范围与吊销；部门可见性（可选）；外部协作者（guest）；MFA</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -582,19 +611,21 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <h2><span class="num">14</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
-        <li><b>管理员锁死</b>：最后一个管理员被误删或离职；最后管理员保护 + 所有者转移必须显式确认。</li>
+        <li><b>所有权锁死</b>：OWNER 离职或被误操作；OWNER 不能被直接停用/删除，只能转让，转让需二次确认。</li>
+        <li><b>管理员越权</b>：管理员拥有设置权限不等于拥有内容权限；服务层按资源判断，避免「管理员能看所有人文件」。</li>
         <li><b>SSO 身份冲突</b>：同一个人多个渠道、手机号变更、外部 id 复用；以外部 id 优先，冲突进人工处理。</li>
-        <li><b>组织同步覆盖人工修改</b>：同步只改组织字段，不覆盖平台内的人工设置；冲突列表可见。</li>
-        <li><b>权限越界</b>：管理员拥有设置权限不等于拥有内容权限；服务层按资源判断，避免「管理员能看所有人文件」。</li>
+        <li><b>组织同步覆盖人工修改</b>：切回 AUTO 后同步会覆盖组织字段；切换时明确提示，冲突列表可见。</li>
+        <li><b>待处理成员不自动建号</b>：同步只产出名单，必须管理员激活才能登录；新员工从入职到能登录之间需要一次人工操作。</li>
         <li><b>会话安全</b>：CSRF 目前关闭、依赖 SameSite；是否开启 CSRF 需要评估现有前端调用。</li>
         <li><b>部门可见性</b>：部门一改，可见范围跟着变；需要明确的生效与撤销规则。</li>
+        <li><b>配额改由谁定</b>：当前没有平台管理系统；OWNER 能否自助改配额待定，暂定只读。</li>
         <li><b>待定</b>：外部协作者的边界；MFA 是否默认要求；组织同步的失败告警渠道；停用公司后数据保留多久。</li>
       </ul>
     </div>
   </section>
 
   <footer class="doc-foot">
-    <span>多租户与权限 · v0.1</span><span>与《项目实现方案》《消息渠道与对外连接》配套阅读</span>
+    <span>多租户与权限 · v0.2</span><span>与《项目实现方案》《消息渠道与对外连接》配套阅读</span>
   </footer>
 </div>
 </body>

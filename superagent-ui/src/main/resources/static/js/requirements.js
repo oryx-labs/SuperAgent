@@ -272,6 +272,14 @@ function rqCard(c) {
     more.textContent = "+" + (c.tags.length - 2);
     top.appendChild(more);
   }
+  if (c.hasPagePrd) {
+    // A board card never renders the preview itself: a marker is all it carries.
+    const badge = document.createElement("span");
+    badge.className = "rq-card__pp";
+    badge.textContent = L("rq.pagePrd.badge");
+    badge.title = L("rq.pagePrd");
+    top.appendChild(badge);
+  }
   if (c.writable) {
     // Off the board without opening it: the same confirmed delete the panel offers.
     const del = document.createElement("button");
@@ -611,6 +619,8 @@ function rqRenderDetail(d) {
   const desc = rqSection(L("rq.description"), rqDescription(d, writable));
   desc.classList.add("rq-d-section--main");
   body.push(desc);
+  const pagePrd = rqPagePrdSection(d, writable);
+  if (pagePrd) body.push(pagePrd);
   body.push(rqSection(L("rq.tags"), rqTagEditor(d, writable)));
 
   const work = document.createElement("div");
@@ -758,6 +768,204 @@ function rqDescription(d, writable) {
   view.addEventListener("click", startEdit);
   view.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); startEdit(e); } });
   return wrap;
+}
+
+/** The CSP a page PRD renders under: no network at all, only inline styles and data-URI images. */
+const RQ_PAGE_PRD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:";
+const RQ_PAGE_PRD_LIMIT = 64 * 1024;
+
+/**
+ * The page PRD: an HTML style draft, previewed in a sandboxed iframe beside its source. Editors may paste, save and
+ * change it; everyone else only reads. An external requirement has no such block.
+ */
+function rqPagePrdSection(d, writable) {
+  if (d.card.origin === "external") return null;
+  let html = d.pagePrd || "";
+  if (!html.trim() && !writable) return null; // nothing to show readers when there is none
+
+  const section = document.createElement("section");
+  section.className = "rq-d-section rq-d-section--pageprd";
+  const head = document.createElement("div");
+  head.className = "rq-pp__head";
+  const title = document.createElement("h4");
+  title.textContent = L("rq.pagePrd");
+  const tools = document.createElement("div");
+  tools.className = "rq-pp__tools";
+  head.append(title, tools);
+  const box = document.createElement("div");
+  box.className = "rq-pp";
+  section.append(head, box);
+
+  let mode = "preview";
+  let editing = false;
+
+  const startEdit = () => {
+    editing = true;
+    draw();
+  };
+
+  const save = value => {
+    const bytes = new TextEncoder().encode(value).length;
+    if (bytes > RQ_PAGE_PRD_LIMIT) {
+      showToast(L("rq.pagePrd.tooLarge"), true);
+      return;
+    }
+    html = value;
+    rqUpdateDetail(d.card, { pagePrd: value });
+  };
+
+  const draw = () => {
+    tools.replaceChildren();
+    box.replaceChildren();
+    if (editing) {
+      const area = document.createElement("textarea");
+      area.className = "rq-pp__edit";
+      area.value = html;
+      area.spellcheck = false;
+      area.placeholder = L("rq.pagePrd.placeholder");
+      const fit = () => { area.style.height = "auto"; area.style.height = Math.max(280, area.scrollHeight + 2) + "px"; };
+      area.addEventListener("input", fit);
+      let cancelled = false;
+      area.addEventListener("keydown", e => {
+        if (e.key === "Escape") { cancelled = true; e.stopPropagation(); area.blur(); }
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) area.blur();
+      });
+      area.addEventListener("blur", () => {
+        if (!cancelled && editing) {
+          if (area.value.trim() !== (d.pagePrd || "").trim()) save(area.value);
+          else { editing = false; draw(); }
+        }
+      });
+      box.appendChild(area);
+      fit();
+      area.focus();
+      return;
+    }
+    if (!html.trim()) {
+      const empty = document.createElement("p");
+      empty.className = "rq-muted";
+      empty.textContent = L("rq.pagePrd.empty");
+      box.appendChild(empty);
+      if (writable) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "btn btn--sm btn--primary";
+        add.textContent = L("rq.pagePrd.add");
+        add.addEventListener("click", startEdit);
+        box.appendChild(add);
+      }
+      return;
+    }
+    const seg = document.createElement("div");
+    seg.className = "rq-pp__seg";
+    [["preview", "rq.pagePrd.preview"], ["source", "rq.pagePrd.source"]].forEach(([kind, key]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "rq-pp__segbtn" + (mode === kind ? " is-on" : "");
+      b.textContent = L(key);
+      b.addEventListener("click", () => { mode = kind; draw(); });
+      seg.appendChild(b);
+    });
+    tools.appendChild(seg);
+    if (mode === "preview") {
+      const full = document.createElement("button");
+      full.type = "button";
+      full.className = "btn btn--sm";
+      full.textContent = L("rq.pagePrd.fullscreen");
+      full.addEventListener("click", () => rqPagePrdFullscreen(html));
+      tools.appendChild(full);
+    }
+    if (writable) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn btn--sm";
+      edit.textContent = L("rq.pagePrd.edit");
+      edit.addEventListener("click", startEdit);
+      tools.appendChild(edit);
+    }
+    if (mode === "source") {
+      const pre = document.createElement("pre");
+      pre.className = "rq-pp__source";
+      pre.textContent = html;
+      box.appendChild(pre);
+    } else {
+      box.appendChild(rqPagePrdFrame(html));
+    }
+  };
+
+  draw();
+  return section;
+}
+
+/** The preview frame itself: srcdoc only, scripts allowed, no same-origin, so it can never reach the platform. */
+function rqPagePrdFrame(html) {
+  const wrap = document.createElement("div");
+  wrap.className = "rq-pp__frame-wrap";
+  const frame = document.createElement("iframe");
+  frame.className = "rq-pp__frame";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("title", L("rq.pagePrd"));
+  const failed = document.createElement("p");
+  failed.className = "rq-pp__failed";
+  failed.textContent = L("rq.pagePrd.failed") + " " + L("rq.pagePrd.failedHint");
+  failed.hidden = true;
+  let ready = false;
+  const onMessage = e => {
+    if (e.source === frame.contentWindow && e.data && e.data.type === "rq-page-prd-ready") ready = true;
+  };
+  window.addEventListener("message", onMessage);
+  // The draft always posts the probe once its head is parsed; no answer means it never got that far.
+  const timer = setTimeout(() => {
+    window.removeEventListener("message", onMessage);
+    if (!ready) failed.hidden = false;
+  }, 2000);
+  wrap.append(frame, failed);
+  frame.srcdoc = rqPagePrdSrcdoc(html);
+  return wrap;
+}
+
+/** The same sandboxed draft in a window-sized overlay, for layouts too wide for the detail panel. */
+function rqPagePrdFullscreen(html) {
+  const overlay = document.createElement("div");
+  overlay.className = "rq-pp-full";
+  const panel = document.createElement("div");
+  panel.className = "rq-pp-full__panel";
+  const head = document.createElement("div");
+  head.className = "rq-pp-full__head";
+  const title = document.createElement("h4");
+  title.textContent = L("rq.pagePrd");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "btn btn--sm";
+  close.textContent = L("rq.pagePrd.close");
+  head.append(title, close);
+  const body = document.createElement("div");
+  body.className = "rq-pp-full__body";
+  body.appendChild(rqPagePrdFrame(html));
+  panel.append(head, body);
+  overlay.appendChild(panel);
+
+  const closeOverlay = () => {
+    document.removeEventListener("keydown", onKey, true);
+    overlay.remove();
+  };
+  const onKey = e => {
+    if (e.key === "Escape") { e.stopPropagation(); closeOverlay(); }
+  };
+  close.addEventListener("click", closeOverlay);
+  overlay.addEventListener("click", e => { if (e.target === overlay) closeOverlay(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(overlay);
+}
+
+/** Where the draft is a whole document the head is kept; otherwise it is wrapped, so the CSP and probe always apply. */
+function rqPagePrdSrcdoc(html) {
+  const head = '<meta http-equiv="Content-Security-Policy" content="' + RQ_PAGE_PRD_CSP + '">'
+    + '<meta charset="utf-8">'
+    + '<script>try{parent.postMessage({type:"rq-page-prd-ready"},"*")}catch(e){}</script>';
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + head);
+  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, m => m + "<head>" + head + "</head>");
+  return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>";
 }
 
 function rqTagEditor(d, writable) {

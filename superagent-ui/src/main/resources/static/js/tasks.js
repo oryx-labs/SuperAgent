@@ -1456,7 +1456,7 @@ function renderConfirmBar(t) {
     tel.confirmGo.disabled = false;
     refreshConfirmChoices();
   }
-  syncConfirmBar();
+  syncConfirmBar(t);
   if (waiting) loadTaskQuestion(t); else task.question = null;
 }
 

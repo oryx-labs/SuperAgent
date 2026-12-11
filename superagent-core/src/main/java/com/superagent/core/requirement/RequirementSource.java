@@ -74,7 +74,7 @@ public interface RequirementSource {
     }
 
     /** A new requirement: what a person or agent wrote, and how it came. */
-    record Draft(String title, String description, RequirementPriority priority, RequirementOrigin origin,
+    record Draft(String title, String description, String pagePrd, RequirementPriority priority, RequirementOrigin origin,
                  boolean approved, String owner, String createdBy) {
     }
 

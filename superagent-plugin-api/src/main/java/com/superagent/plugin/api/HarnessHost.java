@@ -105,7 +105,15 @@ public interface HarnessHost {
         return true;
     }
 
-    record Turn(String text, BigDecimal cost, boolean cancelled, boolean hitBudget) {
+    /** {@code contextTokens}: the largest context one request of the turn read (0: not reported). */
+    record Turn(String text, BigDecimal cost, boolean cancelled, boolean hitBudget, boolean permissionDenied,
+                long contextTokens) {
+        public Turn(String text, BigDecimal cost, boolean cancelled, boolean hitBudget, boolean permissionDenied) {
+            this(text, cost, cancelled, hitBudget, permissionDenied, 0);
+        }
+        public Turn(String text, BigDecimal cost, boolean cancelled, boolean hitBudget) {
+            this(text, cost, cancelled, hitBudget, false);
+        }
         public Turn(String text, BigDecimal cost, boolean cancelled) {
             this(text, cost, cancelled, false);
         }

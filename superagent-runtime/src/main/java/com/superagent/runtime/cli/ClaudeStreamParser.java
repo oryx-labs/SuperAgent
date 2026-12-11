@@ -106,6 +106,23 @@ public class ClaudeStreamParser {
     private Optional<ParsedEvent> parseStreamEvent(JsonNode event) {
         String eventType = event.path("type").asText("");
         switch (eventType) {
+            case "message_start" -> {
+                JsonNode message = event.path("message");
+                String id = message.path("id").asText("");
+                if (!id.isEmpty()) {
+                    streamMessageId = id;
+                    JsonNode usage = message.path("usage");
+                    if (usage.isObject()) mergeMessageUsage(id, usage);
+                    String model = message.path("model").asText(null);
+                    if (model != null) messageModel.put(id, model);
+                }
+                return Optional.empty();
+            }
+            case "message_delta" -> {
+                JsonNode usage = event.path("usage");
+                if (streamMessageId != null && usage.isObject()) mergeMessageUsage(streamMessageId, usage);
+                return Optional.empty();
+            }
             case "content_block_delta" -> {
                 JsonNode delta = event.path("delta");
                 String deltaType = delta.path("type").asText("");
@@ -178,6 +195,30 @@ public class ClaudeStreamParser {
     private final Map<String, JsonNode> messageUsage = new LinkedHashMap<>();
     private final Map<String, String> messageModel = new HashMap<>();
     private boolean resultSeen;
+    private String streamMessageId;
+
+    private void mergeMessageUsage(String id, JsonNode incoming) {
+        JsonNode previous = messageUsage.get(id);
+        com.fasterxml.jackson.databind.node.ObjectNode merged = previous != null && previous.isObject()
+                ? ((com.fasterxml.jackson.databind.node.ObjectNode) previous).deepCopy() : mapper.createObjectNode();
+        incoming.fields().forEachRemaining(entry -> {
+            JsonNode old = merged.get(entry.getKey());
+            JsonNode value = entry.getValue();
+            if (value.isNumber() && old != null && old.isNumber()) {
+                merged.put(entry.getKey(), Math.max(old.asLong(), value.asLong()));
+            } else if (value.isObject() && old != null && old.isObject()) {
+                com.fasterxml.jackson.databind.node.ObjectNode nested = ((com.fasterxml.jackson.databind.node.ObjectNode) old).deepCopy();
+                value.fields().forEachRemaining(n -> {
+                    JsonNode prior = nested.get(n.getKey());
+                    if (n.getValue().isNumber() && prior != null && prior.isNumber())
+                        nested.put(n.getKey(), Math.max(prior.asLong(), n.getValue().asLong()));
+                    else nested.set(n.getKey(), n.getValue());
+                });
+                merged.set(entry.getKey(), nested);
+            } else merged.set(entry.getKey(), value);
+        });
+        messageUsage.put(id, merged);
+    }
 
     private void noteUsage(JsonNode root) {
         JsonNode message = root.path("message");
@@ -186,8 +227,9 @@ public class ClaudeStreamParser {
         if (!usage.isObject() || id.isEmpty()) {
             return;
         }
-        messageUsage.put(id, usage);
-        messageModel.put(id, message.path("model").asText(null));
+        mergeMessageUsage(id, usage);
+        String model = message.path("model").asText(null);
+        if (model != null) messageModel.put(id, model);
     }
 
     private static List<TokenUsage> byModel(JsonNode byModel) {

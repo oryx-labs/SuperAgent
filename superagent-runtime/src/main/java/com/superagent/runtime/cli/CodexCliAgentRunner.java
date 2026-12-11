@@ -128,9 +128,16 @@ public class CodexCliAgentRunner implements AgentRunner {
         }
         // On resume Codex reports the thread's running total: this run's share is measured from the last one reported.
         com.fasterxml.jackson.databind.JsonNode before = threadId == null ? null : readTotal(request);
-        if (threadId != null && before == null) {
-            log.info("session {}: codex thread {} has no total kept; starting a new conversation", request.sessionId(), threadId);
-            threadId = null;
+        // No baseline: the thread is still resumed (a new conversation would re-read the whole context, which costs more
+        // than the share missed), but this run's tokens can't be told from the thread's total, so they are not
+        // reported (the task records the run as usage_missing) and the baseline is set from this run's total.
+        boolean noBaseline = threadId != null && before == null;
+        if (noBaseline) {
+            long n = NO_BASELINE_SKIPS.incrementAndGet();
+            log.warn("session {}: codex thread {} has no total kept; resuming it and skipping this run's token report ({} so far)",
+                    request.sessionId(), threadId, n);
+            emit(sink, request, 0, AgentEventType.SYSTEM,
+                    "Codex 会话没有累计 token 基线：本轮继续原会话，但无法拆出本轮用量，已跳过上报");
         }
         List<StagedFile> images = new ArrayList<>();
         List<String> cmd;
@@ -141,7 +148,8 @@ public class CodexCliAgentRunner implements AgentRunner {
             emit(sink, request, 0, AgentEventType.ERROR, "Cannot attach the image: " + e.getMessage());
             return;
         }
-        log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
+        log.info("session {} starting codex (cwd={}, model={}, images={})", request.sessionId(),
+                request.workspaceDir(), request.model(), request.images().size());
 
         com.superagent.core.process.LaunchedProcess process;
         try {
@@ -235,8 +243,10 @@ public class CodexCliAgentRunner implements AgentRunner {
             // No model asked for (the CLI's own default, on its own sign-in): billed under the one its rollout names.
             String model = request.model() != null && !request.model().isBlank() ? request.model()
                     : CodexRollouts.model(found, thread).orElse(null);
-            Tokens.emit(sink, request.sessionId(), seq + 1,
-                    Tokens.withContext(parser.tokens(model, before), context));
+            if (!noBaseline) {
+                Tokens.emit(sink, request.sessionId(), seq + 1,
+                        Tokens.withContext(parser.tokens(model, before), context));
+            }
         }
     }
 
@@ -547,6 +557,13 @@ public class CodexCliAgentRunner implements AgentRunner {
             paths.add(f.path());
         }
         return paths;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong NO_BASELINE_SKIPS = new java.util.concurrent.atomic.AtomicLong();
+
+    /** How many resumed runs had no running-total baseline, so their token report was skipped (since start). */
+    public static long noBaselineSkips() {
+        return NO_BASELINE_SKIPS.get();
     }
 
     /** Where the thread's last reported running total is kept, beside its id. */

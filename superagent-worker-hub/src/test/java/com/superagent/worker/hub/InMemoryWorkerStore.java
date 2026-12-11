@@ -16,7 +16,6 @@ final class InMemoryWorkerStore implements WorkerStore {
     }
 
     final Map<String, Row> rows = new ConcurrentHashMap<>();
-    volatile String registrationHash;
 
     @Override public void create(Worker w, String hash) { rows.put(w.id(), new Row(w, hash)); }
     @Override public Optional<Worker> find(String id) { return Optional.ofNullable(rows.get(id)).map(Row::worker); }
@@ -46,8 +45,26 @@ final class InMemoryWorkerStore implements WorkerStore {
                     at, w.createdAt(), w.companyId(), w.ownerId()), r.hash());
         });
     }
-    @Override public Optional<String> registrationTokenHash() { return Optional.ofNullable(registrationHash); }
-    @Override public void setRegistrationToken(String hash, String createdBy, Instant at) { registrationHash = hash; registrationAt = at; }
-    @Override public Optional<Instant> registrationTokenCreatedAt() { return Optional.ofNullable(registrationAt); }
-    private Instant registrationAt;
+    @Override public void delete(String id) { rows.remove(id); }
+
+    final Map<String, com.superagent.core.worker.RegistrationToken> tokens = new ConcurrentHashMap<>();
+    @Override public java.util.List<com.superagent.core.worker.RegistrationToken> registrationTokens() {
+        return tokens.values().stream().sorted(java.util.Comparator.comparing(com.superagent.core.worker.RegistrationToken::createdAt)
+                .thenComparing(com.superagent.core.worker.RegistrationToken::id)).toList();
+    }
+    @Override public Optional<com.superagent.core.worker.RegistrationToken> registrationToken(String id) {
+        return Optional.ofNullable(tokens.get(id));
+    }
+    @Override public Optional<com.superagent.core.worker.RegistrationToken> enabledRegistrationTokenByHash(String hash) {
+        return tokens.values().stream().filter(t -> !t.disabled() && t.tokenHash().equals(hash)).findFirst();
+    }
+    @Override public void createRegistrationToken(com.superagent.core.worker.RegistrationToken t) { tokens.put(t.id(), t); }
+    @Override public void updateRegistrationToken(String id, String name, boolean disabled) {
+        tokens.computeIfPresent(id, (k, t) -> new com.superagent.core.worker.RegistrationToken(t.id(), name, t.tokenHash(),
+                disabled, t.createdBy(), t.createdAt(), t.lastUsedAt(), t.companyId()));
+    }
+    @Override public void deleteRegistrationToken(String id) { tokens.remove(id); }
+    @Override public void registrationTokenUsed(String id, Instant at) {
+        tokens.computeIfPresent(id, (k, t) -> t.usedAt(at));
+    }
 }

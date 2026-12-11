@@ -154,6 +154,20 @@ public class IntegrationService {
         return toDto(d, store.all(), baseUrl);
     }
 
+    /** Turns on an integration whose fields are all already filled in; refuses otherwise. */
+    public void enable(String key) {
+        Definition d = definition(key);
+        Map<String, String> all = store.all();
+        for (FieldDef f : d.fields()) {
+            if (f.defaultValue() == null && blank(all.get(name(key, f.key()))) == null) {
+                throw new IllegalArgumentException(f.label() + " is required to enable " + d.name()
+                        + "; fill it in under Connections first");
+            }
+        }
+        store.put(name(key, "enabled"), "true");
+        publisher.publishEvent(new IntegrationChanged(key));
+    }
+
     // --- for the code that uses an integration ---
 
     /** Enabled, with every field filled in. */

@@ -1,6 +1,7 @@
 package com.superagent.storage.jdbc;
 
 import com.superagent.core.org.OrgStore;
+import com.superagent.core.org.OrgSyncRunStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,5 +14,10 @@ public class OrgStorageConfiguration {
     @Bean
     OrgStore mysqlOrgStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
         return new MysqlOrgStore(jdbc);
+    }
+
+    @Bean
+    OrgSyncRunStore mysqlOrgSyncRunStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlOrgSyncRunStore(jdbc);
     }
 }

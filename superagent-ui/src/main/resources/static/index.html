@@ -63,6 +63,7 @@
           </div>
           <a class="user-menu__item" id="myUsageLink" href="#usage" data-i18n="nav.usage">My usage</a>
           <a class="user-menu__item" id="myComputersLink" href="#computers" data-i18n="nav.computers">My computer</a>
+          <a class="user-menu__item" id="myAuditLink" href="#audit" data-i18n="nav.myAudit">My sign-ins</a>
           <button class="user-menu__item" id="accountBtn" type="button" data-i18n="account.open">Account settings</button>
           <div class="nav__sep"></div>
           <div class="user-menu__label" data-i18n="nav.language">Language</div>
@@ -115,8 +116,6 @@
           <button class="attach-btn" type="button" id="chatAttachBtn" data-i18n-title="img.attach" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
           <input type="file" id="chatImageInput" multiple hidden />
           <div class="composer__actions">
-            <!-- Where this person runs this agent: the cloud or their own computer (only once the company allows it). -->
-            <button type="button" class="mpick__btn" id="runOnBtn" data-i18n-title="runon.title" hidden><span id="runOnLabel"></span></button>
             <!-- Which model this reply runs on: the default, or one the sender picks (remembered per agent on this browser). -->
             <div class="mpick" id="modelPick">
               <button type="button" class="mpick__btn" id="statusHint" aria-haspopup="listbox" aria-expanded="false"
@@ -521,7 +520,13 @@
       <button type="button" class="admin-side__toggle" id="adminSideToggle" aria-expanded="true"
               data-i18n-title="nav.collapse" title="Collapse"><span aria-hidden="true">«</span></button>
       <nav class="nav" aria-label="Administration">
-        <a class="nav__item" href="#users" data-view="users"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span></a>
+        <div class="nav__group" data-group="users">
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#users" data-view="users"><span data-i18n="nav.usersList">Users</span></a>
+            <a class="nav__item nav__item--sub" href="#org" data-view="org"><span data-i18n="nav.org">Organisation</span></a>
+          </div>
+        </div>
         <!-- A group's label folds its sub-items away (open by default). -->
         <div class="nav__group" data-group="models">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.models">Models</span><span class="nav__caret" aria-hidden="true"></span></button>
@@ -535,6 +540,7 @@
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#analytics" data-view="analytics"><span data-i18n="nav.analyticsOverview">Overview</span></a>
             <a class="nav__item nav__item--sub" href="#company-usage" data-view="company-usage"><span data-i18n="nav.companyUsage">Usage</span></a>
+            <a class="nav__item nav__item--sub" href="#audit" data-view="audit"><span data-i18n="nav.audit">Audit log</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="settings">
@@ -696,17 +702,60 @@
       </div>
     </section>
 
+    <!-- The company's audit trail: security-relevant actions with who did it and from where. Admins see all of it;
+         a member only their own sign-ins. Filters, a page at a time. -->
+    <section class="admin" data-pane="audit" aria-label="Audit log" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="au.title">Audit log</h2>
+          <p class="admin__sub" data-i18n="au.sub">Security-relevant actions in this company: settings changed, sign-in configuration changed, and people signing in.</p>
+        </div>
+      </div>
+      <div class="admin__body">
+        <div class="audit-filters">
+          <label class="field"><span data-i18n="au.filterAction">Action</span>
+            <select id="auditAction">
+              <option value="" data-i18n="au.actionAll">All actions</option>
+              <option value="auth.login" data-i18n="au.actionLogin">Sign-in</option>
+              <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
+            </select></label>
+          <label class="field"><span data-i18n="au.filterTime">Time</span>
+            <select id="auditPeriod">
+              <option value="" data-i18n="au.timeAll">All time</option>
+              <option value="1" data-i18n="au.time1">Last day</option>
+              <option value="7" data-i18n="au.time7">Last week</option>
+              <option value="30" data-i18n="au.time30">Last month</option>
+              <option value="90" data-i18n="au.time90">Last 3 months</option>
+            </select></label>
+          <label class="field" id="auditActorField"><span data-i18n="au.filterActor">Person</span>
+            <input type="search" id="auditActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
+        </div>
+        <div class="us-scroll">
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="au.colTime">Time</th><th data-i18n="au.colActor">Person</th>
+                <th data-i18n="au.colAction">Action</th><th data-i18n="au.colTarget">Object</th>
+                <th data-i18n="au.colResult">Result</th><th data-i18n="au.colIp">IP</th></tr>
+            </thead>
+            <tbody id="auditRows"></tbody>
+          </table>
+        </div>
+        <p class="admin__empty" id="auditEmpty" data-i18n="au.empty" hidden>No audit events match these filters.</p>
+        <div class="pager" id="auditPager" hidden>
+          <span class="pager__info" id="auditPagerInfo"></span>
+          <button class="btn pager__btn" type="button" id="auditPrev" aria-label="Previous page">‹</button>
+          <button class="btn pager__btn" type="button" id="auditNext" aria-label="Next page">›</button>
+        </div>
+      </div>
+    </section>
+
     <section class="admin" data-pane="users" aria-label="Users" hidden>
       <div class="admin__head">
         <h2 class="admin__title" data-i18n="users.title">Users</h2>
         <button class="btn btn--primary" id="addUserBtn" type="button" data-i18n="users.add">+ Add User</button>
       </div>
-      <div class="model-tabs" id="usersTabs">
-        <button type="button" class="model-tab is-active" data-tab="users" data-i18n="users.tabUsers">Users</button>
-        <button type="button" class="model-tab" data-tab="org" data-i18n="users.tabOrg">Organisation</button>
-      </div>
       <div class="admin__body">
-        <div data-users-tab="users">
+        <div>
           <input class="users-search" type="search" id="userSearch" data-i18n-ph="users.search" aria-label="Search users" />
           <table class="ctable users-table">
             <thead>
@@ -721,17 +770,112 @@
           </table>
           <p class="admin__empty" id="usersEmpty" hidden></p>
         </div>
-        <!-- Read-only: the organisation is kept by an external directory and recorded on the users. -->
-        <div class="org-view" data-users-tab="org" hidden>
-          <div class="org-tree" id="orgTree"></div>
-          <div class="org-members">
-            <h3 class="org-members__title" id="orgTeamTitle"></h3>
-            <ul class="org-members__list" id="orgMembers"></ul>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="org" aria-label="Organisation" hidden>
+      <div class="admin__head">
+        <div class="org-head">
+          <h2 class="admin__title" data-i18n="org.title">Organisation</h2>
+          <span class="org-badge" id="orgModeBadge">Manual</span>
+        </div>
+        <div class="org-toolbar">
+          <span class="org-synced" id="orgSynced"></span>
+          <button type="button" class="btn btn--sm" id="orgSyncBtn" hidden data-i18n="org.syncNow">Sync now</button>
+          <button type="button" class="btn btn--sm" id="orgManualBtn" hidden data-i18n="org.backToManual">Switch back to manual</button>
+          <button type="button" class="btn btn--primary btn--sm" id="orgNewDept" hidden data-i18n="org.newDept">+ New department</button>
+        </div>
+      </div>
+      <p class="admin__sub" id="orgSub" data-i18n="org.sub">Departments, members and direct managers.</p>
+      <div class="admin__body">
+        <div class="org-layout">
+          <div class="org-panel org-panel--tree">
+            <div class="org-panel__head">
+              <b data-i18n="org.departments">Departments</b>
+              <span class="org-hint" id="orgTreeHint"></span>
+            </div>
+            <div class="org-tree-search">
+              <input type="search" id="orgDeptSearch" data-i18n-ph="org.searchDept" aria-label="Search departments" />
+            </div>
+            <div class="org-tree" id="orgTree"></div>
           </div>
-          <p class="org-empty" id="orgEmpty" data-i18n="org.empty" hidden></p>
+          <div class="org-panel">
+            <div class="org-panel__head">
+              <b id="orgListTitle"></b>
+              <div class="org-panel__actions" id="orgDeptActions" hidden>
+                <button type="button" class="btn btn--sm" id="orgRenameDept" data-i18n="org.rename">Rename</button>
+                <button type="button" class="btn btn--sm" id="orgDeleteDept" data-i18n="org.delete">Delete</button>
+              </div>
+              <span class="org-hint" id="orgListCount"></span>
+            </div>
+            <div class="org-table-wrap">
+              <table class="ctable org-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="org.member">Member</th>
+                    <th data-i18n="org.department">Department</th>
+                    <th data-i18n="org.jobTitle">Title</th>
+                    <th data-i18n="org.manager">Direct manager</th>
+                    <th data-i18n="org.role">Role</th>
+                    <th data-i18n="org.status">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="orgRows"></tbody>
+              </table>
+              <p class="admin__empty" id="orgEmpty" hidden></p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
+
+    <!-- Editing one person's placement; only in manual mode. -->
+    <div class="org-veil" id="orgVeil" hidden></div>
+    <aside class="org-drawer" id="orgDrawer" hidden aria-label="Edit member">
+      <h3 class="org-drawer__title" data-i18n="org.drawerTitle">Edit member</h3>
+      <p class="org-drawer__who" id="orgDrawerWho"></p>
+      <div class="org-field">
+        <label data-i18n="org.memberOf">Departments</label>
+        <div class="org-multi" id="orgDrawerDepts"></div>
+        <p class="org-field__hint" data-i18n="org.primaryHint">Visibility and notifications follow the primary department (★).</p>
+      </div>
+      <div class="org-field">
+        <label for="orgDrawerTitle" data-i18n="org.jobTitle">Title</label>
+        <input type="text" id="orgDrawerTitle" autocomplete="off" />
+      </div>
+      <div class="org-field">
+        <label for="orgDrawerManager" data-i18n="org.manager">Direct manager</label>
+        <select id="orgDrawerManager"></select>
+      </div>
+      <div class="org-field">
+        <label for="orgDrawerRole" data-i18n="org.role">Role</label>
+        <select id="orgDrawerRole">
+          <option value="USER" data-i18n="org.roleMember">Member</option>
+          <option value="ADMIN" data-i18n="org.roleAdmin">Administrator</option>
+        </select>
+      </div>
+      <div class="org-drawer__actions">
+        <button type="button" class="btn btn--primary" id="orgDrawerSave" data-i18n="org.save">Save</button>
+        <button type="button" class="btn" id="orgDrawerCancel" data-i18n="org.cancel">Cancel</button>
+      </div>
+    </aside>
+
+    <!-- New or renamed department. -->
+    <div class="org-modal" id="orgDeptModal" hidden>
+      <div class="org-modal__card">
+        <h3 class="org-modal__title" id="orgDeptModalTitle"></h3>
+        <label class="org-field"><span data-i18n="org.name">Name</span>
+          <input type="text" id="orgDeptName" autocomplete="off" /></label>
+        <label class="org-field"><span data-i18n="org.parent">Parent department</span>
+          <select id="orgDeptParent"></select></label>
+        <label class="org-field"><span data-i18n="org.deptManager">Department manager</span>
+          <select id="orgDeptManager"></select></label>
+        <div class="org-drawer__actions">
+          <button type="button" class="btn btn--primary" id="orgDeptSave" data-i18n="org.save">Save</button>
+          <button type="button" class="btn" id="orgDeptCancel" data-i18n="org.cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Model prices: what each model that can run costs; tasks are matched to the cheapest able one, usage priced. -->
     <section class="admin" data-pane="api-keys" aria-label="API Keys" hidden>
@@ -1016,33 +1160,74 @@
     <section class="admin" data-pane="workers" aria-label="Workers" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title" data-i18n="wk.title">Workers</h2>
-          <p class="admin__sub" data-i18n="wk.sub">The platform's machines agents run on. Any company's runs may go to one, each in its own directories. A Worker connects out to here, so one on an office network works too.</p>
+          <h2 class="admin__title"><span data-i18n="wk.title">Workers</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sub">The platform's machines agents run on. Any company's runs may go to one, each in its own directories. A Worker connects out to here, so one on an office network works too.</span></span></h2>
         </div>
-        <button class="btn btn--primary" id="wkAdd" type="button" data-i18n="wk.add" hidden>New registration token</button>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="wkTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-wk-tab="basic" data-i18n="wk.tabBasic">Basic settings</button>
+        <button type="button" class="model-tab" data-wk-tab="workers" data-i18n="wk.tabWorkers">Workers</button>
+        <button type="button" class="model-tab" data-wk-tab="tokens" data-i18n="wk.tabTokens">Registration tokens</button>
       </div>
       <div class="admin__body wk-body">
-        <p class="wk-hint" id="wkOperatorOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
-        <div id="wkManage" hidden>
-          <p class="wk-hint" id="wkToken"></p>
-          <p class="wk-hint" data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</p>
-          <div class="wk-created" id="wkCreated" hidden>
-            <b data-i18n="wk.createdTitle">Start a Worker on its machine with this command</b>
-            <p data-i18n="wk.createdSub">The registration token in it is shown this once (only a fingerprint of it is kept). Register as many Workers as you like with it: each is given a credential of its own on first connecting and keeps it in its data directory, so the token is needed only once. A new token replaces this one; Workers already registered are not affected.</p>
-            <pre class="wk-cmd" id="wkCmd"></pre>
+        <!-- Basic configuration: any company admin's (the local Worker switch, employees' own computers). -->
+        <div class="settings-form wk-basic" data-wk-panel="basic">
+          <section class="settings-card" id="wkBasic">
+            <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
+            <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
+            <label class="check-field"><input type="checkbox" id="wkPersonalWorkers" /><span class="field__label"><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</span></span></span></label>
+            <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
+              <input type="number" id="wkPersonalWait" min="0" max="10080" step="10" /></label>
+            <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
+              <select id="wkPersonalDefault">
+                <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
+                <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
+              </select></label>
+            <label class="check-field"><input type="checkbox" id="wkPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
             <div class="wk-created__actions">
-              <button type="button" class="btn" id="wkCopy" data-i18n="wk.copy">Copy</button>
-              <button type="button" class="btn btn--primary" id="wkCreatedDone" data-i18n="wk.done">Saved it</button>
+              <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
             </div>
+          </section>
+        </div>
+        <div data-wk-panel="workers" hidden>
+          <p class="wk-hint" id="wkOperatorOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
+          <div id="wkManage" hidden>
+            <h3 class="wk-section-title"><span data-i18n="wk.listTitle">Worker list</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</span></span></h3>
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
+                  <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
+              </thead>
+              <tbody id="wkRows"></tbody>
+            </table>
+            <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
           </div>
-          <table class="ctable">
-            <thead>
-              <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
-                <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
-            </thead>
-            <tbody id="wkRows"></tbody>
-          </table>
-          <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
+        </div>
+        <div data-wk-panel="tokens" hidden>
+          <p class="wk-hint" id="wkTokenOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
+          <div id="wkTokensManage" hidden>
+            <div class="wk-tokens-head">
+              <h3 class="wk-section-title"><span data-i18n="wk.tabTokens">Registration tokens</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.tokensHint">New Workers register with any enabled token; each is given a credential of its own once and keeps it. Disabling or deleting a token doesn't affect Workers already registered.</span></span></h3>
+              <button class="btn btn--primary" id="wkAdd" type="button" data-i18n="wk.add" hidden>New registration token</button>
+            </div>
+            <div class="wk-created" id="wkCreated" hidden>
+              <b data-i18n="wk.createdTitle">Start a Worker on its machine with this command</b>
+              <p data-i18n="wk.createdSub">The token in it is shown this once (only a fingerprint of it is kept). Register as many Workers as you like with it: each is given a credential of its own on first connecting and keeps it in its data directory, so the token is needed only once.</p>
+              <pre class="wk-cmd" id="wkCmd"></pre>
+              <div class="wk-created__actions">
+                <button type="button" class="btn" id="wkCopy" data-i18n="wk.copy">Copy</button>
+                <button type="button" class="btn btn--primary" id="wkCreatedDone" data-i18n="wk.done">Saved it</button>
+              </div>
+            </div>
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="wk.colTokenName">Name</th><th data-i18n="wk.colStatus">Status</th>
+                  <th data-i18n="wk.colTokenCreated">Created by</th><th data-i18n="wk.colTokenCreatedAt">Created</th>
+                  <th data-i18n="wk.colTokenUsed">Last used</th><th class="ctable__actions-col"></th></tr>
+              </thead>
+              <tbody id="wkTokenRows"></tbody>
+            </table>
+            <p class="kb-empty" id="wkTokensEmpty" data-i18n="wk.tokensEmpty" hidden>No registration token yet: make one, then start a Worker with it.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -1059,6 +1244,7 @@
       </div>
       <div class="admin__body wk-body">
         <p class="wk-hint" id="mcOff" data-i18n="mc.off" hidden>Your company hasn't turned on personal computers yet: ask an admin (System settings → Company).</p>
+        <p class="wk-hint" id="mcLocal" hidden></p>
         <div class="wk-created mc-connect" id="mcCreated" hidden>
           <b data-i18n="mc.createdTitle">Connect this computer</b>
           <ol class="mc-steps">
@@ -1139,6 +1325,7 @@
                 <input type="number" id="lcDailyLimit" min="1" max="100" step="1" value="10" /></label>
             </div>
           </section>
+          <p class="field-hint"><a href="#audit" id="lcHistoryLink" data-i18n="lc.historyLink">See the change history in the audit log</a></p>
           <p class="field-hint kb-modal__error" id="lcError" hidden></p>
           <div class="settings-actions">
             <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
@@ -1207,18 +1394,17 @@
               <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
                 <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
             </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionPersonal">Employees' own computers</h3>
-              <label class="check-field"><input type="checkbox" id="sfPersonalWorkers" /><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span></label>
-              <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
-                <input type="number" id="sfPersonalWait" min="0" max="10080" step="10" /></label>
-              <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
-                <select id="sfPersonalDefault">
-                  <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
-                  <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
+            <section class="settings-card" id="sfSuiteCard">
+              <h3 class="settings-card__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
+              <label class="field"><span data-i18n="suite.label">Office suite</span>
+                <select id="sfSuite">
+                  <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
+                  <option value="feishu">飞书 / Lark</option>
+                  <option value="dingtalk">钉钉</option>
+                  <option value="wecom">企业微信</option>
                 </select></label>
-              <label class="check-field"><input type="checkbox" id="sfPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
-              <p class="wk-hint" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</p>
+              <label class="check-field" id="sfSuiteAutoField" hidden><input type="checkbox" id="sfSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
+              <p class="field-hint" id="sfSuiteStatus"></p>
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="quota" hidden>
@@ -2347,7 +2533,9 @@
   <script src="/js/file-write.js"></script>
   <script src="/js/agent-work.js"></script>
   <script src="/js/task-cards.js"></script>
+  <script src="/js/org.js"></script>
   <script src="/js/views.js"></script>
+  <script src="/js/audit.js"></script>
   <script src="/js/inbox.js"></script>
   <script src="/js/skills.js"></script>
   <script src="/js/worktypes.js"></script>

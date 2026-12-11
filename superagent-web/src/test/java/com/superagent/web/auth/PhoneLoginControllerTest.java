@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.settings.SystemSettingsDto;
 import com.superagent.core.connector.ConnectorCredential;
 import com.superagent.core.connector.ConnectorCredentialStore;
-import com.superagent.core.org.OrgStore;
+import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.security.SecretCipher;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.sms.SmsConfig;
@@ -18,8 +18,6 @@ import com.superagent.core.user.UserIdentity;
 import com.superagent.core.user.UserIdentityStore;
 import com.superagent.core.user.UserSource;
 import com.superagent.core.user.UserStore;
-import com.superagent.core.verification.LoginConfigLog;
-import com.superagent.core.verification.LoginConfigLogStore;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.VerificationCode;
 import com.superagent.core.verification.VerificationStore;
@@ -237,19 +235,22 @@ class PhoneLoginControllerTest {
         }
 
         @Bean
-        com.superagent.platform.settings.SettingsChangeLogService settingsChangeLogService() {
-            Map<String, List<com.superagent.core.settings.SettingsChangeLog>> byCompany = new ConcurrentHashMap<>();
-            return new com.superagent.platform.settings.SettingsChangeLogService(
-                    new com.superagent.core.settings.SettingsChangeLogStore() {
+        com.superagent.platform.settings.AuditService auditService() {
+            Map<String, List<com.superagent.core.audit.AuditEvent>> byCompany = new ConcurrentHashMap<>();
+            return new com.superagent.platform.settings.AuditService(new com.superagent.core.audit.AuditEventStore() {
                 @Override
-                public void append(com.superagent.core.settings.SettingsChangeLog entry) {
-                    byCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, entry);
+                public void append(com.superagent.core.audit.AuditEvent event) {
+                    byCompany.computeIfAbsent(TenantContext.require(), k -> new ArrayList<>()).add(0, event);
                 }
 
                 @Override
-                public List<com.superagent.core.settings.SettingsChangeLog> listRecent(String area, int limit) {
-                    return byCompany.getOrDefault(TenantContext.require(), List.of()).stream()
-                            .filter(e -> area == null || area.equals(e.area())).limit(limit).toList();
+                public AuditPage query(com.superagent.core.audit.AuditQuery q) {
+                    List<com.superagent.core.audit.AuditEvent> all = byCompany.getOrDefault(TenantContext.require(), List.of());
+                    List<com.superagent.core.audit.AuditEvent> hit = all.stream()
+                            .filter(e -> q.actions() == null || q.actions().isEmpty() || q.actions().contains(e.action()))
+                            .filter(e -> q.actor() == null || q.actor().isBlank() || q.actor().equals(e.actor()))
+                            .toList();
+                    return new AuditPage(hit, hit.size(), Math.max(1, q.page()), Math.max(1, q.size()));
                 }
             });
         }
@@ -376,8 +377,8 @@ class PhoneLoginControllerTest {
         LoginSettingsService loginSettingsService(
                 SystemSettingStore settingStore,
                 SmsService smsService,
-                com.superagent.platform.settings.SettingsChangeLogService changeLog) {
-            return new LoginSettingsService(settingStore, smsService, changeLog);
+                com.superagent.platform.settings.AuditService audit) {
+            return new LoginSettingsService(settingStore, smsService, audit);
         }
 
         @Bean
@@ -419,34 +420,16 @@ class PhoneLoginControllerTest {
         }
 
         @Bean
-        OrgStore orgStore() {
-            return new OrgStore() {
-                @Override
-                public Optional<String> manager(String username) {
-                    return Optional.empty();
-                }
-
+        OrgDirectory orgDirectory() {
+            return new OrgDirectory() {
                 @Override
                 public Map<String, String> managers() {
                     return Map.of();
                 }
 
                 @Override
-                public void setManager(String username, String manager) {
-                }
-
-                @Override
-                public List<String> teams(String username) {
+                public List<String> departmentPaths(String userId) {
                     return List.of();
-                }
-
-                @Override
-                public Map<String, List<String>> memberships() {
-                    return Map.of();
-                }
-
-                @Override
-                public void setTeams(String username, List<String> teams) {
                 }
             };
         }
@@ -532,7 +515,7 @@ class PhoneLoginControllerTest {
         }
         TenantContext.run("acme", () -> {
             loginSettings.update(
-                    new com.superagent.api.settings.LoginSettingsDto(true, false, "aliyun", "Acme", "SMS_001", "ak", "sk", null, 5, 60, 10, null),
+                    new com.superagent.api.settings.LoginSettingsDto(true, false, "aliyun", "Acme", "SMS_001", "ak", "sk", null, 5, 60, 10),
                     "u-admin");
             users.findByUsername("admin").ifPresentOrElse(u -> {}, () ->
                     users.save(new User("u-admin", "admin", "Alice Admin", Set.of("ADMIN", "USER"),
@@ -573,14 +556,12 @@ class PhoneLoginControllerTest {
         JsonNode data = json.readTree(ok.getResponse().getContentAsString()).get("data");
         assertThat(data.get("phoneEnabled").asBoolean()).isTrue();
         assertThat(data.get("dailyLimit").asInt()).isEqualTo(3);
-        assertThat(data.get("logs").isArray()).isTrue();
-        assertThat(data.get("logs").size()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
     void sendCodeRejectsWhenSwitchOffAndDoesNotEnumerateUnknownOrDisabledAndEnforcesLimits() throws Exception {
         TenantContext.run("acme", () -> loginSettings.update(
-                new com.superagent.api.settings.LoginSettingsDto(true, false, null, null, null, null, null, null, null, null, null, null),
+                new com.superagent.api.settings.LoginSettingsDto(true, false, null, null, null, null, null, null, null, null, null),
                 "u-admin"));
 
         mvc.perform(post("/api/v1/auth/phone/code")
@@ -589,7 +570,7 @@ class PhoneLoginControllerTest {
                 .andExpect(status().isForbidden());
 
         TenantContext.run("acme", () -> loginSettings.update(
-                new com.superagent.api.settings.LoginSettingsDto(true, true, null, null, null, null, null, null, 5, 60, 2, null),
+                new com.superagent.api.settings.LoginSettingsDto(true, true, null, null, null, null, null, null, 5, 60, 2),
                 "u-admin"));
 
         MvcResult unknownRes = mvc.perform(post("/api/v1/auth/phone/code")
@@ -643,7 +624,7 @@ class PhoneLoginControllerTest {
     @Test
     void loginDistinguishesWrongExpiredLockedDisabledAndMatchesPasswordSessionPermissions() throws Exception {
         TenantContext.run("acme", () -> loginSettings.update(
-                new com.superagent.api.settings.LoginSettingsDto(true, true, null, null, null, null, null, null, 5, 60, 10, null),
+                new com.superagent.api.settings.LoginSettingsDto(true, true, null, null, null, null, null, null, 5, 60, 10),
                 "u-admin"));
 
         // Disabled user cannot log in
@@ -748,7 +729,7 @@ class PhoneLoginControllerTest {
     @Test
     void loginOptionsReflectSwitchesAndLoginPageHasPhoneDefaultTabAndCountdown() throws Exception {
         TenantContext.run("acme", () -> loginSettings.update(
-                new com.superagent.api.settings.LoginSettingsDto(true, false, null, null, null, null, null, null, null, null, null, null),
+                new com.superagent.api.settings.LoginSettingsDto(true, false, null, null, null, null, null, null, null, null, null),
                 "u-admin"));
         JsonNode opts1 = json.readTree(mvc.perform(get("/api/v1/auth/login-options").param("org", "acme"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("data");
@@ -756,7 +737,7 @@ class PhoneLoginControllerTest {
         assertThat(opts1.get("phoneEnabled").asBoolean()).isFalse();
 
         TenantContext.run("acme", () -> loginSettings.update(
-                new com.superagent.api.settings.LoginSettingsDto(false, true, null, null, null, null, null, null, null, null, null, null),
+                new com.superagent.api.settings.LoginSettingsDto(false, true, null, null, null, null, null, null, null, null, null),
                 "u-admin"));
         JsonNode opts2 = json.readTree(mvc.perform(get("/api/v1/auth/login-options").param("org", "acme"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("data");

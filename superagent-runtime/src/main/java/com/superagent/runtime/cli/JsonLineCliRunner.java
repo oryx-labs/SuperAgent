@@ -195,11 +195,28 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
         String resumeId = request.isFirstTurn() ? null : readSession(request);
         Object logsBefore = beforeRun(request);
         List<StagedFile> staged = new ArrayList<>();
-        com.superagent.core.process.LaunchedProcess process;
+        com.superagent.core.process.LaunchedProcess process = null;
+        var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+        var finished = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread deadline = null;
         try {
             List<String> cmd = buildCommand(request, resumeId, staged);
-            log.info("session {} running: {} (cwd={})", request.sessionId(), String.join(" ", cmd), request.workspaceDir());
+            log.info("session {} starting {} (cwd={}, model={}, images={})", request.sessionId(), command,
+                    request.workspaceDir(), request.model(), request.images().size());
             process = launch(request, cmd, staged, Map.of());
+            var launched = process;
+            cancellation.onCancel(launched::kill);
+            deadline = Thread.ofVirtual().name(command + "-deadline").start(() -> {
+                try {
+                    Thread.sleep(java.time.Duration.ofSeconds(timeoutSeconds));
+                    if (!finished.get() && !cancellation.isCancelled()) {
+                        timedOut.set(true);
+                        launched.kill();
+                    }
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            });
             try (OutputStream in = process.stdin()) {
                 String stdin = stdin(request, resumeId);
                 if (stdin != null) {
@@ -207,15 +224,24 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
                 }
             }
         } catch (IOException | IllegalArgumentException e) {
-            emit(sink, request, seq, AgentEventType.ERROR, "Failed to start " + command + ": " + e.getMessage());
+            finished.set(true);
+            cancellation.onCancel(null);
+            if (deadline != null) deadline.interrupt();
+            if (process != null) process.kill();
+            if (!cancellation.isCancelled()) {
+                emit(sink, request, seq, AgentEventType.ERROR, timedOut.get()
+                        ? command + " timed out after " + timeoutSeconds + "s"
+                        : "Failed to start " + command + ": " + e.getMessage());
+            }
             return;
         }
-        cancellation.onCancel(process::kill); // with its children: a tool it started must not live on
         StringBuilder stderr = new StringBuilder();
-        Thread drain = new Thread(() -> drain(process.stderr(), stderr), command + "-stderr-" + request.sessionId());
+        var runningProcess = process;
+        Thread drain = new Thread(() -> drain(runningProcess.stderr(), stderr), command + "-stderr-" + request.sessionId());
         drain.setDaemon(true);
         drain.start();
 
+        // The deadline also covers a blocking stdout read; waitFor alone cannot do that.
         LineParser parser = newParser();
         boolean concluded = false;
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8))) {
@@ -234,13 +260,14 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
                 }
                 parsed.clear();
             }
+            if (timedOut.get()) return;
             for (Line l : parser.finish()) {
                 concluded |= l.type() == AgentEventType.RESULT || l.type() == AgentEventType.ERROR;
                 emit(sink, request, seq++, l.type(), l.payload());
             }
             if (!process.waitFor(java.time.Duration.ofSeconds(timeoutSeconds))) {
+                timedOut.set(true);
                 process.kill();
-                emit(sink, request, seq, AgentEventType.ERROR, command + " timed out after " + timeoutSeconds + "s");
                 return;
             }
             drain.join(2000);
@@ -254,12 +281,20 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
             }
         } catch (IOException e) {
             process.kill();
-            emit(sink, request, seq, AgentEventType.ERROR, command + " run failed: " + e.getMessage());
+            if (!timedOut.get() && !cancellation.isCancelled()) {
+                emit(sink, request, seq, AgentEventType.ERROR, command + " run failed: " + e.getMessage());
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.kill();
             emit(sink, request, seq, AgentEventType.ERROR, command + " run interrupted");
         } finally {
+            finished.set(true);
+            cancellation.onCancel(null);
+            deadline.interrupt();
+            if (timedOut.get() && !cancellation.isCancelled()) {
+                emit(sink, request, seq++, AgentEventType.ERROR, command + " timed out after " + timeoutSeconds + "s");
+            }
             List<com.superagent.core.usage.TokenUsage> used = new ArrayList<>(parser.tokens(modelOf(request)));
             used.addAll(loggedTokens(request, logsBefore));
             Tokens.emit(sink, request.sessionId(), seq + 1, used);

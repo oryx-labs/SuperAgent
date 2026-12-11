@@ -9,13 +9,17 @@ import java.util.List;
  * hard it should think, for a model whose CLI takes that (null: its default).
  */
 public record SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds, String model,
-                                 String effort) {
+                                 String effort, String questionId) {
 
     public SendMessageRequest {
         images = images == null ? List.of() : List.copyOf(images);
         fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
         model = model == null || model.isBlank() ? null : model.strip();
         effort = effort == null || effort.isBlank() ? null : effort.strip();
+    }
+
+    public SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds, String model, String effort) {
+        this(content, images, fileIds, model, effort, null);
     }
 
     public SendMessageRequest(String content, List<ImageUploadDto> images, List<String> fileIds, String model) {

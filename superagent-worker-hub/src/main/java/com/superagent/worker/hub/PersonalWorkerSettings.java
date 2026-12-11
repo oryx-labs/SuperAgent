@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * The company's rules for its employees' own computers as personal Workers (v0.4 §7, §10), in its settings: whether
- * they may connect one at all (off by default).
+ * they may connect one at all (on by default: people usually try the system on their own computer first).
  */
 @Service
 public class PersonalWorkerSettings implements com.superagent.core.usage.OwnAccountBilling {
@@ -18,9 +18,9 @@ public class PersonalWorkerSettings implements com.superagent.core.usage.OwnAcco
         this.settings = settings;
     }
 
-    /** Whether the current company lets its employees connect their own computers. */
+    /** Whether the current company lets its employees connect their own computers. Unset: yes. */
     public boolean allowed() {
-        return "true".equals(settings.all().get(ALLOWED));
+        return !"false".equals(settings.all().get(ALLOWED));
     }
 
     public void setAllowed(boolean allowed) {
@@ -56,6 +56,20 @@ public class PersonalWorkerSettings implements com.superagent.core.usage.OwnAcco
             throw new IllegalArgumentException("默认运行位置只能是 cloud 或 my_computer");
         }
         settings.put(DEFAULT_RUN_ON, runOn);
+    }
+
+    static final String LOCAL_ALLOWED = "worker.local.allowed";
+
+    /**
+     * Whether the Worker this server runs takes work: on by default, so a single-machine install runs everything here
+     * with no setup. Off: only Workers registered from other machines take work.
+     */
+    public boolean localAllowed() {
+        return !"false".equals(settings.all().get(LOCAL_ALLOWED));
+    }
+
+    public void setLocalAllowed(boolean allowed) {
+        settings.put(LOCAL_ALLOWED, String.valueOf(allowed));
     }
 
     static final String OFFLINE_WAIT = "worker.personal.offline-wait-minutes";

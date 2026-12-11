@@ -5,9 +5,11 @@
 // ---------- views (sidebar routing) ----------
 const navItems = Array.from(document.querySelectorAll(".nav__item[data-view]"));
 const chatPanes = Array.from(document.querySelectorAll('[data-pane="chat"]'));
+const layout = document.querySelector(".layout");
 const connectorsPane = document.querySelector('[data-pane="connectors"]');
 const tasksPane = document.querySelector('[data-pane="tasks"]');
 const usersPane = document.querySelector('[data-pane="users"]');
+const orgPane = document.querySelector('[data-pane="org"]');
 const modelsPane = document.querySelector('[data-pane="models"]');
 const apiKeysPane = document.querySelector('[data-pane="api-keys"]');
 const reqSourcePane = document.querySelector('[data-pane="req-source"]');
@@ -31,12 +33,12 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics", "usage",
-  "company-usage", "computers", "model-prices", "api-keys", "proxy-confirm"]);
+  "users", "org", "settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics", "usage",
+  "company-usage", "audit", "computers", "model-prices", "api-keys", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
 const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics",
-  "company-usage", "models", "model-prices", "users", "api-keys"]);
+  "company-usage", "audit", "models", "model-prices", "users", "org", "api-keys"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -63,7 +65,7 @@ function setDetailHash(view, id) {
 function initialView() {
   const { view } = hashState();
   if (!KNOWN_VIEWS.has(view)) return DEFAULT_VIEW;
-  if (ADMIN_VIEWS.has(view) && !isAdmin) return DEFAULT_VIEW;
+  if (ADMIN_VIEWS.has(view) && !isAdmin && view !== "audit") return DEFAULT_VIEW; // a member may read their own audit
   return view;
 }
 
@@ -102,12 +104,19 @@ function setView(view) {
   document.getElementById("adminSide").hidden = !inAdmin;
   document.querySelector(".layout").classList.toggle("layout--admin", inAdmin);
   document.querySelector(".layout").classList.toggle("layout--admin-collapsed", inAdmin && adminSideCollapsed);
-  if (inAdmin) renderNavGroups();
+  if (inAdmin) {
+    renderNavGroups();
+    // A member only has the audit page here: the other admin groups would bounce them back anyway.
+    document.querySelectorAll(".admin-side .nav__group").forEach(g => {
+      g.hidden = !isAdmin && g.dataset.group !== "analytics";
+    });
+  }
   closeWorkspaceMenu();
   const isChat = view === "chat";
   const isConnectors = view === "connectors";
   const isTasks = view === "tasks";
   const isUsers = view === "users";
+  const isOrg = view === "org";
   const isModels = view === "models";
   const isApiKeys = view === "api-keys";
   const isModelPrices = view === "model-prices";
@@ -124,6 +133,7 @@ function setView(view) {
   const isProjects = view === "projects";
   const isAnalytics = view === "analytics";
   const isUsage = view === "usage" || view === "company-usage"; // one page: mine, or (admins) the company's
+  const isAudit = view === "audit";
   const isTodo = view === "todo";
   const isFiles = view === "files";
   todoPane.hidden = !isTodo;
@@ -132,6 +142,7 @@ function setView(view) {
   chatPanes.forEach(p => { p.hidden = !isChat; });
   analyticsPane.hidden = !isAnalytics;
   document.querySelector('[data-pane="usage"]').hidden = !isUsage;
+  document.querySelector('[data-pane="audit"]').hidden = !isAudit;
   automationPane.hidden = !isAutomation;
   document.querySelector('[data-pane="requirements"]').hidden = !isRequirements;
   if (from !== view) rqClose();
@@ -147,6 +158,7 @@ function setView(view) {
   connectorsPane.hidden = !isConnectors;
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
+  orgPane.hidden = !isOrg;
   if (modelsPane) modelsPane.hidden = !isModels;
   if (apiKeysPane) apiKeysPane.hidden = !isApiKeys;
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
@@ -162,7 +174,7 @@ function setView(view) {
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
     || isSettings || isReqSource || isLoginConfig || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isWorkers || isComputers || isApiKeys;
+    || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isAudit || isWorkers || isComputers || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
   if (isConnectors) loadConnectors().then(() => {
@@ -170,6 +182,7 @@ function setView(view) {
     if (c) openConnTools(c);
   });
   if (isUsers) loadUsers();
+  if (isOrg) orgShow();
   if (isApiKeys) {
     // Like the other list/detail pages: entering shows the list, and only a refresh reopens the key in the hash.
     akDetailId = null;
@@ -193,6 +206,7 @@ function setView(view) {
   if (isProjects) loadProjects().then(() => { if (pendingDetail) openProjectById(pendingDetail); });
   if (isAnalytics) loadAnalytics();
   if (isUsage) { usScope = view === "company-usage" ? "all" : "me"; loadUsage(); }
+  if (isAudit) { renderAuditChrome(); loadAudit(); }
   if (isTodo) loadTodos();
   if (isFiles) loadFiles().then(() => { if (pendingDetail) openFile(pendingDetail); });
   if (isAutomation) {

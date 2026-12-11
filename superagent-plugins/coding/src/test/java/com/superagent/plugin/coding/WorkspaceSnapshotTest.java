@@ -42,6 +42,18 @@ class WorkspaceSnapshotTest {
     }
 
     @Test
+    void verificationCacheRejectsUncommittedAndUntrackedChanges() throws Exception {
+        CodingState s = repo();
+        Workspace ws = new Workspace(git);
+        assertThat(ws.cleanForVerificationCache(s)).isTrue();
+        Files.writeString(dir.resolve("a.txt"), "changed\n");
+        assertThat(ws.cleanForVerificationCache(s)).isFalse();
+        git.text(dir, "checkout", "--", "a.txt");
+        Files.writeString(dir.resolve("new.txt"), "new\n");
+        assertThat(ws.cleanForVerificationCache(s)).isFalse();
+    }
+
+    @Test
     void eachChangedFileKeepsItsOwnPatchARenameIncluded() throws Exception {
         CodingState s = repo();
         Files.writeString(dir.resolve("a.txt"), "a\nmore\n");

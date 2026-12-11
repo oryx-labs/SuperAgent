@@ -6,7 +6,8 @@
 #   scripts/run-local.sh --server.port=18099 --superagent.agent.workspace-dir=/tmp/sa/workspaces
 #                                           anything after the script goes to the server as is
 #
-# Env: RUN_DIR (default <repo>/run, where superagent.env and the jar copies live), KEEP (copies kept, default 3), JAVA_OPTS.
+# Env: RUN_DIR (default <repo>/run, where superagent.env and the jar copies live), KEEP (copies kept, default 3), JAVA_OPTS,
+#      KEEP_RUNNING=1 (leave a server this RUN_DIR started running: a second instance needs its own RUN_DIR and port).
 # The working directory is superagent-server/, the same as under spring-boot:run, so ./data is where it always was.
 # The UI is served straight from its source folder: front-end edits show on a browser refresh.
 set -euo pipefail
@@ -66,10 +67,33 @@ copy="$RUN_DIR/superagent-$(date +%Y%m%d-%H%M%S).jar"
 cp -f "$jar" "$copy"
 ls -1t "$RUN_DIR"/superagent-*.jar | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$old"; done
 
+# One server per run directory: a second one replaces the embedded Worker's credential, and the turns of the first one
+# then lose their writable repositories without saying so. Stop what this directory started before, unless
+# KEEP_RUNNING=1 says a second instance is wanted (it needs its own RUN_DIR and port to be safe).
+if [ "${KEEP_RUNNING:-0}" != "1" ]; then
+  running="$(ps -axo pid=,command= | awk -v needle=" -jar $RUN_DIR/superagent-" 'index($0, needle) && !/awk -v needle=/ {print $1}')"
+  for pid in $running; do
+    echo "Stopping the server this run directory started before (pid $pid); KEEP_RUNNING=1 keeps it."
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  if [ -n "$running" ]; then
+    alive="$running"
+    for _ in $(seq 1 60); do
+      left=""
+      for pid in $alive; do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+      alive="$left"
+      [ -z "$alive" ] && break
+      sleep 0.5
+    done
+    for pid in $alive; do kill -KILL "$pid" 2>/dev/null || true; done
+  fi
+fi
+
 cd "$ROOT/superagent-server"
 echo "Running $copy (built from $jar, commit $sha)"
 # shellcheck disable=SC2086
 exec java ${JAVA_OPTS:-} -jar "$copy" \
   "--spring.web.resources.static-locations=file:$ROOT/superagent-ui/src/main/resources/static/,classpath:/static/" \
   "--superagent.worker.binary=${SUPERAGENT_WORKER_BINARY:-$worker}" \
+  "--superagent.worker.local.roots=${SUPERAGENT_LOCAL_ROOTS:-$ROOT}" \
   "$@"

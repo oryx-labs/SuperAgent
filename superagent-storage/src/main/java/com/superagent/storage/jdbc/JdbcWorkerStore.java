@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.worker.RegistrationToken;
 import com.superagent.core.worker.Worker;
 import com.superagent.core.worker.WorkerStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,17 +40,22 @@ public class JdbcWorkerStore implements WorkerStore {
 
     public static final String MYSQL_TOKEN_DDL = """
             CREATE TABLE IF NOT EXISTS worker_registration_token (
-              id          VARCHAR(16)  NOT NULL PRIMARY KEY,
-              token_hash  CHAR(64)     NOT NULL,
-              created_by  VARCHAR(128) NOT NULL,
-              created_at  DATETIME(3)  NOT NULL
+              id           VARCHAR(64)  NOT NULL PRIMARY KEY,
+              company_id   VARCHAR(64)  NOT NULL,
+              name         VARCHAR(128) NOT NULL,
+              token_hash   CHAR(64)     NOT NULL,
+              disabled     BOOLEAN      NOT NULL DEFAULT FALSE,
+              created_by   VARCHAR(128) NOT NULL,
+              created_at   DATETIME(3)  NOT NULL,
+              last_used_at DATETIME(3),
+              UNIQUE KEY uk_worker_registration_token_hash (token_hash)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """;
 
     private static final String SELECT = "SELECT id, kind, name, isolation, capacity, state, version, info, last_seen_at, "
             + "created_at, company_id, owner_id FROM worker";
-    /** The one registration token: a fixed row, replaced when a new one is made. */
-    private static final String SHARED = "shared";
+    private static final String SELECT_TOKEN = "SELECT id, name, token_hash, disabled, created_by, created_at, "
+            + "last_used_at, company_id FROM worker_registration_token";
 
     private final JdbcTemplate jdbc;
 
@@ -61,6 +67,17 @@ public class JdbcWorkerStore implements WorkerStore {
             jdbc.execute("DROP TABLE worker");
         }
         jdbc.execute(MYSQL_DDL);
+        // The one registration token before becomes one of many, still working for Workers that haven't registered yet.
+        if (TenantSchema.hasColumn(jdbc, "worker_registration_token", "token_hash")
+                && !TenantSchema.hasColumn(jdbc, "worker_registration_token", "name")) {
+            jdbc.execute("ALTER TABLE worker_registration_token RENAME TO worker_registration_token_before");
+            jdbc.execute(MYSQL_TOKEN_DDL);
+            jdbc.update("INSERT INTO worker_registration_token (id, company_id, name, token_hash, disabled, created_by, "
+                            + "created_at, last_used_at) SELECT CONCAT('legacy-', id), ?, 'Default', token_hash, FALSE, created_by, "
+                            + "created_at, NULL FROM worker_registration_token_before",
+                    com.superagent.core.tenant.Company.DEFAULT_ID);
+            jdbc.execute("DROP TABLE worker_registration_token_before");
+        }
         jdbc.execute(MYSQL_TOKEN_DDL);
     }
 
@@ -127,24 +144,56 @@ public class JdbcWorkerStore implements WorkerStore {
     }
 
     @Override
-    public Optional<String> registrationTokenHash() {
-        return jdbc.queryForList("SELECT token_hash FROM worker_registration_token WHERE id = ?", String.class, SHARED)
+    public void delete(String id) {
+        jdbc.update("DELETE FROM worker WHERE id = ?", id);
+    }
+
+    @Override
+    public List<RegistrationToken> registrationTokens() {
+        return jdbc.query(SELECT_TOKEN + " WHERE company_id = ? ORDER BY created_at, id",
+                (rs, i) -> token(rs), TenantSchema.company());
+    }
+
+    @Override
+    public Optional<RegistrationToken> registrationToken(String id) {
+        return jdbc.query(SELECT_TOKEN + " WHERE id = ? AND company_id = ?", (rs, i) -> token(rs), id, TenantSchema.company())
                 .stream().findFirst();
     }
 
     @Override
-    public Optional<Instant> registrationTokenCreatedAt() {
-        return jdbc.query("SELECT created_at FROM worker_registration_token WHERE id = ?",
-                (rs, n) -> rs.getTimestamp(1).toInstant(), SHARED).stream().findFirst();
+    public Optional<RegistrationToken> enabledRegistrationTokenByHash(String hash) {
+        return jdbc.query(SELECT_TOKEN + " WHERE token_hash = ? AND disabled = FALSE AND company_id = ?",
+                (rs, i) -> token(rs), hash, TenantSchema.company()).stream().findFirst();
     }
 
     @Override
-    public void setRegistrationToken(String hash, String createdBy, Instant at) {
-        if (jdbc.update("UPDATE worker_registration_token SET token_hash = ?, created_by = ?, created_at = ? WHERE id = ?",
-                hash, createdBy, Timestamp.from(at), SHARED) == 0) {
-            jdbc.update("INSERT INTO worker_registration_token (id, token_hash, created_by, created_at) VALUES (?, ?, ?, ?)",
-                    SHARED, hash, createdBy, Timestamp.from(at));
-        }
+    public void createRegistrationToken(RegistrationToken t) {
+        jdbc.update("INSERT INTO worker_registration_token (id, company_id, name, token_hash, disabled, created_by, created_at, "
+                        + "last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                t.id(), t.companyId(), t.name(), t.tokenHash(), t.disabled(), t.createdBy(),
+                Timestamp.from(t.createdAt()), t.lastUsedAt() == null ? null : Timestamp.from(t.lastUsedAt()));
+    }
+
+    @Override
+    public void updateRegistrationToken(String id, String name, boolean disabled) {
+        jdbc.update("UPDATE worker_registration_token SET name = ?, disabled = ? WHERE id = ? AND company_id = ?",
+                name, disabled, id, TenantSchema.company());
+    }
+
+    @Override
+    public void deleteRegistrationToken(String id) {
+        jdbc.update("DELETE FROM worker_registration_token WHERE id = ? AND company_id = ?", id, TenantSchema.company());
+    }
+
+    @Override
+    public void registrationTokenUsed(String id, Instant at) {
+        jdbc.update("UPDATE worker_registration_token SET last_used_at = ? WHERE id = ?", Timestamp.from(at), id);
+    }
+
+    private static RegistrationToken token(ResultSet rs) throws SQLException {
+        Timestamp used = rs.getTimestamp(7);
+        return new RegistrationToken(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4), rs.getString(5),
+                rs.getTimestamp(6).toInstant(), used == null ? null : used.toInstant(), rs.getString(8));
     }
 
     private static Worker worker(ResultSet rs) throws SQLException {

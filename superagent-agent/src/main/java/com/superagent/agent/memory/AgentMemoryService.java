@@ -453,6 +453,11 @@ public class AgentMemoryService {
         try {
             answer = summarize(agent, AgentMemoryRules.prompt(agent.name(), sorted, owned,
                     AgentMemoryRules.transcript(fresh, zone)));
+        } catch (NoMemoryModel e) {
+            log.info("memory of agent {} skipped: {}", agent.id(), e.getMessage());
+            runLog.warn(agent, AgentLogService.MEMORY, "本次记忆整理已跳过", e.getMessage());
+            backoff.put(agent.id(), Instant.now().plus(idle));
+            return;
         } catch (RuntimeException e) {
             log.warn("memory run for agent {} failed, retrying later: {}", agent.id(), e.getMessage());
             runLog.warn(agent, AgentLogService.MEMORY, "记忆沉淀失败，稍后重试", e.getMessage());
@@ -508,7 +513,7 @@ public class AgentMemoryService {
         this.machines = machines;
     }
 
-    /** One run of the cheapest model that can run (else the default), no tools, in a scratch directory; returns its final text. */
+    /** One run of the cheapest currently usable model, no tools, in a scratch directory. */
     String summarize(Agent agent, String prompt) {
         return runCheap(agent, prompt, com.superagent.core.usage.UsageContext.SOURCE_MEMORY, new Cancellation());
     }
@@ -519,11 +524,9 @@ public class AgentMemoryService {
 
     private String runCheap(Agent agent, String prompt, String source, Cancellation cancellation, String payerUserId,
                             String turnId) {
-        String model = (modelRouter == null ? java.util.Optional.<com.superagent.core.provider.ModelRouter.ModelChoice>empty()
-                : modelRouter.cheapest()).map(com.superagent.core.provider.ModelRouter.ModelChoice::model)
-                .orElseGet(settings::agentDefaultModel);
-        AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
-                .orElse(AgentType.CLAUDE);
+        var choice = memoryModel();
+        String model = choice.model();
+        AgentType type = choice.type();
         com.superagent.runtime.workspace.Scratch scratch;
         try {
             // Where the payer's runs of this agent go: on their own computer, their CLI's own sign-in and default model.
@@ -581,6 +584,40 @@ public class AgentMemoryService {
             throw new IllegalStateException(error.get());
         }
         return out;
+    }
+
+    private record MemoryModel(String model, AgentType type) { }
+
+    private static final class NoMemoryModel extends RuntimeException {
+        NoMemoryModel() { super("没有可用的模型及凭证；请启用可用模型，配置健康的 Key 或启用已登录的本地 Codex。"); }
+    }
+
+    private MemoryModel memoryModel() {
+        var candidates = new java.util.LinkedHashSet<String>();
+        if (modelRouter != null) {
+            modelRouter.cheapest().map(com.superagent.core.provider.ModelRouter.ModelChoice::model).ifPresent(candidates::add);
+            candidates.addAll(modelRouter.chatModels());
+        }
+        // In isolated deployments without a router, validate the configured default in exactly the same way.
+        if (modelRouter == null && settings.agentDefaultModel() != null) candidates.add(settings.agentDefaultModel());
+        for (String model : candidates) {
+            if (model == null || model.isBlank()) continue;
+            var cli = providers.cliFor(model);
+            if (cli.isEmpty()) continue;
+            AgentType type = AgentType.fromString(cli.get());
+            if (!runners.containsKey(type)) continue;
+            if (credentials != null) {
+                if (!providers.canAuthenticate(cli.get())) continue;
+                try {
+                    var selected = credentials.current(cli.get(), model);
+                    if (selected.credential() != null && !credentials.hasHealthyKey(cli.get())) continue;
+                } catch (CredentialService.NoCompanyKeyException e) {
+                    continue;
+                }
+            }
+            return new MemoryModel(model, type);
+        }
+        throw new NoMemoryModel();
     }
 
     /**
