@@ -249,6 +249,7 @@ public final class WorkerSession implements Channel.Receiver {
                     "run " + s.run() + " was started before", false)));
             return;
         }
+        long received = System.nanoTime();
         LaunchSpec spec;
         try {
             spec = spec(s.spec());
@@ -266,7 +267,9 @@ public final class WorkerSession implements Channel.Receiver {
         String opened = NO_FILES_MCP.equals(filesAt) ? null : filesAt;
         spec = fill(spec, com.superagent.core.process.Placeholders.MODEL_GATEWAY, gatewayAt);
         try {
+            long prepared = System.nanoTime();
             var process = launcher.launch(spec);
+            slowStart(s.run(), spec, received, prepared, System.nanoTime());
             RunningProcess p = new RunningProcess(s.run(), process, msg -> {
                 send(msg);
                 if (msg instanceof Message.ProcExit) {
@@ -288,6 +291,20 @@ public final class WorkerSession implements Channel.Receiver {
         } catch (IOException | RuntimeException e) {
             closeFilesMcp(opened);
             send(new Message.ProcRejected(s.run(), errorOf(e)));
+        }
+    }
+
+    /**
+     * Says where a slow start's time went (checks and the files MCP; then staging its files and starting the program),
+     * for the turn timing's "dispatch" figure: the control plane counts from sending the start to this answer.
+     */
+    private static void slowStart(String run, LaunchSpec spec, long received, long prepared, long started) {
+        long total = (started - received) / 1_000_000;
+        if (total >= 500) {
+            String program = spec.argv().isEmpty() ? "?" : java.nio.file.Path.of(spec.argv().get(0)).getFileName().toString();
+            log.info("run {} ({}) took {} ms to start here: {} ms checks and files MCP, {} ms staging {} file(s) and "
+                    + "starting it", run, program, total, (prepared - received) / 1_000_000, (started - prepared) / 1_000_000,
+                    spec.files().size());
         }
     }
 

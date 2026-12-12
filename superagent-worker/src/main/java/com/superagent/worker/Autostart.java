@@ -28,6 +28,13 @@ final class Autostart {
     static final String VALUE = "SuperAgent Worker";
     static final String JAR = "superagent-worker.jar";
     private static final long LOG_LIMIT = 10L * 1024 * 1024;
+    /**
+     * How long the background one gets to register. Before it connects it asks each CLI here for its version and Qoder
+     * for its models (signing in, over the network): tens of seconds on a slow or busy computer.
+     */
+    static final java.time.Duration REGISTER_WAIT = java.time.Duration.ofMinutes(2);
+    /** Already registered: only that it keeps running a moment. */
+    static final java.time.Duration RUNNING_WAIT = java.time.Duration.ofSeconds(3);
 
     private Autostart() {
     }
@@ -73,12 +80,15 @@ final class Autostart {
                 .keepEnv(List.of("SUPERAGENT_WORKER_TOKEN", "SUPERAGENT_CONTROL_URL", "SUPERAGENT_IDLE_MINUTES"))
                 .stdout(LaunchSpec.Output.DISCARD).stderr(LaunchSpec.Output.DISCARD).tracked(false));
         Path logFile = o.dataDir().resolve("worker.log");
-        if (!connected(started, credential, bound)) {
+        if (!bound) {
+            System.out.println("正在后台启动：先检查这台电脑上的 CLI（Qoder 要登录查一次模型），再连上平台，可能要一两分钟…");
+        }
+        if (!connected(started, credential, bound, bound ? RUNNING_WAIT : REGISTER_WAIT)) {
             boolean stillUp = started.alive();
             if (stillUp) {
                 started.kill(); // it would keep retrying in the background, unseen
             }
-            throw new IOException("后台的 Worker 没能连上（" + (stillUp ? "20 秒内没有完成注册，已停掉它" : "它已退出")
+            throw new IOException("后台的 Worker 没能连上（" + (stillUp ? REGISTER_WAIT.toMinutes() + " 分钟内没有完成注册，已停掉它" : "它已退出")
                     + "）。日志 " + logFile + " 的最后几行：\n" + tail(logFile, 20));
         }
         System.out.println("已在后台运行并连上了，以后开机登录 Windows 时会自动连接；这个窗口可以关掉了。日志：" + logFile);
@@ -98,8 +108,9 @@ final class Autostart {
      * Whether the one started in the background got going: registered (it keeps its credential) when it had to, else
      * still running a few seconds on. Without this a failed start would look like a success here and just be missing.
      */
-    private static boolean connected(LaunchedProcess started, Path credential, boolean bound) throws InterruptedException {
-        long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(bound ? 3 : 20);
+    static boolean connected(LaunchedProcess started, Path credential, boolean bound, java.time.Duration wait)
+            throws InterruptedException {
+        long until = System.nanoTime() + wait.toNanos();
         while (System.nanoTime() < until) {
             if (!started.alive()) {
                 return false;

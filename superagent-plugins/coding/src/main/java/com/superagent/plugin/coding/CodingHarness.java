@@ -1744,22 +1744,24 @@ public class CodingHarness implements TaskHarness {
     }
 
     /**
-     * The credentials for a remote: only an https repository on a code host the owner authorized (github.com, or the
-     * GitLab site their token was verified on), with their own token. Never the server's own keys (ssh), never an
-     * arbitrary host, and git may use no other protocol (a redirect or submodule can't switch to file:// or ssh).
+     * The credentials for a remote: only an http(s) repository on a code host the owner authorized (github.com, or the
+     * GitLab site their token was verified on, over the same scheme), with their own token. Never the server's own
+     * keys (ssh), never an arbitrary host, and git may use no other protocol than the repository's (a redirect or
+     * submodule can't switch to file:// or ssh).
      */
     private static Map<String, String> remoteAuth(HarnessHost host, String owner, CodingState s) {
         if (!s.mode.equals("remote")) {
             return Map.of(); // a local repository under the admin's directories
         }
         String lower = s.repo.toLowerCase(java.util.Locale.ROOT);
-        if (lower.startsWith("http://")) {
-            throw new IllegalArgumentException("仓库地址用的是 http，令牌会明文传输：请改用 https 地址");
-        }
-        if (!lower.startsWith("https://")) {
-            throw new IllegalArgumentException("远程仓库只支持 https 地址（不用服务器自己的 ssh 密钥）：请改成 https://… 的地址");
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            throw new IllegalArgumentException("远程仓库只支持 https 或 http 地址（不用服务器自己的 ssh 密钥）：请改成 https://… 的地址");
         }
         Auth a = remoteToken(host, owner, s);
+        if (a.connector() == null && lower.startsWith("http://")) {
+            throw new IllegalArgumentException("仓库地址用的是 http，但你在「连接」页授权的 GitLab 地址不是它（"
+                    + PullRequests.siteOf(s.repo) + "）：http 的仓库只能用按 http 地址授权的 GitLab，令牌不会发到别处");
+        }
         if (a.connector() == null) {
             throw new IllegalArgumentException("只能用 GitHub，或你在「连接」页授权过的 GitLab 上的仓库；" + Workspace.host(s.repo)
                     + " 不在其中。是公司的 GitLab 的话，请在「连接」页的 GitLab 里填它的地址（" + PullRequests.siteOf(s.repo) + "）和你的个人访问令牌");
@@ -1770,7 +1772,7 @@ public class CodingHarness implements TaskHarness {
                     : "用这个 GitLab 的仓库需要你的授权：请到「连接」页的 GitLab 里填地址和个人访问令牌");
         }
         Map<String, String> env = new java.util.HashMap<>(Workspace.auth(PullRequests.siteOf(s.repo), a.connector(), a.token()));
-        env.put("GIT_ALLOW_PROTOCOL", "https");
+        env.put("GIT_ALLOW_PROTOCOL", lower.startsWith("http://") ? "http" : "https");
         return env;
     }
 

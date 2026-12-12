@@ -394,7 +394,7 @@ function enableThreadDrag(li) {
 }
 
 // The SuperAgent leads the list with its own character.
-// SuperAgent is online when the company has at least one usable model: without one it can neither chat nor run work.
+// SuperAgent is online when there's a model to run on: the company's, or a CLI on the sender's own computer.
 const superStatusEls = [];
 let superModelStatus = null; // null while unknown, then true/false
 function paintSuperStatus() {
@@ -408,7 +408,7 @@ function paintSuperStatus() {
 async function loadSuperStatus() {
   try {
     const res = await fetch("/api/v1/chat-models").then(kbJson);
-    superModelStatus = companyModels(res).length > 0;
+    superModelStatus = anyChatModel(res);
   } catch (e) { superModelStatus = false; }
   paintSuperStatus();
 }
@@ -554,6 +554,7 @@ async function selectAgent(agent) {
   activeAgent = agent;
   rememberAgent(agent.id);
   renderAgentPanel(agent);
+  loadRunOn(agent.id);
   markActiveThread();
   setSuperMode(agent.kind === "super");
   if (!agent.sessionId) {
@@ -654,8 +655,11 @@ const mpickEl = {
   effort: document.getElementById("modelEffort"),
   effortSeg: document.getElementById("modelEffortSeg"),
 };
-const MPICK_TIERS = ["basic", "standard", "advanced"];
-const companyModels = res => (res && res.models) || [];
+// own_computer: the CLIs on the sender's own computer (id local:<cli>), on its own sign-in; only for chats run there.
+const MPICK_TIERS = ["basic", "standard", "advanced", "own_computer"];
+// What this sender can chat on: the company's models, and the CLIs on their own computer (a company may run everything
+// on its employees' computers and configure no model of its own).
+const anyChatModel = res => ((res && res.models) || []).length > 0;
 const MPICK_VENDORS = { anthropic: "Anthropic", openai: "OpenAI", zhipu: "智谱 GLM", moonshot: "Kimi", alibaba: "Qwen",
   deepseek: "DeepSeek", google: "Gemini", xai: "xAI", minimax: "MiniMax" };
 let chatModelChoices = { defaultModel: null, models: [] };
@@ -720,7 +724,7 @@ async function renderComposerModel(agent) {
   try { const res = await fetch("/api/v1/chat-models").then(kbJson); chatModelChoices = res || chatModelChoices; }
   catch (e) { failed = true; }
   if (activeAgent !== agent) return; // switched agents while loading
-  setNoChatModel(!failed && !companyModels(chatModelChoices).length);
+  setNoChatModel(!failed && !anyChatModel(chatModelChoices));
   paintModelPick(agent);
 }
 

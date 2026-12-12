@@ -50,6 +50,7 @@ async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
       showLocalError = true;
       handles.text.textContent = (err && err.message) || L("co.busy");
       handles.text.classList.add("is-error");
+      if (err && err.code === "my_computer_offline") { offerCloud(err.message); return; }
       return;
     }
     if (!resp.ok) {

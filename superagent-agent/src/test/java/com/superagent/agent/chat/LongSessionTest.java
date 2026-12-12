@@ -142,7 +142,64 @@ class LongSessionTest {
                 .isEqualTo(moved.id());
     }
 
-    /** A conversation always uses the shared Worker pool, irrespective of who sends the next turn. */
+    /**
+     * A company that runs everything on its employees' computers has no model of its own: a conversation on someone's
+     * own computer then defaults to the CLI there (its sign-in, its default model) instead of being refused.
+     */
+    @Test
+    void withNoCompanyModelAConversationOnTheirOwnComputerRunsOnTheCliThere() {
+        com.superagent.core.chat.AgentRunner qoder = mock(com.superagent.core.chat.AgentRunner.class);
+        when(qoder.type()).thenReturn(AgentType.QODER);
+        when(qoder.runsOnOwnSignIn()).thenReturn(true);
+        ChatService onPcs = new ChatService(store, null, mock(SettingsService.class), null, null, null, null, memory,
+                runLog, List.of(qoder), mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session",
+                "", "Read", false, 1000, false, "");
+        com.superagent.core.provider.ModelRouter none = mock(com.superagent.core.provider.ModelRouter.class);
+        when(none.chatModels()).thenReturn(List.of());
+        onPcs.setModelRouter(none);
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.runnersOnTheirComputer(anyString())).thenReturn(List.of("qoder"));
+        onPcs.setPlacement(placement);
+        com.superagent.worker.hub.RunLocations locations = mock(com.superagent.worker.hub.RunLocations.class);
+        when(locations.forAgent("bob", "a1")).thenReturn("my_computer");
+        when(locations.forAgent("alice", "a1")).thenReturn("cloud");
+        onPcs.setRunLocations(locations);
+
+        assertThat(onPcs.resolveModel(agent, "bob")).isEqualTo("local:qoder");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> onPcs.resolveModel(agent, "alice"))
+                .as("in the cloud: still the company's models only")
+                .isInstanceOf(com.superagent.core.error.ForbiddenException.class).hasMessageContaining("没有可用的大模型");
+    }
+
+    /**
+     * v0.4 §7: a shared agent runs each member's turn where that member runs it: Bob's on his own computer, Alice's
+     * back in the cloud workspace it had, never Alice's on Bob's computer.
+     */
+    @Test
+    void eachSpeakersTurnRunsWhereTheyRunTheAgent() {
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        com.superagent.worker.hub.RunLocations locations = mock(com.superagent.worker.hub.RunLocations.class);
+        when(locations.forAgent("alice", "a1")).thenReturn("cloud");
+        when(locations.forAgent("bob", "a1")).thenReturn("my_computer");
+        when(placement.usable(anyString())).thenReturn(true);
+        when(placement.fits(anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(0).equals("bob-pc")
+                ? "my_computer".equals(i.getArgument(1)) && "bob".equals(i.getArgument(2)) : "cloud".equals(i.getArgument(1)));
+        when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq("bob"), org.mockito.ArgumentMatchers.eq("my_computer"))).thenReturn("bob-pc");
+        chat.setPlacement(placement);
+        chat.setRunLocations(locations);
+
+        ChatSession bobs = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob"));
+        assertThat(bobs.workspaceDir()).isEqualTo("bob-pc");
+        assertThat(bobs.reason()).isEqualTo(ChatSession.PLACE);
+        assertThat(TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob")).id()).isEqualTo(bobs.id());
+
+        ChatSession alices = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "alice"));
+        assertThat(alices.workspaceDir()).as("back to the cloud workspace it had").isEqualTo("/tmp/ws");
+        assertThat(alices.id()).isNotIn("old", bobs.id());
+    }
+
+    /** In the cloud every speaker's turn shares the one conversation and its workspace. */
     @Test
     void eachSpeakersTurnUsesTheSharedWorkerPool() {
         com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);

@@ -102,7 +102,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/orgs/registration").permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**", "/api/v1/auth/wechat/**").permitAll()
                         .requestMatchers("/mcp").permitAll() // gated by X-MCP-Token in McpController
-                        .requestMatchers(ApiPaths.WORKER_CONNECT).permitAll() // a Worker's token, checked at the handshake
+                        .requestMatchers(ApiPaths.WORKER_CONNECT, ApiPaths.WORKER_CONNECT_LEGACY).permitAll() // a Worker's token, checked at the handshake
                         .requestMatchers(ApiPaths.WORKER_TRANSFER + "/**").permitAll() // a Worker's token, checked per request
                         .requestMatchers("/worker-api/**").permitAll() // a run's own token, checked per request
                         .requestMatchers(ApiPaths.WORKERS, ApiPaths.WORKERS + "/**").hasRole("ADMIN")

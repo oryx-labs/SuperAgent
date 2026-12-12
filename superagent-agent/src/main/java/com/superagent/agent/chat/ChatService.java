@@ -499,6 +499,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                 : placement.place("chats", id, null, owner, runOn);
     }
 
+    private com.superagent.worker.hub.RunLocations runLocations;
     private com.superagent.worker.hub.PersonalRuns personalRuns;
 
     /** Runs on employees' own computers: their own sign-in (absent, in tests: none). */
@@ -507,9 +508,14 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         this.personalRuns = personalRuns;
     }
 
-    /** Chat execution is scheduled by the shared Worker pool; people never choose a machine in the conversation UI. */
+    /** Where people run their agents: the cloud, or their own computer (absent, in tests: the cloud). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRunLocations(com.superagent.worker.hub.RunLocations runLocations) {
+        this.runLocations = runLocations;
+    }
+
     private String runOn(String user, String agentId) {
-        return com.superagent.worker.hub.RunLocations.CLOUD;
+        return runLocations == null ? com.superagent.worker.hub.RunLocations.CLOUD : runLocations.forAgent(user, agentId);
     }
 
     /** The newest workspace this agent had where {@code runOn} puts {@code user}'s turns, that can still take runs. */
@@ -891,6 +897,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (!usable.isEmpty()) {
                 return usable.get(0);
             }
+            // None of the company's: a conversation on their own computer runs on a CLI there, on its own sign-in
+            // (v0.4 §7). A company that runs everything on its employees' computers configures no key at all.
+            java.util.Optional<String> own = ownComputerDefault(agent, payerUserId);
+            if (own.isPresent()) {
+                return own.get();
+            }
             if (!company.isEmpty()) {
                 throw new ForbiddenException(
                         "可用的受管模型需要本公司配置对应 CLI 的 API Key：请管理员在「模型」里添加");
@@ -900,6 +912,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         String model = settingsService.agentDefaultModel();
         return model != null ? model : defaultModel;
+    }
+
+    /** The first CLI on {@code user}'s own computer, when this agent's conversation with them runs there. */
+    private java.util.Optional<String> ownComputerDefault(Agent agent, String user) {
+        if (agent == null || user == null
+                || !com.superagent.worker.hub.RunLocations.MY_COMPUTER.equals(runOn(user, agent.id()))) {
+            return java.util.Optional.empty();
+        }
+        return ownComputerModels(user).stream().map(com.superagent.api.provider.ChatModelsDto.Model::id).findFirst();
     }
 
     /** Unmanaged + company-auth → OK. Managed → the company's own API key (not the machine login) is required. */

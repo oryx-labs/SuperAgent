@@ -89,16 +89,47 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
         kept = on ? new AcpKeptSessions(profile, grants, java.time.Duration.ofMinutes(idleMinutes), max) : null;
     }
 
+    /** Conversations' CLIs kept running between turns, each turn's message on stdin as stream-json; null = none. */
+    private StreamJsonKeptSessions streamKept;
+
+    /**
+     * Keeps each conversation's CLI running between turns, reading every turn's message as stream-json on stdin, when
+     * {@code on}: for a Claude Code clone whose one-shot command ({@link #buildCommand}) takes the prompt on stdin.
+     */
+    protected final void keepOverStreamJson(boolean on, com.superagent.runtime.mcp.McpGrants grants, long idleMinutes, int max) {
+        streamKept = on ? new StreamJsonKeptSessions(this, grants, java.time.Duration.ofMinutes(idleMinutes), max,
+                StreamJsonKeptSessions.FIRST_LINE) : null;
+    }
+
+    /** Tests: keep the CLI running between turns, taking it as not reading messages after {@code firstLine} of silence. */
+    final StreamJsonKeptSessions keepOverStreamJson(com.superagent.runtime.mcp.McpGrants grants, java.time.Duration firstLine) {
+        streamKept = new StreamJsonKeptSessions(this, grants, java.time.Duration.ofMinutes(10), 20, firstLine);
+        return streamKept;
+    }
+
+    @Override
+    public void runChat(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
+        StreamJsonKeptSessions k = streamKept;
+        if (k != null && precondition(request) == null && k.run(request, sink, cancellation)) {
+            return;
+        }
+        run(request, sink, cancellation);
+    }
+
     @Override
     public int closeIdle(String worker) {
         AcpKeptSessions k = kept;
-        return k == null ? 0 : k.closeIdleOn(worker);
+        StreamJsonKeptSessions s = streamKept;
+        return (k == null ? 0 : k.closeIdleOn(worker)) + (s == null ? 0 : s.closeIdleOn(worker));
     }
 
     @jakarta.annotation.PreDestroy
     void closeKept() {
         if (kept != null) {
             kept.closeAll();
+        }
+        if (streamKept != null) {
+            streamKept.closeAll();
         }
     }
 
@@ -332,7 +363,7 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
     }
 
     /** Filters Node's own warnings, which every CLI prints here and aren't an explanation of anything. */
-    private static void drain(InputStream stream, StringBuilder out) {
+    static void drain(InputStream stream, StringBuilder out) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {

@@ -172,7 +172,12 @@ public class Routing {
                 long sent = System.nanoTime();
                 try {
                     LaunchedProcess started = new RemoteProcessLauncher(link).launch(outbound(spec)); // counted among its runs from here
-                    com.superagent.core.timing.Dispatch.took((System.nanoTime() - sent) / 1_000_000);
+                    long ms = (System.nanoTime() - sent) / 1_000_000;
+                    com.superagent.core.timing.Dispatch.took(ms);
+                    if (ms >= 1000) {
+                        // The Worker logs its own part of a slow start: the rest is the way there and back.
+                        log.info("starting {} on Worker {} took {} ms", program(spec), link.worker(), ms);
+                    }
                     return started;
                 } finally {
                     r.taken(link.worker(), company);

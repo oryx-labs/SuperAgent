@@ -125,7 +125,8 @@ final class DockerSandbox implements Sandbox {
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "4096",
                 "--tmpfs", "/tmp", "-e", "TMPDIR=/tmp", "-w", view.workdir.toString()));
         for (RunView.Mount m : mounts(view, extra)) {
-            args.addAll(List.of("-v", m.source() + ":" + m.target() + (m.writable() ? "" : ":ro")));
+            args.addAll(m.isEmpty() ? List.of("--tmpfs", m.target().toString())
+                    : List.of("-v", m.source() + ":" + m.target() + (m.writable() ? "" : ":ro")));
         }
         env.keySet().stream().sorted()
                 .filter(k -> NAME.matcher(k).matches() && !k.startsWith("DOCKER_") && !k.equals("TMPDIR"))
@@ -151,8 +152,8 @@ final class DockerSandbox implements Sandbox {
         List<RunView.Mount> all = new ArrayList<>(view.mounts);
         all.addAll(extra);
         for (RunView.Mount m : all) {
-            String s = m.source().toString(), t = m.target().toString();
-            if (Files.exists(m.source()) && !t.equals("/sbin") && !s.contains(":") && !s.contains(",") && !t.contains(":") && !t.contains(",")) {
+            String s = m.isEmpty() ? "" : m.source().toString(), t = m.target().toString();
+            if ((m.isEmpty() || Files.exists(m.source())) && !t.equals("/sbin") && !s.contains(":") && !s.contains(",") && !t.contains(":") && !t.contains(",")) {
                 byTarget.remove(m.target());
                 byTarget.put(m.target(), m);
             }

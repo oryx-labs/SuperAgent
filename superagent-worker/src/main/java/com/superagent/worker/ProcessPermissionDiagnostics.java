@@ -140,29 +140,18 @@ final class ProcessPermissionDiagnostics {
                 + " ctypes.set_errno(0); r=f(int(p),b'file-write-create',0x10,sys.argv[1].encode()); print(p, r, ctypes.get_errno())\n";
         List<String> cmd = new ArrayList<>(List.of("/usr/bin/python3", "-c", script, workdir.toString()));
         pids.forEach(pid -> cmd.add(Long.toString(pid)));
-        Process query = null;
-        try {
-            query = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            if (!query.waitFor(2, TimeUnit.SECONDS)) return "unavailable: query timed out";
-            if (query.exitValue() != 0) return "unavailable: query failed";
-            String output = new String(query.getInputStream().readNBytes(2048), StandardCharsets.UTF_8);
-            List<String> checks = new ArrayList<>();
-            for (String line : output.split("\\R")) {
-                String[] parts = line.strip().split("\\s+");
-                if (parts.length != 3) continue;
-                long pid = Long.parseLong(parts[0]);
-                if (!pids.contains(pid) || !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) continue;
-                checks.add(pid + ":" + switch (parts[1]) { case "0" -> "allowed"; case "1" -> "denied"; default -> "unknown(errno=" + parts[2] + ")"; });
-            }
-            return checks.isEmpty() ? "unavailable: processes exited" : checks.toString();
-        } catch (IOException | RuntimeException e) {
-            return "unavailable: " + e.getClass().getSimpleName();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "unavailable: interrupted";
-        } finally {
-            if (query != null && query.isAlive()) query.destroyForcibly();
+        // Through the launcher, as every process is; nothing printed (missing, failed, slow) means no answer.
+        String output = MachineReport.output(cmd, java.time.Duration.ofSeconds(2));
+        if (output.isBlank()) return "unavailable: query failed";
+        List<String> checks = new ArrayList<>();
+        for (String line : output.split("\\R")) {
+            String[] parts = line.strip().split("\\s+");
+            if (parts.length != 3 || !parts[0].matches("\\d+")) continue;
+            long pid = Long.parseLong(parts[0]);
+            if (!pids.contains(pid) || !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) continue;
+            checks.add(pid + ":" + switch (parts[1]) { case "0" -> "allowed"; case "1" -> "denied"; default -> "unknown(errno=" + parts[2] + ")"; });
         }
+        return checks.isEmpty() ? "unavailable: processes exited" : checks.toString();
     }
 
     void close() {

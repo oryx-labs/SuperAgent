@@ -35,13 +35,17 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class WorkerEndpointTest {
 
     private static int status(String auth) throws Exception {
+        return status(auth, ApiPaths.WORKER_CONNECT);
+    }
+
+    private static int status(String auth, String path) throws Exception {
         WorkerOverWebSocket w = WorkerOverWebSocket.shared();
         int port = ((ServletWebServerApplicationContext) w.app).getWebServer().getPort();
         WebSocket.Builder b = HttpClient.newHttpClient().newWebSocketBuilder();
         if (auth != null) {
             b.header("Authorization", auth);
         }
-        Throwable t = catchThrowable(() -> b.buildAsync(URI.create("ws://127.0.0.1:" + port + ApiPaths.WORKER_CONNECT),
+        Throwable t = catchThrowable(() -> b.buildAsync(URI.create("ws://127.0.0.1:" + port + path),
                 new WebSocket.Listener() { }).join().abort());
         if (t == null) {
             return 101;
@@ -59,6 +63,9 @@ class WorkerEndpointTest {
         WorkerService service = w.app.getBean(WorkerService.class);
         WorkerService.NewToken token = TenantContext.call(Company.DEFAULT_ID, () -> service.newToken("Default", "root"));
         assertThat(status("Bearer " + token.secret())).as("a registration token").isEqualTo(101);
+        // Workers installed before the endpoint moved: same checks, same socket.
+        assertThat(status("Bearer " + token.secret(), ApiPaths.WORKER_CONNECT_LEGACY)).as("the old address").isEqualTo(101);
+        assertThat(status(null, ApiPaths.WORKER_CONNECT_LEGACY)).as("the old address, no token").isEqualTo(401);
         WorkerService.NewToken second = TenantContext.call(Company.DEFAULT_ID, () -> service.newToken("Other", "root"));
         assertThat(status("Bearer " + token.secret())).as("several work at once").isEqualTo(101);
         TenantContext.run(Company.DEFAULT_ID, () -> service.updateToken(token.token().id(), null, true));

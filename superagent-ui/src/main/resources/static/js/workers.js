@@ -570,6 +570,55 @@ mcEl.done.addEventListener("click", () => {
   loadMyComputers();
 });
 
+// ---------- Where I run an agent: the cloud or my own computer (v0.4 §7) ----------
+
+const runOnEl = { btn: document.getElementById("runOnBtn"), label: document.getElementById("runOnLabel") };
+let runOnAgent = null;
+let runOnNow = "cloud";
+
+function showRunOn(d) {
+  runOnNow = d.runOn;
+  runOnEl.btn.hidden = !d.allowed;
+  runOnEl.label.textContent = L(d.runOn === "my_computer" ? "runon.mine" : "runon.cloud");
+}
+
+async function loadRunOn(agentId) {
+  runOnAgent = agentId;
+  runOnEl.btn.hidden = true;
+  try {
+    const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(agentId) + "/run-location"));
+    if (runOnAgent === agentId) showRunOn(d);
+  } catch (e) { /* stays hidden: the cloud */ }
+}
+
+runOnEl.btn.addEventListener("click", async () => {
+  if (!runOnAgent) return;
+  const next = runOnNow === "my_computer" ? "cloud" : "my_computer";
+  try {
+    const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(runOnAgent) + "/run-location", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runOn: next }),
+    }));
+    showRunOn(d);
+    showToast(L(d.runOn === "my_computer" ? "runon.toMine" : "runon.toCloud"));
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+/** The person's computer is offline for this agent: offer to run it in the cloud and send the message again. */
+function offerCloud(message) {
+  kbOpenModal({
+    title: L("runon.offlineTitle"), submit: L("runon.toCloudAndSend"), message: message,
+    action: async () => {
+      const d = await kbJson(await fetch("/api/v1/agents/" + encodeURIComponent(runOnAgent) + "/run-location", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runOn: "cloud" }),
+      }));
+      showRunOn(d);
+      setTimeout(() => document.getElementById("composer").requestSubmit(), 0); // the text was given back to the box
+    },
+  });
+}
+
 // How long my tasks wait for my computer before running in the cloud: mine, or the company's.
 const mcWait = { input: document.getElementById("mcWait"), save: document.getElementById("mcWaitSave"),
   row: document.getElementById("mcWaitRow") };

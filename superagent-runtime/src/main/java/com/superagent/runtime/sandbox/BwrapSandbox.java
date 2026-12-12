@@ -48,7 +48,11 @@ final class BwrapSandbox implements Sandbox {
                 "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--setenv", "TMPDIR", "/tmp"));
         for (RunView.Mount m : view.mounts) {
-            args.addAll(List.of(m.writable() ? "--bind" : "--ro-bind-try", m.source().toString(), m.target().toString()));
+            if (m.isEmpty()) {
+                args.addAll(List.of("--tmpfs", m.target().toString()));
+            } else {
+                args.addAll(List.of(m.writable() ? "--bind" : "--ro-bind-try", m.source().toString(), m.target().toString()));
+            }
         }
         args.addAll(List.of("--chdir", view.workdir.toString(), "--"));
         args.addAll(cmd);

@@ -23,17 +23,22 @@ final class GitLabSite {
     private GitLabSite() {
     }
 
-    /** The address as entered, down to {@code https://host}; only https, since it carries a token. */
+    /**
+     * The address as entered, down to {@code scheme://host[:port]}. https by default; http is accepted for a company
+     * GitLab on its own network that has no certificate, though the token then travels unencrypted. The token only
+     * ever goes to this exact address (scheme, host and port).
+     */
     static String normalize(String site) {
         String s = site == null || site.isBlank() ? "https://gitlab.com" : site.strip();
         if (!s.matches("(?i)[a-z]+://.*")) {
             s = "https://" + s;
         }
         URI u = URI.create(s);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null) {
-            throw new IllegalArgumentException("GitLab 地址要用 https，例如 https://gitlab.example.com");
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+        if (!(scheme.equals("https") || scheme.equals("http")) || u.getHost() == null) {
+            throw new IllegalArgumentException("GitLab 地址要以 https:// 或 http:// 开头，例如 https://gitlab.example.com");
         }
-        return "https://" + u.getHost().toLowerCase(Locale.ROOT) + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        return scheme + "://" + u.getHost().toLowerCase(Locale.ROOT) + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
     /** Checks the token on the site and returns the site, which the authorization keeps. */

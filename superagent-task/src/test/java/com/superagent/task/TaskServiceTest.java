@@ -189,6 +189,7 @@ class TaskServiceTest {
         TaskService service = service(new FakeRunner(() -> "done."), tasks);
         service.setHarnesses(List.of(new com.superagent.task.plugin.DemoFlow() {
             @Override public String kind() { return "coding"; }
+            @Override public boolean codes() { return true; } // a kind whose tasks work on code
         }));
         assertThatThrownBy(() -> service.create(new CreateTaskRequest("只填标题", " ", null,
                 "my-repo", "main", null, null, null, "coding")))

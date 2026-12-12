@@ -1110,7 +1110,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         kinds.addAll(splitters.values());
         String kind = parentId != null ? TaskKind.GENERAL.storageName() : resolveKind(request, kinds);
         com.superagent.plugin.api.TaskHarness harness = harnesses.get(kind);
-        if ("coding".equals(kind) && blankToNull(request.brief()) == null
+        if (harness != null && harness.codes() && blankToNull(request.brief()) == null
                 && (parentId != null || requirements(request.requirement()).isEmpty())) {
             throw new IllegalArgumentException("编码任务需要说明要做什么、怎样算完成，或者关联一条需求");
         }

@@ -614,7 +614,7 @@ class CodingHarnessTest {
         assertThatThrownBy(() -> harness.precheck(new TaskParams(repo.toString(), "nope", null, null), "tester", host)).hasMessageContaining("没有分支 nope");
         assertThatThrownBy(() -> harness.precheck(new TaskParams(repo.toString(), null, "pr", null), "tester", host)).hasMessageContaining("合并回本地分支");
         assertThatThrownBy(() -> harness.precheck(new TaskParams("http://git.example.com/a/b.git", null, null, null), "tester", host))
-                .hasMessageContaining("https");
+                .hasMessageContaining("按 http 地址授权的 GitLab");
         // Never the server's own ssh keys, never a host the user hasn't authorized.
         assertThatThrownBy(() -> harness.precheck(new TaskParams("git@github.com:o/r.git", null, null, null), "tester", host)).hasMessageContaining("只支持 https");
         assertThatThrownBy(() -> harness.precheck(new TaskParams("https://10.0.0.5/team/app.git", null, null, null), "tester", host))
@@ -627,12 +627,20 @@ class CodingHarnessTest {
         assertThat(host.asks.get(0)).contains("不在允许的代码目录里");
         assertThat(s.dir).isNull();
 
-        // A GitLab token goes only to the site it was verified on, never over http, and GitHub's only to github.com.
+        // A GitLab token goes only to the site it was verified on, over the same scheme: one authorized over https is
+        // never reached over http; one on the company network without a certificate (authorized over http) is.
+        // GitHub's only to github.com, over https.
         String site = "https://gitlab.example.com";
         assertThat(PullRequests.connectorFor("https://gitlab.example.com/team/app.git", site)).isEqualTo(PullRequests.GITLAB);
         assertThat(PullRequests.connectorFor("https://evil.example.net/team/app.git", site)).isNull();
         assertThat(PullRequests.connectorFor("http://gitlab.example.com/team/app.git", site)).isNull();
+        String internal = "http://git.corp:8080";
+        assertThat(PullRequests.connectorFor("http://git.corp:8080/team/app.git", internal)).isEqualTo(PullRequests.GITLAB);
+        assertThat(PullRequests.connectorFor("https://git.corp:8080/team/app.git", internal)).isNull();
+        assertThat(PullRequests.connectorFor("http://git.corp/team/app.git", internal)).isNull(); // another port
+        assertThat(PullRequests.siteOf("http://git.corp:8080/team/app.git")).isEqualTo(internal);
         assertThat(PullRequests.connectorFor("https://github.com/o/r.git", null)).isEqualTo(PullRequests.GITHUB);
+        assertThat(PullRequests.connectorFor("http://github.com/o/r.git", null)).isNull();
 
         // A remote is checked on its host's API (the control plane runs no git): what each answer tells the owner.
         String app = "https://gitlab.example.com/team/app.git";

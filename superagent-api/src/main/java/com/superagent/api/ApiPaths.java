@@ -62,6 +62,11 @@ public final class ApiPaths {
     public static final String MY_COMPUTERS = V1 + "/my-computers";
     /** The WebSocket endpoint for Worker registration and heartbeats; kept outside the Worker resource namespace. */
     public static final String WORKER_CONNECT = V1 + "/worker/connect";
+    /**
+     * Where Workers installed before the endpoint moved still connect, and must keep connecting: it is also the way
+     * their self-update reaches them, so without it each one would have to be reinstalled by hand.
+     */
+    public static final String WORKER_CONNECT_LEGACY = WORKERS + "/connect";
     /** A large file between the control plane and a Worker: a one-time slot, with the Worker's token. */
     public static final String WORKER_TRANSFER = WORKERS + "/transfer";
     /** A run's files, for its Worker's file MCP: with the run's own token (v0.4 §3). */

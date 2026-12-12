@@ -26,23 +26,25 @@ final class PullRequests {
 
     /**
      * Which of the owner's tokens may go to this remote: GitHub's only to github.com, GitLab's only to the exact site
-     * that token was verified on; anything else gets none. Only over https.
+     * that token was verified on (scheme included: a site authorized over http may be reached over http, one over
+     * https never is); anything else gets none.
      */
     static String connectorFor(String repo, String gitlabSite) {
-        if (repo == null || !repo.strip().toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
+        String lower = repo == null ? "" : repo.strip().toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
             return null;
         }
         String host = Workspace.host(repo);
         if (host.equals("github.com")) {
-            return GITHUB;
+            return lower.startsWith("https://") ? GITHUB : null;
         }
         return gitlabSite != null && gitlabSite.equals(siteOf(repo)) ? GITLAB : null;
     }
 
-    /** {@code https://host[:port]} of a remote. */
+    /** {@code scheme://host[:port]} of an http(s) remote. */
     static String siteOf(String repo) {
         URI u = URI.create(repo.strip());
-        return "https://" + u.getHost().toLowerCase(java.util.Locale.ROOT) + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        return u.getScheme().toLowerCase(java.util.Locale.ROOT) + "://" + u.getHost().toLowerCase(java.util.Locale.ROOT) + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
     /** Returns the request's address; {@code connector} is what {@link #connectorFor} allowed for this remote. */

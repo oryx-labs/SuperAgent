@@ -33,6 +33,29 @@ class BwrapSandboxTest {
         return out;
     }
 
+    /**
+     * Installed under a system directory that runs see (/opt/superagent), the install itself — config with the database
+     * password, data/secret.key, every company's workspaces — shows empty, with the run's workspace on top. Elsewhere
+     * (/data/wwwroot/superagent) nothing binds it in the first place.
+     */
+    @Test
+    void anInstallUnderOptIsHiddenFromRuns() {
+        Path ws = Path.of("/opt/superagent/data/workspaces/acme/a1");
+        List<RunView.Mount> mounts = RunView.of(List.of("claude"), Map.of(), ws, List.of(), Path.of("/opt/superagent")).mounts;
+        int opt = mounts.indexOf(new RunView.Mount(Path.of("/opt"), Path.of("/opt"), false));
+        int hidden = mounts.indexOf(RunView.Mount.empty(Path.of("/opt/superagent")));
+        assertThat(opt).isNotNegative();
+        assertThat(hidden).isGreaterThan(opt);
+        // what comes after (home, programs, the workspace) is bound on top of it
+        assertThat(mounts.subList(hidden + 1, mounts.size())).noneMatch(m -> m.target().equals(Path.of("/opt")));
+        assertThat(new BwrapSandbox("bwrap").command(List.of("claude"), Map.of(), Path.of("/tmp"), List.of()))
+                .doesNotContain("--bind-try"); // the form stays valid
+
+        assertThat(RunView.installedUnderSystem(Path.of("/data/wwwroot/superagent"))).isEmpty();
+        assertThat(RunView.installedUnderSystem(Path.of("/opt"))).isEmpty(); // a root itself is never hidden
+        assertThat(RunView.installedUnderSystem(Path.of("/usr/local/superagent"))).contains(Path.of("/usr/local/superagent"));
+    }
+
     @Test
     void aRunSeesItsWorkspaceAndItsCompanyOnly(@TempDir Path tmp) throws Exception {
         Path root = tmp.resolve("cli-home");

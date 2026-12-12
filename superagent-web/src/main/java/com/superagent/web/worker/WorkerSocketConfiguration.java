@@ -58,7 +58,12 @@ public class WorkerSocketConfiguration implements WebSocketConfigurer {
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry handlers) {
         // No origin check needed: a browser can't set the Authorization header on a WebSocket, so only a Worker gets in.
-        handlers.addHandler(new Handler(), ApiPaths.WORKER_CONNECT).addInterceptors(new TokenCheck()).setAllowedOrigins("*");
+        // Ahead of the controllers: the old address sits under /workers/{id}, whose DELETE would otherwise answer
+        // a Worker's GET with 405. It matches only its own two paths, so nothing else changes hands.
+        if (handlers instanceof org.springframework.web.socket.config.annotation.ServletWebSocketHandlerRegistry r) {
+            r.setOrder(-1);
+        }
+        handlers.addHandler(new Handler(), ApiPaths.WORKER_CONNECT, ApiPaths.WORKER_CONNECT_LEGACY).addInterceptors(new TokenCheck()).setAllowedOrigins("*");
     }
 
     @Bean

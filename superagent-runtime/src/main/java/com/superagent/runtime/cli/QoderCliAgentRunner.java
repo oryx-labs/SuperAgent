@@ -69,6 +69,18 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         super(command, timeoutSeconds);
     }
 
+    /**
+     * A conversation's CLI stays running between its turns (each message on stdin as stream-json, as Claude Code's):
+     * starting it again costs seconds every turn, most on an employee's computer.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKept(@Value("${superagent.agent.qoder.kept.enabled:true}") boolean enabled,
+                 @Value("${superagent.agent.qoder.kept.idle-minutes:10}") long idleMinutes,
+                 @Value("${superagent.agent.qoder.kept.max:20}") int max,
+                 org.springframework.beans.factory.ObjectProvider<com.superagent.runtime.mcp.McpGrants> grants) {
+        keepOverStreamJson(enabled, grants.getIfAvailable(), idleMinutes, max);
+    }
+
     /** Takes the platform's tools as a flag on each run, so the CLI's own login on the machine is enough. */
     @Override
     public boolean runsOnOwnSignIn() {

@@ -54,8 +54,10 @@ public final class MachineReport {
         Map<String, Path> clis = found(CLIS, cliPaths);
         info.put("clis", List.copyOf(clis.keySet()));
         Map<String, Path> probed = probeableClis(clis, System.getenv("SUPERAGENT_WORKER_PROBE_QODER"));
+        // Side by side: listing models signs in and asks a server, the slowest part of starting; it doesn't wait for the versions.
+        CompletableFuture<Map<String, List<String>>> models = CompletableFuture.supplyAsync(() -> models(probed));
         info.put("cliVersions", versions(probed));
-        info.put("models", models(probed));
+        info.put("models", models.join());
         info.put("programs", List.copyOf(found(PROGRAMS, cliPaths).keySet()));
         info.put("workspaces", o.dataDir().resolve("workspaces").toString());
         info.put("capacity", o.capacity() > 0 ? o.capacity() : capacity(totalMemory()));

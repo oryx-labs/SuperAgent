@@ -21,8 +21,15 @@ import java.util.Set;
  */
 final class RunView {
 
-    /** {@code source} on this machine shown at {@code target} in the run. */
+    /** {@code source} on this machine shown at {@code target} in the run; no source: an empty directory there. */
     record Mount(Path source, Path target, boolean writable) {
+        static Mount empty(Path target) {
+            return new Mount(null, target, true);
+        }
+
+        boolean isEmpty() {
+            return source == null;
+        }
     }
 
     final List<Mount> mounts;
@@ -62,9 +69,18 @@ final class RunView {
      * under it are bound on top.
      */
     static RunView of(List<String> cmd, Map<String, String> env, Path workdir, List<String> writable) {
+        return of(cmd, env, workdir, writable, Path.of(System.getProperty("user.dir")));
+    }
+
+    /** As above, for a program installed in {@code installDir} (its start scripts run it from there). */
+    static RunView of(List<String> cmd, Map<String, String> env, Path workdir, List<String> writable, Path installDir) {
         Path work = workdir.toAbsolutePath().normalize();
         List<Mount> args = new ArrayList<>();
         SYSTEM.forEach(p -> roBind(args, Path.of(p)));
+        // Installed under a system directory (/opt/superagent): its config (the database password), data/secret.key,
+        // every company's workspaces would all show through the binding above. Shown empty; what a run needs from
+        // there (its workspace, a program) is bound on top below.
+        installedUnderSystem(installDir).ifPresent(d -> args.add(Mount.empty(d)));
         ETC.forEach(p -> roBind(args, Path.of(p)));
         boolean inCompany = TenantContext.current().isPresent();
         Path company = inCompany ? CliHomes.companyDir(null) : null;
@@ -141,6 +157,12 @@ final class RunView {
         }
         TOOLCHAINS.stream().map(env::get).filter(v -> v != null && v.startsWith("/")).map(Path::of).forEach(tools::add);
         return tools;
+    }
+
+    static java.util.Optional<Path> installedUnderSystem(Path installDir) {
+        Path d = installDir.toAbsolutePath().normalize();
+        return SYSTEM.stream().map(Path::of).anyMatch(root -> d.startsWith(root) && !d.equals(root))
+                ? java.util.Optional.of(d) : java.util.Optional.empty();
     }
 
     /** Read-only, if it's there when the run starts. */
