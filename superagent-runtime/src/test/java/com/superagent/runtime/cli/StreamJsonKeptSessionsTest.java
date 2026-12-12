@@ -56,8 +56,13 @@ class StreamJsonKeptSessionsTest {
     }
 
     private AgentRunRequest turn(String agentSessionId) {
+        return turn(agentSessionId, "persona");
+    }
+
+    /** {@code instructions}: what the conversation sends with its first turn only (null after). */
+    private AgentRunRequest turn(String agentSessionId, String instructions) {
         // On the employee's own computer: the CLI's own sign-in there, no company key.
-        return new AgentRunRequest("s1", agentSessionId, dir.toString(), "hello", null, List.of(), false, null, "persona",
+        return new AgentRunRequest("s1", agentSessionId, dir.toString(), "hello", null, List.of(), false, null, instructions,
                 List.of(), null, null, null, List.of(), null, true);
     }
 
@@ -65,7 +70,11 @@ class StreamJsonKeptSessionsTest {
     private List<Long> output = new ArrayList<>();
 
     private void chat(String agentSessionId) {
-        runner.runChat(turn(agentSessionId), e -> {
+        chat(turn(agentSessionId));
+    }
+
+    private void chat(AgentRunRequest request) {
+        runner.runChat(request, e -> {
             if (e.type() == AgentEventType.RESULT) {
                 replies.add(e.payload());
             } else if (e.type() == AgentEventType.TOKENS) {
@@ -80,7 +89,7 @@ class StreamJsonKeptSessionsTest {
         runner = new QoderCliAgentRunner(fake(false).toString(), 30);
         runner.keepOverStreamJson(null, Duration.ofSeconds(10));
 
-        chat(null);
+        chat((String) null);
         chat("q1");
         chat("q1");
 
@@ -90,6 +99,26 @@ class StreamJsonKeptSessionsTest {
                 .satisfies(l -> assertThat(l).contains("--input-format stream-json"));
     }
 
+    /**
+     * A conversation sends its instructions with the first turn only: the turns after, which send none, go on the CLI
+     * started with them. Different instructions (the agent was edited) need one started with those.
+     */
+    @Test
+    void turnsThatSendNoInstructionsStayOnTheCliStartedWithThem() throws Exception {
+        TenantContext.set("acme");
+        runner = new QoderCliAgentRunner(fake(false).toString(), 30);
+        runner.keepOverStreamJson(null, Duration.ofSeconds(10));
+
+        chat(turn(null, "persona"));
+        chat(turn("q1", null));
+        chat(turn("q1", null));
+        assertThat(Files.readAllLines(dir.resolve("starts.log"))).hasSize(1);
+
+        chat(turn("q1", "a new persona"));
+        assertThat(Files.readAllLines(dir.resolve("starts.log"))).hasSize(2);
+        assertThat(replies).hasSize(4);
+    }
+
     /** A CLI that doesn't answer a message on stdin costs one wait: that turn and the next run the ordinary way. */
     @Test
     void aCliThatSaysNothingToItsStdinMessageIsNotKeptAgain() throws Exception {
@@ -97,7 +126,7 @@ class StreamJsonKeptSessionsTest {
         runner = new QoderCliAgentRunner(fake(true).toString(), 30);
         runner.keepOverStreamJson(null, Duration.ofMillis(800));
 
-        chat(null);
+        chat((String) null);
         chat("q1");
 
         assertThat(replies).hasSize(2).allMatch(r -> r.startsWith("one-shot"));

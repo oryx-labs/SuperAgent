@@ -81,9 +81,10 @@ final class ClaudeWarmSessions {
         synchronized (idleBySession) {
             kept = idleBySession.remove(request.sessionId());
         }
-        if (kept != null && (!kept.alive() || !kept.fingerprint.equals(fingerprint))) {
-            log.info("session {}: kept claude {} is stale (it exited, or the run changed); starting another",
-                    request.sessionId(), kept.pid());
+        String stale = kept == null ? null : stale(kept.alive(), kept.fingerprint, kept.instructions, fingerprint, request);
+        if (stale != null) {
+            log.info("session {}: kept claude {} can't take this turn ({}); starting another",
+                    request.sessionId(), kept.pid(), stale);
             kept.close();
             kept = null;
         }
@@ -220,7 +221,7 @@ final class ClaudeWarmSessions {
         com.superagent.core.process.LaunchedProcess process = runner.launch(cmd, request, settings, mcp);
         log.info("session {}: started kept claude {} (cwd={}, model={})", request.sessionId(), process.pid(),
                 request.workspaceDir(), request.model());
-        Kept kept = new Kept(process, fingerprint, McpGrants.tokenIn(request.mcpConfig()), request.sessionId());
+        Kept kept = new Kept(process, fingerprint, instructions(request), McpGrants.tokenIn(request.mcpConfig()), request.sessionId());
         com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir());
         kept.worker = ws == null || ws.isLocal() ? null : ws.worker();
         return kept;
@@ -230,10 +231,41 @@ final class ClaudeWarmSessions {
      * What the CLI was started with, except what differs from turn to turn by design: the message, the memory a
      * conversation starts from, whether it's resuming, and SuperAgent's own MCP token (it stands in for each turn's).
      */
+    /**
+     * Why a kept CLI can't take this turn, or null when it can. Its instructions came with the turn it started on and
+     * stay with it, so a turn that sends none (every turn after a conversation's first) is no change; only different
+     * ones are.
+     */
+    static String stale(boolean alive, String keptFingerprint, String keptInstructions, String fingerprint,
+                        AgentRunRequest request) {
+        if (!alive) {
+            return "it exited";
+        }
+        if (!keptFingerprint.equals(fingerprint)) {
+            return "the run changed: model, tools, workspace, connectors or key";
+        }
+        String now = instructions(request);
+        return now != null && !now.equals(keptInstructions) ? "its instructions changed" : null;
+    }
+
+    /** A digest of the turn's instructions, null when it sends none. */
+    static String instructions(AgentRunRequest request) {
+        return request.systemPrompt() == null ? null : digest(request.systemPrompt());
+    }
+
+    private static String digest(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     static String fingerprint(AgentRunRequest request) {
         StringBuilder sb = new StringBuilder();
+        // Not the instructions: a conversation sends them with its first turn only (see stale).
         sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
-                .append(request.systemPrompt()).append('\n').append(request.allowedTools()).append('\n')
+                .append(request.allowedTools()).append('\n')
                 .append(request.skipPermissions()).append('\n').append(!request.images().isEmpty()).append('\n')
                 .append(request.addDirs()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());
@@ -243,12 +275,7 @@ final class ClaudeWarmSessions {
         if (c != null) {
             sb.append(c.baseUrl()).append('\n').append(c.bearer()).append('\n').append(c.apiKey());
         }
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(sb.toString().getBytes(StandardCharsets.UTF_8))); // never keep a key around in clear
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return digest(sb.toString()); // never keep a key around in clear
     }
 
     private enum Outcome { DONE, NOTHING, BROKEN }
@@ -257,6 +284,7 @@ final class ClaudeWarmSessions {
     private final class Kept {
         private final com.superagent.core.process.LaunchedProcess process;
         private final String fingerprint;
+        private final String instructions;
         private final String token;
         private final BufferedReader out;
         private final OutputStream in;
@@ -266,9 +294,11 @@ final class ClaudeWarmSessions {
         /** The Worker it runs on; null when not on one. */
         private volatile String worker;
 
-        Kept(com.superagent.core.process.LaunchedProcess process, String fingerprint, String token, String sessionId) {
+        Kept(com.superagent.core.process.LaunchedProcess process, String fingerprint, String instructions, String token,
+             String sessionId) {
             this.process = process;
             this.fingerprint = fingerprint;
+            this.instructions = instructions;
             this.token = token;
             this.out = new BufferedReader(new InputStreamReader(process.stdout(), StandardCharsets.UTF_8));
             this.in = process.stdin();
