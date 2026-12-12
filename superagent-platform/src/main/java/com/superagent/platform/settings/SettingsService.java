@@ -14,7 +14,7 @@ public class SettingsService {
     static final String AGENT_DEFAULT_MODEL = "agent.default-model";
     static final String COMPANY_NAME = "company.name";
     static final String COMPANY_SHORT_NAME = "company.short-name";
-    static final String PUBLIC_URL = "app.public-url";
+    public static final String PUBLIC_URL = "app.public-url";
     static final String BACKUP_MODELS = "agent.backup-models";
     static final String TASK_FIXED_ON = "task.fixed-models.on";
     static final String TASK_FIXED_MODELS = "task.fixed-models";
@@ -66,8 +66,12 @@ public class SettingsService {
                 .map(com.superagent.core.tenant.Company::name).map(SettingsService::trimToNull).orElse(null);
     }
 
-    public SystemSettingsDto get() {
-        Map<String, String> all = store.all();
+    /** A raw setting by key (null: not set), for a feature that reads one key without a typed DTO. */
+    public String setting(String key) {
+        return key == null ? null : store.all().get(key);
+    }
+
+    public SystemSettingsDto get() {        Map<String, String> all = store.all();
         return new SystemSettingsDto(trimToNull(all.get(AGENT_DEFAULT_MODEL)), companyName(all),
                 trimToNull(all.get(COMPANY_SHORT_NAME)), trimToNull(all.get(PUBLIC_URL)), list(all, BACKUP_MODELS),
                 "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS),
@@ -255,7 +259,12 @@ public class SettingsService {
                 com.superagent.core.inbox.InboxSettings.quietMinutes(all),
                 com.superagent.core.inbox.InboxSettings.digestTime(all).toString(),
                 com.superagent.core.inbox.InboxSettings.upgradeNotify(all),
-                com.superagent.core.inbox.InboxSettings.upgradeTodo(all));
+                com.superagent.core.inbox.InboxSettings.upgradeTodo(all),
+                csvList(all, com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS),
+                csvList(all, com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES),
+                com.superagent.core.inbox.InboxSettings.autoTaskMode(all) != null,
+                com.superagent.core.inbox.InboxSettings.autoTaskKeywords(all),
+                com.superagent.core.inbox.InboxSettings.autoTaskMax(all));
     }
 
     /**
@@ -281,10 +290,48 @@ public class SettingsService {
         if (request.upgradeTodo() != null) {
             store.put(com.superagent.core.inbox.InboxSettings.UPGRADE_TODO, String.valueOf(request.upgradeTodo()));
         }
+        if (request.blockedKeywords() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS, joined(request.blockedKeywords()));
+        }
+        if (request.blockedSources() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES, joined(request.blockedSources()));
+        }
+        if (request.autoTask() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK, request.autoTask() ? "propose" : "off");
+        }
+        if (request.autoTaskKeywords() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_KEYWORDS, joined(request.autoTaskKeywords()));
+        }
+        if (request.autoTaskMax() != null) {
+            int max = request.autoTaskMax();
+            if (max < 1 || max > 50) {
+                throw new IllegalArgumentException("每天最多提议数量要在 1 到 50 之间");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_MAX, String.valueOf(max));
+        }
         diff(actor, "inbox", before, com.superagent.core.inbox.InboxSettings.QUIET_MINUTES,
                 com.superagent.core.inbox.InboxSettings.DIGEST_TIME, com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY,
-                com.superagent.core.inbox.InboxSettings.UPGRADE_TODO);
+                com.superagent.core.inbox.InboxSettings.UPGRADE_TODO,
+                com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS,
+                com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES);
         return inboxSettings();
+    }
+
+    private static java.util.List<String> csvList(Map<String, String> all, String key) {
+        String raw = trimToNull(all.get(key));
+        if (raw == null || raw.isBlank()) {
+            return java.util.List.of();
+        }
+        return java.util.Arrays.stream(raw.split(",")).map(String::strip)
+                .filter(v -> !v.isEmpty()).distinct().toList();
+    }
+
+    private static String joined(java.util.List<String> values) {
+        if (values == null) {
+            return "";
+        }
+        return values.stream().map(v -> v == null ? "" : v.strip()).filter(v -> !v.isEmpty()).distinct()
+                .collect(java.util.stream.Collectors.joining(","));
     }
 
     public int chatTurnMaxToolCalls() {

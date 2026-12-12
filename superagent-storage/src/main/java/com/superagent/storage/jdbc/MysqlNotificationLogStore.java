@@ -47,6 +47,13 @@ public class MysqlNotificationLogStore implements NotificationLogStore {
     }
 
     @Override
+    public java.util.Optional<NotificationLog> find(String id) {
+        List<NotificationLog> rows = jdbc.query(
+                "SELECT * FROM notification_log WHERE company_id = ? AND id = ?", mapper, TenantSchema.company(), id);
+        return rows.stream().findFirst();
+    }
+
+    @Override
     public List<NotificationLog> recent(String owner, int limit) {
         return jdbc.query("SELECT * FROM notification_log WHERE company_id = ? AND owner = ? ORDER BY created_at DESC LIMIT ?",
                 mapper, TenantSchema.company(), owner, limit);

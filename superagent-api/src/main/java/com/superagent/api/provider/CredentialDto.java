@@ -23,5 +23,7 @@ public record CredentialDto(
         /** console (added on the page) or machine (found on the server and imported). */
         String source,
         /** The vendor's official endpoint, which an entry without its own {@code baseUrl} uses. */
-        String defaultBaseUrl) {
+        String defaultBaseUrl,
+        /** A check of this entry is queued or running: the page shows "checking" until its answer is in. */
+        boolean checking) {
 }

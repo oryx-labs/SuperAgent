@@ -11,6 +11,9 @@ Object.assign(api, {
   updateProject: (id, body) => fetch("/api/v1/projects/" + id, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
+  saveProjectDepartments: (id, departmentIds) => fetch("/api/v1/projects/" + id + "/departments", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ departmentIds }),
+  }).then(kbJson),
   archiveProject: id => kbPost("/api/v1/projects/" + id + "/archive", {}),
   reopenProject: id => kbPost("/api/v1/projects/" + id + "/reopen", {}),
   addProjectMembers: (id, usernames) => kbPost("/api/v1/projects/" + id + "/members", { usernames }),
@@ -75,6 +78,9 @@ const pjel = {
   modalTitle: document.getElementById("projModalTitle"),
   formName: document.getElementById("projFormName"),
   formDesc: document.getElementById("projFormDesc"),
+  formDeptsField: document.getElementById("projFormDeptsField"),
+  formDepts: document.getElementById("projFormDepts"),
+  visibility: document.getElementById("projVisibility"),
   formError: document.getElementById("projFormError"),
   pick: document.getElementById("projPickModal"),
   pickForm: document.getElementById("projPickForm"),
@@ -103,7 +109,9 @@ let pjArchivedOpen = false;
 let pjAgentBeforeProjects = null; // the agent open on the Chat page, given back when leaving this page
 let projOpen = null;      // the project in the settings dialog
 let projTab = "agents";
-let projEditing = null;   // null = creating
+let projEditing = null;
+let projDeptTree = null;       // fetched once: the company's departments for the picker
+let projDeptPicked = new Set();   // null = creating
 let projPickItems = [];   // [{ id, label, sub }]
 let projPickAction = null;
 const projPicked = new Set();
@@ -671,6 +679,9 @@ function renderProjectSettings(p) {
   pjel.state.classList.toggle("is-archived", archived);
   pjel.desc.textContent = p.description || "";
   pjel.desc.hidden = !p.description;
+  const visibleTo = (p.departments || []).map(d => d.name);
+  pjel.visibility.hidden = !visibleTo.length;
+  pjel.visibility.textContent = visibleTo.length ? L("proj.visibilityLine", { names: visibleTo.join(" · ") }) : "";
   pjel.editBtn.hidden = !p.mine;
   pjel.inviteBtn.hidden = !p.mine || archived;
   pjel.archiveBtn.hidden = !p.mine || !archived; // archiving is in the edit dialog; reopening is right here
@@ -1144,6 +1155,37 @@ pjel.formArchive.addEventListener("click", async () => {
 
 // ---------- create / edit ----------
 
+async function loadProjectDeptTree() {
+  if (projDeptTree) return projDeptTree;
+  const res = await fetch("/api/v1/directory/departments").then(kbJson).catch(() => null);
+  projDeptTree = (res && res.data) || [];
+  return projDeptTree;
+}
+
+function projWalkDepts(nodes, fn, depth = 0) {
+  (nodes || []).forEach(n => { fn(n, depth); projWalkDepts(n.children, fn, depth + 1); });
+}
+
+/** The picker: the company's departments, ticked ones make the project readable by their people. */
+function renderProjectDeptPicker() {
+  const flat = [];
+  projWalkDepts(projDeptTree, (d, depth) => flat.push({ d, depth }));
+  pjel.formDepts.replaceChildren(...flat.map(({ d, depth }) => {
+    const label = document.createElement("label");
+    label.className = "org-multi__item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = projDeptPicked.has(d.id);
+    box.addEventListener("change", () => {
+      if (box.checked) projDeptPicked.add(d.id); else projDeptPicked.delete(d.id);
+    });
+    const text = document.createElement("span");
+    text.textContent = "— ".repeat(depth) + d.name;
+    label.append(box, text);
+    return label;
+  }));
+}
+
 function openProjectModal(p) {
   projEditing = p || null;
   pjel.modalTitle.textContent = L(p ? "proj.editTitle" : "proj.newTitle");
@@ -1152,6 +1194,10 @@ function openProjectModal(p) {
   pjel.formError.hidden = true;
   pjel.formArchive.hidden = !p || !p.mine;
   pjel.formArchive.textContent = L(p && p.status === "archived" ? "proj.reopen" : "proj.archiveProject");
+  const pickDepartments = !!p && p.mine;
+  pjel.formDeptsField.hidden = !pickDepartments;
+  projDeptPicked = new Set(((p && p.departments) || []).map(d => d.id));
+  if (pickDepartments) loadProjectDeptTree().then(renderProjectDeptPicker);
   pjel.modal.hidden = false;
   pjel.formName.focus();
 }
@@ -1162,7 +1208,10 @@ pjel.form.addEventListener("submit", async e => {
   e.preventDefault();
   const body = { name: pjel.formName.value.trim(), description: pjel.formDesc.value.trim() };
   try {
-    const saved = projEditing ? await api.updateProject(projEditing.id, body) : await api.createProject(body);
+    let saved = projEditing ? await api.updateProject(projEditing.id, body) : await api.createProject(body);
+    if (projEditing && !pjel.formDeptsField.hidden) {
+      saved = await api.saveProjectDepartments(projEditing.id, [...projDeptPicked]) || saved;
+    }
     pjel.modal.hidden = true;
     await refreshProjects();
     const fresh = projectList.find(p => p.id === saved.id) || saved;

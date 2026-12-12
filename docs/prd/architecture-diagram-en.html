@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SuperAgent Architecture</title>
+<title>OryxWork Architecture</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -210,7 +210,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
 <div class="page">
   <header class="prose">
     <div class="eyebrow">Architecture direction · 2026-11 · for team review</div>
-    <h1>SuperAgent Architecture</h1>
+    <h1>OryxWork Architecture</h1>
     <p class="lede">One control plane serves every company, with all their data in one database, separated by a company column. Agents run in isolated sandboxes, one per employee, spread across several physical machines. The runtime is a plugin: microVM, Docker and others can be plugged in. The control plane decides where work runs; a Worker on each machine carries it out. Model keys and other secrets never leave the control plane. SaaS and on-premises deployments run the same code; on-premises is simply a system with one company.</p>
   </header>
 
@@ -657,5 +657,6 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     </div>
   </section>
 </div>
+<script src="../nav.js"></script>
 </body>
 </html>

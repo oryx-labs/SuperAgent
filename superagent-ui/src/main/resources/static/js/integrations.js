@@ -8,6 +8,10 @@ Object.assign(api, {
   saveIntegration: (key, body) => fetch("/api/v1/admin/integrations/" + key, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
+  setIntegrationMode: (key, mode) => fetch("/api/v1/admin/integrations/" + key + "/mode", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+  }).then(kbJson),
+  channelHealth: () => fetch("/api/v1/admin/channels/health").then(kbJson),
 });
 
 const intel = {
@@ -21,6 +25,8 @@ const intel = {
   guideBody: document.getElementById("intGuideBody"),
   callbackField: document.getElementById("intCallbackField"),
   callback: document.getElementById("intCallback"),
+  modeField: document.getElementById("intModeField"),
+  mode: document.getElementById("intMode"),
   fields: document.getElementById("intFields"),
   enabled: document.getElementById("intEnabled"),
   error: document.getElementById("intError"),
@@ -31,6 +37,8 @@ let intEditing = null;
 async function loadIntegrations() {
   let list = [];
   try { list = (await api.listIntegrations()) || []; } catch (e) { showToast(e.message, true); }
+  // Office suites (Feishu, DingTalk, WeCom) have their own page under System Settings; they aren't this list.
+  list = list.filter(i => i.kind !== "suite");
   // One page, one list: the connectors' own rows (and their switches) join the apps' rows here.
   if (typeof loadConnectors === "function") await loadConnectors();
   intel.rows.innerHTML = "";
@@ -149,6 +157,12 @@ function openIntegration(i) {
     intel.fields.appendChild(label);
   });
   intel.enabled.checked = i.enabled;
+  // A messaging channel says how it receives events; other integrations have no such choice.
+  const modes = i.modes || [];
+  intel.modeField.hidden = modes.length === 0;
+  intel.mode.replaceChildren();
+  modes.forEach(m => intel.mode.appendChild(new Option(L("int.mode." + m), m)));
+  intel.mode.value = i.mode || "auto";
   intel.error.hidden = true;
   intel.modal.hidden = false;
   const first = intel.fields.querySelector("input");
@@ -161,13 +175,16 @@ intel.form.addEventListener("submit", async e => {
   e.preventDefault();
   const values = {};
   intel.fields.querySelectorAll("input[data-key], select[data-key]").forEach(inp => { values[inp.dataset.key] = inp.value.trim(); });
+  const mode = intel.modeField.hidden ? null : intel.mode.value;
   intel.submit.disabled = true;
   intel.error.hidden = true;
   try {
     await api.saveIntegration(intEditing.key, { enabled: intel.enabled.checked, values });
+    if (mode && mode !== intEditing.mode) await api.setIntegrationMode(intEditing.key, mode);
     intel.modal.hidden = true;
     showToast(L("int.saved"), false);
     await loadIntegrations();
+    if (typeof loadOfficeSuites === "function") await loadOfficeSuites(); // the same modal edits an office suite
     // A live link (Feishu) reports in a few seconds.
     if (intEditing.key === "feishu") setTimeout(() => { if (!integrationsPane.hidden) loadIntegrations(); }, 5000);
   } catch (err) {

@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>模型之上</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --paper: #f6f7f9; --surface: #ffffff; --ink: #14171d; --muted: #5a606c;
+  --line: #dde0e6; --line-strong: #b9bec8; --brand: #2457f5; --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe; --trust-hi: #f0f4fe; --trust-mid: #f0f1f4;
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+    --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+    --brand-soft: #1b2440; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+  --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+  --brand-soft: #1b2440; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--font-ui);
+  font-size: 15px; line-height: 1.75;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 920px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 40px; }
+h1 { font-size: 34px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 24px; line-height: 1.35; margin: 0; font-weight: 600; display: flex; align-items: baseline; gap: 12px; }
+p { margin: 0; }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 8px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 3 180px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover { color: var(--brand-ink); border-color: var(--brand); }
+section { display: grid; gap: 14px; padding-top: 24px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+section:first-of-type { border-top: 0; padding-top: 0; }
+.num { font-family: var(--font-mono); font-size: 15px; font-weight: 500; color: var(--brand-ink); }
+.lede { font-size: 17px; color: var(--muted); }
+.prose { display: grid; gap: 12px; }
+.claim { display: grid; gap: 6px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.claim:last-child { border-bottom: 0; padding-bottom: 0; }
+.claim b { font-size: 16.5px; }
+.claim p { color: var(--muted); }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 12px 16px; border-bottom: 1px solid var(--line); line-height: 1.6; }
+th { font-size: 12px; color: var(--muted); background: var(--paper); letter-spacing: 0.04em; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; color: var(--muted); }
+ul { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+.note { font-size: 14px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 14px; }
+.quote { font-size: 19px; line-height: 1.6; font-weight: 500; border-left: 3px solid var(--brand); padding-left: 18px; }
+.doc-foot { border-top: 1px solid var(--line); padding-top: 14px; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+@media (max-width: 640px) { h1 { font-size: 27px; } h2 { font-size: 21px; } .meta { flex-direction: column; gap: 4px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="eyebrow">产品思考 · v0.1</div>
+    <h1>模型之上：让 AI 的能力变成公司的工作方式</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方向已定 · 产品判断</dd></div>
+      <div><dt>读者</dt><dd>产品 · 研发</dd></div>
+      <div><dt>范围</dt><dd>为什么做、做什么、不做什么；AI 协作工作平台的定位与成本判断</dd></div>
+      <div><dt>边界</dt><dd>不讨论功能排期；技术方案见各专项文档</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">一个观察</a></li>
+      <li><a href="#s2">为什么不是 AI 研发平台</a></li>
+      <li><a href="#s3">模型之上是什么</a></li>
+      <li><a href="#s4">成本是产品的一部分</a></li>
+      <li><a href="#s5">工作台不只写代码</a></li>
+      <li><a href="#s6">五条判断</a></li>
+      <li><a href="#s7">对产品的约束</a></li>
+      <li><a href="#s8">我们不做什么</a></li>
+      <li><a href="#s9">还在想的问题</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>一个观察</h2>
+    <div class="prose">
+      <p>今天几乎每家公司都在用 AI。但大多数公司对 AI 的想象，还停留在一个很窄的地方：写代码。</p>
+      <p>有人用它补全函数，有人用它查报错，有人用它生成一个页面。效率确实上去了。可是公司里更多的工作没有因此改变：一份方案还是人从零写，一场会议还是人从头记，一批客户资料还是散在几个人的电脑里，一个人离职，他做过的事还是跟着账号一起消失。</p>
+      <p><b>AI 能做的事，远不止写代码。</b>写代码只是其中一件。把它当成全部，会把产品做小，也会把公司用 AI 的方式做窄。</p>
+      <p>我想要的不是一个 AI 研发平台，是一个公司每天都愿意打开的工作台。</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>为什么不是 AI 研发平台</h2>
+    <div class="prose">
+      <p>研发是 AI 最先跑通的场景，不是产品的边界。</p>
+      <p>一个公司的工作，大部分不在代码里：需求怎么来、方案怎么写、资料怎么找、消息怎么回、任务怎么盯、项目怎么交接、经验怎么留下。这些事情和写代码一样，都是「一份工作」，都需要理解、协作、执行、验收。</p>
+      <p>只服务研发，会有三个后果：用户只剩一个部门，产品长不大；公司里最需要 AI 的那些工作，仍然散落在个人账号里；模型越强，受益的只是写代码的人，不是公司。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>AI 研发平台</th><th>模型之上的工作台</th></tr></thead>
+      <tbody>
+        <tr><td>谁在用</td><td>研发</td><td>公司的每一位员工</td></tr>
+        <tr><td>解决什么</td><td>写代码、改代码</td><td>把各种工作做完</td></tr>
+        <tr><td>交付什么</td><td>代码和 PR</td><td>做完的事和留下的资产</td></tr>
+        <tr><td>资产去哪</td><td>代码仓库</td><td>公司的文件、记忆、技能、流程</td></tr>
+        <tr><td>模型怎么选</td><td>研发自己选</td><td>按任务选够用的最便宜</td></tr>
+        <tr><td>一句话</td><td>一个部门的工具</td><td>一个公司的工作台</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>模型之上是什么</h2>
+    <div class="prose">
+      <p>模型能力越来越强，能做的事情越来越多。今天能写代码，明天能读一整年的合同，后天能替一个项目盯进度。模型会继续变强，这件事没有悬念。</p>
+      <p>有悬念的是另一件事：<b>模型再强，公司还是需要一个地方，让这些能力变成工作。</b></p>
+      <p>模型负责「能做什么」，公司需要的是「怎么把事做完、怎么和人一起做、做完的东西怎么留下」。这三件事不在模型里，在模型之上。</p>
+      <p>所以「模型之上」不是一句口号，是一层很具体的东西：</p>
+      <ul>
+        <li><b>协作</b>：人和人、人和 AI、AI 和 AI 在同一个地方把事做完。</li>
+        <li><b>工作</b>：需求、任务、文件、项目、消息，都在这里发生。</li>
+        <li><b>积累</b>：做完的事、用过的资料、摸索出的方法，留在公司手里。</li>
+      </ul>
+      <p>模型越强，这层越强。模型换代，工作台跟着换代；公司积累的东西不用推倒重来。</p>
+      <p>这层东西不会因为模型变强而消失。恰恰相反，模型越强，越多的事可以交给 AI，公司越需要一个地方接住这些事。</p>
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>成本是产品的一部分</h2>
+    <div class="prose">
+      <p>它的竞争对手可以是豆包工作、WorkBuddy 这类办公软件，也可以说不是。因为我想解决的不是「再做一个办公软件」，而是「让企业用很省钱的方式把 AI 用好」。</p>
+      <p>今天的现实是：一家公司想认真用 AI，往往要先买一堆按人头计的订阅，再让每个人自己去摸索；钱花了不少，能力还散在个人手里。企业的大小、场景、预算都不一样，没有一套方案能靠「加钱」解决所有问题。</p>
+      <p>所以这个产品从第一天起就把成本当成产品的一部分：开源、自托管，公司的机器、公司的 Key、公司的数据；一台机器加一个 token，就能有公司自己的工作台；模型中立，按任务选够用的最便宜；成本可见，按人、按任务、按模型计量。</p>
+      <p>这不是运营细节，是产品约束。一个让企业用不起的 AI 工作台，能力再强也没有意义。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>工作台不只写代码</h2>
+    <div class="prose">
+      <p>如果只把旧办公软件加一个 AI 按钮，得到的是「会说话的旧流程」。</p>
+      <p>我想做的是另一件事：<b>基于 AI 重新想一遍工作流程。</b></p>
+      <p>一件事今天为什么要填三张表、走两级审批、开两次会？很多流程是为人手不够、信息不通、沟通成本高设计的。AI 把这些前提改变了，流程本身就应该重新设计，而不是原样搬进对话框。</p>
+      <p>所以这个工作台里，研发只是第一个场景。写作、文档、消息、任务、项目、资料、会议、数据，都是同一套东西：有人提需求，有 Agent 去做，有地方确认，有结果留下，有下一次可以复用。</p>
+      <p>没有以往办公软件的拖累，才有机会从「AI 能做什么」出发，而不是从「旧软件有什么功能」出发。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>五条判断</h2>
+    <div class="claim">
+      <b><span class="num">01</span>AI 能做的工作不止写代码</b>
+      <p>写代码只是 AI 能做的事情之一。我们要开发的不是一个 AI 研发平台，而是一个基于 AI / 模型的、好用、易用、省钱的协作与工作平台。</p>
+    </div>
+    <div class="claim">
+      <b><span class="num">02</span>模型之上，是给公司用的那一层</b>
+      <p>模型能力越来越强，能做的事情越来越多。模型之上，我们要做的是一个给公司用的协作、工作、积累平台。不管模型怎么发展，这套模型之上的、给人给公司用的工具一定是需要的。模型越强，这套系统的能力越强。</p>
+    </div>
+    <div class="claim">
+      <b><span class="num">03</span>成本是产品的一部分</b>
+      <p>对手可以是豆包工作、WorkBuddy，也可以不是。它是一个开源的协作平台，目的是让企业用很省钱的方式把 AI 用好、用起来。企业的场景、大小都不一样，希望提供一个解决方案：让企业只要有机器加一个 token，就能有企业自己的工作台。</p>
+    </div>
+    <div class="claim">
+      <b><span class="num">04</span>工作台不是只写代码，是重想工作流</b>
+      <p>这个工作台能做更多事情。基于 AI 重构企业的工作流程，一点点基于 AI 重新思考工作流程、协作流程，没有以往办公软件的拖累。核心解决模型之上、企业办公流程。</p>
+    </div>
+    <div class="claim">
+      <b><span class="num">05</span>所以叫模型之上</b>
+      <p>模型负责能力上限，我们负责把能力变成公司每天用得上的工作方式。模型换代，工作台跟着变强；公司积累的工作、记忆、文件、技能和流程，留在公司自己手里。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>对产品的约束</h2>
+    <ul>
+      <li><b>场景不止研发。</b>任何「一份工作、一次协作、一批资料」都应该能在同一个系统里完成，而不是每个场景买一个工具。</li>
+      <li><b>资产归公司。</b>工作产出、Agent 记忆、文件、技能、工作类型、流程规范，沉淀为公司资产；人走了，东西留下。</li>
+      <li><b>模型中立。</b>任何模型、任何 CLI 都能接；按任务选够用的最便宜模型，不绑定一家厂商。</li>
+      <li><b>成本可见、可控。</b>按人、按任务、按模型计量；有额度、有预算、有降本手段，企业敢把 AI 放开用。</li>
+      <li><b>开源自托管。</b>公司的机器、公司的 Key、公司的数据；一套系统，部署一次，全员可用。</li>
+      <li><b>流程可重想。</b>不复制旧 OA 的表单、审批、文档形态；从 AI 能做什么出发，重新设计协作。</li>
+    </ul>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>我们不做什么</h2>
+    <div class="prose">
+      <p><b>不做模型训练、微调和推理基础设施。</b>模型是别人的强项，我们把力气花在模型之上。</p>
+      <p><b>不做传统 OA 的全套。</b>考勤、报销、人事流程交给现有系统，我们只做 AI 工作流真正需要的那部分。</p>
+      <p><b>不做只服务研发的工具。</b>研发是第一个跑通的场景，不是产品的边界。</p>
+      <p><b>不绑定任何一家模型、任何一朵云。</b>公司的选择权留在公司手里。</p>
+      <p><b>不把旧办公软件加一个 AI 按钮。</b>那不是重想流程，只是给旧流程配了一个更快的输入框。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>还在想的问题</h2>
+    <div class="prose">
+      <p><b>一套产品怎么覆盖不同规模的公司？</b>十个人和一千人的工作流不一样，哪些该统一，哪些该让公司自己长，这条线还没画清。</p>
+      <p><b>研发之后，哪个场景最先跑通？</b>写作、消息、项目，还是别的？先跑通一个，还是同时铺开，节奏上还在权衡。</p>
+      <p><b>开源和商业化的边界在哪？</b>哪些能力应该免费，哪些值得付费；怎么让开源社区和商业版本互相成就，而不是互相拖累。</p>
+      <p><b>模型再上一个台阶后，今天哪些产品假设会失效？</b>如果模型自己就能记住一整个项目、自己就能协调多个 Agent，我们这层该往哪里站？</p>
+      <p><b>「模型之上」这层，最后会不会也变成模型的一部分？</b>如果会，我们该把什么留在自己手里——是数据、流程，还是人和公司的关系？</p>
+    </div>
+    <p class="quote">模型负责能力上限，我们负责把能力变成公司每天用得上的工作方式。</p>
+    <p class="note">这就是「模型之上」：不是再造一个模型，也不是把旧办公软件加一个 AI 按钮，而是在模型之上，做一层给公司用的协作、工作、积累平台。</p>
+  </section>
+
+  <footer class="doc-foot">
+    <span>模型之上 · v0.1</span>
+    <span>产品判断 · 与具体功能排期解耦</span>
+  </footer>
+</div>
+<script src="../nav.js"></script>
+</body>
+</html>

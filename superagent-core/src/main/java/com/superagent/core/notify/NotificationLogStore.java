@@ -7,6 +7,9 @@ public interface NotificationLogStore {
 
     void save(NotificationLog entry);
 
+    /** One attempt by id, to settle its status once the queue knows how the send went. */
+    java.util.Optional<NotificationLog> find(String id);
+
     /** The owner's latest attempts, newest first. */
     List<NotificationLog> recent(String owner, int limit);
 }

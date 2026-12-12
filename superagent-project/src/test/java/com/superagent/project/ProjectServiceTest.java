@@ -147,6 +147,52 @@ class ProjectServiceTest {
         assertThat(service.archived("a1")).isFalse();
     }
 
+    @Test
+    void departmentsMayReadAProjectButChangeNothing() {
+        var departments = new java.util.LinkedHashMap<String, java.util.List<String>>();
+        var memberships = new java.util.ArrayList<com.superagent.core.org.DepartmentMember>();
+        service.setVisibility(new com.superagent.core.project.ProjectDepartmentStore() {
+            @Override public java.util.List<String> list(String projectId) {
+                return departments.getOrDefault(projectId, java.util.List.of());
+            }
+            @Override public java.util.Map<String, java.util.List<String>> all() { return departments; }
+            @Override public void save(String projectId, java.util.List<String> ids) { departments.put(projectId, ids); }
+            @Override public void deleteByProject(String projectId) { departments.remove(projectId); }
+        });
+        service.setOrg(new com.superagent.core.org.OrgStore() {
+            @Override public java.util.List<com.superagent.core.org.Department> departments() {
+                Instant now = Instant.now();
+                return java.util.List.of(new com.superagent.core.org.Department("d1", "feishu", "d1", "R&D", null, 0,
+                        null, now, now));
+            }
+            @Override public java.util.Optional<com.superagent.core.org.Department> department(String id) {
+                return java.util.Optional.empty();
+            }
+            @Override public com.superagent.core.org.Department saveDepartment(com.superagent.core.org.Department d) {
+                return d;
+            }
+            @Override public void deleteDepartment(String id) { }
+            @Override public java.util.List<com.superagent.core.org.DepartmentMember> memberships() {
+                return java.util.List.copyOf(memberships);
+            }
+            @Override public void setMemberships(String userId, java.util.List<com.superagent.core.org.DepartmentMember> rows) { }
+            @Override public boolean hasMembers(String departmentId) { return false; }
+        });
+        String pid = service.create("ada", "数据看板", null).id();
+        memberships.add(new com.superagent.core.org.DepartmentMember("cat", "d1", true, null));
+
+        // no department yet: cat is nobody in it
+        assertThatThrownBy(() -> service.get(pid, "cat")).isInstanceOf(NotFoundException.class);
+
+        service.setDepartments(pid, "ada", java.util.List.of("d1"));
+        assertThat(service.get(pid, "cat").departments()).singleElement()
+                .satisfies(d -> assertThat(d.name()).isEqualTo("R&D"));
+        assertThat(service.list("cat")).extracting(p -> p.id()).contains(pid);
+        // reading is all a department member may do
+        assertThatThrownBy(() -> service.update(pid, "cat", "x", null))
+                .isInstanceOf(NotFoundException.class);
+    }
+
     private void file(String id, String name) {
         Instant now = Instant.now();
         when(files.find(id)).thenReturn(Optional.of(new WorkFile(id, name, WorkFileKind.of(name), "text/markdown", 1, "internal", id,

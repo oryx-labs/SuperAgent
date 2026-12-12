@@ -13,6 +13,10 @@ public final class NoticeEvents {
     public record QuotaReached(String owner, int percent, double used, double limit, java.time.LocalDate resetsOn) {
     }
 
+    /** A channel's connection has failed and stayed down: administrators should look before messages are missed. */
+    public record ChannelUnhealthy(String channel, String reason) {
+    }
+
     /**
      * A task changed status. {@code agentId} is set when an agent created it (only at creation);
      * {@code status} is the lower-case task status; {@code result} is the agent's final reply when it finished.

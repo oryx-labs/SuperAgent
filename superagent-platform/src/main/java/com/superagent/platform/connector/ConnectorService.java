@@ -2,6 +2,7 @@ package com.superagent.platform.connector;
 
 import com.superagent.api.connector.ConnectorDto;
 import com.superagent.api.connector.SaveConnectorRequest;
+import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.connector.Connector;
 import com.superagent.core.connector.ConnectorAuthMethod;
 import com.superagent.core.connector.ConnectorCredential;
@@ -70,6 +71,19 @@ public class ConnectorService {
     private final ConfluenceSite confluence;
     private final JiraSite jira;
     private final SecureRandom random = new SecureRandom();
+    private AuditRecorder audit; // null in tests: nothing to record
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(AuditRecorder audit) {
+        this.audit = audit;
+    }
+
+    private void record(String actor, String action, String target, String label, String detail) {
+        if (audit == null || actor == null) {
+            return;
+        }
+        audit.record(actor, action, "connector", target, label, detail);
+    }
 
     public ConnectorService(ConnectorStore store, ConnectorCredentialStore credentials, EventSourceStore links,
                             ConnectorOAuthService oauth, SecretCipher cipher,
@@ -152,6 +166,7 @@ public class ConnectorService {
         store.save(connector);
         saveCompanySecret(connector, request.secret());
         log.info("created connector {} ({})", connector.id(), connector.name());
+        record(viewer, "connector.create", connector.id(), connector.name(), "created");
         return toDto(connector, viewer, true);
     }
 
@@ -167,6 +182,7 @@ public class ConnectorService {
                 now, now, categoryOr(r.category(), ConnectorCategory.OTHER));
         store.save(c);
         log.info("created connector {} ({})", c.id(), c.name());
+        record(viewer, "connector.create", c.id(), c.name(), "jira " + product);
         return toDto(c, viewer, true);
     }
 
@@ -191,6 +207,7 @@ public class ConnectorService {
             credentials.deleteAll(existing.id()); // tokens made on another Jira no longer apply
         }
         store.save(updated);
+        record(viewer, "connector.update", updated.id(), updated.name(), "jira updated");
         return toDto(updated, viewer, true);
     }
 
@@ -209,14 +226,21 @@ public class ConnectorService {
         }
         store.save(updated);
         saveCompanySecret(updated, request.secret());
+        record(viewer, "connector.update", updated.id(), updated.name(), "updated");
         return toDto(updated, viewer, true);
     }
 
     public void delete(String id) {
-        require(id);
+        delete(id, null);
+    }
+
+    /** {@code actor}: who removed it. */
+    public void delete(String id, String actor) {
+        Connector existing = require(id);
         requireOwn(id);
         store.delete(id);
         credentials.deleteAll(id);
+        record(actor, "connector.delete", id, existing.name(), "deleted");
     }
 
     // --- an employee's own authorization ---
@@ -622,6 +646,7 @@ public class ConnectorService {
                 c.endpoint(), c.tokenEnv(), c.createdAt(), Instant.now(), c.category());
         store.save(next);
         log.info("connector {} {}", id, enabled ? "enabled" : "disabled");
+        record(viewer, enabled ? "connector.enable" : "connector.disable", next.id(), next.name(), "enabled=" + enabled);
         return toDto(next, viewer, true);
     }
 

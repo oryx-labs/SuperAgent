@@ -15,6 +15,30 @@ final class FeishuMessages {
     private FeishuMessages() {
     }
 
+    /** The file a message carries; {@code type} is what the message-resource endpoint expects. */
+    record Media(String key, String type, String name, String mimeType) {
+    }
+
+    static Media media(String messageType, String content) {
+        if (messageType == null) {
+            return null;
+        }
+        try {
+            JsonNode c = content == null || content.isBlank() ? JSON.createObjectNode() : JSON.readTree(content);
+            return switch (messageType) {
+                case "image" -> new Media(c.path("image_key").asText(null), "image", "图片.jpg", "image/jpeg");
+                case "file" -> new Media(c.path("file_key").asText(null), "file",
+                        c.path("file_name").asText("文件"), "application/octet-stream");
+                case "audio" -> new Media(c.path("file_key").asText(null), "file", "语音.opus", "audio/opus");
+                case "media" -> new Media(c.path("file_key").asText(null), "file",
+                        c.path("file_name").asText("视频.mp4"), "video/mp4");
+                default -> null;
+            };
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     /** {@code mentions}: mention key (e.g. "@_user_1") → display name, to restore readable @names. */
     static String text(String messageType, String content, Map<String, String> mentions) {
         String out;

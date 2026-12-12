@@ -66,6 +66,7 @@ class OrganizationServiceTest {
         assertThat(password).isPresent();
         User admin = TenantContext.call(Company.DEFAULT_ID, () -> userStore.findByUsername(Company.DEFAULT_ID)).orElseThrow();
         assertThat(admin.roles()).contains("ADMIN");
+        assertThat(companies.get(Company.DEFAULT_ID).ownerUserId()).as("the operator's admin owns it").isEqualTo(admin.id());
         assertThat(encoder.matches(password.get(), admin.passwordHash())).isTrue();
         assertThat(orgs.ensureOperator()).as("only when it has nobody").isEmpty();
 
@@ -90,6 +91,7 @@ class OrganizationServiceTest {
         User admin = TenantContext.call("okg", () -> userStore.findByUsername("okg")).orElseThrow();
         assertThat(admin.isAdmin()).isTrue();
         assertThat(admin.mustChangePassword()).isTrue();
+        assertThat(companies.get("okg").ownerUserId()).as("the registering admin owns the company").isEqualTo(admin.id());
         assertThat(encoder.matches(r.password(), admin.passwordHash())).isTrue(); // only the hash is kept
 
         // Both names are required; taken, reserved and malformed English names are refused.

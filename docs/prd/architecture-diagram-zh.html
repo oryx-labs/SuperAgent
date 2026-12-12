@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SuperAgent 技术架构</title>
+<title>OryxWork 技术架构</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -210,7 +210,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
 <div class="page">
   <header class="prose">
     <div class="eyebrow">架构方向 · 2026-11 · 供团队评审</div>
-    <h1>SuperAgent 技术架构</h1>
+    <h1>OryxWork 技术架构</h1>
     <p class="lede">一个控制面服务所有公司，多家公司的数据放在同一个库里，靠公司字段区分。Agent 运行在多台物理机上的隔离沙箱里，每个员工一个；运行时做成插件，microVM、Docker 等都可以接入。控制面负责调度，各机器上的 Worker 负责执行。模型 Key 等敏感凭证始终不离开控制面。SaaS 和私有化部署用同一套代码，私有化只是只有一家公司。</p>
   </header>
 
@@ -671,5 +671,6 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     </div>
   </section>
 </div>
+<script src="../nav.js"></script>
 </body>
 </html>

@@ -51,6 +51,18 @@ public class ProviderInferenceProbe {
     public static final String SYSTEM_USER = "system";
     public static final String SOURCE_MODEL_CHECK = "model_check";
     public static final String SOURCE_KEY_CHECK = "key_check";
+    /** Set to {@code chat} when the endpoint serves gpt models only over Chat Completions (no Responses API). */
+    public static final String WIRE_API_CHAT = "codex.wire-api";
+    /** The CLIs whose availability is checked over HTTP: the probe never starts a CLI (that costs tokens and a machine). */
+    public static final java.util.Set<String> API_CHECKABLE = java.util.Set.of(
+            "claude", "codex", "deepseek", "glm", "kimi", "qwen", "grok");
+
+    /** Checking it would need the CLI started, which the platform does not do: the entry stays unknown, with a reason. */
+    public static class NotCheckableException extends IOException {
+        public NotCheckableException(String message) {
+            super(message);
+        }
+    }
 
     /** Looked up when a check is booked: the recorder needs prices, which need the providers this probe serves. */
     private org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageRecorder> usage; // null in tests
@@ -148,6 +160,14 @@ public class ProviderInferenceProbe {
 
     private void check(String providerKey, String modelId, RunCredential credential, String source)
             throws IOException, InterruptedException {
+        // Availability is proven by the API alone: no CLI is started for a check (how hard, how dear, and it needs
+        // the CLI installed here). What the API can't tell stays unknown rather than turning into a CLI run.
+        if (!API_CHECKABLE.contains(providerKey)) {
+            throw new NotCheckableException("这个 CLI 只能靠命令行检查；平台只做 API 探测，不启动 CLI");
+        }
+        if (credential == null && ("claude".equals(providerKey) || "codex".equals(providerKey))) {
+            throw new NotCheckableException("没有配置 API Key；平台只做 API 探测，不启动 CLI");
+        }
         com.superagent.core.usage.TokenUsage used = switch (providerKey) {
             case "claude" -> checkClaude(modelId, credential);
             case "codex" -> checkCodex(modelId, credential);
@@ -595,6 +615,25 @@ public class ProviderInferenceProbe {
             }
         }
         return new com.superagent.core.usage.TokenUsage(modelId, Math.max(0, in - cached), cached, 0, 0, outTokens, reasoning, null);
+    }
+
+    /** One tiny Chat Completions request: the only protocol some gateways serve their gpt models over. */
+    private com.superagent.core.usage.TokenUsage checkCodexChat(ApiAccess access, String modelId)
+            throws IOException, InterruptedException {
+        ObjectNode body = mapper.createObjectNode();
+        body.put("model", modelId);
+        body.put("max_tokens", 8);
+        body.putArray("messages").addObject().put("role", "user").put("content", PROMPT);
+        HttpResponse<String> resp = sendInference(access.base(), access.authorizeBearer(
+                HttpRequest.newBuilder(URI.create(access.base() + "/chat/completions"))
+                        .timeout(Duration.ofSeconds(60)).header("content-type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))));
+        JsonNode u = mapper.readTree(resp.body()).path("usage");
+        long cached = u.path("prompt_tokens_details").path("cached_tokens").asLong(0);
+        return new com.superagent.core.usage.TokenUsage(modelId,
+                Math.max(0, u.path("prompt_tokens").asLong(0) - cached), cached, 0, 0,
+                u.path("completion_tokens").asLong(0),
+                u.path("completion_tokens_details").path("reasoning_tokens").asLong(0), null);
     }
 
     // --- helpers ---

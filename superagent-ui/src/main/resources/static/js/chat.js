@@ -425,16 +425,15 @@ function superThread(a) {
   const stage = document.createElement("span");
   stage.className = "super-robot-stage";
   stage.setAttribute("aria-hidden", "true");
-  const language = window.I18N.getLang() === "zh" ? "zh" : "en";
   const picture = document.createElement("picture");
   const still = document.createElement("source");
   still.media = "(prefers-reduced-motion: reduce)";
-  still.srcset = "/super-robot-" + language + "-still.png";
-  const robot = document.createElement("img");
-  robot.className = "super-robot";
-  robot.src = "/super-robot-" + language + ".gif";
-  robot.alt = "";
-  picture.append(still, robot);
+  still.srcset = "/oryxwork-mascot-still.png";
+  const mascot = document.createElement("img");
+  mascot.className = "super-mascot";
+  mascot.src = "/oryxwork-mascot.gif";
+  mascot.alt = "";
+  picture.append(still, mascot);
   stage.appendChild(picture);
   const nameRow = document.createElement("span");
   nameRow.className = "thread--super__namerow";
@@ -576,7 +575,7 @@ function renderAgentPanel(agent) {
   const avatar = document.getElementById("agentInfoAvatar");
   if (agent.kind === "super") {
     const icon = document.createElement("img");
-    icon.src = "/super-robot-en-still.png";
+    icon.src = "/oryxwork-mascot-still.png";
     icon.className = "super-panel-avatar";
     icon.alt = "";
     avatar.replaceChildren(icon);

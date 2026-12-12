@@ -30,10 +30,25 @@ public record EventSource(
     public static final String FEISHU = "feishu";
     public static final String DINGTALK = "dingtalk";
     public static final String WECOM = "wecom";
+    public static final String WECHAT_MP = "wechat_mp";
+    public static final String QQ_BOT = "qq_bot";
+    public static final String SLACK = "slack";
+    public static final String WECHAT_PERSONAL = "wechat_personal";
+    public static final String QQ_PERSONAL = "qq_personal";
 
     /** The messaging connectors, for showing a source to people. */
     public static String label(String type) {
-        return FEISHU.equals(type) ? "飞书" : DINGTALK.equals(type) ? "钉钉" : WECOM.equals(type) ? "企业微信" : type;
+        return switch (type == null ? "" : type) {
+            case FEISHU -> "飞书";
+            case DINGTALK -> "钉钉";
+            case WECOM -> "企业微信";
+            case WECHAT_MP -> "微信公众号";
+            case QQ_BOT -> "QQ 机器人";
+            case SLACK -> "Slack";
+            case WECHAT_PERSONAL -> "微信（个人）";
+            case QQ_PERSONAL -> "QQ（个人）";
+            default -> type;
+        };
     }
 
     /** Whether the owner's identity is known under this app. */

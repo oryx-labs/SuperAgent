@@ -68,6 +68,7 @@ public class AutomationService {
     private final SettingsService settings;
     private final SecureRandom random = new SecureRandom();
     private final Object lock = new Object();
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
 
     public AutomationService(AutomationStore store, AutomationTasks tasks,
                              ProviderService providers, SettingsService settings) {
@@ -75,6 +76,17 @@ public class AutomationService {
         this.tasks = tasks;
         this.providers = providers;
         this.settings = settings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
+    }
+
+    private void record(String actor, String action, String id, String name, String detail) {
+        if (audit != null && actor != null) {
+            audit.record(actor, action, "automation", id, name, detail);
+        }
     }
 
     /** The caller's own automations (an admin sees everyone's): prompts can hold anything, so reads are scoped too. */
@@ -108,6 +120,10 @@ public class AutomationService {
             a = a.withNextRun(nextRun(a, now));
             store.save(a);
             log.info("automation {} ({}, {}) created by {} via {}", a.id(), a.name(), a.type(), owner, source);
+            record(owner, "automation.create", a.id(), a.name(), "type=" + a.type() + "; source=" + source);
+            if (token != null) {
+                record(owner, "token.issue", a.id(), a.name(), "automation API token");
+            }
             return toDto(a, token);
         }
     }
@@ -135,6 +151,10 @@ public class AutomationService {
             if (cur.enabled() && !a.enabled()) {
                 stopUnfinishedRuns(a);
             }
+            record(user, "automation.update", a.id(), a.name(), "type=" + a.type() + "; enabled=" + a.enabled());
+            if (token != null) {
+                record(user, "token.issue", a.id(), a.name(), "automation API token");
+            }
             return toDto(a, token);
         }
     }
@@ -152,14 +172,20 @@ public class AutomationService {
             if (!enabled) {
                 stopUnfinishedRuns(a);
             }
+            record(user, enabled ? "automation.enable" : "automation.disable", a.id(), a.name(),
+                    "enabled=" + enabled);
             return toDto(a, null);
         }
     }
 
     public void delete(String id, String user, boolean admin) {
         synchronized (lock) {
-            requireEditable(id, user, admin);
+            Automation a = requireEditable(id, user, admin);
             store.delete(id);
+            record(user, "automation.delete", a.id(), a.name(), "deleted");
+            if (a.apiTokenHash() != null) {
+                record(user, "token.revoke", a.id(), a.name(), "automation deleted");
+            }
         }
     }
 
@@ -205,6 +231,7 @@ public class AutomationService {
             String token = newToken();
             Automation a = cur.withApiTokenHash(hash(token));
             store.save(a);
+            record(user, "token.issue", a.id(), a.name(), "automation API token rotated");
             return toDto(a, token);
         }
     }

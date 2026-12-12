@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>SuperAgent 任务插件化技术方案</title>
+<title>OryxWork 任务插件化技术方案</title>
 <style>
 :root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
 *{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
@@ -21,7 +21,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </style>
 </head>
 <body><div class="page">
-<h1>SuperAgent 任务插件化技术方案</h1>
+<h1>OryxWork 任务插件化技术方案</h1>
 <blockquote>版本：2026-12-01 · 状态：已实施。编码、写作、复杂任务三个插件都已搬出核心，核心不点名任何插件由 <code>PluginBoundaryTest</code> 守住。</blockquote>
 <blockquote>实施时和本文的出入：一种任务类型的接口叫 <code>TaskKindPlugin</code>，按跑法分 <code>TaskHarness</code>（固定步骤，编码）和 <code>SubtaskKind</code>（拆子任务再汇总，复杂任务）；平台能力仍叫 <code>HarnessHost</code>；写作插件通过 <code>CheckProvider</code>、<code>ReviewerProvider</code>、<code>BuiltInSkills</code> 贡献检查、评审角度和内置的工作类型与规范；「本地代码目录」是平台设置（工作类型读代码也用），不是编码插件的；按公司启停插件还没做。</blockquote>
 <blockquote>12-01 定的范围：第一版只做三个插件——编码、写作、复杂任务；字幕任务和旧写作流程直接删除；不兼容老任务的状态 JSON，表结构可以直接改。</blockquote>
@@ -30,6 +30,39 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <p>我们要把「一类事怎么做好」做成插件：一个插件就是一种任务类型，带着它的流程、检查、评审角度、工具、设置项和展示方式，放在本项目的 <code>superagent-plugins/</code> 目录下。社区要加一种新任务，就往这个目录加一个插件、提 PR，审查通过后跟着产品一起发布。</p>
 <p>检验插件化做没做好的标准，是把现在最复杂的特殊任务（编码、复杂任务）也拆成插件：拆完后，任务、聊天、页面这些核心代码里不再出现编码和复杂任务的任何专门处理。做到这一步，社区写一个新任务类型就不用改核心。</p>
 <p>推荐的做法是在项目内建插件模块，核心只认一组稳定的接口（<code>plugin-api</code>）。第一版只有编码、写作、复杂任务三个插件，后面的新类型都在这三个的基础上加。</p>
+
+<h2>功能说明与验证</h2>
+<p>这一节从使用者和贡献者的角度说明插件化之后是什么样子，以及照着就能做的验证步骤；接口细节见后面各节。</p>
+
+<h3>2.1 功能是什么样</h3>
+<p><b>有哪些插件。</b>目录在 <code>superagent-plugins/</code>，一共三个：</p>
+<ul>
+<li><b>编码</b>（<code>coding</code>，实现 <code>TaskHarness</code>）：在一个代码仓库里改代码，按「需求 → 环境 → 规格（用户确认）→ 开发 → 验证（平台自己跑命令，失败自动修）→ 独立审查 → 交付」七步执行。它带来聊天里的确认表（代码位置、分支、交付方式）、两个设置项（审查最多几轮，默认 12；花费上限，默认 100 美元）和任务详情页的逐文件 diff。</li>
+<li><b>复杂</b>（<code>complex</code>，实现 <code>SubtaskKind</code>）：大到要拆的活，第一轮拆成子任务并行做，全部结束后自动汇总，失败的可以补派。它带来两个设置项（最多拆几个子任务，默认 10；同时跑几个子任务，默认 5）和任务详情页的子任务列表。</li>
+<li><b>写作</b>（<code>writing</code>）：不是一个任务类型，所以不出现在任务类型里。它贡献三样东西——检查项（<code>CheckProvider</code>）、评审角度（<code>ReviewerProvider</code>）和四个内置工作类型加文体规范（<code>BuiltInSkills</code>：写技术方案、写技术调研、写公众号文章、写长文）。</li>
+</ul>
+<p><b>使用者看到什么不同。</b>聊天里说「仓库里把这个 bug 修了」，Agent 给的确认表是编码那套参数，不是通用的交付物、验收标准表；建好后任务详情页有步骤、平台自己跑的检查结果、独立审查意见和逐文件 diff。说「这件事太大，拆开做」时走复杂任务，任务页看到的是子任务和它们的产出。系统设置的「任务」页按插件分组显示各自的设置项，管理员改完立即生效；普通成员看不到这些设置。</p>
+<p><b>开发者怎么加一种任务。</b>新建 <code>superagent-plugins/&lt;name&gt;</code>（artifact 写 <code>superagent-plugin-&lt;name&gt;</code>，包写 <code>com.superagent.plugin.&lt;name&gt;</code>），pom 只依赖 <code>superagent-plugin-api</code>；实现 <code>TaskKindPlugin</code>，再按跑法实现 <code>TaskHarness</code>（固定步骤）或 <code>SubtaskKind</code>（拆子任务再汇总），需要检查、评审角度、内置工作类型就实现对应的 Provider；最后在父 pom 的 <code>&lt;modules&gt;</code> 和 server pom 的依赖里各加一行。核心代码一行不改，任务、聊天、页面、设置页都会自动认出这个新类型。</p>
+<p><b>边界由自动测试守。</b><code>PluginBoundaryTest</code>（在 superagent-server）查三件事：核心里不出现插件名和插件类名（扫 <code>superagent-*/src/main/java</code>、<code>static/js</code> 和 <code>index.html</code>）；插件的 pom 和 import 只能到 <code>plugin-api</code> 及其带下来的 core、api、runtime；插件不直接用本机文件系统（<code>java.nio.file.Files</code>），一律走 <code>WorkspaceFiles</code> 接口，因为任务的工作区可能在另一台机器上。</p>
+<p>还没做的：按公司启用或停用插件（见「验收方案」）。</p>
+
+<h3>2.2 怎么验证</h3>
+<p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>），管理员操作要用管理员账号。</p>
+<table>
+<thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+<tbody>
+<tr><td>插件都在</td><td><code>GET /api/v1/plugins</code></td><td>200，列表里是 <code>coding</code>（编码）和 <code>complex</code>（复杂）；写作不在这里，因为它不带来任务类型</td></tr>
+<tr><td>设置按插件分组</td><td>管理员 <code>GET /api/v1/admin/plugins/settings</code></td><td>200，<code>coding</code> 有「审查最多几轮」「花费上限（美元）」，<code>complex</code> 有「最多拆几个子任务」「同时跑几个子任务」及其默认值和取值范围；普通成员请求 403</td></tr>
+<tr><td>设置校验</td><td><code>PUT /api/v1/admin/plugins/complex/settings</code>，体 <code>{"max-subtasks":"99"}</code>，再改成 <code>20</code></td><td>第一次 400，提示要在 1 到 50 之间；第二次 200，返回里是 20</td></tr>
+<tr><td>聊天里按类型建任务</td><td>对话里说「仓库 <code>git@…</code> 里把这个 bug 修了，只有一个文件的小改」</td><td>确认表是编码那套（代码位置、分支、交付方式），不是通用表；确认后按七步跑，规格一步会先请用户确认</td></tr>
+<tr><td>任务页</td><td>打开一个编码任务详情；再打开一个复杂任务详情</td><td>编码任务有步骤、平台跑的验证结果、审查意见和逐文件 diff；复杂任务是子任务列表加汇总结论</td></tr>
+<tr><td>内置工作类型</td><td><code>GET /api/v1/worktypes</code></td><td>200，含「写技术方案」「写技术调研」「写公众号文章」「写长文」，<code>builtIn</code> 为 true——四条都来自写作插件</td></tr>
+<tr><td>未知设置项</td><td>管理员 <code>PUT /api/v1/admin/plugins/coding/settings</code>，体 <code>{"review-rounds":"3"}</code></td><td>400，提示「没有这个设置：coding / review-rounds」；已存的值不变</td></tr>
+<tr><td>插件页脚本</td><td><code>GET /api/v1/plugins</code> 里 <code>coding</code> 的 <code>script</code> 字段，再取这个地址</td><td>值是 <code>plugins/coding.js</code>；脚本 200，编码任务的「改动」「冲突」标签由它画</td></tr>
+<tr><td>加插件不改核心</td><td>按上面的步骤新建 <code>superagent-plugins/demo</code>，只实现接口、登记两处 pom</td><td>核心代码不变，构建通过，聊天里能建这种任务并跑完</td></tr>
+</tbody>
+</table>
+<p><b>自动化回归。</b><code>mvn -pl superagent-server test -Dtest=PluginBoundaryTest</code> 守边界（核心不点名插件、插件只依赖 plugin-api、插件不碰本机文件系统）；<code>mvn -pl superagent-plugins/complex test -Dtest=ComplexTasksTest</code> 和 <code>mvn -pl superagent-plugins/coding test -Dtest=CodingHarnessTest</code> 跑两个插件自己的流程用例；<code>mvn -T 1C test</code> 跑全量。</p>
 
 <h2>背景和现状</h2>
 <p>我们的长期竞争力在任务类型包上：每一种做好了的事，都是能复用、能沉淀的方法。这些包会越来越多，靠我们自己写不完，要靠社区贡献，所以「新增和改进一种任务」这件事必须足够便宜。</p>
@@ -59,7 +92,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>一种任务类型 = 一个插件目录。加一种新任务，只需要加一个目录、在父 pom 里登记一行，不改核心。</li>
 <li>编码、写作、复杂任务拆成插件，核心里不再有它们的专门处理，用一个自动测试守住这一点。普通任务留在核心，作为没有对应类型时的兜底。</li>
 <li>工作类型继续是最轻的一档：只写配置就能有新的任务类型；需要新检查或新评审角度时，在插件里写代码贡献出来，别的工作类型也能用。</li>
-<li>公司管理员能按公司启用或停用插件。</li>
+<li>公司管理员能按公司启用或停用插件（规划，见「启用和停用」）。</li>
 <li>不兼容老任务：迁移时清空老任务的状态，表结构按需直接改。</li>
 </ul>
 
@@ -82,7 +115,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li><b>核心</b>（任务、聊天、页面、设置）实现 <code>plugin-api</code> 里定义的平台能力，并用 <code>PluginRegistry</code> 收集所有插件贡献的东西。确认表、设置页、任务详情页都按插件声明的内容生成，不再写死某种任务。</li>
 <li><b>plugin-api</b> 是一个很小的模块，只放接口和数据类型。它是核心和插件之间唯一的约定，改动需要额外审查。</li>
 <li><b>插件</b>都在 <code>superagent-plugins/</code> 下，包名 <code>com.superagent.plugin.&lt;名字&gt;</code>。Maven 依赖保证插件只看得到 <code>plugin-api</code>，引用不到核心的内部类。</li>
-<li><b>server</b> 把所有插件一起打包。启用不启用，由每家公司的管理员决定。</li>
+<li><b>server</b> 把所有插件一起打包。启用不启用，由每家公司的管理员决定（规划，当前尚未实现）。</li>
 </ul>
 
 <h2>核心设计</h2>
@@ -170,7 +203,7 @@ record SettingSpec(String key, String label, String help, Type type, Object defa
 </ul>
 
 <h3>启用和停用</h3>
-<p>新增一张表，记录每家公司停用了哪些插件，默认全部启用。停用一个插件后：</p>
+<p>新增一张表，记录每家公司停用了哪些插件，默认全部启用（这一项还没实现，见 2.1；下面是设计）。停用一个插件后：</p>
 <ul>
 <li>聊天里不再提供这种任务类型，它的建任务工具也不出现；</li>
 <li>系统设置里不再显示它的设置项；</li>
@@ -228,4 +261,5 @@ record SettingSpec(String key, String label, String help, Type type, Object defa
 <tr><td>社区插件质量参差</td><td>做出来的任务跑不好，伤害整体口碑</td><td>PR 必须带测试和样例；按公司可停用；后续加按插件统计成功率和花费，作为是否保留的依据</td></tr>
 </tbody>
 </table>
-</div></body></html>
+</div><script src="nav.js"></script>
+</body></html>

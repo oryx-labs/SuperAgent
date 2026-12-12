@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>告警与通知</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Same reading layout and palette as the other architecture docs: neutral greys, logo blue only for what this
+   design adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+
+/* ---------- flow diagram ---------- */
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+.doc-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12.5px; color: var(--muted); }
+@media (max-width: 720px) {
+  h1 { font-size: 25px; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.2</div>
+    <h1>告警与通知</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案 · v0.2 · 站内待办与通知已实现；统一告警组件（检测器、外发渠道、路由、配置页）待开发</dd></div>
+      <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
+      <div><dt>范围</dt><dd>通知与告警的统一模型、出站渠道、用量与容量异常检测、路由与配置页、可靠性、安全、模块落位</dd></div>
+      <div><dt>边界</dt><dd>到「产生、投递、记录」为止；不做值班表、电话升级与自动止损；公司监控系统的告警接入列为 P2</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">现状与缺口</a></li>
+      <li><a href="#s4">统一模型：通知与告警</a></li>
+      <li><a href="#s5">总体架构</a></li>
+      <li><a href="#s6">用量异常</a></li>
+      <li><a href="#s7">容量异常</a></li>
+      <li><a href="#s8">检测、去重与恢复</a></li>
+      <li><a href="#s9">路由与接收人</a></li>
+      <li><a href="#s10">投递渠道与可插拔</a></li>
+      <li><a href="#s11">配置页面</a></li>
+      <li><a href="#s12">数据表</a></li>
+      <li><a href="#s13">API</a></li>
+      <li><a href="#s14">可靠性与风暴控制</a></li>
+      <li><a href="#s15">安全与多租户</a></li>
+      <li><a href="#s16">模块与代码落位</a></li>
+      <li><a href="#s17">分期与验收</a></li>
+      <li><a href="#s18">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p><b>目标</b>：用一个组件承接所有「要告诉某人或某个地方」的事——站内通知、IM、短信、邮件、Webhook、MCP 工具、Alertmanager。本期的核心是<b>用量异常</b>和<b>容量异常</b>能自动发出通知；以后同类通知只加检测器或调用方，不改投递层。</p>
+      <p><b>通知与告警一起设计，但不混为一谈</b>：它们共用一套模型、一套渠道、一套配置页，区别只在语义和生命周期。这样既不会出现「两套发送代码、两份渠道配置」，也不会把「任务完成了」和「额度用完了」当成同一种东西。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>通知 notice</th><th>告警 alert</th></tr></thead>
+      <tbody>
+        <tr><td>含义</td><td>一件事发生了，知会一声</td><td>一个指标不对，需要处置</td></tr>
+        <tr><td>例子</td><td>任务完成、需求指派、子任务汇总、协作邀请</td><td>额度到 90%、Worker 全部离线、渠道连续发送失败</td></tr>
+        <tr><td>生命周期</td><td>一次性，没有恢复</td><td><code>firing</code> → <code>resolved</code>，可重复提醒</td></tr>
+        <tr><td>去重</td><td>按事件 id，同一件事只发一次</td><td>按 <code>fingerprint</code> 收敛，同一问题只有一条</td></tr>
+        <tr><td>默认接收人</td><td>当事人 + 站内</td><td>管理员 + 站内</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>做</b>：统一模型、用量与容量检测器、路由、渠道适配、投递队列、投递记录、配置页、审计。</p>
+      <p><b>不做</b>：值班表、电话/短信升级链、自动止损（自动降级、自动停任务）、公司监控系统告警的入站（P2 预留）、告警内容的模型摘要（后续可接，不在本期）。</p>
+    </div>
+    <div class="note">四条原则：投递异步，失败不影响业务；同一件事只打扰一次；告警必须能恢复；所有投递可查、可重试、可审计。</div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从使用者的角度说明现在能用到的通知与待办、本文设计的部分建成后会多出什么，以及照着就能做的验证步骤；模型、检测器与投递机制见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>现在：一套站内待办首页。</b>顶栏「待办」旁的数字徽标是待确认加待执行的数量，点开是待办首页：顶部是待确认、待执行、未读通知与今天 / 本周 / 本月 / 累计完成数；左侧六个标签——全部、待确认、待执行、已完成、通知、已忽略，另一个「收件箱」放外部消息。每条写着类型、标题、来源（某个 Agent、「定时任务 · 早报」、「飞书 · 研发群」）和更新时间；行尾按类型给操作按钮，去确认、看结果、打开 Agent、打开需求，或忽略、标为已读。</p>
+      <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）、外部需求来源的工具定义变了需要重新确认。</p>
+      <p><b>怎么关掉。</b>已完成与通知可以「标为已读」，任何条目可以「忽略」，忽略的能从「已忽略」里「恢复」；「全部标为已读」只收掉已完成与通知，待确认和待执行不动。待确认类的源头办掉以后（在对话或任务页确认完、计划批准），条目自己就转成已完成或离开列表，不用再点。忽略一条从消息里提取的待办，会同步把它在收件箱里标为忽略。条目不自动过期，一直留到处理为止。</p>
+      <p><b>本文设计、还没做的部分。</b>检测器（个人额度之外的用量异常、Worker 离线、任务积压等）、fingerprint 收敛、路由与静默、外部渠道（IM 群机器人 / 短信 / 邮件 / Webhook / Alertmanager）与投递记录目前都还没有，「设置 → 告警与通知」的五个标签页也不存在。所以现在能验的是站内这一半；外发与检测器等 P0 落地后，按本节同一套「场景 / 操作 / 预期」的思路补验。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；告警目前只落站内，所以下面验的是待办首页的读写，以及几处会自己产生条目的来源。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>未登录</td><td>不带 Cookie 请求 <code>GET /api/v1/notices</code></td><td>401</td></tr>
+        <tr><td>列表与统计</td><td>登录后 <code>GET /api/v1/notices</code>，再 <code>GET /api/v1/notices/stats</code></td><td>200；列表只有当前账号的条目；统计带待确认、待执行、未读通知与今天 / 本周 / 本月 / 累计完成数</td></tr>
+        <tr><td>任务失败</td><td>让一个任务失败（例如把模型 Key 改错再跑）</td><td>待确认出现「执行失败：…」，来源是这条任务；重跑后条目跟到完成，不另起一条</td></tr>
+        <tr><td>待确认</td><td>建一个需要确认的任务，点「确认」后再看列表</td><td>确认前在待确认；确认后条目离开列表（任务继续跑），跑完再以已完成出现</td></tr>
+        <tr><td>额度提醒</td><td>把某人的月度额度调到略高于已用，再跑一次消耗</td><td>通知出现「本月额度已用 N%（$… / $…）」；从 40% 直接跳到 95% 只提醒 90%，一个月每档只提醒一次</td></tr>
+        <tr><td>渠道异常</td><td>让一个已配置的办公软件渠道进入 error（做法见《消息渠道与对外连接》的验证表）</td><td>管理员的通知里出现「…连接异常，消息可能收不到」，正文提示去「办公软件」检查配置；同一渠道 6 小时内不重复</td></tr>
+        <tr><td>关闭与恢复</td><td><code>POST /api/v1/notices/{id}/done</code>、<code>POST /api/v1/notices/{id}/ignore</code>、<code>POST /api/v1/notices/{id}/reopen</code></td><td>各 200，对应条目变已读 / 已忽略 / 恢复；忽略一条从消息提取的待办后，收件箱里那条也标为忽略</td></tr>
+        <tr><td>全部标为已读</td><td><code>POST /api/v1/notices/read-all</code></td><td>200，返回处理条数；只收掉已完成与通知，待确认和待执行仍是未处理</td></tr>
+        <tr><td>看别人的条目</td><td>用另一个账号的会话请求 <code>POST /api/v1/notices/{别人的条目 id}/done</code></td><td>404，响应里没有条目内容</td></tr>
+        <tr><td>谁收到什么</td><td>管理员与普通成员各触发一次渠道异常，再看各自的 <code>GET /api/v1/notices</code></td><td>只有管理员收到渠道异常、默认模型与需求来源的条目；普通成员只看得到自己的任务、额度与邀请</td></tr>
+        <tr><td>任务完成与计划</td><td>跑完一个任务；再让 SuperAgent 提交一份计划</td><td>完成的任务进「已完成」并带结果摘要；计划进「待确认」，批准后条目离开列表，任务继续跑</td></tr>
+        <tr><td>默认模型</td><td>让默认模型不可用（Key 失效或服务停掉），再恢复</td><td>管理员只看到一条通知：标题从「用不了」变成「已恢复」，不新增第二条</td></tr>
+        <tr><td>需求来源</td><td>让外部需求来源的工具定义发生变化后重新读取</td><td>管理员收到一条「需求来源需要重新确认」（待确认类），到设置页重新确认后条目离开列表</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-platform test -Dtest=NoticeServiceTest,UserQuotaServiceTest</code> 覆盖任务状态到条目的流转、计划批准、待办状态同步与额度只报跨过的最高档；渠道异常这一侧用 <code>mvn -pl superagent-event test -Dtest=ChannelHealthServiceTest</code> 看状态推导与计数。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>现状与缺口</h2>
+    <div class="stack-text prose">
+      <p>这块不是从零开始，能复用的比想象中多；缺的是「统一」这一层。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>现状</th><th>现有代码</th><th>缺口</th></tr></thead>
+      <tbody>
+        <tr><td>站内待办与通知中心</td><td><span class="pill pill--hi">已实现</span></td><td><code>NoticeService</code>，任务、计划、待办、需求、邀请都落到这里</td><td>只写站内，不能外发</td></tr>
+        <tr><td>通知投递日志</td><td><span class="pill pill--mid">有模型</span></td><td><code>NotificationLog</code> / <code>NotificationLogStore</code></td><td>按人记录，不是「告警 × 渠道」的投递体系</td></tr>
+        <tr><td>渠道出站队列</td><td><span class="pill pill--hi">已实现</span></td><td><code>ChannelOutboxService</code>：落库、异步、重试、退避、健康</td><td>面向「员工身份发消息」，语义不适合告警的目标模型</td></tr>
+        <tr><td>短信</td><td><span class="pill pill--hi">已实现</span></td><td><code>SmsService</code> + 阿里云实现，按公司加密存储</td><td>可直接作为一个渠道复用</td></tr>
+        <tr><td>MCP 服务端调用</td><td><span class="pill pill--hi">已实现范式</span></td><td><code>McpRequirementSource</code> + <code>McpClient</code> + 工具映射</td><td>告警可以照这个模式调公司内部告警平台</td></tr>
+        <tr><td>指标暴露</td><td><span class="pill pill--hi">已实现</span></td><td><code>/actuator/prometheus</code> 已开放</td><td>指标有了，告警事件还没有</td></tr>
+        <tr><td>额度提醒</td><td><span class="pill pill--mid">部分实现</span></td><td><code>UserQuotaService</code>：50 / 80 / 90 / 100%，每月各一次</td><td>只生成站内项，需要并入统一组件</td></tr>
+        <tr><td>统一模型、级别、fingerprint、路由、配置页</td><td><span class="pill pill--low">未开发</span></td><td>—</td><td>本期主体</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>统一模型：通知与告警</h2>
+    <div class="stack-text prose">
+      <p>一套模型，两种意图。所有模块、所有检测器都只产生 <code>Notification</code>；所有渠道都只消费 <code>Notification</code>。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模型</th><th>关键字段</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>Notification</code></td><td><code>id</code>, <code>companyId</code>, <code>kind</code>, <code>source</code>, <code>severity</code>, <code>title</code>, <code>body</code>, <code>link</code>, <code>labels</code>, <code>fingerprint</code>, <code>status</code>, <code>recipient</code>, <code>count</code>, <code>firstAt</code>, <code>lastAt</code></td><td><code>kind</code> = <code>notice</code> / <code>alert</code>。<code>notice</code> 的 <code>fingerprint</code> 为空；<code>alert</code> 必须有 <code>fingerprint</code> 和 <code>firing</code> / <code>resolved</code> 状态。</td></tr>
+        <tr><td><code>ChannelInstance</code></td><td><code>id</code>, <code>companyId</code>, <code>type</code>, <code>name</code>, <code>target</code>, <code>configCipher</code>, <code>enabled</code>, <code>minSeverity</code>, <code>consecutiveFailures</code>, <code>lastSuccessAt</code>, <code>lastError</code></td><td><b>类型 + 实例</b>两级。类型是 <code>inapp</code> / <code>im_bot</code> / <code>sms</code> / <code>email</code> / <code>webhook</code> / <code>mcp_tool</code> / <code>alertmanager</code>；实例是「运维告警群」「值班短信」「内部告警平台」。</td></tr>
+        <tr><td><code>Route</code></td><td><code>match</code>, <code>channelInstanceIds</code>, <code>groupingWindow</code>, <code>repeatInterval</code>, <code>rateLimit</code>, <code>silenceWindows</code></td><td>按 <code>kind</code> / <code>source</code> / <code>severity</code> / <code>labels</code> 匹配；路由决定「这件事发给哪几个实例」。</td></tr>
+        <tr><td><code>NotificationDelivery</code></td><td><code>notificationId</code>, <code>channelInstanceId</code>, <code>target</code>, <code>status</code>, <code>attempts</code>, <code>nextAt</code>, <code>error</code>, <code>sentAt</code>, <code>ackAt</code></td><td>一条通知 × 一个渠道实例一条；所有重试和回执都落在这里。</td></tr>
+        <tr><td><code>Detector</code></td><td><code>key</code>, <code>enabled</code>, <code>threshold</code>, <code>interval</code>, <code>lastRunAt</code>, <code>lastValue</code></td><td>用量与容量检测器的按公司配置；阈值是 JSON，新增检测器不改表。</td></tr>
+        <tr><td><code>Silence</code></td><td><code>match</code>, <code>startsAt</code>, <code>endsAt</code>, <code>reason</code>, <code>createdBy</code></td><td>维护窗口内只记录不发送，状态仍然是 firing。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>为什么不是两套表</b>：通知和告警的投递行为完全一样（选中渠道、异步发、重试、记录），差别只在「产生」和「是否收敛」。一张 <code>notification</code> 表 + 一个 <code>kind</code> 字段，避免重复实现渠道、队列、记录页；需要区分时按 <code>kind</code> 过滤即可。</p>
+      <h3>通知类怎么走</h3>
+      <p>通知类和告警共用投递，但不参与 <code>fingerprint</code> 收敛，默认只到站内：</p>
+      <ul class="tight">
+        <li><b>任务完成 / 失败</b>：<code>NoticeService</code> 照旧写站内；同时发布一条 <code>kind=notice</code>，管理员在规则页打开后才外发到 IM / 邮件。</li>
+        <li><b>需求指派、协作邀请</b>：当事人站内；需要时补一条 IM 私信。</li>
+        <li><b>子任务汇总</b>：只发一条汇总，不逐个子任务发。</li>
+        <li><b>批量通知</b>：同一 <code>source</code> 同一窗口内的多条合并成一条摘要，避免把现有站内打扰放大成全渠道打扰。</li>
+      </ul>
+      <p>这样「以后再有类似的通知」只需要在产生端调一次发布接口，或在规则页打开一个 <code>source</code>，不用再写发送代码。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>总体架构</h2>
+    <figure>
+      <div class="canvas">
+        <svg class="flow" viewBox="0 0 1120 430" role="img" aria-label="告警与通知：产生、决策与投递、渠道">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+            </marker>
+            <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="ah-b" d="M0,0 L10,5 L0,10 z"/>
+            </marker>
+          </defs>
+
+          <rect class="zone-hi" x="8" y="26" width="214" height="382" rx="4"/>
+          <text class="t-b" x="22" y="48">① 产生</text>
+          <text class="t-s" x="90" y="48">只报事件，不碰渠道</text>
+
+          <rect class="box" x="24" y="66" width="182" height="54" rx="3"/>
+          <text class="t-b" x="36" y="88">业务模块</text>
+          <text class="t-s" x="36" y="106">任务、需求、邀请、子任务</text>
+
+          <rect class="box-new" x="24" y="136" width="182" height="54" rx="3"/>
+          <text class="t-b" x="36" y="158">用量检测器</text>
+          <text class="t-s" x="36" y="176">额度、token、成本</text>
+
+          <rect class="box-new" x="24" y="206" width="182" height="54" rx="3"/>
+          <text class="t-b" x="36" y="228">容量检测器</text>
+          <text class="t-s" x="36" y="246">Worker、队列、存储</text>
+
+          <rect class="zone-low" x="24" y="276" width="182" height="54" rx="3"/>
+          <text class="t-b" x="36" y="298">外部告警（P2）</text>
+          <text class="t-s" x="36" y="316">Alertmanager、自定义</text>
+
+          <rect class="box" x="24" y="346" width="182" height="42" rx="3"/>
+          <text class="t-mono" x="36" y="368">publisher.raise()</text>
+          <text class="t-s" x="36" y="382">core 接口，统一入口</text>
+
+          <rect class="zone-run" x="246" y="26" width="386" height="382" rx="4"/>
+          <text class="t-b" x="260" y="48">② 决策与投递</text>
+          <text class="t-s" x="360" y="48">去重、聚合、路由、异步、重试</text>
+
+          <rect class="box-new" x="262" y="66" width="354" height="48" rx="3"/>
+          <text class="t-b" x="274" y="86">NotificationPublisher</text>
+          <text class="t-s" x="274" y="104">低层模块只依赖 core 的这个接口</text>
+
+          <rect class="box-new" x="262" y="136" width="354" height="88" rx="3"/>
+          <text class="t-b" x="274" y="157">路由 · 去重 · 聚合 · 静默 · 限流</text>
+          <text class="t-s" x="274" y="176">按 kind / source / severity / labels 选实例</text>
+          <text class="t-s" x="274" y="193">fingerprint 收敛；窗口内合并；维护窗口只记录</text>
+          <text class="t-s" x="274" y="210">每渠道每小时上限，超出合并成摘要</text>
+
+          <rect class="box-new" x="262" y="246" width="354" height="62" rx="3"/>
+          <text class="t-b" x="274" y="267">投递队列 notification_delivery</text>
+          <text class="t-s" x="274" y="285">异步、批量、重试、退避、熔断</text>
+          <text class="t-s" x="274" y="300">去重键：notification × 实例 × target</text>
+
+          <rect class="box" x="262" y="330" width="354" height="58" rx="3"/>
+          <text class="t-b" x="274" y="351">投递记录</text>
+          <text class="t-s" x="274" y="369">每条 × 每渠道的状态、错误、重试、回执</text>
+
+          <rect class="zone-hi" x="656" y="26" width="456" height="382" rx="4"/>
+          <text class="t-b" x="670" y="48">③ 渠道（可插拔）</text>
+          <text class="t-s" x="790" y="48">类型 + 实例；配置在页面上完成</text>
+
+          <rect class="box" x="672" y="66" width="196" height="46" rx="3"/>
+          <text class="t-b" x="684" y="86">站内</text>
+          <text class="t-s" x="684" y="103">写 NoticeService</text>
+
+          <rect class="box" x="900" y="66" width="196" height="46" rx="3"/>
+          <text class="t-b" x="912" y="86">IM 群机器人</text>
+          <text class="t-s" x="912" y="103">飞书 / 钉钉 / 企微</text>
+
+          <rect class="box" x="672" y="124" width="196" height="46" rx="3"/>
+          <text class="t-b" x="684" y="144">短信</text>
+          <text class="t-s" x="684" y="161">复用 SmsService</text>
+
+          <rect class="box" x="900" y="124" width="196" height="46" rx="3"/>
+          <text class="t-b" x="912" y="144">邮件</text>
+          <text class="t-s" x="912" y="161">公司 SMTP</text>
+
+          <rect class="box" x="672" y="182" width="196" height="46" rx="3"/>
+          <text class="t-b" x="684" y="202">Webhook</text>
+          <text class="t-s" x="684" y="219">通用模板 + HMAC</text>
+
+          <rect class="box" x="900" y="182" width="196" height="46" rx="3"/>
+          <text class="t-b" x="912" y="202">MCP 工具</text>
+          <text class="t-s" x="912" y="219">内部告警平台</text>
+
+          <rect class="zone-low" x="672" y="240" width="196" height="46" rx="3"/>
+          <text class="t-b" x="684" y="260">Alertmanager（P2）</text>
+          <text class="t-s" x="684" y="277">/api/v2/alerts</text>
+
+          <rect class="zone-low" x="900" y="240" width="196" height="46" rx="3"/>
+          <text class="t-b" x="912" y="260">代码级渠道 SPI（P2）</text>
+          <text class="t-s" x="912" y="277">私有协议、私有鉴权</text>
+
+          <rect class="box" x="672" y="306" width="424" height="58" rx="3"/>
+          <text class="t-b" x="684" y="327">配置页 · 设置 → 告警与通知</text>
+          <text class="t-s" x="684" y="345">渠道实例、路由规则、检测器阈值、静默、投递记录、测试发送</text>
+
+          <text class="t-mono" x="672" y="390">外部系统只经出口访问：Webhook 过 EgressGuard，密钥加密存</text>
+
+          <path class="ln" d="M206 93 H262" marker-end="url(#ah)"/>
+          <path class="ln" d="M206 163 H232 V90 H262" marker-end="url(#ah)"/>
+          <path class="ln" d="M206 233 H232 V90 H262" marker-end="url(#ah)"/>
+          <path class="ln" d="M206 303 H232 V90 H262" marker-end="url(#ah)"/>
+          <path class="ln-b" d="M439 114 V136" marker-end="url(#ahb)"/>
+          <path class="ln-b" d="M439 224 V246" marker-end="url(#ahb)"/>
+          <path class="ln" d="M439 308 V330" marker-end="url(#ah)"/>
+          <path class="ln-b" d="M616 277 H640 V89 H672" marker-end="url(#ahb)"/>
+          <path class="ln" d="M640 89 V265"/>
+          <path class="ln" d="M640 147 H672" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 205 H672" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 263 H672" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 89 H900" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 147 H900" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 205 H900" marker-end="url(#ah)"/>
+          <path class="ln" d="M640 263 H900" marker-end="url(#ah)"/>
+        </svg>
+      </div>
+      <figcaption>图 1　所有模块和检测器只调 <code>NotificationPublisher</code>；统一服务负责路由、收敛和异步投递；渠道按类型注册，页面配置实例。虚线是 P2 预留。</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <thead><tr><th>层</th><th>职责</th><th>不做什么</th></tr></thead>
+      <tbody>
+        <tr><td>产生</td><td>业务模块在事件发生时调用发布接口；检测器周期评估指标，条件成立时发布、消失时恢复</td><td>不决定发给谁、发到哪</td></tr>
+        <tr><td>决策</td><td>匹配路由、级别门槛、去重与聚合、静默、限流、重复提醒</td><td>不碰具体协议</td></tr>
+        <tr><td>投递</td><td>落库、异步队列、重试退避、失败降级、熔断、状态记录</td><td>不生成内容</td></tr>
+        <tr><td>渠道</td><td>把一个 <code>Notification</code> 渲染成该渠道的格式并发出去；测试发送</td><td>不判断该不该发</td></tr>
+        <tr><td>管理</td><td>渠道实例、路由、检测器阈值、静默、投递记录</td><td>不参与运行时判断</td></tr>
+      </tbody>
+    </table></div>
+    <h3>一次告警的完整流程</h3>
+    <ol class="steps">
+      <li><b>评估</b>：用量检测器每 5 分钟算一次个人额度，发现本月已用从 85% 走到 92%。</li>
+      <li><b>发布</b>：按 fingerprint <code>usage:user_quota:u123:2026-12</code> 调用发布接口；通知落库，状态 <code>firing</code>，级别 <code>major</code>。</li>
+      <li><b>路由</b>：命中「用量告警」规则，去向是当事人站内 + 管理员运维群。</li>
+      <li><b>投递</b>：站内按通知 id 幂等写入；IM 消息进队列，15 秒内发出。</li>
+      <li><b>记录</b>：两条投递从 <code>pending</code> 到 <code>sent</code>；失败按退避重试，连续失败触发熔断并降级站内。</li>
+      <li><b>恢复</b>：下个月额度重置，检测器条件不成立，调用 <code>resolve</code>；发一条「额度已重置」，原通知关闭。</li>
+    </ol>
+    <div class="note">分层约束：<code>NotificationPublisher</code> 声明在 <code>superagent-core</code>。worker-hub、platform 这些低层模块只依赖 core 的接口或事件，不依赖告警模块，避免把依赖方向抬上去。</div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>用量异常</h2>
+    <div class="stack-text prose">
+      <p>用量异常是本期第一优先级：它已经有数据、有现成阈值，只差「发出去」。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>检测器</th><th>数据来源</th><th>默认条件</th><th>级别</th><th>接收人</th></tr></thead>
+      <tbody>
+        <tr><td>个人月度额度</td><td><code>UserQuotaService</code>（已用金额 / 限额）</td><td>跨过 50 / 80 / 90 / 100%，每个档位每月一次</td><td>warning / major / major / critical</td><td>本人；100% 同时给管理员</td></tr>
+        <tr><td>公司月度额度</td><td><code>QuotaService</code></td><td>跨过 80 / 90 / 100%</td><td>major / major / critical</td><td>管理员</td></tr>
+        <tr><td>token 日消耗突增</td><td>token 用量与成本数据</td><td>当日消耗 &gt; 过去 7 日均值的 2 倍，且绝对值超过阈值</td><td>warning</td><td>管理员</td></tr>
+        <tr><td>任务成本超预算</td><td>任务成本与预算</td><td>成本 &gt; 预算的 80% / 100%</td><td>warning / major</td><td>任务发起人</td></tr>
+        <tr><td>单轮调用异常</td><td>每次模型调用的 token 与金额</td><td>单轮超过阈值（默认按公司日消耗的 10%）</td><td>info</td><td>管理员</td></tr>
+        <tr><td>额度即将用尽</td><td>额度与账单周期</td><td>剩余额度不足以支撑 3 天平均消耗</td><td>warning</td><td>管理员</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>评估方式</b>：周期评估为主（默认 5 分钟一次），额度这类有明确写入点的可以事件驱动、加 1 分钟去抖。评估按公司时区（默认 Asia/Shanghai）计算自然日和自然月。<b>阈值全部可配</b>，页面在「检测器」标签里；新增一个用量检测器只加一条配置和一段查询，不改投递层。</p>
+      <p><b>与现有额度提醒的关系</b>：<code>UserQuotaService</code> 现在的 50 / 80 / 90 / 100% 站内提醒保留语义，迁到统一组件后由「个人月度额度」检测器产生；P0 阶段两者可以并存，靠 <code>fingerprint</code> 去重，P1 完成后删掉旧路径。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>容量异常</h2>
+    <div class="stack-text prose">
+      <p>容量异常回答的是「平台还能不能干活」。这类告警更急，默认级别更高，且必须能自动恢复。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>检测器</th><th>数据来源</th><th>默认条件</th><th>级别</th><th>接收人</th></tr></thead>
+      <tbody>
+        <tr><td>Worker 离线</td><td><code>WorkerRegistry</code> 心跳</td><td>超过 2 个心跳周期没有心跳</td><td>major</td><td>管理员</td></tr>
+        <tr><td>Worker 容量满</td><td>在线 Worker 的剩余容量</td><td>可用容量为 0，或排队深度超过阈值</td><td>warning</td><td>管理员</td></tr>
+        <tr><td>任务排队积压</td><td>任务 store</td><td>pending 数超过阈值，或最老 pending 超过时限</td><td>warning</td><td>管理员</td></tr>
+        <tr><td>渠道连续发送失败</td><td><code>ChannelHealthService</code> / 出站队列</td><td>同一渠道连续失败 ≥ 5 次</td><td>major</td><td>管理员</td></tr>
+        <tr><td>出站队列积压</td><td><code>ChannelOutboxStore</code></td><td>pending 超过阈值，或最老 pending 超过 10 分钟</td><td>warning</td><td>管理员</td></tr>
+        <tr><td>存储不可用</td><td>MySQL / 文件存储健康检查</td><td>连接失败或写入失败</td><td>critical</td><td>管理员</td></tr>
+        <tr><td>模型 Provider 不可用</td><td>鉴权结果与连续失败</td><td>Key 失效、额度用尽、连续失败 ≥ 阈值</td><td>major</td><td>管理员</td></tr>
+        <tr><td>CLI 不可用</td><td>CLI 安装与版本检查</td><td>启动失败或版本不满足</td><td>warning</td><td>管理员</td></tr>
+        <tr><td>磁盘使用率</td><td>宿主机 / 数据目录</td><td>&gt; 85% warning，&gt; 95% critical</td><td>warning / critical</td><td>管理员</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">容量检测器读的都是已有的 store 和健康状态，不新增埋点；只有「磁盘」「存储可用性」需要在服务端补一个轻量检查。</div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>检测、去重与恢复</h2>
+    <div class="stack-text prose">
+      <p>告警好不好用，取决于「不重复、不遗漏、能恢复」，而不是渠道多少。</p>
+      <h3>fingerprint</h3>
+      <p>每个告警必须给出稳定的指纹，由检测器按「类型 + 主体」生成，不带时间戳：</p>
+      <ul class="tight">
+        <li><code>usage:user_quota:&lt;userId&gt;:&lt;yyyy-MM&gt;</code>——同一个人同一个月只有一个额度告警，档位变化只升级级别。</li>
+        <li><code>capacity:worker_offline:&lt;workerId&gt;</code>——一台机器离线只有一条，重启后重新计。</li>
+        <li><code>capacity:queue_backlog:&lt;queueKey&gt;</code>——同一个队列的积压只有一条。</li>
+      </ul>
+      <h3>收敛与重复提醒</h3>
+      <p>同一 <code>fingerprint</code> 在 <code>firing</code> 期间只保留一条通知：<code>count</code> 累加、<code>lastAt</code> 更新，不新建、不重复打扰。到了 <code>repeatInterval</code>（默认 30 分钟，critical 可配 10 分钟）还没恢复，才再发一次提醒。</p>
+      <h3>恢复</h3>
+      <p>检测器下一次评估发现条件不成立，调用 <code>resolve(fingerprint)</code>：通知状态置为 <code>resolved</code>，按配置发一条恢复消息（默认发，避免「只知道出事、不知道好了」）。恢复消息沿用原通知的接收人和渠道，不重新路由。</p>
+      <h3>聚合</h3>
+      <p>同一路由、同一 <code>groupKey</code>（默认取 <code>source + labels.component</code>）、在 <code>groupingWindow</code>（默认 5 分钟）内产生的多条告警合并成一条摘要，例如「3/10 台 Worker 离线」。合并只影响「发几条」，不影响每条告警自己的状态。</p>
+      <h3>静默与限流</h3>
+      <p>维护窗口内告警照常产生、照常 firing，只是不投递；窗口结束后仍在 firing 的补发一次。每个渠道实例有每小时上限（默认 60 条），超出的合并成一条「本小时还有 N 条」的摘要，避免打爆群。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>路由与接收人</h2>
+    <div class="stack-text prose">
+      <p>路由把「一条通知」映射到「几个渠道实例」。默认规则先能跑，复杂规则后加。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>规则</th><th>匹配</th><th>默认去向</th></tr></thead>
+      <tbody>
+        <tr><td>告警默认</td><td><code>kind = alert</code>，<code>severity ≥ warning</code></td><td>站内 + 管理员配置的默认渠道（通常是运维群）</td></tr>
+        <tr><td>严重告警</td><td><code>severity = critical</code></td><td>默认渠道 + 短信（若配置）</td></tr>
+        <tr><td>用量告警</td><td><code>source = usage.*</code></td><td>当事人（站内）+ 管理员（100% 时）</td></tr>
+        <tr><td>容量告警</td><td><code>source = capacity.*</code></td><td>管理员 + 运维群</td></tr>
+        <tr><td>通知默认</td><td><code>kind = notice</code></td><td>当事人（站内）</td></tr>
+        <tr><td>自定义</td><td>按 <code>source</code> 前缀 / <code>labels</code> / 级别</td><td>管理员在页面上配</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>匹配优先级</b>：越具体的规则越先命中——<code>source + labels</code> &gt; <code>source</code> &gt; <code>severity</code> &gt; 默认。一条通知可以命中多条规则，取并集，但同一渠道实例只投一次。</p>
+      <p><b>接收人解析</b>：<code>target = user</code> 时按用户 id 找站内、短信、私信；<code>target = group</code> 时用渠道实例自带的群/机器人；<code>target = endpoint</code> 时直接用实例配置的 URL 或工具。管理员指 <code>ADMIN</code> / <code>OWNER</code>；部门负责人要等组织架构的负责人字段落地，列为 P2。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>投递渠道与可插拔</h2>
+    <div class="stack-text prose">
+      <p>可插拔分两层：<b>配置级适配器</b>覆盖大多数公司，<b>代码级 SPI</b> 留给私有协议。不要一上来就给每家写一个插件。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>渠道类型</th><th>target</th><th>配置</th><th>说明</th><th>阶段</th></tr></thead>
+      <tbody>
+        <tr><td><code>inapp</code></td><td>user</td><td>无</td><td>写 <code>NoticeService</code>，按通知 id 幂等，避免和现有站内项重复</td><td>P0</td></tr>
+        <tr><td><code>im_bot</code></td><td>group</td><td>Webhook URL、签名密钥</td><td>飞书 / 钉钉 / 企业微信自定义机器人；markdown 不支持时降级为纯文本</td><td>P0</td></tr>
+        <tr><td><code>sms</code></td><td>user</td><td>复用公司短信配置、模板</td><td>只对个人；内容模板 + 变量，变量只做替换</td><td>P1</td></tr>
+        <tr><td><code>email</code></td><td>user / group</td><td>SMTP、发件人、收件人</td><td>公司自己的邮件服务器</td><td>P1</td></tr>
+        <tr><td><code>webhook</code></td><td>endpoint</td><td>URL、方法、headers、body 模板、成功判定、HMAC</td><td>最通用的出口；URL 必须过 <code>EgressGuard</code></td><td>P0</td></tr>
+        <tr><td><code>mcp_tool</code></td><td>endpoint</td><td>连接器、工具名、参数映射</td><td>公司内部告警平台已经以 MCP 暴露时直接调，照 <code>McpRequirementSource</code> 的模式</td><td>P1</td></tr>
+        <tr><td><code>alertmanager</code></td><td>endpoint</td><td>Alertmanager 地址、鉴权</td><td>把告警推给公司统一的 Alertmanager 做收敛</td><td>P2</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>配置级为什么能覆盖大多数公司</h3>
+    <div class="stack-text prose">
+      <p>公司告警系统的差异集中在四件事：<b>地址、鉴权、报文格式、工具名</b>。通用 Webhook 用「URL + headers + JSON 模板 + 成功判定 + HMAC」覆盖前三件；MCP 工具用「连接器 + 工具 + 参数映射」覆盖第四件。两者都不需要写代码，也不受渠道升级影响。真正需要代码的只剩私有协议、私有加密、需要回执闭环的场景，那是 P2 的 SPI。</p>
+    </div>
+
+    <h3>代码级 SPI</h3>
+    <pre class="code"><code>public interface NotificationChannel {
+    String type();                          // im_bot / sms / webhook / mcp_tool / ...
+    ChannelDescriptor describe();           // 名称、配置字段、能力（target、级别、markdown、回执）
+    void send(DeliveryContext ctx);         // alert/notice、实例配置、目标、渲染后的内容
+    void test(ChannelInstance instance);    // 配置页的「测试发送」
+}</code></pre>
+
+    <h3>内容渲染</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>字段</th><th>站内</th><th>IM 群机器人</th><th>短信</th><th>Webhook / MCP</th></tr></thead>
+      <tbody>
+        <tr><td>标题</td><td>卡片标题</td><td>首行加粗</td><td>模板变量</td><td><code>title</code></td></tr>
+        <tr><td>正文</td><td>正文</td><td>markdown；不支持时纯文本</td><td>截断到模板长度</td><td><code>summary</code></td></tr>
+        <tr><td>级别</td><td>标签颜色</td><td>文字前缀（严重 / 警告）</td><td>模板前缀</td><td><code>severity</code></td></tr>
+        <tr><td>链接</td><td>可点击</td><td>末尾附链接</td><td>只放短链或省略</td><td><code>url</code></td></tr>
+        <tr><td>labels</td><td>详情里展开</td><td>只带关键字段</td><td>不展示</td><td>原样 JSON</td></tr>
+        <tr><td>恢复</td><td>同一条更新状态</td><td>「已恢复」后缀</td><td>恢复模板</td><td><code>status=resolved</code></td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>短信按条计费</b>（默认 70 字一条），正文只放「谁、什么事、去哪看」，不放 labels 和长链接；同一 fingerprint 的恢复消息不单独计费式重发，优先合并。渲染由渠道适配器负责，通知内容本身不感知渠道。</p>
+    </div>
+
+    <div class="stack-text prose">
+      <p>实现按 Spring bean 注册，和现在的 <code>ChannelSender</code> 一样按 <code>type()</code> 取；<code>describe()</code> 返回的字段定义驱动前端动态表单，新增渠道不用改页面。P2 再把需要独立发布的渠道抽成 <code>superagent-plugins/notify-*</code> 模块，沿用 <code>PluginBoundaryTest</code> 守边界。</p>
+      <p><b>能力声明与降级</b>：渠道声明 <code>targets</code>、<code>minSeverity</code>、<code>markdown</code>、<code>card</code>、<code>ack</code>。不支持 markdown 就发纯文本，不支持卡片就发文本，不支持回执就只记 <code>sent</code>；不要让渠道差异渗到通知内容里。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>配置页面</h2>
+    <div class="stack-text prose">
+      <p>入口：<b>设置 → 告警与通知</b>，五个标签。管理员配置，普通成员只能看自己的通知和投递结果。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>标签</th><th>内容</th><th>关键操作</th></tr></thead>
+      <tbody>
+        <tr><td>渠道</td><td>渠道实例列表：名称、类型、目标、启用、最低级别、最近成功/失败</td><td>添加（选类型 → 动态表单）、编辑、启停、<b>测试发送</b>、删除</td></tr>
+        <tr><td>规则</td><td>默认路由 + 自定义规则：匹配条件、去向实例、聚合窗口、重复间隔、限流</td><td>新增规则、调整优先级、预览命中结果</td></tr>
+        <tr><td>检测器</td><td>用量与容量检测器：开关、阈值、评估周期、最近一次值和评估时间</td><td>改阈值、临时停用、立即评估一次</td></tr>
+        <tr><td>静默</td><td>维护窗口：匹配条件、起止时间、原因</td><td>新建、提前结束</td></tr>
+        <tr><td>记录</td><td>通知/告警列表与投递明细：状态、尝试次数、错误、发送时间</td><td>筛选（kind / severity / source / 状态）、查看详情、手动重试</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>表单不写死</b>：渠道配置由 <code>describe()</code> 的字段定义渲染，密钥字段只写不读、接口返回掩码。<b>测试发送</b>走真实渠道但只发给测试目标，不产生业务通知，结果直接回显。</p>
+      <p><b>权限</b>：渠道、规则、检测器、静默只有管理员可改；记录页管理员看全部，成员只看与自己相关的；所有配置变更写审计。</p>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>数据表</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>notification</code></td><td>通知与告警本体：kind、source、severity、标题、正文、链接、labels、fingerprint、状态、count、首末时间、recipient</td><td>所有查询带 <code>company_id</code>；<code>(company_id, fingerprint, status)</code> 上唯一约束，保证一条告警只有一个 firing 实例；按 <code>(company_id, created_at)</code> 建索引</td></tr>
+        <tr><td><code>notification_delivery</code></td><td>每条通知在每个渠道实例上的投递：状态、尝试次数、下次时间、错误、发送时间、回执</td><td><code>(company_id, notification_id, channel_instance_id, target)</code> 唯一；<code>(status, next_at)</code> 索引给队列扫描</td></tr>
+        <tr><td><code>notification_channel</code></td><td>渠道实例：类型、名称、目标、加密配置、启用、最低级别、连续失败、最近成功/错误</td><td><code>company_id</code>；密钥列只存密文</td></tr>
+        <tr><td><code>notification_route</code></td><td>路由：匹配条件（JSON）、去向实例、聚合窗口、重复间隔、限流</td><td><code>company_id</code>；<code>priority</code> 决定匹配顺序</td></tr>
+        <tr><td><code>notification_detector</code></td><td>检测器：key、开关、阈值（JSON）、周期、最近评估时间与值</td><td><code>(company_id, key)</code> 唯一</td></tr>
+        <tr><td><code>notification_silence</code></td><td>静默窗口：匹配条件、起止、原因、创建人</td><td><code>company_id</code></td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">全部表带 <code>company_id</code>，所有查询用 <code>TenantContext.require()</code> 过滤；后台任务在 <code>TenantContext.run(companyId, …)</code> 里执行。不新增全局表。</div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>API</h2>
+    <div class="note">下表的 <code>/api/v1/notifications/*</code> 是本文设计的接口，尚未实现；当前已实现、可直接验证的是站内这一套 <code>/api/v1/notices</code>（列表、统计、done / ignore / reopen / read-all，见第 2.2 节）。统一组件落地时，站内接口按通知 id 幂等接入，不另起一套。</div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>方法</th><th>路径</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>GET / POST</td><td><code>/api/v1/notifications/channels</code></td><td>渠道实例列表、新建</td></tr>
+        <tr><td>PUT / DELETE</td><td><code>/api/v1/notifications/channels/{id}</code></td><td>编辑、删除（密钥只写不读）</td></tr>
+        <tr><td>POST</td><td><code>/api/v1/notifications/channels/{id}/test</code></td><td>测试发送</td></tr>
+        <tr><td>GET / POST</td><td><code>/api/v1/notifications/routes</code></td><td>路由列表、新建</td></tr>
+        <tr><td>PUT / DELETE</td><td><code>/api/v1/notifications/routes/{id}</code></td><td>编辑、删除</td></tr>
+        <tr><td>GET / PUT</td><td><code>/api/v1/notifications/detectors</code></td><td>检测器配置与阈值</td></tr>
+        <tr><td>POST</td><td><code>/api/v1/notifications/silences</code></td><td>新建静默窗口</td></tr>
+        <tr><td>GET</td><td><code>/api/v1/notifications</code></td><td>通知/告警列表（按 kind、severity、source、状态筛选）</td></tr>
+        <tr><td>GET</td><td><code>/api/v1/notifications/{id}</code></td><td>详情与投递明细</td></tr>
+        <tr><td>POST</td><td><code>/api/v1/notifications/{id}/retry</code></td><td>手动重试失败的投递</td></tr>
+        <tr><td>POST</td><td><code>/api/v1/notifications/inbound/{token}</code></td><td>外部告警入站（P2）</td></tr>
+      </tbody>
+    </table></div>
+    <pre class="code"><code>public interface NotificationPublisher {
+    /** 发布一条告警；同一 fingerprint 在 firing 期间复用同一条。返回通知 id。 */
+    String raise(NotificationDraft draft);
+
+    /** 条件消失：关闭告警，按配置发一条恢复消息。 */
+    void resolve(String fingerprint, String note);
+
+    /** 一次性通知，没有 fingerprint，不参与收敛。 */
+    String notice(NoticeDraft draft);
+}</code></pre>
+    <div class="stack-text prose">
+      <p>调用方只描述「发生了什么」，不关心渠道。一个用量告警的例子：</p>
+    </div>
+    <pre class="code"><code>publisher.raise(NotificationDraft.alert()
+        .source("usage.user_quota")
+        .severity(Severity.MAJOR)
+        .fingerprint("usage:user_quota:" + userId + ":" + month)
+        .title("本月额度已用 92%")
+        .body("限额 $200，已用 $184；达到 100% 后将停止新对话和新任务。")
+        .label("userId", userId)
+        .recipient(userId)
+        .link("/usage")
+        .build());</code></pre>
+    <div class="stack-text prose">
+      <p>模块之间不通过 HTTP 报事件：<code>NotificationPublisher</code> 是 core 里的 Java 接口，低层模块直接注入或发布 <code>NotificationEvents</code>。HTTP 只服务页面和外部入站。</p>
+    </div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>可靠性与风暴控制</h2>
+    <div class="stack-text prose">
+      <p>投递语义是 <b>至少一次</b>，靠唯一键做幂等；不追求 exactly-once。</p>
+      <ul class="tight">
+        <li><b>落库再发</b>：调用方只写通知和投递记录，返回即成功；发送由后台按 15 秒一批扫描，业务不被渠道阻塞。</li>
+        <li><b>重试与退避</b>：沿用现有渠道队列的节奏——30 秒、2 分钟、10 分钟、1 小时，最多 8 次；之后进死信，记录页可见、可手动重试。</li>
+        <li><b>多实例</b>：领取时把状态置为 <code>sending</code> 并写 <code>locked_at</code>；不需要选主，任何实例都能接。</li>
+        <li><b>降级</b>：外部渠道失败先重试；连续失败达到阈值就熔断该实例，降级到站内，并产生一条「告警渠道不可用」的站内告警。</li>
+        <li><b>自监控不递归</b>：告警组件自身的投递失败率超过阈值时，只发站内给管理员，不再往外发，避免「告警发不出去 → 再告警 → 再失败」。</li>
+        <li><b>重启恢复</b>：所有状态在库里，重启后 pending / 到期的投递继续；已 sent 的不重发。</li>
+        <li><b>保留期</b>：<code>notification</code> 默认 180 天，<code>notification_delivery</code> 默认 90 天，可按公司配置；清理任务在租户上下文里跑。</li>
+      </ul>
+    </div>
+    <div class="note">风暴控制的三道闸：fingerprint 收敛 → 聚合窗口 → 每渠道限流。三道都失效时，熔断兜底。</div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>安全与多租户</h2>
+    <div class="stack-text prose">
+      <ul class="tight">
+        <li><b>租户隔离</b>：所有表带 <code>company_id</code>，查询 fail-closed；A 公司的渠道配置、告警内容、投递记录对 B 公司不可见、不可用。</li>
+        <li><b>密钥</b>：渠道的 token、签名密钥、SMTP 密码用 <code>SecretCipher</code> 加密，存在 <code>ConnectorCredentialStore</code> 或渠道表的密文列；接口只返回掩码，日志不打印。</li>
+        <li><b>出站 SSRF</b>：通用 Webhook 的 URL 必须过 <code>EgressGuard</code>，默认禁止内网地址；确需访问内网时由管理员显式放行并审计。</li>
+        <li><b>模板注入</b>：body / 标题模板只做变量替换（<code>{{title}}</code>、<code>{{labels.component}}</code>），不执行表达式、不拼接代码。</li>
+        <li><b>入站（P2）</b>：每个公司一个接入令牌（只存哈希），支持 HMAC、时间戳、nonce 防重放；解析失败只记录不回显内部错误。</li>
+        <li><b>限流</b>：渠道维度限流，防止一个检测器配错打爆短信费用；短信渠道默认更低的每小时上限。</li>
+        <li><b>审计</b>：渠道增删改、测试发送、手动重试、静默窗口、阈值变更都写审计事件。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>模块与代码落位</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模块</th><th>层</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent-core</code></td><td>L0</td><td><code>com.superagent.core.notify</code>：<code>Notification</code>、<code>NotificationKind</code>、<code>Severity</code>、<code>Status</code>、<code>ChannelInstance</code>、<code>Route</code>、<code>Silence</code>、<code>Detector</code> 记录；store 接口；<code>NotificationPublisher</code> 接口；<code>NotificationEvents</code></td></tr>
+        <tr><td><code>superagent-api</code></td><td>L0</td><td>请求/响应 DTO、<code>ApiPaths</code> 里的路径常量</td></tr>
+        <tr><td><code>superagent-notify</code>（新）</td><td>L3</td><td>统一服务：路由、去重、聚合、静默、限流；投递 worker；渠道注册表与适配器（站内 / IM / 短信 / 邮件 / Webhook / MCP）；用量与容量检测器；配置服务</td></tr>
+        <tr><td><code>superagent-storage</code></td><td>L1</td><td>上述 store 的 JDBC 实现（MySQL）</td></tr>
+        <tr><td><code>superagent-web</code></td><td>L5</td><td>管理端与用户端控制器；只做 HTTP 映射</td></tr>
+        <tr><td><code>superagent-ui</code></td><td>L5</td><td>「设置 → 告警与通知」页面；渠道配置表单由 <code>describe()</code> 驱动</td></tr>
+        <tr><td><code>superagent-server</code></td><td>L6</td><td>装配、默认配置（评估周期、重复间隔、限流、保留期）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>为什么新开模块</b>：它要同时用到 platform 的密钥、设置、连接器、短信，worker-hub 的在线状态，以及 core 的 store；放在 <code>superagent-platform</code> 会把投递和检测都堆进 L2，放在 <code>superagent-event</code> 又会让告警依赖消息渠道。新模块 L3 只向下依赖，职责完整。</p>
+      <p><b>低层模块怎么报</b>：worker-hub（L2）、platform（L2）不能依赖 L3 的 notify，所以它们注入 core 的 <code>NotificationPublisher</code> 或发布 <code>NotificationEvents</code>；task（L3）、event（L4）同样走 core 接口。依赖方向始终向下，<code>PluginBoundaryTest</code> 的边界规则不被破坏。</p>
+    </div>
+  </section>
+
+  <section id="s17">
+    <h2><span class="num">17</span>分期与验收</h2>
+    <ol class="phases">
+      <li>
+        <span class="ph">P0</span>
+        <div>
+          <b>能发出去，可查</b>
+          <span>模型与表、<code>NotificationPublisher</code>、路由（默认 + 级别）、投递队列与记录、站内 + 飞书/钉钉/企微群机器人 + 通用 Webhook、配置页（渠道 / 规则 / 记录）、4 个检测器（个人额度、Worker 离线、渠道连续失败、任务排队积压）、测试发送。</span>
+        </div>
+      </li>
+      <li>
+        <span class="ph">P1</span>
+        <div>
+          <b>像一套告警系统</b>
+          <span>短信与邮件、MCP 工具渠道、按 source / labels 的路由、聚合 / 重复提醒 / 静默 / 限流、token 突增与容量满等剩余检测器、检测器阈值页、通知类接入统一投递（站内由 <code>NoticeService</code> 承接并按通知 id 幂等）。</span>
+        </div>
+      </li>
+      <li>
+        <span class="ph">P2</span>
+        <div>
+          <b>接公司现有体系</b>
+          <span>Alertmanager 兼容推送、外部告警入站（令牌 + 字段映射 + 转待办/任务）、回执与 ack、部门负责人接收、代码级渠道插件。</span>
+        </div>
+      </li>
+    </ol>
+    <h3>验收</h3>
+    <div class="stack-text prose">
+      <ul class="tight">
+        <li><b>用量</b>：把某用户额度调到接近已用，依次跨过 50 / 80 / 90 / 100%，每个档位只发一次；站内和配置的 IM 群都能收到；投递记录能看到每次状态。</li>
+        <li><b>容量</b>：停掉一个 Worker，两个心跳周期内产生 major 告警；恢复后产生 resolved；反复停启不重复刷屏。</li>
+        <li><b>渠道</b>：配一个返回 500 的 Webhook，测试发送在页面显示错误；连续失败后熔断并降级站内。</li>
+        <li><b>隔离</b>：A 公司配的渠道和产生的告警，B 公司看不到、发不出去。</li>
+        <li><b>安全</b>：密钥接口只回掩码；指向内网的 Webhook 被 <code>EgressGuard</code> 拒绝；模板里的表达式不被执行。</li>
+        <li><b>恢复</b>：服务重启后 pending 投递继续，已 sent 的不重发；限流超出的合并成摘要而不是丢弃。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s18">
+    <h2><span class="num">18</span>风险与待定</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>判断</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>默认阈值噪音大</td><td>用量和容量的合理值因公司而异，写死一定有人嫌吵</td><td>阈值全部可配；P0 先用保守默认；提供静默和聚合，先上线再按公司调</td></tr>
+        <tr><td>渠道格式差异</td><td>三家群机器人的签名、字段、markdown 支持都不同</td><td>先做飞书 / 钉钉 / 企微三家，其余走通用 Webhook；能力声明 + 降级</td></tr>
+        <tr><td>MCP 渠道的鉴权</td><td>服务端调用用公司级凭据还是管理员个人凭据，影响审计和权限</td><td>建议公司级凭据，调用记录写公司审计；个人凭据只在明确需要时代填</td></tr>
+        <tr><td>通知与 <code>NoticeService</code> 的边界</td><td>P0 两套并存有双写和重复打扰风险</td><td>P0 站内渠道按通知 id 幂等；P1 把通知类统一到新投递，删除旧路径</td></tr>
+        <tr><td>是否自动处置</td><td>用户可能期望「额度满了自动停」「Worker 满了自动扩容」</td><td>本期只通知，不自动改业务；自动处置属于另一个策略引擎，单独设计</td></tr>
+        <tr><td>入站告警的归属</td><td>外部告警进来后给管理员、建待办还是建任务</td><td>P2 再定；模型上先按 <code>notice</code> / <code>alert</code> 两种入口预留</td></tr>
+        <tr><td>保留期与合规</td><td>告警正文可能带用户、任务、成本信息</td><td>默认 180 / 90 天；正文只放必要字段，详情走链接回原页面</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>告警与通知 · v0.2</span>
+    <span>站内通知已实现 · 外发与检测器为方案 · 实现后按代码现状回填进度</span>
+  </footer>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -881,32 +881,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return model != null && model.startsWith(com.superagent.api.provider.ChatModelsDto.LOCAL_PREFIX);
     }
 
-    /**
-     * What {@code user} may also pick for a chat that runs on their own computer: each CLI there that runs here, on its
-     * own sign-in and default model (v0.4 §7), whether or not the company has a key for it; then each model its account
-     * there lists, for a CLI that can list them.
-     */
-    public List<com.superagent.api.provider.ChatModelsDto.Model> ownComputerModels(String user) {
-        if (placement == null) {
-            return List.of();
-        }
-        List<com.superagent.api.provider.ChatModelsDto.Model> all = new ArrayList<>();
-        placement.runnersOnTheirComputer(user).stream()
-                .filter(cli -> runners.containsKey(AgentType.fromString(cli))
-                        && runners.get(AgentType.fromString(cli)).runsOnOwnSignIn())
-                .forEach(cli -> {
-                    String id = com.superagent.api.provider.ChatModelsDto.LOCAL_PREFIX + cli;
-                    all.add(ownComputerModel(id, cli));
-                    placement.modelsOnTheirComputer(user, cli).forEach(m -> all.add(ownComputerModel(id + "/" + m, cli)));
-                });
-        return List.copyOf(all);
-    }
-
-    private static com.superagent.api.provider.ChatModelsDto.Model ownComputerModel(String id, String cli) {
-        return new com.superagent.api.provider.ChatModelsDto.Model(id, cli, "local",
-                com.superagent.api.provider.ChatModelsDto.OWN_COMPUTER, null, null, List.of());
-    }
-
     /** Display / tests without a payer: same as {@link #resolveModel(Agent, String)} with no user filter. */
     public String resolveModel(Agent agent) {
         return resolveModel(agent, null);

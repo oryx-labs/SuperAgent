@@ -71,6 +71,20 @@ public class ProjectService implements ProjectAccess {
         this.repoPaths = repoPaths;
     }
 
+    // Department visibility: a project with departments can be read by the people in them.
+    private com.superagent.core.project.ProjectDepartmentStore visibility;
+    private com.superagent.core.org.OrgStore org; // null in tests: no department lookup
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setVisibility(com.superagent.core.project.ProjectDepartmentStore visibility) {
+        this.visibility = visibility;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOrg(com.superagent.core.org.OrgStore org) {
+        this.org = org;
+    }
+
     // Lazy: the lead's maker (the agent module) itself reads projects.
     private org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads; // null in tests: no lead agent
 
@@ -109,13 +123,21 @@ public class ProjectService implements ProjectAccess {
     /** The user's projects: active ones first, then archived, most recently changed first. */
     public List<ProjectDto> list(String user) {
         Set<String> mine = new LinkedHashSet<>(store.projectsOf(user));
+        Set<String> departments = visibleDepartments(user);
+        if (!departments.isEmpty()) {
+            visibility.all().forEach((projectId, ids) -> {
+                if (ids.stream().anyMatch(departments::contains)) {
+                    mine.add(projectId);
+                }
+            });
+        }
         return store.list().stream().filter(p -> mine.contains(p.id()))
                 .sorted(Comparator.comparing(Project::archived).thenComparing(Project::updatedAt, Comparator.reverseOrder()))
                 .map(p -> toDto(p, user)).toList();
     }
 
     public ProjectDto get(String id, String user) {
-        return toDto(requireMember(id, user), user);
+        return toDto(requireVisible(id, user), user);
     }
 
     public ProjectDto update(String id, String user, String name, String description) {
@@ -469,8 +491,10 @@ public class ProjectService implements ProjectAccess {
             return false;
         }
         List<String> mine = store.projectsOf(user);
-        return items.projectOf(kind, itemId).map(mine::contains).orElse(false)
-                || (kind == ProjectItemKind.FILE && folders.projectsOfFile(itemId).stream().anyMatch(mine::contains));
+        Set<String> departments = visibleDepartments(user);
+        java.util.function.Predicate<String> visible = pid -> mine.contains(pid) || inItsDepartments(pid, departments);
+        return items.projectOf(kind, itemId).filter(visible::test).isPresent()
+                || (kind == ProjectItemKind.FILE && folders.projectsOfFile(itemId).stream().anyMatch(visible::test));
     }
 
     @Override
@@ -603,6 +627,45 @@ public class ProjectService implements ProjectAccess {
         return store.find(id).orElseThrow(() -> new ProjectNotFoundException(id));
     }
 
+    /** Reading: a member, or someone in one of the project's departments. Changing anything still needs membership. */
+    private Project requireVisible(String id, String user) {
+        Project p = require(id);
+        if (user == null || (!store.projectsOf(user).contains(id) && !inItsDepartments(id, visibleDepartments(user)))) {
+            throw new ProjectNotFoundException(id); // someone else's project reads as "not found"
+        }
+        return p;
+    }
+
+    /** The departments the person is in; empty when the project has no departments or the organisation isn't wired. */
+    private Set<String> visibleDepartments(String user) {
+        if (visibility == null || org == null || user == null) {
+            return Set.of();
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        org.memberships().stream().filter(m -> m.userId().equals(user)).forEach(m -> ids.add(m.departmentId()));
+        return ids;
+    }
+
+    private boolean inItsDepartments(String projectId, Set<String> departments) {
+        return visibility != null && !departments.isEmpty()
+                && visibility.list(projectId).stream().anyMatch(departments::contains);
+    }
+
+    /** The owner decides who else may read the project: the departments they pick, empty for members only. */
+    public ProjectDto setDepartments(String id, String user, List<String> departmentIds) {
+        Project p = requireOwner(id, user);
+        if (visibility != null) {
+            Set<String> known = new LinkedHashSet<>();
+            if (org != null) {
+                org.departments().forEach(d -> known.add(d.id()));
+            }
+            List<String> chosen = (departmentIds == null ? List.<String>of() : departmentIds).stream()
+                    .filter(known::contains).distinct().toList();
+            visibility.save(id, chosen);
+        }
+        return toDto(p, user);
+    }
+
     private Project requireMember(String id, String user) {
         Project p = require(id);
         if (user == null || !store.projectsOf(user).contains(id)) {
@@ -637,9 +700,19 @@ public class ProjectService implements ProjectAccess {
                 .toList();
         String lead = leadOf(p.id());
         return new ProjectDto(p.id(), p.name(), p.description(), p.owner(), displayName(p.owner()),
-                p.status().name().toLowerCase(), Objects.equals(p.owner(), viewer), members, lead,
+                p.status().name().toLowerCase(), Objects.equals(p.owner(), viewer), members, departmentsOf(p.id()), lead,
                 items.items(ProjectItemKind.TASK, p.id()).size(), filesIn(p.id()).size(),
                 p.createdAt(), p.updatedAt(), p.archivedAt());
+    }
+
+    private List<ProjectDto.Department> departmentsOf(String projectId) {
+        if (visibility == null || org == null) {
+            return List.of();
+        }
+        Map<String, String> names = new HashMap<>();
+        org.departments().forEach(d -> names.put(d.id(), d.name()));
+        return visibility.list(projectId).stream().map(id -> new ProjectDto.Department(id, names.getOrDefault(id, id)))
+                .toList();
     }
 
     /** The project's lead agent (the one agent it has), or null. */

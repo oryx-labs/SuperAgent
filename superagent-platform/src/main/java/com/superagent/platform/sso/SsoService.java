@@ -1,0 +1,126 @@
+package com.superagent.platform.sso;
+
+import com.superagent.api.sso.SsoProviderDto;
+import com.superagent.core.audit.AuditRecorder;
+import com.superagent.core.error.ForbiddenException;
+import com.superagent.core.tenant.Company;
+import com.superagent.core.tenant.CompanyStore;
+import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.user.IdentityNotLinkedException;
+import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentityStore;
+import com.superagent.core.user.UserStore;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Signing in through an external identity provider. The company is chosen on the sign-in page; the handshake carries
+ * a one-time, ten-minute state so a callback cannot be replayed or pointed at another company. The provider's subject
+ * is then matched to the binding an administrator made — nothing is created or matched by phone or email, so a wrong
+ * match cannot hand someone another person's account.
+ */
+@Service
+public class SsoService {
+
+    static final Duration STATE_TTL = Duration.ofMinutes(10);
+
+    private final List<SsoClient> clients;
+    private final UserIdentityStore identities;
+    private final UserStore users;
+    private final CompanyStore companies;
+    private AuditRecorder audit; // null in tests: nothing to record
+
+    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+
+    record Pending(String companyId, String provider, String redirectUri, Instant expiresAt) {
+    }
+
+    /** Whose session the callback may make, and in which company. */
+    public record SignedIn(String companyId, User user) {
+    }
+
+    public SsoService(List<SsoClient> clients, UserIdentityStore identities, UserStore users, CompanyStore companies) {
+        this.clients = clients;
+        this.identities = identities;
+        this.users = users;
+        this.companies = companies;
+    }
+
+    @Autowired(required = false)
+    void setAudit(AuditRecorder audit) {
+        this.audit = audit;
+    }
+
+    /** The methods this company turned on; an unknown or disabled one is simply absent. */
+    public List<SsoProviderDto> providers(String companyId) {
+        if (companyId == null || companyId.isBlank()) {
+            return List.of();
+        }
+        return TenantContext.call(companyId, () -> clients.stream().filter(SsoClient::ready)
+                .map(c -> new SsoProviderDto(c.provider(), c.label())).toList());
+    }
+
+    /** @return where to send the browser */
+    public String start(String companyId, String provider, String redirectUri) {
+        SsoClient client = client(provider);
+        Company company = companies.find(companyId)
+                .filter(Company::enabled)
+                .orElseThrow(() -> new IllegalArgumentException("组织不可用"));
+        if (!TenantContext.call(company.id(), client::ready)) {
+            throw new IllegalArgumentException("该登录方式未开启");
+        }
+        String state = UUID.randomUUID().toString().replace("-", "");
+        prune();
+        pending.put(state, new Pending(company.id(), client.provider(), redirectUri, Instant.now().plus(STATE_TTL)));
+        return client.authorizeUrl(redirectUri, state);
+    }
+
+    /** The company and the employee behind a completed handshake; refuses when nobody is linked to that identity. */
+    public SignedIn callback(String provider, String state, String code) {
+        Pending p = state == null || state.isBlank() ? null : pending.remove(state);
+        if (p == null || !p.provider().equals(provider) || p.expiresAt().isBefore(Instant.now())) {
+            throw new IllegalArgumentException("登录请求已过期，请重试");
+        }
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException("身份提供方没有返回授权码");
+        }
+        return TenantContext.call(p.companyId(), () -> {
+            SsoClient client = client(provider);
+            SsoIdentity identity;
+            try {
+                identity = client.exchange(code, p.redirectUri());
+            } catch (Exception e) {
+                throw new IllegalStateException("身份提供方登录失败", e);
+            }
+            User user = identities.find(provider, identity.externalId())
+                    .flatMap(binding -> users.findById(binding.userId()))
+                    .orElseThrow(() -> new IdentityNotLinkedException(
+                            "你的账号还没有和" + client.label() + "关联，请联系管理员绑定后再登录"));
+            if (!user.enabled()) {
+                throw new ForbiddenException("账号已停用，无法登录");
+            }
+            if (audit != null) {
+                audit.record(user.id(), "auth.login", "user", user.id(), user.username(),
+                        "method=sso-" + provider);
+            }
+            return new SignedIn(p.companyId(), user);
+        });
+    }
+
+    private SsoClient client(String provider) {
+        return clients.stream().filter(c -> c.provider().equals(provider)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("不支持的登录方式：" + provider));
+    }
+
+    private void prune() {
+        Instant now = Instant.now();
+        pending.values().removeIf(p -> p.expiresAt().isBefore(now));
+    }
+}

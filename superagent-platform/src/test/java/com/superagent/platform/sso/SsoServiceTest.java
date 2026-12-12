@@ -1,0 +1,125 @@
+package com.superagent.platform.sso;
+
+import com.superagent.core.tenant.Company;
+import com.superagent.core.tenant.CompanyStore;
+import com.superagent.core.user.IdentityNotLinkedException;
+import com.superagent.core.user.User;
+import com.superagent.core.user.UserIdentity;
+import com.superagent.core.user.UserIdentityStore;
+import com.superagent.core.user.UserSource;
+import com.superagent.core.user.UserStore;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** SSO: only configured providers are offered, the state is single use, and only a bound identity may sign in. */
+class SsoServiceTest {
+
+    private final FakeClient client = new FakeClient();
+    private final List<UserIdentity> bindings = new ArrayList<>();
+    private final Map<String, User> users = new LinkedHashMap<>();
+    private final Map<String, Company> companies = new LinkedHashMap<>();
+    private final SsoService service =
+            new SsoService(List.of(client), new FakeIdentities(), new FakeUsers(), new FakeCompanies());
+
+    SsoServiceTest() {
+        companies.put("acme", new Company("acme", "Acme", true, null, null, null, null, "owner",
+                Instant.now(), Instant.now()));
+        users.put("u1", new User("u1", "ada", "Ada", Set.of("USER"), true, null, null, null, UserSource.LOCAL,
+                Instant.now(), Instant.now()));
+    }
+
+    @Test
+    void onlyConfiguredProvidersAreOffered() {
+        assertThat(service.providers("acme")).singleElement()
+                .satisfies(p -> assertThat(p.provider()).isEqualTo("oidc"));
+        client.ready = false;
+        assertThat(service.providers("acme")).isEmpty();
+    }
+
+    @Test
+    void aBoundIdentitySignsInOnceAndTheStateCannotBeReplayed() {
+        String url = service.start("acme", "oidc", "https://ai.acme.com/api/v1/auth/sso/oidc/callback");
+        String state = url.substring(url.indexOf("state=") + 6);
+
+        bindings.add(new UserIdentity("u1", "oidc", "sub-1", "Ada", Instant.now(), Instant.now()));
+        SsoService.SignedIn signed = service.callback("oidc", state, "code-1");
+        assertThat(signed.companyId()).isEqualTo("acme");
+        assertThat(signed.user().id()).isEqualTo("u1");
+
+        assertThatThrownBy(() -> service.callback("oidc", state, "code-1"))
+                .isInstanceOf(IllegalArgumentException.class); // the state was already spent
+    }
+
+    @Test
+    void anIdentityNobodyBoundIsRefused() {
+        String url = service.start("acme", "oidc", "https://ai.acme.com/cb");
+        String state = url.substring(url.indexOf("state=") + 6);
+
+        assertThatThrownBy(() -> service.callback("oidc", state, "code-1"))
+                .isInstanceOf(IdentityNotLinkedException.class);
+    }
+
+    @Test
+    void anUnknownStateIsRefused() {
+        assertThatThrownBy(() -> service.callback("oidc", "not-a-state", "code"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.callback("saml", null, "code"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static final class FakeClient implements SsoClient {
+        boolean ready = true;
+        @Override public String provider() { return "oidc"; }
+        @Override public String label() { return "SSO"; }
+        @Override public boolean ready() { return ready; }
+        @Override public String authorizeUrl(String redirectUri, String state) {
+            return "https://idp.example/authorize?client_id=x&state=" + state;
+        }
+        @Override public SsoIdentity exchange(String code, String redirectUri) {
+            return new SsoIdentity("oidc", "sub-1", "Ada");
+        }
+    }
+
+    private final class FakeIdentities implements UserIdentityStore {
+        @Override public List<UserIdentity> listByUser(String userId) {
+            return bindings.stream().filter(i -> i.userId().equals(userId)).toList();
+        }
+        @Override public Optional<UserIdentity> find(String provider, String externalId) {
+            return bindings.stream()
+                    .filter(i -> i.provider().equals(provider) && i.externalId().equals(externalId)).findFirst();
+        }
+        @Override public void save(UserIdentity identity) { bindings.add(identity); }
+        @Override public boolean delete(String userId, String provider) {
+            return bindings.removeIf(i -> i.userId().equals(userId) && i.provider().equals(provider));
+        }
+        @Override public void deleteByUser(String userId) { bindings.removeIf(i -> i.userId().equals(userId)); }
+    }
+
+    private final class FakeUsers implements UserStore {
+        @Override public List<User> listUsers() { return List.copyOf(users.values()); }
+        @Override public Optional<User> findById(String id) { return Optional.ofNullable(users.get(id)); }
+        @Override public Optional<User> findByUsername(String username) {
+            return users.values().stream().filter(u -> u.username().equals(username)).findFirst();
+        }
+        @Override public Optional<User> findByPhone(String phone) { return Optional.empty(); }
+        @Override public Optional<User> findByExternalId(String externalId) { return Optional.empty(); }
+        @Override public User save(User user) { users.put(user.id(), user); return user; }
+        @Override public void delete(String id) { users.remove(id); }
+    }
+
+    private final class FakeCompanies implements CompanyStore {
+        @Override public List<Company> list() { return List.copyOf(companies.values()); }
+        @Override public Optional<Company> find(String id) { return Optional.ofNullable(companies.get(id)); }
+        @Override public Company save(Company c) { companies.put(c.id(), c); return c; }
+    }
+}

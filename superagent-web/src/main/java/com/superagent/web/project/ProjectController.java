@@ -49,6 +49,14 @@ public class ProjectController {
         return ApiResponse.ok(projects.update(id, auth.getName(), request.name(), request.description()));
     }
 
+    /** Which departments may read the project besides its members (owner). */
+    @PutMapping(ApiPaths.PROJECTS + "/{id}/departments")
+    public ApiResponse<ProjectDto> departments(@PathVariable String id,
+                                               @RequestBody ProjectRequests.Departments request,
+                                               Authentication auth) {
+        return ApiResponse.ok(projects.setDepartments(id, auth.getName(), request.departmentIds()));
+    }
+
     @PostMapping(ApiPaths.PROJECTS + "/{id}/archive")
     public ApiResponse<ProjectDto> archive(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(projects.archive(id, auth.getName()));

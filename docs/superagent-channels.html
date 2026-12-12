@@ -284,6 +284,11 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
 table.comps td:first-child { font-weight: 400; }
 table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.st { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; padding: 0 6px; border-radius: 2px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+.st-done { border-color: #2f7d4f; color: #2f7d4f; background: rgba(47, 125, 79, .08); }
+.st-part { border-color: #9a6b16; color: #8a5c10; background: rgba(154, 107, 22, .08); }
+.st-todo { border-color: var(--line-strong); color: var(--muted); }
+table tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
 .why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
 .why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
 .why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
@@ -320,13 +325,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v0.6</div>
     <h1>消息渠道与对外连接</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · 飞书 / 钉钉已有雏形，企业微信第一版已实现（见第 14 节）</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.6 · 阶段一已完成（第 4–15 节主流程，多数按 mock 验证），阶段二为真实账号联调与增强（见第 16 节）</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
-      <div><dt>范围</dt><dd>外部 IM 渠道的接入与发送：连接模型、统一消息模型、身份与路由、数据表、附件、出站推送、可靠性、安全</dd></div>
-      <div><dt>边界</dt><dd>到「消息存进 inbox」为止。入库之后的分拣、待办、沉淀为任务属于另一份文档，本方案不涉及</dd></div>
+      <div><dt>范围</dt><dd>外部 IM 渠道的接入与发送：连接模型、统一消息模型、身份与路由、数据表、交付契约、附件、出站与发送策略、可靠性、安全、多实例</dd></div>
+      <div><dt>边界</dt><dd>到「消息安全落库并交给归属人」为止。交付契约见第 10 节；入库之后的分拣、待办、沉淀为任务属于另一份文档，本方案不涉及</dd></div>
     </dl>
   </header>
 
@@ -334,20 +339,22 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与边界</a></li>
-      <li><a href="#s2">总体架构</a></li>
-      <li><a href="#s3">连接模型</a></li>
-      <li><a href="#s4">各渠道能力</a></li>
-      <li><a href="#s5">统一消息模型</a></li>
-      <li><a href="#s6">身份、路由与归属</a></li>
-      <li><a href="#s7">数据表</a></li>
-      <li><a href="#s8">入站可靠性</a></li>
-      <li><a href="#s9">出站与推送</a></li>
-      <li><a href="#s10">附件与媒体</a></li>
-      <li><a href="#s11">安全与合规</a></li>
-      <li><a href="#s12">容量与多实例</a></li>
-      <li><a href="#s13">扩展一个新渠道</a></li>
-      <li><a href="#s14">现状与演进</a></li>
-      <li><a href="#s15">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">总体架构</a></li>
+      <li><a href="#s4">连接模型</a></li>
+      <li><a href="#s5">各渠道能力</a></li>
+      <li><a href="#s6">统一消息模型</a></li>
+      <li><a href="#s7">身份、路由与归属</a></li>
+      <li><a href="#s8">数据表</a></li>
+      <li><a href="#s9">入站可靠性</a></li>
+      <li><a href="#s10">消息交付与处理契约</a></li>
+      <li><a href="#s11">出站与推送</a></li>
+      <li><a href="#s12">附件与媒体</a></li>
+      <li><a href="#s13">安全与合规</a></li>
+      <li><a href="#s14">容量与多实例</a></li>
+      <li><a href="#s15">扩展一个新渠道</a></li>
+      <li><a href="#s16">现状与实施进度</a></li>
+      <li><a href="#s17">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -356,14 +363,59 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="stack-text prose">
       <p><b>目标</b>：做一层对外连接网关。平台主动连出去（或接收回调），把飞书、钉钉、企业微信、微信、QQ 等渠道的消息接进来，规范化后<b>原样存进 inbox</b>；同时提供反向的发送能力，把消息推回这些渠道。</p>
       <p><b>它服务的两端</b>：每个员工有自己固定的个人 SuperAgent；每个项目默认有自己的 SuperAgent（后续开发，用来处理项目里的事、推进进度）。渠道消息按归属进入「个人收件箱」或「项目收件箱」，两者都从这里取输入；输出也经由这里发回渠道。</p>
-      <p><b>本方案只做到存储</b>：接收、去重、规范化、路由、落库，以及出站发送。消息存下来之后怎么分拣、什么时候交给 SuperAgent、要不要变成待办或任务，是另一份文档的事。这里不做优先级判断，也不消费消息。</p>
-      <p><b>不做</b>：不做消息内容的理解和摘要；不决定任务怎么建；不把渠道消息直接变成 Agent 对话。</p>
+      <p><b>本方案做到「可信落库 + 可控发出」</b>：接收、去重、规范化、路由、落库，附件引用的下载与保存，对下游的交付契约（第 10 节），以及出站发送和发送前的策略检查（第 11 节）。消息存下来之后怎么分拣、什么时候交给 SuperAgent、要不要变成待办或任务，是另一份文档的事。</p>
+      <p><b>不做</b>：不做消息内容的理解和摘要；不决定任务怎么建；不把渠道消息直接变成 Agent 对话；不替处理层判断优先级。</p>
     </div>
-    <div class="note">一句话：这层是「输入口 + 输出口 + 一份可信的原始记录」，不是「消息处理器」。</div>
+    <div class="note">一句话：这层是「输入口 + 输出口 + 一份可信的原始记录」，不是「消息处理器」；但输出口必须自带刹车。</div>
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>总体架构</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从使用者的角度说明这层网关是什么样子，以及照着就能做的验证步骤；连接模型、消息模型、可靠性等机制见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>管理员侧。</b>「系统设置 → 办公软件」一页四个标签：办公软件、消息、群绑定、留存与导出。办公软件标签下每个渠道一张卡，写着凭证填了没有、连接方式（自动 / 长连接 / Webhook / 网关）、连接状态和健康计数（入站、出站、最近一次收到）；点「配置」填 App ID / App Secret（钉钉是 Client ID / Client Secret，企微还要企业 ID 与应用 AgentId）以及回调校验字段——飞书的 Verification Token / Encrypt Key、钉钉的回调 Token / AesKey、企微的回调 Token / EncodingAESKey；保存即生效，用回调的还会给出要填到平台的回调地址。</p>
+      <p><b>员工侧。</b>员工在「连接」页拿到绑定码，在 IM 里私聊机器人发「绑定 &lt;绑定码&gt;」；之后私聊机器人或 @ 机器人的消息进他自己的收件箱（待办页的「收件箱」标签），带来源、会话、发送人、时间和 SuperAgent 的处理结果。图片、文件、语音自动进 Files，语音附识别文本，撤回的消息标为已撤回。群绑定到项目后，群里的消息进项目收件箱，按项目游标交付。</p>
+      <p><b>回复与主动外发。</b>员工在对话里让 Agent 回，回复直接回到原会话，不需要审批；Agent 自己想主动发一条时，先停在「办公软件 → 消息」的「待确认的外发」，管理员通过才发出、拒绝则留一条记录不发出。管理员也可以在这一页直接发一条，带 Files 附件，正文可选纯文本、Markdown 或卡片（飞书是交互卡片，钉钉 / 企微是带标题的 Markdown）。</p>
+      <p><b>运维与合规。</b>健康行是内存里的计数，不是审计；连接失败且该渠道配置完整时，后台每 5 分钟看一次，每个渠道 6 小时内最多提醒一条，给管理员生成一条「连接异常」通知（进待办页的「通知」），恢复后不再提醒。消息按公司设置的保留天数清理（默认 30 天），导出按时间段、可限定员工，最多 5000 条，每导一次写一条审计。</p>
+      <p><b>哪些已实现、哪些还在规划。</b>飞书、钉钉（长连接或 Webhook）、企业微信（回调）、微信公众号、QQ 官方机器人、Slack、微信 / QQ 个人（走第三方网关，默认关闭）都已注册并写通主流程，全部按模拟请求验证，还没用真实租户联调；接下来是真实账号联调、多实例压测、送达回执、钉钉出站附件、Slack / QQ 的线程回复，逐项验收见第 16 节。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；没有公网回调时，入站先用长连接私聊机器人验，回调那两步用真实平台或它的事件重放来做。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>配置一个渠道</td><td>办公软件 → 办公软件：填飞书 App ID / Secret 保存，即 <code>PUT /api/v1/admin/integrations/feishu</code>（<code>{"enabled":true,"values":{…}}</code>）</td><td>200；卡片状态从未配置变已连接，失败时显示错误原因；密钥字段只显示「已设置」</td></tr>
+        <tr><td>选连接方式</td><td><code>PUT /api/v1/admin/integrations/feishu/mode</code>，body <code>{"mode":"webhook"}</code></td><td>200；只接受该渠道支持的传输（飞书 / 钉钉 auto、long、webhook；企微与公众号、QQ 机器人、Slack auto、webhook；个人微信 / QQ 只有 auto、gateway），别的值 400</td></tr>
+        <tr><td>权限</td><td>用普通成员请求 <code>GET /api/v1/admin/channels/health</code> 和 <code>PUT /api/v1/admin/integrations/feishu</code>，再不带 Cookie 请求一次</td><td>普通成员 403；未登录 401</td></tr>
+        <tr><td>员工绑定</td><td>「连接」页生成绑定码（<code>POST /api/v1/connectors/feishu/bind-code</code>），在飞书里发「绑定 &lt;绑定码&gt;」</td><td>200 返回新的绑定码；机器人回绑定成功；之后发的消息出现在 <code>GET /api/v1/inbox/events</code> 里</td></tr>
+        <tr><td>收一条消息</td><td>往回调地址 <code>POST /api/v1/channels/wecom/callback/{公司}</code> 投一条事件，或直接私聊机器人发一条文本</td><td>200 纯文本应答；几秒内「收件箱」可见；同一事件重复投递只留一条</td></tr>
+        <tr><td>假回调</td><td>改掉签名 / token 再打同一个地址；再换一个不存在的渠道名</td><td>验签失败 403，收件箱不新增；未知渠道 404</td></tr>
+        <tr><td>待确认的外发</td><td>让 Agent 主动发一条 → <code>GET /api/v1/admin/channels/approvals</code> → <code>PUT /api/v1/admin/channels/approvals/{id}/approve</code></td><td>列表里是这一条（proposed）；通过后下一轮发出，健康行出站 +1；同一条再通过一次 409</td></tr>
+        <tr><td>拒绝外发</td><td><code>PUT /api/v1/admin/channels/approvals/{id}/reject</code>，body <code>{"reason":"…"}</code></td><td>200；消息不发出，记录保留并带上原因；已处理的再拒绝 409</td></tr>
+        <tr><td>直接发送</td><td><code>POST /api/v1/admin/channels/send</code>，body <code>{owner, channel, text, attachments:["文件 id"], format:"card"}</code></td><td>200 返回排队中的消息；飞书 / 企微收到附件，钉钉暂不支持；缺收件人或渠道 400</td></tr>
+        <tr><td>群绑定项目</td><td>群绑定标签填渠道、会话 id、项目 id（<code>PUT /api/v1/admin/channel-chat-bindings</code>），群里 @ 机器人发一条</td><td>200；列表出现这条绑定；项目收件箱出现该消息；<code>DELETE /api/v1/admin/channel-chat-bindings?channel=…&amp;chatId=…</code> 解绑 200</td></tr>
+        <tr><td>健康</td><td><code>GET /api/v1/admin/channels/health</code></td><td>200；飞书 / 钉钉 / 企微三条，带状态、最近连接与收到时间、入站 / 出站 / 失败 / 验签失败计数</td></tr>
+        <tr><td>连接异常</td><td>让一个已配置渠道进入 error（断开长连接或填错凭证）</td><td>5 分钟内管理员待办「通知」出现「…连接异常，消息可能收不到」；同一渠道 6 小时内不重复，恢复后不再提醒</td></tr>
+        <tr><td>留存与导出</td><td><code>PUT /api/v1/admin/channels/retention</code>，body <code>{"days":7}</code>；<code>GET /api/v1/admin/channels/export?from=2026-01-01T00:00:00Z&amp;to=2026-02-01T00:00:00Z</code>（可加 <code>owner</code>、<code>limit</code>）</td><td>天数在 1–3650 之外 400；导出 200 返回消息数组并写审计 <code>channel.export</code>；时间范围反了 400</td></tr>
+        <tr><td>保留期默认值</td><td><code>GET /api/v1/admin/channels/retention</code></td><td>200；从未设置过时是 30，改了之后按公司保存</td></tr>
+        <tr><td>回调 URL 校验</td><td><code>GET /api/v1/channels/wecom/callback/{公司}</code>，带 <code>msg_signature</code> / <code>timestamp</code> / <code>nonce</code> / <code>echostr</code>；再改坏签名打一次</td><td>200 纯文本，回的是解密后的 echostr；签名不对 403「回调校验失败」。飞书、钉钉的 URL 校验走 POST 的 <code>url_verification</code> 事件，单独 GET 是 403</td></tr>
+        <tr><td>绑定码连错</td><td>私聊机器人连发 5 次错的绑定码，第 6 次发正确的</td><td>前 5 次回绑定失败；之后该发送人被锁定，正确的码也不再绑定（按公司、渠道、发送人计数）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-event test -Dtest='ChannelOutboxServiceTest,ChannelComplianceServiceTest,ChannelIdentityServiceTest'</code> 覆盖主动发送需审批与退避重试、保留期与导出写审计、绑定码；<code>mvn -pl superagent-web test -Dtest=ChannelWebhookControllerTest</code> 覆盖回调入口：验签与事件交给渠道自己，验签失败与未知渠道分别落到 403 / 404。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>总体架构</h2>
     <div class="stack-text prose">
       <p>渠道层由四块组成，全部按公司隔离：</p>
     </div>
@@ -372,7 +424,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td><b>连接管理</b></td><td>每家公司的每个渠道一份配置（app、密钥、模式、状态）；建立并维持连接（长连接 / Webhook / 轮询 / 第三方网关）；断线重连、心跳、状态上报</td><td>不解析业务语义</td></tr>
         <tr><td><b>入站</b></td><td>验签/解密、去重、把渠道原始事件规范化成统一消息、找出归属（个人 / 项目 / 群）、写库、下载附件</td><td>不分拣、不唤醒 SuperAgent</td></tr>
-        <tr><td><b>出站</b></td><td>统一的发送接口：文本、Markdown、卡片、@、回复、图片、文件；鉴权、限流、分片、重试、送达状态</td><td>不生成内容（内容由 SuperAgent 或系统给）</td></tr>
+        <tr><td><b>出站</b></td><td>统一的发送接口：文本、Markdown、卡片、@、回复、图片、文件；发送前策略检查（谁能发、发到哪）、鉴权、限流、分片、重试、送达状态</td><td>不生成内容（内容由 SuperAgent 或系统给）；模型输出不能直接触发发送</td></tr>
         <tr><td><b>存储</b></td><td>inbox 消息、会话与成员缓存、附件引用、出站记录</td><td>不保存渠道之外的副本（附件进 Files，存引用）</td></tr>
       </tbody>
     </table></div>
@@ -381,8 +433,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>连接模型</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>连接模型</h2>
     <div class="stack-text prose">
       <p>渠道的连接方式决定了部署形态，这是本方案的核心。四种模型：</p>
     </div>
@@ -397,18 +449,38 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p><b>部署形态</b>：长连接需要「每家公司每渠道一个活着的连接」。多实例部署时用数据库租约选主，只有持有租约的实例建连；租约到期或实例失联，另一个实例接管并重连。Webhook 不需要选主，任何实例都可以接，去重靠库里的唯一键。</p>
-      <p><b>公网入口</b>：Webhook 渠道共用一个入口 <code>/api/v1/channels/&lt;channel&gt;/callback</code>，按路径和 app id 找公司；URL 验证、签名、时间戳、nonce 都由 provider 自己校验。没有公网入口的部署只能用长连接渠道。</p>
+      <p><b>公网入口</b>：Webhook 渠道共用一个入口 <code>/api/v1/channels/&lt;channel&gt;/callback/&lt;company&gt;</code>，路径里带渠道名和公司；URL 验证、签名、时间戳、nonce 都由 provider 自己校验。没有公网入口的部署只能用长连接渠道。企业微信目前是过渡形态：每家公司一个回调地址 <code>/api/v1/wecom/callback/&lt;company&gt;</code>，统一入口是目标形态，迁移期间两套并存。</p>
+      <h3>模式是配置，不是写死的</h3>
+      <p><b>粒度与取值</b>：每个（公司，渠道）一个 <code>mode</code>：<code>auto</code>（默认）/ <code>long</code> / <code>webhook</code> / <code>poll</code> / <code>gateway</code>，不按渠道写死在代码里。当前实现存在系统设置的 <code>integration.&lt;channel&gt;.mode</code>（由 <code>ChannelModeService</code> 读写），目标并入 <code>channel_app</code>（第 8 节）。</p>
+      <p><b><code>auto</code> 怎么判</b>：系统设置里配了公网访问地址、且该渠道声明支持 Webhook，就用 Webhook；否则用长连接。公司可以覆盖成 <code>long</code>——例如有公网地址，但不想暴露回调入口。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>渠道</th><th>可选入站方式</th><th>依赖与说明</th></tr></thead>
+      <tbody>
+        <tr><td>飞书 / Lark</td><td>长连接 / 事件订阅 URL</td><td>两种方式互斥；Webhook 要公网 HTTPS、在应用后台填地址、遇加密事件要验签与 Encrypt Key</td></tr>
+        <tr><td>钉钉</td><td>Stream / HTTP 回调</td><td>互斥；回调要公网、在应用后台注册地址、AES 解密</td></tr>
+        <tr><td>企业微信</td><td>只有回调</td><td>没有长连接可选；现有实现就是回调</td></tr>
+        <tr><td>微信公众号</td><td>只有回调</td><td>服务器配置 + AES</td></tr>
+        <tr><td>QQ 官方机器人</td><td>Webhook / WebSocket</td><td>两种都支持</td></tr>
+        <tr><td>Slack / Teams</td><td>Events API / Socket Mode</td><td>Socket Mode 就是长连接</td></tr>
+        <tr><td>微信个人 / QQ 个人</td><td>第三方网关（轮询或回调）</td><td>默认关闭</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>同一 app 只能一种模式</b>：平台的订阅方式互斥，两种并存会重复投递或直接被拒。切换是显式流程，不是改个下拉框：停旧连接 → 在平台侧重新注册订阅地址 → 验证 → 启用；切换窗口内平台不补投，界面要提示「可能漏消息」。</p>
+      <p><b>有公网也可能留长连接</b>：Webhook 多一整套运维面（证书、域名、入口、WAF、验签、重放防护、平台侧 URL 变更），还有一个几秒内必须应答的 SLA；长连接只有一个出站 WebSocket。反过来，Webhook 的优势是多实例不需要租约，扩容就是加机器。两种都保留，由部署形态决定默认值。</p>
+      <p><b>实现顺序</b>：先建统一的 Webhook 通路（企微、公众号、QQ、Slack 都要用），再给飞书/钉钉补 Webhook transport，<code>mode</code> 字段才真正可用；反过来先做开关，等于给还不存在的 transport 写配置。</p>
     </div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>各渠道能力</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>各渠道能力</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>渠道</th><th>入站</th><th>群 / @</th><th>出站</th><th>卡片 / 富文本</th><th>媒体</th></tr></thead>
       <tbody>
         <tr><td><b>飞书 / Lark</b></td><td>长连接（已有）或 Webhook</td><td>群、@机器人、@人、话题</td><td>发消息、回复、撤回</td><td>Post、交互卡片</td><td>图片、文件、语音、视频</td></tr>
         <tr><td><b>钉钉</b></td><td>Stream（WebSocket，已有）或 HTTP 回调</td><td>群、@机器人、@人</td><td>工作通知、群机器人、机器人消息</td><td>Markdown、ActionCard</td><td>图片、文件、语音</td></tr>
-        <tr><td><b>企业微信</b></td><td>回调 URL（SHA-1 验签 + AES 解密，已实现）；智能机器人（未做）</td><td>私聊应用、群里 @应用（已实现）；群内全部消息要会话存档（不做）</td><td>应用消息（已实现）、群机器人 Webhook、客服消息</td><td>文本卡片、图文</td><td>图片、文件、语音、视频</td></tr>
+        <tr><td><b>企业微信</b></td><td>回调 URL（SHA-1 验签 + AES 解密，已实现）；智能机器人（未实现）</td><td>私聊应用、群里 @应用（已实现）；群内全部消息要会话存档（不做）</td><td>应用消息（已实现）、群机器人 Webhook、客服消息</td><td>文本卡片、图文</td><td>图片、文件、语音、视频</td></tr>
         <tr><td><b>微信公众号</b></td><td>服务器配置（Token + AES）</td><td>用户私信、客服会话</td><td>客服消息、模板/订阅消息</td><td>图文、卡片</td><td>图片、语音、视频</td></tr>
         <tr><td><b>微信（个人）</b></td><td>无官方 API，经第三方网关中转</td><td>私聊、群聊、@</td><td>经网关发送</td><td>文本、图片</td><td>图片、文件、语音</td></tr>
         <tr><td><b>QQ（官方机器人）</b></td><td>Webhook 或 WebSocket</td><td>群、频道、@</td><td>机器人群消息、私信</td><td>Markdown、按钮（平台能力内）</td><td>图片、文件</td></tr>
@@ -417,12 +489,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p>能力差异用一份「渠道能力声明」表达（支持群/私聊、@、回复、卡片、媒体、撤回、已读），上层只按声明用，不写死渠道判断。没有的能力就降级：卡片发不了就发文本，@ 不支持就把名字写进文本。</p>
+      <p>能力差异用一份「渠道能力声明」表达（支持群/私聊、@、回复、卡片、媒体、撤回、已读、<b>能否读到群内未 @ 的消息</b>），上层只按声明用，不写死渠道判断。没有的能力就降级：卡片发不了就发文本，@ 不支持就把名字写进文本。</p>
+      <p><b>群消息的可见范围是硬约束</b>：飞书机器人进群后默认只收到 @ 机器人的消息，要读全部群消息需要额外权限且受平台政策限制；钉钉只推私聊与 @ 机器人；企业微信只推私聊应用与 @ 应用（读全部群消息要走会话存档，明确不做）。所以第 7 节「群消息没 @ → 项目收件箱」这条路由，只在渠道确实投递全部群消息时成立。能力声明里单列 <code>group.all_messages</code>，路由与项目群归档按它分支；不支持的渠道，群里只有 @ 机器人或 @ 人的消息能进来。</p>
     </div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>统一消息模型</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>统一消息模型</h2>
     <div class="stack-text prose">
       <p>所有渠道的事件规范化成同一条记录。字段是「事实」，不是「判断」——分拣留给下游：</p>
     </div>
@@ -432,10 +505,14 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>company</code></td><td>所属公司（多租户隔离的第一维）</td></tr>
         <tr><td><code>channel</code> / <code>app_id</code></td><td>渠道类型与这一条消息来自哪个公司应用</td></tr>
         <tr><td><code>external_id</code></td><td>渠道内的消息 id；与 <code>company + channel</code> 一起做唯一键，平台重投时去重</td></tr>
+        <tr><td><code>event_id</code></td><td>渠道事件 id，与消息 id 不同（撤回、编辑也是独立事件）；重投判定优先用事件 id</td></tr>
+        <tr><td><code>msg_kind</code></td><td>text / post / image / file / audio / video / card / system / event；非文本保留结构化 raw，正文给可读占位</td></tr>
+        <tr><td><code>sender_type</code></td><td>人 / 机器人 / 系统；机器人发来的消息默认不再回给机器人，避免两套机器人互相触发</td></tr>
         <tr><td><code>chat_id</code> / <code>chat_type</code> / <code>thread_id</code></td><td>会话 id；私聊 / 群 / 频道 / 话题；话题下的回复</td></tr>
         <tr><td><code>sender_id</code> / <code>sender_name</code></td><td>发送者在该渠道的身份；能匹配到员工时同时记 <code>user</code></td></tr>
-        <tr><td><code>text</code> / <code>mentions</code></td><td>纯文本；被 @ 的对象（自己、机器人、其他人）；图片/文件另存引用</td></tr>
-        <tr><td><code>reply_to</code></td><td>回复的是哪条消息（渠道给的话）</td></tr>
+        <tr><td><code>text</code> / <code>mentions</code></td><td>纯文本；被 @ 的对象列表（用户 / 机器人 / @所有人），是结构不是布尔值；图片/文件另存引用</td></tr>
+        <tr><td><code>reply_to</code></td><td>回复的是哪条消息：渠道消息 id + 发送者 + 摘要（渠道给的话）；出站回复用它落到线程</td></tr>
+        <tr><td><code>revised_at</code> / <code>recalled_at</code></td><td>编辑、撤回的生命周期状态；更新原记录，不新插一条</td></tr>
         <tr><td><code>attachments</code></td><td>附件引用：渠道 file key、类型、大小、下载后的 Files id</td></tr>
         <tr><td><code>raw</code></td><td>渠道原始事件；以后想重新解析、重新判断都靠它</td></tr>
         <tr><td><code>occurred_at</code> / <code>received_at</code></td><td>渠道时间 / 平台收到时间；排序与延迟观测用</td></tr>
@@ -444,17 +521,25 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p><b>文本是不可信输入</b>：原文只作为数据交给模型，永远不当作指令。原始事件保留，后续换了分拣逻辑可以重跑。</p>
+      <p><b>消息有生命周期</b>：撤回、编辑、已读、表情回应在部分渠道是独立事件。它们不产生新的 inbox 消息，而是按 <code>channel + external_id</code> 更新已有记录的状态；找不到原消息时丢弃并计数，不做猜测性插入。已读类事件默认不落库，只进统计。时间统一存 UTC，展示按公司时区。</p>
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>身份、路由与归属</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>身份、路由与归属</h2>
     <div class="stack-text prose">
       <p><b>公司级 app</b>：每家公司每个渠道一套应用配置（app id、密钥、模式），密钥加密存储；连接状态在管理页可见。两家公司可以用同一个 app id，互不影响。</p>
       <p><b>员工身份</b>：渠道里的「谁」要映射到平台用户。两条路：</p>
       <ul>
         <li><b>自动匹配</b>：按手机号/邮箱在渠道通讯录里找人，连上时和定时各同步一次（飞书现在就是这么做的）。</li>
         <li><b>绑定码</b>：匹配不到的人私聊机器人发「绑定 &lt;code&gt;」，code 在「连接」页显示。</li>
+      </ul>
+      <p><b>身份的完整生命周期</b>：匹配和绑定只解决「怎么绑上」，还要定义「怎么解开」：</p>
+      <ul>
+        <li><b>离职 / 停用</b>：定时同步时，平台用户被停用或删除的，清掉该渠道的绑定；历史消息保留。</li>
+        <li><b>换号 / 换绑</b>：同一员工在同一渠道只保留一个外部账号；新绑定覆盖旧绑定，旧账号解绑并留审计。要同时用两个账号的，以后按「一个用户多条绑定」扩展，第一版不做。</li>
+        <li><b>外部联系人</b>：不在员工表里的发送者默认不进任何收件箱；私聊时提示绑定，群里只按 @ 和成员关系处理。访客白名单是扩展点，默认关闭。</li>
+        <li><b>绑定码</b>：连续错误锁定、绑定成功后作废并留记录、管理员可重置；绑定码只用于建立身份关联，不携带任何数据权限。</li>
       </ul>
       <p><b>消息归属</b>：</p>
     </div>
@@ -463,41 +548,49 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td>私聊机器人 / 私聊</td><td>发送者本人</td><td>进个人收件箱</td></tr>
         <tr><td>群里 @机器人 或 @某人</td><td>被 @ 的人；机器人被 @ 时看群绑定</td><td>一个人可以被 @ 多次，一条消息只存一份，按收件人展开</td></tr>
-        <tr><td>群消息没 @</td><td>群的绑定目标</td><td>群绑了项目就进项目收件箱；没绑就不进任何人的收件箱，只留档</td></tr>
+        <tr><td>群消息没 @</td><td>群的绑定目标</td><td>群绑了项目就进项目收件箱；没绑就不进任何人的收件箱，只留档。前提是渠道投递全部群消息（第 5 节 <code>group.all_messages</code>）</td></tr>
         <tr><td>项目群</td><td>项目 SuperAgent</td><td>会话显式绑定项目；项目成员都能看到</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
       <p><b>个人 / 项目两种收件箱</b>：消息落库一次，归属展开成「收件人」（用户或项目）。个人看自己的，项目看项目绑定的会话。项目 SuperAgent 还没做，但数据模型现在就要能承载它——所以 <code>route</code> 从第一天就分 <code>user</code> 和 <code>project</code> 两种。</p>
-      <p><b>绑定</b>：群 → 项目的绑定由项目所有者或管理员设置；换绑不影响历史消息（历史按当时的归属留档）。</p>
+      <p><b>绑定</b>：群 → 项目的绑定由项目所有者或管理员设置；换绑不影响历史消息（历史按当时的归属留档）。具体语义：</p>
+      <ul>
+        <li><b>@ 优先于人</b>：群里 @ 了某个已绑成员，消息给该成员（个人收件箱）；项目只在 @ 机器人或没 @ 时收。一条消息不会两边都触发处理、重复回复。</li>
+        <li><b>回复身份</b>：项目 SuperAgent 以机器人身份回绑定的会话；被 @ 的成员由个人 SuperAgent 回。同一个群里不会出现两个 SuperAgent 抢答。</li>
+        <li><b>解绑 / 退群</b>：立即停止后续消息进入项目收件箱；历史不回填、不迁移。</li>
+        <li><b>绑定粒度</b>：第一版按会话（群）级；话题级绑定留作待定（第 17 节）。</li>
+      </ul>
     </div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>数据表</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>数据表</h2>
     <div class="stack-text prose">
       <p>所有表带 <code>company_id</code>，查询一律按租户过滤。下面是本方案新增或扩展的表：</p>
     </div>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
-        <tr><td><code>channel_app</code></td><td>每公司每渠道：app 配置、连接模式（long/webhook/poll/gateway）、状态、最后连接时间</td><td>唯一 (company, channel)</td></tr>
+        <tr><td><code>channel_app</code></td><td>每公司每渠道：app 配置、连接模式（<code>auto / long / webhook / poll / gateway</code>）、模式变更记录、状态、最后连接时间</td><td>唯一 (company, channel)；同一 app 只允许一种模式</td></tr>
         <tr><td><code>channel_chat</code></td><td>会话缓存：external_chat_id、类型、名称、成员同步时间、绑定的项目</td><td>唯一 (company, channel, external_chat_id)</td></tr>
         <tr><td><code>channel_member</code></td><td>会话成员：external_user_id、匹配到的平台用户、角色</td><td>唯一 (chat, external_user_id)</td></tr>
-        <tr><td><code>inbox_message</code></td><td>规范化后的消息（第 5 节的字段）</td><td>唯一 (company, channel, external_id)</td></tr>
+        <tr><td><code>inbox_message</code></td><td>规范化后的消息（第 6 节的字段）</td><td>唯一 (company, channel, external_id)</td></tr>
         <tr><td><code>inbox_recipient</code></td><td>一条消息的收件人：user 或 project</td><td>唯一 (message, recipient)</td></tr>
         <tr><td><code>channel_attachment</code></td><td>附件：渠道 key、Files 文件 id、类型、大小、名称、下载状态</td><td>唯一 (message, external_key)</td></tr>
         <tr><td><code>channel_outbox</code></td><td>出站消息：目标会话/用户、payload、状态、重试次数、渠道消息 id、错误</td><td>索引 (status, next_at)</td></tr>
         <tr><td><code>channel_cursor</code></td><td>轮询型渠道的游标；长连接的断点信息</td><td>唯一 (company, channel)</td></tr>
+        <tr><td><code>channel_lease</code></td><td>长连接归属：哪个实例持有某公司某渠道的连接、到期时间、fencing 版本</td><td>唯一 (company, channel)；续约用 CAS</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p>现有的 <code>integration</code>（app 配置）与 <code>event_source</code>（员工在各渠道的身份）保留并扩展；<code>inbox_event</code> 里已有的字段映射到 <code>inbox_message</code>。迁移时旧数据按 <code>owner</code> 归到「个人」。</p>
+      <p><b>与现行实现的关系</b>：app 配置仍在 <code>system_setting</code>（<code>integration.&lt;key&gt;.&lt;field&gt;</code>）；员工绑定仍在 <code>event_source</code>，<code>channel_bind_attempt</code> 记录绑定码失败次数；消息仍是单表 <code>inbox_event</code>（每条消息按收件人一行，已扩展 <code>event_id</code> / <code>msg_kind</code> / <code>sender_type</code> / <code>mentions</code> / <code>reply_to</code> / <code>revised_at</code> / <code>recalled_at</code> / <code>project_id</code>）。<code>channel_outbox</code>（含格式与发送身份）、<code>channel_attachment</code>（含转写）、<code>channel_lease</code>、<code>channel_chat</code>（项目绑定与群机器人 webhook）、<code>channel_employee_identity</code> 已建表并接入主流程。剩余目标：<code>inbox_event</code> 拆成 message + recipient，<code>event_source</code> 迁到 <code>channel_member</code>，<code>mode</code> 从 <code>system_setting</code> 并入 <code>channel_app</code>；旧数据按 <code>owner</code> 归到「个人」。</p>
+      <p><b>模式字段</b>：当前存在系统设置的 <code>integration.&lt;channel&gt;.mode</code>（<code>ChannelModeService</code>）；目标存 <code>channel_app</code>，<code>auto</code> 判定用的公网访问地址来自系统设置，不重复存。切换在管理页显式操作并发布 <code>IntegrationChanged</code>，连接按新配置重建；同一行不允许同时存在两种活动模式。</p>
     </div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>入站可靠性</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>入站可靠性</h2>
     <div class="stack-text prose">
       <p>平台会重投、会乱序、会重复；渠道也会限流。目标是<b>至少一次、去重后恰好一条</b>：</p>
     </div>
@@ -510,13 +603,35 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>附件下载失败</td><td>消息先入库，附件状态 pending；后台重试，失败的留在表里可见</td></tr>
         <tr><td>渠道限流</td><td>入站按渠道限速；出站队列按 app 限速，超限退避</td></tr>
         <tr><td>解析失败</td><td>原始事件照存，标记 parse_error；不丢消息</td></tr>
-        <tr><td>进程重启</td><td>原始事件与状态都在库里；长连接重连后从断点继续，不重放已入库的消息</td></tr>
+        <tr><td>进程重启</td><td>原始事件与状态都在库里，重连后不重放已入库的消息。<b>长连接渠道没有历史补拉</b>：飞书只有短时间重投，钉钉不补，重启窗口内漏掉的消息补不回来；这是写进 SLA 的事实。轮询渠道用 <code>channel_cursor</code> 续传</td></tr>
+        <tr><td>毒消息</td><td>反复解析失败的事件进 dead-letter（<code>parse_error</code> + 原因），管理页可见、可手动重放；不阻塞后续消息</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>出站与推送</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>消息交付与处理契约</h2>
+    <div class="stack-text prose">
+      <p>消息交给归属人之后的处理（分拣、批处理、摘要、失败退避）不属于本方案，但<b>怎么交、交什么、保证什么</b>必须在这里定死，否则上下游会各做一半。现在的实现把分拣放在 <code>InboxService</code> 里；目标是把它挪到处理层，渠道层只负责交付。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>契约</th></tr></thead>
+      <tbody>
+        <tr><td>交付内容</td><td>规范化后的消息（第 6 节字段）、附件引用、归属（user / project）、原始事件的可重放句柄。不交付「判断」：优先级、是否重要、要不要回。</td></tr>
+        <tr><td>交付方式</td><td><b>拉取为主，事件只做唤醒</b>：处理层按收件人增量拉取（<code>since_seq</code>），渠道层在入库后发一个轻量事件提示「有新消息」；事件丢了不影响正确性。</td></tr>
+        <tr><td>顺序</td><td>不承诺投递顺序。每条消息带 <code>occurred_at</code> 与单调递增的入库序号，处理层自己按需排序。</td></tr>
+        <tr><td>幂等</td><td>同一条消息可能被交付多次（事件重复、处理层重试）；处理层按消息 id 幂等，渠道层不为此去重。</td></tr>
+        <tr><td>处理状态</td><td>处理态（已处理 / 已转待办 / 已忽略）记在处理层自己的表，<b>不改 inbox 原始记录</b>；原始记录只随保留期清理。</td></tr>
+        <tr><td>失败</td><td>处理失败不回滚消息、不删消息；处理层自己退避重试。渠道层不对「处理失败」做任何动作。</td></tr>
+        <tr><td>提示注入边界</td><td>交付时正文包在明确的数据边界里（来源、发送者、时间、正文），只作为数据交给模型；<code>raw</code> 永远不直接进提示。</td></tr>
+        <tr><td>消费者</td><td>可以是 SuperAgent 的收件箱拉取、定时批处理，或人工查看；渠道层不区分谁在消费。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">迁移顺序：先把分拣做成处理层的组件，对现有 <code>InboxService</code> 保持兼容；再把 <code>inbox_event.processed / handling</code> 拆到处理层的表；最后把分拣逻辑移出渠道层。</div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>出站与推送</h2>
     <div class="stack-text prose">
       <p>出站同样按公司隔离、按渠道插拔。统一入口是 <code>ChannelSender.send(target, payload)</code>：</p>
     </div>
@@ -535,21 +650,46 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>谁能发</b>：以机器人身份发（默认），后续可支持「以员工身份发」——后者需要员工本人的授权，权限模型不同，本方案只预留扩展点，不在第一阶段放开。</p>
+      <p><b>谁能发</b>：以机器人身份发（默认）。「以员工身份发」需要员工本人授权（OAuth 范围、审计、离职即失效），本方案只预留扩展点，第一阶段不放开。</p>
     </div>
-  </section>
-
-  <section id="s10">
-    <h2><span class="num">10</span>附件与媒体</h2>
+    <h3>发送策略（刹车）</h3>
     <div class="stack-text prose">
-      <p><b>入站</b>：消息里的图片、文件、语音、视频都下载到 Files，正文只存引用。下载与入库解耦：消息先到，附件后台拉，失败重试。同名/同内容按哈希去重；超出渠道大小限制的只留元数据。语音/视频先存原文件，转写属于处理层的事。</p>
-      <p><b>出站</b>：先把文件上传到渠道拿 key，再发消息；大小、格式按渠道限制处理，超限的给下载链接而不是硬发。附件记录与消息关联，谁发的、发到哪个会话都可追溯。</p>
-      <p><b>存储</b>：附件进「文件」，渠道层只保存引用（Files id + 渠道 key），不复制第二份。清理跟 Files 的生命周期走。</p>
+      <p>Agent 能主动往外部发消息，就必须有刹车：提示注入可以让模型输出「给全公司群发」。所有出站统一经过发送策略检查，<b>模型输出本身没有发送权限</b>。策略不通过的一律拦下并记审计，不静默降级到别的目标。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>策略</th></tr></thead>
+      <tbody>
+        <tr><td>被动回复</td><td>回到「刚收到的会话 / 线程」：默认允许，但目标固定为原会话，模型不能改；同一线程有频率上限。</td></tr>
+        <tr><td>主动发起</td><td>新的私聊、新的群、群发、跨人发送：默认需要本人在平台内确认，或由管理员按渠道放开；审批留审计。</td></tr>
+        <tr><td>系统通知</td><td>固定模板（紧急提醒、摘要、绑定提示），走员工 DM，不受主动发起限制；模板由平台维护，模型不能自定义。</td></tr>
+        <tr><td>频率与体量</td><td>按人、按会话、按 app 三级限速；单条按渠道上限切分；群发按成员分批。</td></tr>
+        <tr><td>内容检查</td><td>发送前脱敏（密钥、内部地址、服务器信息）；超长、超限的降级为文本或拒绝并告知，不硬发。</td></tr>
+        <tr><td>可撤回</td><td>渠道支持撤回的错误消息允许撤回；不支持的留在 outbox 标记失败，人工处理。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>回复语义</b>：能引用就带 <code>reply_to</code>，能进线程就回原线程；群里的回复默认线程内，不刷屏。回复目标只能是这条消息当时的会话，不能由模型换成别的会话或人。</p>
     </div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>安全与合规</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>附件与媒体</h2>
+    <div class="stack-text prose">
+      <p><b>入站</b>：消息里的图片、文件、语音、视频下载到 Files，正文只存引用。下载与入库解耦：消息先到，附件后台拉，失败重试。</p>
+      <ul>
+        <li><b>归属</b>：个人消息进发起人的个人目录；项目群的消息进项目目录。可见性继承 Files 现有规则（发起人 + Agent 成员），渠道层不另建权限。</li>
+        <li><b>去重</b>：按内容哈希在公司内去重，引用计数；同名不同内容各存一份。</li>
+        <li><b>限制</b>：按渠道单文件上限与公司配额；超限只留元数据（名称、大小、类型、渠道 key），明确告知没有下载。</li>
+        <li><b>类型</b>：白名单保存；危险类型不自动打开；病毒扫描作为可选步骤，不阻塞入库。</li>
+        <li><b>语音 / 视频</b>：先存原文件；转写是派生结果，挂在附件上，不覆盖原文，失败不影响消息本身。</li>
+      </ul>
+      <p><b>出站</b>：先把文件上传到渠道拿 key，再发消息。key 有有效期，过期只影响渠道侧展示，Files 里的副本不受影响。大小、格式按渠道限制处理：超限给下载链接（渠道允许外链时）或明确拒绝，不硬发。</p>
+      <p><b>存储</b>：附件进「文件」，渠道层只保存引用（Files id + 渠道 key），不复制第二份。清理跟 Files 的生命周期走；渠道 key 过期后按需重新上传。</p>
+    </div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>安全与合规</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>面</th><th>做法</th></tr></thead>
       <tbody>
@@ -559,74 +699,127 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>租户隔离</td><td>连接、消息、出站都按 company 过滤；webhook 按 app id 解析公司，解析不到就拒绝</td></tr>
         <tr><td>不可信输入</td><td>消息文本只作为数据交给模型；原始事件保留但不直接执行</td></tr>
         <tr><td>出站内容</td><td>不发送服务器内部信息；敏感串脱敏后再发</td></tr>
+        <tr><td>出站审批</td><td>主动对外发送经发送策略（第 11 节），模型输出不能直接触发；审批留审计</td></tr>
+        <tr><td>消息可见性</td><td>默认只有收件人能看到自己的消息；管理员只看连接、发送、验签这类审计事件，不浏览个人消息内容，合规导出单独授权</td></tr>
+        <tr><td>绑定码</td><td>限次、成功后作废、可重置；不等同于任何数据权限</td></tr>
+        <tr><td>保留与清理</td><td>原始事件按「够重新解析」的保留期归档；个人消息保留期与公司合规要求分开配置</td></tr>
         <tr><td>审计</td><td>连接建立/断开、验签失败、发送失败、限流都留事件</td></tr>
         <tr><td>合规</td><td>微信个人号、QQ 个人号没有官方 API，只能经第三方网关，稳定性和合规风险由使用方确认；默认不开启</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>容量与多实例</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>容量与多实例</h2>
     <div class="stack-text prose">
-      <p><b>连接归属</b>：长连接渠道每（公司，渠道）只能有一个活连接。多实例时用库里的租约选主：持有租约的实例建连并续约；续约失败或进程消失，租约过期后由另一个实例接管重连。Webhook 无状态，任意实例可接，去重靠唯一键。</p>
+      <p><b>连接归属</b>：长连接渠道每（公司，渠道）只能有一个活连接。库里一张 <code>channel_lease</code>：实例用 CAS 抢租约（带 fencing 版本），持有者建连并定时续约；续约失败或进程消失，租约过期后另一个实例接管重连。<b>旧租约持有者的发送要带 fencing 版本，版本落后就丢弃</b>，避免双连接期间重复发送。Webhook 无状态，任意实例可接，去重靠唯一键。</p>
+      <p><b>重启窗口</b>：长连接没有历史补拉，重启期间平台不重投的消息会丢；租约接管也有秒级空窗。这个窗口按渠道写进 SLA，不承诺「重启不丢消息」。轮询渠道用 <code>channel_cursor</code> 续传，不受影响。</p>
       <p><b>吞吐</b>：入站按渠道与应用配额限速；解析与附件下载走各自的队列；出站队列按 app 限速。单个公司消息量大时，队列按 company 分片，避免一家拖慢全部。</p>
       <p><b>存储增长</b>：消息原文与附件是主要增长点。原始事件按保留期归档（保留够重新解析的时间）；附件跟 Files 策略走；会话/成员缓存可随时重建。</p>
-      <p><b>可观测</b>：每个渠道暴露连接状态、最后收到时间、入站/出站速率、失败与重试次数、验签失败数；管理页能看到，告警按阈值触发。</p>
+      <p><b>可观测</b>：每（公司，渠道）一行健康记录：<code>status</code>（connected / connecting / error）、<code>last_connected_at</code>、<code>last_received_at</code>、1 小时入站/出站条数、失败与重试次数、验签失败数、dead-letter 条数。管理页展示这些字段；告警阈值按渠道配置（断连超过 5 分钟、验签失败突增、dead-letter 增长）。现有实现是内存里的计数（<code>ChannelHealthService</code>）加 <code>integration.&lt;key&gt;.status</code> 与 <code>last_error</code>，还没有按（公司，渠道）落库的健康行，按此补齐。</p>
     </div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>扩展一个新渠道</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>扩展一个新渠道</h2>
     <div class="stack-text prose">
-      <p>新增渠道只做四件事，核心不动：</p>
+      <p>新增渠道只做四件事，核心不动。开工前先把现有三个连接器里重复的部分抽出来——绑定码校验与失败计数、绑定提示、身份表读写、去重键生成、状态上报——否则第四个渠道会是第三份复制。</p>
     </div>
     <ol class="steps">
+      <li><b>抽象公共件</b>：从飞书、钉钉、企业微信的实现里抽共用组件，作为 provider 的基类或工具；这一步不做，后面每加一个渠道就复制一遍。</li>
       <li><b>配置定义</b>：这个渠道需要哪些字段（app id、密钥、模式、回调地址），哪些是密钥；出现在管理页的「连接」里。</li>
       <li><b>连接实现</b>：长连接或 Webhook；断线重连、心跳、验签/解密；把原始事件交给统一入口。</li>
-      <li><b>解析与能力声明</b>：原始事件 → 统一消息模型；声明支持群/私聊、@、回复、卡片、媒体等能力。</li>
-      <li><b>发送实现</b>：文本/卡片/媒体/@/回复的发送；限流与错误分类（可重试 / 不可重试）。</li>
+      <li><b>解析与能力声明</b>：原始事件 → 统一消息模型；声明支持群/私聊、@、回复、卡片、媒体、以及能否读群内未 @ 消息（<code>group.all_messages</code>）。</li>
+      <li><b>发送实现</b>：文本/卡片/媒体/@/回复的发送；到达发送策略的检查点；限流与错误分类（可重试 / 不可重试）。</li>
     </ol>
     <div class="stack-text prose">
       <p>接口边界：<code>ChannelConnector</code>（生命周期与入站）、<code>ChannelSender</code>（出站）、<code>ChannelCodec</code>（解析）、<code>ChannelCapabilities</code>（能力）。一个渠道一个 provider 包，注册表按类型发现。</p>
     </div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>现状与演进</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>现状与实施进度</h2>
+    <div class="stack-text prose">
+      <p><b>分两阶段记录</b>：阶段一是已经完成的能力（主流程按平台协议写通，多数用模拟请求验证）；阶段二是接下来要做的联调与增强。状态仍按本文设计的能力在代码里的完成度标注，不代表产品优先级。</p>
+      <p><span class="st st-done">已实现</span>（绿色）与设计一致，或有等价实现；<span class="st st-todo">未实现</span> 尚未开发。<b>标「mock 验证」的渠道，尚未用真实账号联调。</b></p>
+    </div>
+
+    <h3>阶段一 · 已完成</h3>
     <div class="table-wrap"><table>
-      <thead><tr><th>能力</th><th>现状</th><th>目标</th></tr></thead>
+      <thead><tr><th>能力</th><th>状态</th><th>完成情况</th></tr></thead>
       <tbody>
-        <tr><td>飞书</td><td>长连接、手机号匹配、绑定码、群消息按成员分发、DM 通知</td><td>纳入统一连接层；补附件、卡片、出站队列</td></tr>
-        <tr><td>钉钉</td><td>Stream 连接</td><td>同飞书；补身份匹配与出站</td></tr>
-        <tr><td>企业微信</td><td>自建应用回调（验签 + AES 解密、按公司一个回调地址）、绑定码关联、私聊与 @应用入 inbox、应用消息出站；未做媒体、群机器人、智能机器人、会话存档</td><td>补媒体与群机器人；智能机器人按需</td></tr>
-        <tr><td>微信公众号</td><td>无</td><td>服务器配置、客服消息</td></tr>
-        <tr><td>微信个人 / QQ 个人</td><td>无</td><td>第三方网关 provider，默认关闭</td></tr>
-        <tr><td>QQ 官方机器人</td><td>无</td><td>Webhook/WS、群消息</td></tr>
-        <tr><td>收件箱</td><td>按 owner 存，带分拣字段</td><td>消息落库一次、按收件人展开；分拣移出本层</td></tr>
-        <tr><td>出站</td><td>飞书/钉钉 DM 通知</td><td>统一 outbox、限流重试、送达状态</td></tr>
-        <tr><td>项目收件箱</td><td>无（项目 SuperAgent 后续开发）</td><td>会话绑定项目，数据模型先承载</td></tr>
+        <tr class="grp"><td colspan="3">连接与模式</td></tr>
+        <tr><td>统一连接层与能力声明</td><td><span class="st st-done">已实现</span></td><td><code>ChannelConnector</code> / <code>ChannelCapabilities</code> / <code>ChannelRegistry</code>；飞书、钉钉、企微、公众号、QQ 机器人、Slack、网关渠道均已注册</td></tr>
+        <tr><td>连接模式按公司按渠道配置</td><td><span class="st st-done">已实现</span></td><td><code>ChannelModeService</code>：auto / long / webhook / poll / gateway，存 <code>integration.&lt;channel&gt;.mode</code>；只允许渠道真正支持的传输方式</td></tr>
+        <tr><td>Webhook 回调入口</td><td><span class="st st-done">已实现</span></td><td><code>/api/v1/channels/{channel}/callback/{company}</code> + <code>ChannelWebhookRegistry</code>；企业微信旧地址保留兼容</td></tr>
+        <tr><td>飞书 / 钉钉的 Webhook 传输</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>飞书用 SDK 事件分发（Verification Token / Encrypt Key），钉钉走签名 + AES 回调；模式在 long / webhook 间切换，回调路径按公司区分</td></tr>
+        <tr><td>长连接租约与 fencing</td><td><span class="st st-done">已实现</span></td><td><code>channel_lease.version</code> 每次抢占递增；连接记录版本，发送前按版本校验，旧持有者的发送被拒；续约失败自动重连</td></tr>
+        <tr><td>员工绑定与清理</td><td><span class="st st-done">已实现</span></td><td>手机号 / 绑定码 / 外部 id；绑定失败次数记 <code>channel_bind_attempt</code>；离职或停用后按外部 id 解绑</td></tr>
+        <tr><td>员工身份发消息</td><td><span class="st st-done">已实现</span></td><td><code>channel_employee_identity</code> 加密存储、outbox 分流；飞书走用户 token 已实现，钉钉 / 企微平台不支持并返回永久失败</td></tr>
+        <tr class="grp"><td colspan="3">渠道</td></tr>
+        <tr><td>飞书 / Lark</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>长连接与 Webhook 两种传输、手机号匹配与绑定码、群消息按成员分发、DM、附件下载入库与音频转写、统一出站、卡片、撤回事件、租约、健康记录、员工身份发送</td></tr>
+        <tr><td>钉钉</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>Stream 与签名 Webhook 两种传输、手机号匹配与绑定码、@机器人入箱、附件入站、DM 与 markdown / 卡片出站、租约、健康记录</td></tr>
+        <tr><td>企业微信</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>自建应用回调（验签 + AES 解密、按公司一个回调地址）、绑定码、私聊与 @应用、媒体下载、应用消息、群机器人 webhook 直发</td></tr>
+        <tr><td>微信公众号</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>签名校验、安全模式 AES 解密、文本 / 图片 / 语音 / 视频入箱（媒体下载进 Files，语音带识别文本）、客服消息出站</td></tr>
+        <tr><td>QQ 官方机器人</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>Webhook 收消息（群 / C2C）、Ed25519 事件验签、op 13 challenge 签名、Bot token 出站</td></tr>
+        <tr><td>Slack</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td><code>url_verification</code>、<code>message</code> 事件入箱、<code>chat.postMessage</code> 出站、签名密钥 HMAC（5 分钟窗口，拒绝重放）</td></tr>
+        <tr><td>微信个人 / QQ 个人</td><td><span class="st st-done">已实现</span> <span class="st">mock 验证</span></td><td>第三方网关 provider（统一 JSON 信封、默认关闭），未与真实网关联调</td></tr>
+        <tr class="grp"><td colspan="3">消息、收件箱与附件</td></tr>
+        <tr><td>统一消息字段与去重</td><td><span class="st st-done">已实现</span></td><td><code>InboxEvent</code> 含 <code>event_id</code> / <code>msg_kind</code> / <code>sender_type</code> / <code>mentions</code> / <code>reply_to</code> / 撤回与编辑 / <code>project_id</code>；<code>ChannelIds</code> 确定性 id + 唯一键兜底</td></tr>
+        <tr><td>交付游标与到达事件</td><td><span class="st st-done">已实现</span></td><td><code>InboxDeliveryService</code> 按 (receivedAt, id) 拉取；入库后发布 <code>InboxArrived</code></td></tr>
+        <tr><td>项目收件箱</td><td><span class="st st-done">已实现</span></td><td><code>channel_chat</code> 会话绑定项目，连接层按绑定路由，按项目游标交付；办公软件页可绑定 / 解绑</td></tr>
+        <tr><td>入站附件</td><td><span class="st st-done">已实现</span></td><td>下载进 Files、SHA-256 去重、失败分类与跳过 / 拒绝、音频转写</td></tr>
+        <tr><td>出站附件</td><td><span class="st st-done">已实现</span></td><td>outbox 记录 Files 附件；飞书（图片 / 文件）与企业微信（media 上传）已实现，钉钉平台限制见阶段二</td></tr>
+        <tr class="grp"><td colspan="3">出站、安全与运维</td></tr>
+        <tr><td>统一出站队列</td><td><span class="st st-done">已实现</span></td><td><code>channel_outbox</code>：claim / tick、退避 30s→2m→10m→1h（最多 8 次）、失败转人工</td></tr>
+        <tr><td>格式与发送身份</td><td><span class="st st-done">已实现</span></td><td>text / markdown / card：飞书交互卡片（首行标题 + lark_md），钉钉与企微带标题的 markdown；<code>bot</code> / <code>employee</code> 分流</td></tr>
+        <tr><td>发送策略与按渠道限流</td><td><span class="st st-done">已实现</span></td><td>被动回复免确认；主动发送存 <code>proposed</code>，管理员通过 / 拒绝；每渠道每分钟滑动窗口（默认 20，可配置）</td></tr>
+        <tr><td>审批、绑定与合规导出页面</td><td><span class="st st-done">已实现</span></td><td>待确认外发、会话绑定、管理员直接发送（含 Files 附件）、保留期设置与按时间段导出（JSON 下载，写审计）</td></tr>
+        <tr><td>回调验签</td><td><span class="st st-done">已实现</span></td><td>拒绝优先：企微 AES + 签名、飞书 / 钉钉 token 或签名、Slack / QQ token；带时间戳的校验限制 10 分钟时钟偏移</td></tr>
+        <tr><td>消息保留期与导出</td><td><span class="st st-done">已实现</span></td><td><code>inbox.retention-days</code> 默认 30 天按公司清理；导出写入审计</td></tr>
+        <tr><td>渠道健康记录与告警</td><td><span class="st st-done">已实现</span></td><td><code>ChannelHealthService</code> 在内存里记状态与计数（是速率与最近一次，不是审计，也没有落库表）；<code>ChannelAlertService</code> 每 5 分钟检查，连接 error 时通知管理员，每渠道 6 小时最多一条</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>阶段二 · 接下来的规划</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>事项</th><th>状态</th><th>优先级</th><th>内容与验收</th></tr></thead>
+      <tbody>
+        <tr><td>真实账号联调</td><td><span class="st st-todo">未实现</span></td><td>P0</td><td>飞书 / 钉钉 Webhook、QQ Ed25519、公众号安全模式、员工身份发送、出站附件；用真实租户逐项验收，修正 mock 与真实协议的差异</td></tr>
+        <tr><td>多实例实测与压测</td><td><span class="st st-todo">未实现</span></td><td>P0</td><td>租约抢占 / 续约 / fencing、双连接窗口、Webhook 多实例并发；验收：旧版本持有者的发送被拒，接管后消息不重复</td></tr>
+        <tr><td>送达回执</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>订阅平台回执（飞书消息事件、企微 / 钉钉回调），把送达 / 已读状态写回 outbox 与渠道消息 id；依赖真实账号</td></tr>
+        <tr><td>出站附件补全</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>钉钉机器人附件（受公网 photoURL / media 上传限制）；公众号文件与模板消息</td></tr>
+        <tr><td><code>inbox_event</code> 拆 message + recipient</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>先双写再切读，分拣移出 <code>InboxService</code>；按查询与容量压力触发，不做无谓迁移</td></tr>
+        <tr><td>飞书编辑事件</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>等 SDK 提供消息更新事件后接入，写入 <code>revised_at</code>；当前只订阅撤回</td></tr>
+        <tr><td>Slack 线程回复 / QQ 群内回复</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>outbox 增加目的地（会话 / 线程）字段后实现；当前出站一律发员工私聊</td></tr>
+        <tr><td>告警增强与配置页</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>从“连接 error”扩展到出站失败率、积压、延迟阈值；每渠道每分钟限流与告警阈值做成管理页配置</td></tr>
+        <tr><td>企业微信智能机器人 / 会话存档</td><td><span class="st st-todo">未实现</span></td><td>P3</td><td>按产品需要再评估；会话存档涉及合规与额外权限</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>风险与待定</h2>
+  <section id="s17">
+    <h2><span class="num">17</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>微信个人号 / QQ 个人号</b>：没有官方 API，只能经第三方网关；稳定性和合规风险高，默认不开启，只作为可选 provider。</li>
         <li><b>公网入口</b>：Webhook 渠道需要公网可达的地址和证书；没有的部署只能用长连接渠道。</li>
-        <li><b>身份匹配</b>：手机号可能对不上（没填、换号、多账号）；绑定码是兜底，但需要人操作。</li>
+        <li><b>群消息可见性</b>：飞书读全部群消息依赖额外权限且平台政策可能变；钉钉、企微不提供。依赖「群内全部消息」的路由（项目群归档）在多数渠道不成立，产品预期要按能力声明收窄。</li>
+        <li><b>提示注入驱动外发</b>：消息是外部输入，模型可能被诱导主动发消息。发送策略（第 11 节）必须在上线前落地，不能只在提示词里约束。</li>
+        <li><b>长连接丢消息窗口</b>：重启、租约接管期间平台不补投的消息会丢；这是平台限制，只能写进 SLA，不能靠重试解决。</li>
+        <li><b>身份匹配</b>：手机号可能对不上（没填、换号、多账号）；绑定码是兜底，但需要人操作；绑定码长期有效也会被转发，需要轮换与作废。</li>
         <li><b>渠道配额与变更</b>：各平台限流和接口会变，能力声明与错误分类要能随渠道调整。</li>
-        <li><b>多实例连接归属</b>：租约选主的实现要压测；租约抖动会导致重复连接，平台可能拒绝。</li>
-        <li><b>附件成本</b>：图片/视频体积大，下载与存储成本要配额。</li>
-        <li><b>待定</b>：项目群的绑定粒度（会话级还是话题级）；「以员工身份发」的授权模型；企业微信智能机器人与应用消息的取舍（已定：第一版只做应用消息，智能机器人以后按需）。</li>
+        <li><b>多实例连接归属</b>：租约选主要压测；租约抖动会导致重复连接，平台可能拒绝；fencing 版本是防重复发送的最后一道。</li>
+        <li><b>附件成本</b>：图片/视频体积大，下载与存储成本要按公司配额；渠道 key 会过期，Files 副本才是源。</li>
+        <li><b>待定</b>：项目群的绑定粒度（会话级还是话题级）；「以员工身份发」的授权模型；企业微信智能机器人与应用消息的取舍（已定：第一版只做应用消息，智能机器人以后按需）；主动发送默认放开到什么程度（哪些场景免确认）；同一渠道是否允许一个员工绑多个账号。</li>
       </ul>
     </div>
   </section>
 
   <footer class="doc-foot">
-    <span>消息渠道与对外连接 · v0.1</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
+    <span>消息渠道与对外连接 · v0.6</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

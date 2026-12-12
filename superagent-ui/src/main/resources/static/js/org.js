@@ -8,8 +8,31 @@ const ogEl = {
   badge: document.getElementById("orgModeBadge"),
   synced: document.getElementById("orgSynced"),
   syncBtn: document.getElementById("orgSyncBtn"),
+  suiteBtn: document.getElementById("orgSuiteBtn"),
+  suiteModal: document.getElementById("orgSuiteModal"),
+  suiteProvider: document.getElementById("orgSuiteProvider"),
+  suiteAutoField: document.getElementById("orgSuiteAutoField"),
+  suiteAuto: document.getElementById("orgSuiteAuto"),
+  suiteStatus: document.getElementById("orgSuiteStatus"),
+  suiteRunsField: document.getElementById("orgSuiteRunsField"),
+  suiteRuns: document.getElementById("orgSuiteRuns"),
+  suiteSave: document.getElementById("orgSuiteSave"),
+  suiteCancel: document.getElementById("orgSuiteCancel"),
   backBtn: document.getElementById("orgManualBtn"),
   newDept: document.getElementById("orgNewDept"),
+  membersPane: document.getElementById("orgMembersPane"),
+  pendingPane: document.getElementById("orgPendingPane"),
+  pendingCount: document.getElementById("orgPendingCount"),
+  pendingRows: document.getElementById("orgPendingRows"),
+  pendingEmpty: document.getElementById("orgPendingEmpty"),
+  pendingSearch: document.getElementById("orgPendingSearch"),
+  pendingAll: document.getElementById("orgPendingAll"),
+  activateSelected: document.getElementById("orgActivateSelected"),
+  activateAll: document.getElementById("orgActivateAll"),
+  conflictPane: document.getElementById("orgConflictPane"),
+  conflictCount: document.getElementById("orgConflictCount"),
+  conflictRows: document.getElementById("orgConflictRows"),
+  conflictEmpty: document.getElementById("orgConflictEmpty"),
   sub: document.getElementById("orgSub"),
   treeHint: document.getElementById("orgTreeHint"),
   search: document.getElementById("orgDeptSearch"),
@@ -40,6 +63,11 @@ const ogEl = {
 };
 
 let ogData = { syncMode: "manual", departments: [], members: [], lastSyncAt: null };
+let ogPending = [];
+let ogPendingSel = new Set();
+let ogPendingQuery = "";
+let ogConflicts = [];
+let ogTab = "members";             // "members" | "pending" | "conflicts"
 let ogSel = "all";                 // "all" | "unassigned" | department id
 let ogCollapsed = new Set();
 let ogQuery = "";
@@ -67,17 +95,17 @@ async function ogFetch(path, options) {
 }
 
 async function orgShow() {
-  try {
-    ogData = await ogFetch("");
-  } catch (e) {
-    return;
-  }
-  ogRender();
+  await ogReload();
 }
 
 async function ogReload() {
   try {
-    ogData = await ogFetch("");
+    const [data, pending, conflicts] = await Promise.all([ogFetch(""), ogFetch("/pending"), ogFetch("/conflicts")]);
+    ogData = data;
+    ogPending = pending || [];
+    ogConflicts = conflicts || [];
+    const ids = new Set(ogPending.map(p => p.id));
+    ogPendingSel.forEach(id => { if (!ids.has(id)) ogPendingSel.delete(id); });
   } catch (e) {
     return;
   }
@@ -110,18 +138,163 @@ function ogRender() {
   ogEl.newDept.hidden = !manual;
   ogEl.syncBtn.hidden = manual;
   ogEl.backBtn.hidden = manual;
-  ogEl.synced.textContent = ogData.lastSyncAt && ogData.lastSyncStatus === "failed"
-    ? L("suite.failed", { time: new Date(ogData.lastSyncAt).toLocaleString(), error: ogData.lastSyncError || "" })
-    : ogData.lastSyncAt
-    ? L("org.lastSync", {
-        time: new Date(ogData.lastSyncAt).toLocaleString(),
-        added: ogData.lastSyncAdded == null ? 0 : ogData.lastSyncAdded,
-        updated: ogData.lastSyncUpdated == null ? 0 : ogData.lastSyncUpdated,
-      })
-    : L("org.neverSynced");
+  ogEl.synced.textContent = ogSyncText();
   if (ogSel !== "all" && ogSel !== "unassigned" && !ogDeptName(ogSel)) ogSel = "all";
+  ogRenderTabs();
   ogRenderTree();
   ogRenderMembers();
+  ogRenderPending();
+}
+
+function ogRenderTabs() {
+  document.querySelectorAll("[data-org-tab]").forEach(b =>
+    b.classList.toggle("is-active", b.dataset.orgTab === ogTab));
+  ogEl.membersPane.hidden = ogTab !== "members";
+  ogEl.pendingPane.hidden = ogTab !== "pending";
+  ogEl.conflictPane.hidden = ogTab !== "conflicts";
+  ogEl.pendingCount.textContent = ogPending.length ? String(ogPending.length) : "";
+  ogEl.pendingCount.hidden = !ogPending.length;
+  ogEl.conflictCount.textContent = ogConflicts.length ? String(ogConflicts.length) : "";
+  ogEl.conflictCount.hidden = !ogConflicts.length;
+  if (ogTab === "conflicts" && !ogConflicts.length) {
+    ogEl.conflictEmpty.textContent = L("org.conflictEmpty");
+    ogEl.conflictEmpty.hidden = false;
+    ogEl.conflictRows.replaceChildren();
+    return;
+  }
+  ogEl.conflictEmpty.hidden = true;
+  ogEl.conflictRows.replaceChildren(...ogConflicts.map(ogConflictRow));
+}
+
+const OG_CONFLICT_TYPES = {
+  same_name: "org.conflictSameName",
+  phone_mismatch: "org.conflictPhone",
+  manager_missing: "org.conflictManager",
+  department_missing: "org.conflictDepartment",
+};
+
+function ogConflictRow(c) {
+  const tr = document.createElement("tr");
+  const who = document.createElement("td");
+  who.textContent = c.name || "—";
+  tr.appendChild(who);
+  const issue = document.createElement("td");
+  issue.textContent = L(OG_CONFLICT_TYPES[c.type] || "org.conflictOther") + (c.detail ? " · " + c.detail : "");
+  tr.appendChild(issue);
+  const action = document.createElement("td");
+  action.className = "org-conflict-actions";
+  const bind = document.createElement("select");
+  bind.className = "org-select";
+  bind.setAttribute("aria-label", L("org.conflictBindTo"));
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = L("org.conflictBindTo");
+  bind.appendChild(placeholder);
+  ogData.members.filter(m => m.enabled).forEach(m => {
+    const option = document.createElement("option");
+    option.value = m.userId;
+    option.textContent = ogLabel(m);
+    bind.appendChild(option);
+  });
+  const bindBtn = document.createElement("button");
+  bindBtn.type = "button";
+  bindBtn.className = "btn btn--sm";
+  bindBtn.textContent = L("org.conflictBind");
+  bindBtn.addEventListener("click", () => ogResolve(c.id, "bind", bind.value));
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "btn btn--sm";
+  dismiss.textContent = L("org.conflictDismiss");
+  dismiss.addEventListener("click", () => ogResolve(c.id, "dismiss", null));
+  action.append(bind, bindBtn, dismiss);
+  tr.appendChild(action);
+  return tr;
+}
+
+async function ogResolve(id, action, userId) {
+  if (action === "bind" && !userId) {
+    showToast(L("org.conflictPickAccount"), true);
+    return;
+  }
+  try {
+    await ogFetch("/conflicts/" + encodeURIComponent(id) + "/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, userId: userId || null }),
+    });
+  } catch (e) {
+    return;
+  }
+  showToast(L(action === "bind" ? "org.conflictBound" : "org.conflictDismissed"));
+  await ogReload();
+}
+
+function ogPendingShown() {
+  const q = (ogPendingQuery || "").trim().toLowerCase();
+  return ogPending.filter(p => !q
+    || [p.name, p.phone, p.title, p.manager, (p.departments || []).join(" ")]
+        .some(v => (v || "").toLowerCase().includes(q)));
+}
+
+function ogRenderPending() {
+  const shown = ogPendingShown();
+  ogEl.activateAll.hidden = !ogPending.length;
+  ogEl.activateSelected.hidden = ogPendingSel.size === 0;
+  ogEl.activateSelected.textContent = L("org.activateSelected", { count: ogPendingSel.size });
+  ogEl.pendingEmpty.textContent = L(ogPending.length ? "org.noPendingMatch" : "org.pendingEmpty");
+  ogEl.pendingEmpty.hidden = shown.length > 0;
+  ogEl.pendingAll.checked = shown.length > 0 && shown.every(p => ogPendingSel.has(p.id));
+  ogEl.pendingRows.replaceChildren(...shown.map(p => {
+    const tr = document.createElement("tr");
+    const check = document.createElement("td");
+    check.className = "org-table__check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = ogPendingSel.has(p.id);
+    box.setAttribute("aria-label", p.name || "");
+    box.addEventListener("change", () => {
+      if (box.checked) ogPendingSel.add(p.id); else ogPendingSel.delete(p.id);
+      ogRenderPending();
+    });
+    check.appendChild(box);
+    tr.appendChild(check);
+    const cells = [p.name, p.phone || "—", (p.departments || []).join(" · ") || "—", p.title || "—", p.manager || "—"];
+    cells.forEach(text => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (!text || text === "—") td.className = "org-muted";
+      tr.appendChild(td);
+    });
+    const action = document.createElement("td");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn--sm";
+    button.textContent = L("org.activate");
+    button.addEventListener("click", () => ogActivate([p.id]));
+    action.appendChild(button);
+    tr.appendChild(action);
+    return tr;
+  }));
+}
+
+/** The last sync, or that there hasn't been one. */
+function ogSyncText() {
+  if (ogData.lastSyncAt && ogData.lastSyncStatus === "failed") {
+    const text = L("suite.failed", {
+      time: new Date(ogData.lastSyncAt).toLocaleString(), error: ogData.lastSyncError || "" });
+    if (ogData.syncRetryAt) {
+      return text + " · " + L("org.syncRetryAt", { time: new Date(ogData.syncRetryAt).toLocaleTimeString() });
+    }
+    return (ogData.syncFailures || 0) >= 3 ? text + " · " + L("org.syncRetryPaused") : text;
+  }
+  if (ogData.lastSyncAt) {
+    return L("org.lastSync", {
+      time: new Date(ogData.lastSyncAt).toLocaleString(),
+      added: ogData.lastSyncAdded == null ? 0 : ogData.lastSyncAdded,
+      updated: ogData.lastSyncUpdated == null ? 0 : ogData.lastSyncUpdated,
+    });
+  }
+  return L("org.neverSynced");
 }
 
 function ogTreeRow(label, key, depth, count, opts = {}) {
@@ -460,12 +633,103 @@ async function ogDeleteDept() {
   await ogReload();
 }
 
+// ---- office suite sync settings ----
+
+function ogOpenSuiteModal() {
+  ogEl.suiteProvider.value = ogData.provider || "";
+  ogEl.suiteAuto.checked = !!ogData.autoSyncEnabled;
+  ogEl.suiteAutoField.hidden = !ogData.provider;
+  ogEl.suiteStatus.textContent = ogData.provider ? ogSyncText() : "";
+  ogEl.suiteModal.hidden = false;
+  ogLoadSuiteRuns();
+}
+
+/** The last syncs, newest first: what each brought, or why it failed. */
+async function ogLoadSuiteRuns() {
+  let runs = [];
+  try {
+    runs = await ogFetch("/sync/runs?limit=10");
+  } catch (e) {
+    return;
+  }
+  ogEl.suiteRunsField.hidden = !runs.length;
+  ogEl.suiteRuns.replaceChildren(...runs.map(r => {
+    const row = document.createElement("div");
+    row.className = "org-run";
+    const when = document.createElement("span");
+    when.className = "org-run__when";
+    when.textContent = new Date(r.startedAt).toLocaleString();
+    const what = document.createElement("span");
+    what.className = "org-run__what";
+    what.textContent = r.status === "ok"
+      ? L("suite.runLine", { added: r.added, updated: r.updated, disabled: r.disabled })
+      : (r.error || L("suite.runFailed"));
+    const status = document.createElement("span");
+    status.className = "org-run__status" + (r.status === "ok" ? "" : " is-failed");
+    status.textContent = L(r.status === "ok" ? "suite.runOk" : "suite.runFailedShort");
+    row.append(when, what, status);
+    return row;
+  }));
+}
+
+async function ogSaveSuite() {
+  const body = { provider: ogEl.suiteProvider.value, autoSync: ogEl.suiteAuto.checked };
+  const wasAuto = !!ogData.provider && ogData.autoSyncEnabled;
+  const willAuto = !!body.provider && !!body.autoSync;
+  if (wasAuto !== willAuto
+      && !window.confirm(L(willAuto ? "org.confirmToAuto" : "org.confirmToManual"))) {
+    return;
+  }
+  try {
+    await ogFetch("/suite", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) {
+    return;
+  }
+  ogEl.suiteModal.hidden = true;
+  showToast(L("org.saved"), false);
+  await ogReload();
+}
+
+// ---- pending members: what the directory added, waiting for an account ----
+
+async function ogActivate(ids) {
+  try {
+    const count = await ogFetch("/pending/activate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+    });
+    showToast(L("org.activated", { count: count == null ? 0 : count }), false);
+  } catch (e) {
+    return;
+  }
+  await ogReload();
+}
+
 // ---- wiring ----
 
+document.querySelectorAll("[data-org-tab]").forEach(b =>
+  b.addEventListener("click", () => { ogTab = b.dataset.orgTab; ogRenderTabs(); }));
+ogEl.activateAll.addEventListener("click", () => ogActivate([]));
+ogEl.activateSelected.addEventListener("click", () => ogActivate([...ogPendingSel]));
+ogEl.pendingSearch.addEventListener("input", () => {
+  ogPendingQuery = ogEl.pendingSearch.value;
+  ogRenderPending();
+});
+ogEl.pendingAll.addEventListener("change", () => {
+  const shown = ogPendingShown();
+  if (ogEl.pendingAll.checked) shown.forEach(p => ogPendingSel.add(p.id));
+  else shown.forEach(p => ogPendingSel.delete(p.id));
+  ogRenderPending();
+});
 ogEl.search.addEventListener("input", () => { ogQuery = ogEl.search.value; ogRenderTree(); });
 ogEl.newDept.addEventListener("click", () => ogOpenDeptModal("new"));
 ogEl.renameDept.addEventListener("click", () => ogOpenDeptModal("rename"));
 ogEl.deleteDept.addEventListener("click", ogDeleteDept);
+ogEl.suiteBtn.addEventListener("click", ogOpenSuiteModal);
+ogEl.suiteProvider.addEventListener("change", () => {
+  ogEl.suiteAutoField.hidden = !ogEl.suiteProvider.value;
+});
+ogEl.suiteSave.addEventListener("click", ogSaveSuite);
+ogEl.suiteCancel.addEventListener("click", () => { ogEl.suiteModal.hidden = true; });
 ogEl.syncBtn.addEventListener("click", async () => {
   ogEl.syncBtn.disabled = true;
   try {
@@ -487,4 +751,5 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!ogEl.drawer.hidden) ogCloseDrawer();
   if (!ogEl.modal.hidden) ogEl.modal.hidden = true;
+  if (!ogEl.suiteModal.hidden) ogEl.suiteModal.hidden = true;
 });

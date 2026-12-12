@@ -17,6 +17,21 @@ public final class OrgRequests {
                              String managerUserId, List<String> roles) {
     }
 
+    /** Pending members to activate; {@code ids} empty or null activates everyone waiting. */
+    public record ActivatePending(List<String> ids) {
+    }
+
+    /** The member who becomes the company's new owner. */
+    public record TransferOwner(String userId) {
+    }
+
+    /**
+     * What to do with a directory sync conflict: {@code dismiss} leaves the person alone, {@code bind} links the
+     * directory account to {@code userId} so later syncs match it.
+     */
+    public record ResolveConflict(String action, String userId) {
+    }
+
     private OrgRequests() {
     }
 }

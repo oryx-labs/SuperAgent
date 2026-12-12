@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lark.oapi.Client;
+import com.lark.oapi.core.request.EventReq;
+import com.lark.oapi.core.response.EventResp;
 import com.lark.oapi.core.response.RawResponse;
 import com.lark.oapi.core.token.AccessTokenType;
 import com.lark.oapi.core.utils.Jsons;
@@ -11,6 +13,12 @@ import com.lark.oapi.event.EventDispatcher;
 import com.lark.oapi.service.contact.v3.model.GetUserReq;
 import com.lark.oapi.service.contact.v3.model.GetUserResp;
 import com.lark.oapi.service.im.ImService;
+import com.lark.oapi.service.im.v1.model.CreateFileReq;
+import com.lark.oapi.service.im.v1.model.CreateFileReqBody;
+import com.lark.oapi.service.im.v1.model.CreateFileResp;
+import com.lark.oapi.service.im.v1.model.CreateImageReq;
+import com.lark.oapi.service.im.v1.model.CreateImageReqBody;
+import com.lark.oapi.service.im.v1.model.CreateImageResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageResp;
@@ -19,31 +27,53 @@ import com.lark.oapi.service.im.v1.model.EventSender;
 import com.lark.oapi.service.im.v1.model.GetChatReq;
 import com.lark.oapi.service.im.v1.model.GetChatResp;
 import com.lark.oapi.service.im.v1.model.MentionEvent;
+import com.lark.oapi.service.im.v1.model.P2MessageRecalledV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.integration.IntegrationChanged;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
+import com.superagent.core.channel.ChannelChatBinding;
 import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.tenant.CompanyStarted;
+import com.superagent.core.channel.ChannelOutboxMessage;
+import com.superagent.core.channel.ChannelSendException;
+import com.superagent.core.channel.ChannelSender;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
+import com.superagent.files.FileService;
 import com.superagent.event.InboxService;
+import com.superagent.event.channel.ChannelCapabilities;
+import com.superagent.event.channel.ChannelChatBindingService;
+import com.superagent.event.channel.ChannelConnector;
+import com.superagent.event.channel.ChannelIdentityService;
+import com.superagent.event.channel.ChannelIds;
+import com.superagent.event.channel.ChannelLeaseService;
+import com.superagent.event.channel.ChannelMediaService;
+import com.superagent.event.channel.ChannelWebhook;
+import com.superagent.event.channel.EmployeeIdentityService;
+import com.superagent.platform.integration.ChannelModeService;
 import com.superagent.platform.integration.IntegrationService;
+import com.superagent.platform.tenant.CompanyService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -51,16 +81,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The company's Feishu app (set up under System Settings → integrations), connected over Feishu's long connection (the server dials out, so no public
@@ -78,25 +104,33 @@ import java.util.regex.Pattern;
  * (triage decides how much it matters to each of them).
  */
 @Component
-public class FeishuConnector implements SmartLifecycle {
+public class FeishuConnector implements SmartLifecycle, ChannelConnector, ChannelSender, ChannelWebhook {
 
     private static final Logger log = LoggerFactory.getLogger(FeishuConnector.class);
-    private static final Pattern BIND = Pattern.compile("^\\s*(?:绑定|bind)\\s*([A-Za-z0-9]{6,16})\\s*$", Pattern.CASE_INSENSITIVE);
-    /** Anyone in the tenant can DM the bot, so a sender gets only a few wrong guesses. */
-    private static final int MAX_BIND_FAILURES = 5;
     private static final int PHONE_BATCH = 50;
     private static final Duration MEMBERS_TTL = Duration.ofMinutes(10);
     private static final Duration HINT_EVERY = Duration.ofHours(6);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    private static final String DIGEST_TIME = "09:00";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final IntegrationService integrations;
+    private final ChannelModeService modes;
     private final EventSourceStore links;
+    private final ChannelIdentityService identities;
     private final UserStore users;
     private final InboxService inbox;
-    private final Map<String, Integer> bindFailures = new ConcurrentHashMap<>();
-    private final Map<String, Instant> hinted = new ConcurrentHashMap<>();
+    private final ChannelMediaService media;
+    private final ChannelChatBindingService bindings;
+    private com.superagent.event.channel.ChannelHealthService health; // null in tests
+    private ChannelLeaseService lease; // null in tests and on a single instance
+    private CompanyService companies; // for the lease retry pass; null in tests
+    private EmployeeIdentityService employeeIdentities; // null in tests
+    private FileService files; // null in tests: no outbound attachments
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(10)).build();
+    private final ScheduledExecutorService leaseTicker = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "feishu-lease");
+        t.setDaemon(true);
+        return t;
+    });
     private final ExecutorService work = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "feishu-inbox");
         t.setDaemon(true);
@@ -109,6 +143,8 @@ public class FeishuConnector implements SmartLifecycle {
     });
     /** companyId → that company's live connection. */
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+    /** Company id → a client-only connection for webhook pushes (no long connection). */
+    private final Map<String, Connection> webhookConnections = new ConcurrentHashMap<>();
     private final Map<String, Object> reconnecting = new ConcurrentHashMap<>();
     private volatile boolean running;
 
@@ -117,6 +153,7 @@ public class FeishuConnector implements SmartLifecycle {
         final String companyId;
         final String appId;
         final Client api;
+        volatile long leaseVersion; // fencing version this connection was opened with
         volatile com.lark.oapi.ws.Client ws;
         final Map<String, String> names = new ConcurrentHashMap<>();
         final Map<String, String> chats = new ConcurrentHashMap<>();
@@ -132,12 +169,53 @@ public class FeishuConnector implements SmartLifecycle {
     private record Members(Set<String> openIds, Instant fetchedAt) {
     }
 
-    public FeishuConnector(IntegrationService integrations, EventSourceStore links, UserStore users, InboxService inbox) {
+    public FeishuConnector(IntegrationService integrations, ChannelModeService modes, EventSourceStore links,
+                           ChannelIdentityService identities, UserStore users, InboxService inbox,
+                           ChannelMediaService media, ChannelChatBindingService bindings) {
         this.integrations = integrations;
+        this.modes = modes;
         this.links = links;
+        this.identities = identities;
         this.users = users;
         this.inbox = inbox;
+        this.media = media;
+        this.bindings = bindings;
         inbox.registerNotifier(EventSource.FEISHU, this::notifyOwner);
+    }
+
+    @Override
+    public String type() {
+        return EventSource.FEISHU;
+    }
+
+    @Override
+    public ChannelCapabilities capabilities() {
+        return ChannelCapabilities.of(type());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHealth(com.superagent.event.channel.ChannelHealthService health) {
+        this.health = health;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLease(ChannelLeaseService lease) {
+        this.lease = lease;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCompanies(CompanyService companies) {
+        this.companies = companies;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEmployeeIdentities(EmployeeIdentityService employeeIdentities) {
+        this.employeeIdentities = employeeIdentities;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setFiles(FileService files) {
+        this.files = files;
     }
 
     @EventListener
@@ -151,6 +229,7 @@ public class FeishuConnector implements SmartLifecycle {
     @EventListener
     public void onChanged(IntegrationChanged changed) {
         if (IntegrationService.FEISHU.equals(changed.key()) && running && TenantContext.current().isPresent()) {
+            webhookConnections.remove(TenantContext.require());
             work.execute(TenantContext.wrap(this::reconnect));
         }
     }
@@ -160,14 +239,26 @@ public class FeishuConnector implements SmartLifecycle {
         String companyId = TenantContext.require();
         synchronized (reconnecting.computeIfAbsent(companyId, k -> new Object())) {
             disconnect(connections.remove(companyId));
+            if (!modes.longConnection(EventSource.FEISHU)) {
+                setStatus("webhook", null); // events arrive on the callback URL instead
+                return;
+            }
+            long leaseVersion = 0;
+            if (lease != null) {
+                leaseVersion = lease.acquire(EventSource.FEISHU);
+                if (leaseVersion == 0) {
+                    setStatus("connecting", "另一个实例持有这条连接");
+                    return;
+                }
+            }
             if (integrations.ready(IntegrationService.FEISHU)) {
-                connect(companyId);
+                connect(companyId, leaseVersion);
             }
         }
     }
 
     /** Verifies the credentials (fetching the bot's own id), then opens the long connection on its own thread. */
-    private void connect(String companyId) {
+    private void connect(String companyId, long leaseVersion) {
         String appId = integrations.value(IntegrationService.FEISHU, "appId").orElse(null);
         String secret = integrations.value(IntegrationService.FEISHU, "appSecret").orElse(null);
         if (appId == null || secret == null) {
@@ -189,14 +280,8 @@ public class FeishuConnector implements SmartLifecycle {
             return;
         }
         Connection conn = new Connection(companyId, appId, api);
-        EventDispatcher dispatcher = EventDispatcher.newBuilder("", "")
-                .onP2MessageReceiveV1(new ImService.P2MessageReceiveV1Handler() {
-                    @Override
-                    public void handle(P2MessageReceiveV1 event) {
-                        work.execute(() -> TenantContext.run(conn.companyId, () -> receive(conn, event)));
-                    }
-                })
-                .build();
+        conn.leaseVersion = leaseVersion;
+        EventDispatcher dispatcher = dispatcher(conn, "", "");
         conn.ws = new com.lark.oapi.ws.Client.Builder(appId, secret).domain(base.getUrl())
                 .eventHandler(dispatcher).autoReconnect(true).build();
         connections.put(companyId, conn);
@@ -255,39 +340,30 @@ public class FeishuConnector implements SmartLifecycle {
             for (JsonNode hit : found.path("user_list")) {
                 User u = byMobile.get(mobile(hit.path("mobile").asText(null)));
                 String openId = hit.path("user_id").asText("");
-                if (u != null && !openId.isEmpty() && link(conn, u.id(), openId, false)) {
+                if (u != null && !openId.isEmpty()
+                        && identities.link(EventSource.FEISHU, conn.appId, u.id(), openId, false)) {
                     linked++;
                 }
             }
         }
+        Set<String> active = new HashSet<>();
+        for (User u : users.listUsers()) {
+            if (u.enabled()) {
+                active.add(u.id());
+            }
+        }
+        int cleared = identities.prune(EventSource.FEISHU, conn.appId, active);
         if (linked > 0) {
             log.info("feishu: linked {} employees by phone", linked);
         }
-    }
-
-    /** Records {@code openId} as {@code owner}'s account under this app; returns whether anything changed. */
-    private boolean link(Connection conn, String owner, String openId, boolean replace) {
-        EventSource cur = links.find(owner, EventSource.FEISHU).orElse(null);
-        if (cur != null && cur.linkedTo(conn.appId) && (!replace || openId.equals(cur.ownerExternalId()))) {
-            return false;
+        if (cleared > 0) {
+            log.info("feishu: unlinked {} employees who are disabled or gone", cleared);
         }
-        // A Feishu account belongs to one employee: whoever had it under this app before loses it.
-        links.list().stream().filter(s -> EventSource.FEISHU.equals(s.type()) && !s.owner().equals(owner)
-                        && s.linkedTo(conn.appId) && openId.equals(s.ownerExternalId()))
-                .forEach(s -> links.save(s.withBinding(s.appId(), null)));
-        links.save(cur == null
-                ? EventSource.create(owner, EventSource.FEISHU, conn.appId, openId, null, DIGEST_TIME, ZONE.getId(),
-                LocalDate.now(ZONE))
-                : cur.withBinding(conn.appId, openId));
-        return true;
     }
 
     /** open_id → username for everyone linked under this app. */
     private Map<String, String> owners(Connection conn) {
-        Map<String, String> out = new HashMap<>();
-        links.listEnabled(EventSource.FEISHU).stream().filter(s -> s.linkedTo(conn.appId))
-                .forEach(s -> out.put(s.ownerExternalId(), s.owner()));
-        return out;
+        return identities.owners(EventSource.FEISHU, conn.appId);
     }
 
     // --- receiving ---
@@ -313,6 +389,7 @@ public class FeishuConnector implements SmartLifecycle {
                 }
             }
             String text = FeishuMessages.text(m.getMessageType(), m.getContent(), mentionNames);
+            String mentions = mentionNames.isEmpty() ? null : String.join(",", mentionNames.values());
             String raw = Jsons.DEFAULT.toJson(event);
             Map<String, String> owners = owners(conn);
 
@@ -325,72 +402,135 @@ public class FeishuConnector implements SmartLifecycle {
                     hint(conn, senderOpenId);
                     return;
                 }
-                deliver(conn, owner, m, raw, senderOpenId, text, true, true, fromBot);
+                deliver(conn, owner, m, raw, senderOpenId, text, mentions, true, true, fromBot);
+                saveMedia(conn, m, owner);
                 return;
             }
             Set<String> recipients = new LinkedHashSet<>();
             mentioned.stream().filter(owners::containsKey).forEach(recipients::add);
             members(conn, m.getChatId()).stream().filter(owners::containsKey).forEach(recipients::add);
             recipients.remove(senderOpenId); // your own group messages aren't news to you
-            for (String openId : recipients) {
-                deliver(conn, owners.get(openId), m, raw, senderOpenId, text, mentioned.contains(openId), false, fromBot);
+            ChannelChatBinding binding = bindings.find(EventSource.FEISHU, m.getChatId()).orElse(null);
+            boolean personMentioned = mentioned.stream().anyMatch(owners::containsKey);
+            if (binding != null && !personMentioned) {
+                deliverProject(conn, binding, m, raw, senderOpenId, text, mentions, fromBot);
+                saveMedia(conn, m, binding.boundBy());
+                return;
             }
+            for (String openId : recipients) {
+                deliver(conn, owners.get(openId), m, raw, senderOpenId, text, mentions,
+                        mentioned.contains(openId), false, fromBot);
+            }
+            String mediaOwner = owners.get(senderOpenId);
+            if (mediaOwner == null && !recipients.isEmpty()) {
+                mediaOwner = owners.get(recipients.iterator().next());
+            }
+            saveMedia(conn, m, mediaOwner);
         } catch (RuntimeException e) {
             log.warn("feishu message dropped: {}", e.getMessage());
         }
     }
 
     private void deliver(Connection conn, String owner, EventMessage m, String raw, String senderOpenId, String text,
-                         boolean mentionsOwner, boolean fromOwner, boolean fromBot) {
+                         String mentions, boolean mentionsOwner, boolean fromOwner, boolean fromBot) {
         EventSource source = links.find(owner, EventSource.FEISHU).orElse(null);
         if (source == null || !source.enabled()) {
             return;
         }
         boolean direct = "p2p".equals(m.getChatType());
         InboxEvent e = new InboxEvent(
-                UUID.nameUUIDFromBytes(("feishu:" + m.getMessageId() + ":" + owner).getBytes(StandardCharsets.UTF_8)).toString(),
+                ChannelIds.messageId(EventSource.FEISHU, m.getMessageId(), owner),
                 owner, EventSource.FEISHU, m.getMessageId(), m.getChatId(),
                 direct ? "私聊" : chatName(conn, m.getChatId()), m.getChatType(),
                 m.getThreadId() != null ? m.getThreadId() : m.getRootId(),
                 senderOpenId, userName(conn, senderOpenId), text, direct || mentionsOwner, raw,
-                EventPriority.P2, null, false, null, millis(m.getCreateTime()), Instant.now(), Instant.now());
+                EventPriority.P2, null, false, null, millis(m.getCreateTime()), Instant.now(), Instant.now(),
+                m.getMessageType(), m.getMessageId(), fromBot ? "bot" : "user", mentions,
+                m.getParentId(), null, null);
         inbox.ingest(source, e, fromOwner, fromBot);
+    }
+
+    /** A bound group chat's message goes to its project, as the binder: one copy, no per-member fan-out. */
+    private void deliverProject(Connection conn, ChannelChatBinding binding, EventMessage m, String raw,
+                                String senderOpenId, String text, String mentions, boolean fromBot) {
+        EventSource source = links.find(binding.boundBy(), EventSource.FEISHU).orElse(null);
+        if (source == null || !source.enabled() || !source.linkedTo(conn.appId)) {
+            return;
+        }
+        InboxEvent e = new InboxEvent(
+                ChannelIds.messageId(EventSource.FEISHU, m.getMessageId(), source.owner()),
+                source.owner(), EventSource.FEISHU, m.getMessageId(), m.getChatId(), chatName(conn, m.getChatId()),
+                m.getChatType(), m.getThreadId() != null ? m.getThreadId() : m.getRootId(),
+                senderOpenId, userName(conn, senderOpenId), text, false, raw,
+                EventPriority.P2, null, false, null, millis(m.getCreateTime()), Instant.now(), Instant.now(),
+                m.getMessageType(), m.getMessageId(), fromBot ? "bot" : "user", mentions, m.getParentId(), null, null,
+                binding.projectId());
+        inbox.ingest(source, e, false, fromBot);
+    }
+
+    /** Pulls a message's file into Files once, in the background: the message itself is already stored. */
+    private void saveMedia(Connection conn, EventMessage m, String owner) {
+        if (owner == null) {
+            return;
+        }
+        FeishuMessages.Media file = FeishuMessages.media(m.getMessageType(), m.getContent());
+        if (file == null || file.key() == null) {
+            return;
+        }
+        work.execute(() -> TenantContext.run(conn.companyId, () -> {
+            try {
+                RawResponse resp = conn.api.get("/open-apis/im/v1/messages/" + m.getMessageId()
+                                + "/resources/" + file.key() + "?type=" + file.type(), null, AccessTokenType.Tenant);
+                if (resp.getStatusCode() != 200 || resp.getBody() == null) {
+                    throw new IllegalStateException("HTTP " + resp.getStatusCode());
+                }
+                media.save(owner, EventSource.FEISHU, m.getMessageId(), file.key(),
+                        file.name(), file.mimeType(), resp.getBody());
+            } catch (Exception e) {
+                log.warn("feishu: could not fetch attachment {}: {}", file.key(), e.getMessage());
+            }
+        }));
+    }
+
+    /** The sender recalled a message: every inbox copy stays, marked recalled (the raw is kept too). */
+    private void recalled(P2MessageRecalledV1 event) {
+        String messageId = event.getEvent() == null ? null : event.getEvent().getMessageId();
+        if (messageId == null || messageId.isBlank()) {
+            return;
+        }
+        long millis = 0;
+        try {
+            millis = Long.parseLong(event.getEvent().getRecallTime() == null
+                    ? "" : event.getEvent().getRecallTime().strip());
+        } catch (NumberFormatException ignored) {
+            // the event carries no usable time; mark it as recalled now
+        }
+        inbox.markRecalled(EventSource.FEISHU, messageId, millis > 0 ? Instant.ofEpochMilli(millis) : Instant.now());
     }
 
     /** "绑定 XXXX" with the code from the Connectors page: links the sender's Feishu account to that employee. */
     private boolean bind(Connection conn, String senderOpenId, String text) {
-        Matcher m = BIND.matcher(text == null ? "" : text);
-        if (!m.matches()) {
-            return false;
-        }
-        String tries = conn.companyId + "/" + senderOpenId;
-        if (bindFailures.getOrDefault(tries, 0) >= MAX_BIND_FAILURES) {
-            send(conn, senderOpenId, "绑定码错误次数过多，请联系管理员。");
-            return true;
-        }
-        Optional<EventSource> match = links.list().stream()
-                .filter(s -> EventSource.FEISHU.equals(s.type()) && m.group(1).equalsIgnoreCase(s.bindCode()))
-                .findFirst();
-        if (match.isPresent()) {
-            bindFailures.remove(tries);
-            link(conn, match.get().owner(), senderOpenId, true);
-            log.info("feishu: {} linked by bind code", match.get().owner());
-            send(conn, senderOpenId, "已关联。发给我的消息和群里与你有关的消息会交给你的 SuperAgent，紧急的事会私聊提醒你。");
-        } else {
-            bindFailures.merge(tries, 1, Integer::sum);
-            send(conn, senderOpenId, "绑定码不正确或已失效，请在 SuperAgent 的「连接」页面重新生成。");
+        ChannelIdentityService.BindResult r =
+                identities.bind(EventSource.FEISHU, conn.companyId, conn.appId, senderOpenId, text);
+        switch (r.outcome()) {
+            case NOT_A_BIND -> {
+                return false;
+            }
+            case LOCKED -> send(conn, senderOpenId, "绑定码错误次数过多，请联系管理员。");
+            case BAD_CODE -> send(conn, senderOpenId, "绑定码不正确或已失效，请在 SuperAgent 的「连接」页面重新生成。");
+            case LINKED -> {
+                log.info("feishu: {} linked by bind code", r.owner());
+                send(conn, senderOpenId, "已关联。发给我的消息和群里与你有关的消息会交给你的 SuperAgent，紧急的事会私聊提醒你。");
+            }
         }
         return true;
     }
 
     /** Someone the app doesn't know DMed the bot: tell them how to link, now and then. */
     private void hint(Connection conn, String openId) {
-        String who = conn.companyId + "/" + openId;
-        Instant last = hinted.get(who);
-        if (last != null && Instant.now().isBefore(last.plus(HINT_EVERY))) {
+        if (!identities.hintAllowed(conn.companyId + "/" + openId, HINT_EVERY)) {
             return;
         }
-        hinted.put(who, Instant.now());
         send(conn, openId, "你的飞书账号还没有关联 SuperAgent。请在 SuperAgent 的「连接」页面找到飞书，按提示把绑定码发给我。");
     }
 
@@ -405,18 +545,210 @@ public class FeishuConnector implements SmartLifecycle {
 
     private void send(Connection conn, String openId, String text) {
         try {
-            String content = JSON.createObjectNode().put("text", text).toString();
-            CreateMessageResp resp = conn.api.im().message().create(CreateMessageReq.newBuilder()
-                    .receiveIdType("open_id")
-                    .createMessageReqBody(CreateMessageReqBody.newBuilder()
-                            .receiveId(openId).msgType("text").content(content).build())
-                    .build());
-            if (!resp.success()) {
-                log.warn("feishu send failed: {} {}", resp.getCode(), resp.getMsg());
-            }
+            sendNow(conn, openId, text);
         } catch (Exception e) {
             log.warn("feishu send failed: {}", e.getMessage());
         }
+    }
+
+    private void sendNow(Connection conn, String openId, String text) throws Exception {
+        sendNow(conn, openId, text, ChannelOutboxMessage.TEXT);
+    }
+
+    private void sendNow(Connection conn, String openId, String text, String format) throws Exception {
+        if (ChannelOutboxMessage.MARKDOWN.equalsIgnoreCase(format)
+                || ChannelOutboxMessage.CARD.equalsIgnoreCase(format)) {
+            sendContent(conn, openId, "interactive", card(text, ChannelOutboxMessage.CARD.equalsIgnoreCase(format)));
+        } else {
+            sendContent(conn, openId, "text", JSON.createObjectNode().put("text", text).toString());
+        }
+    }
+
+    /** A card: the first line is the title, the body renders as lark_md. */
+    static String card(String body, boolean withHeader) {
+        String text = body == null ? "" : body;
+        ObjectNode card = JSON.createObjectNode();
+        card.putObject("config").put("wide_screen_mode", true);
+        if (withHeader) {
+            card.putObject("header").put("template", "blue")
+                    .putObject("title").put("tag", "plain_text").put("content", firstLine(text));
+        }
+        card.putArray("elements").addObject().put("tag", "div")
+                .putObject("text").put("tag", "lark_md").put("content", text);
+        return card.toString();
+    }
+
+    private static String firstLine(String text) {
+        int end = text.indexOf('\n');
+        String line = end < 0 ? text : text.substring(0, end);
+        return line.isBlank() ? "SuperAgent" : line.strip();
+    }
+
+    private void sendContent(Connection conn, String openId, String msgType, String content) throws Exception {
+        CreateMessageResp resp = conn.api.im().message().create(CreateMessageReq.newBuilder()
+                .receiveIdType("open_id")
+                .createMessageReqBody(CreateMessageReqBody.newBuilder()
+                        .receiveId(openId).msgType(msgType).content(content).build())
+                .build());
+        if (!resp.success()) {
+            throw new IllegalStateException("飞书发送失败：" + resp.getCode() + " " + resp.getMsg());
+        }
+    }
+
+    /** One Files file: images go as an image message, everything else as a file message. */
+    private void sendAttachment(Connection conn, String owner, String openId, String fileId) throws Exception {
+        if (files == null) {
+            throw new IllegalStateException("附件服务不可用");
+        }
+        FileService.Content content = files.content(fileId, owner);
+        Path temp = java.nio.file.Files.createTempFile("feishu-", suffix(content.name()));
+        try {
+            try (InputStream in = content.resource().getInputStream()) {
+                java.nio.file.Files.copy(in, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (content.mimeType() != null && content.mimeType().startsWith("image/")) {
+                CreateImageResp resp = conn.api.im().image().create(CreateImageReq.newBuilder()
+                        .createImageReqBody(CreateImageReqBody.newBuilder()
+                                .imageType("message").image(temp.toFile()).build()).build());
+                if (!resp.success() || resp.getData() == null) {
+                    throw new IllegalStateException("飞书图片上传失败：" + resp.getCode() + " " + resp.getMsg());
+                }
+                sendContent(conn, openId, "image",
+                        JSON.createObjectNode().put("image_key", resp.getData().getImageKey()).toString());
+            } else {
+                CreateFileResp resp = conn.api.im().file().create(CreateFileReq.newBuilder()
+                        .createFileReqBody(CreateFileReqBody.newBuilder()
+                                .fileType("stream").fileName(content.name()).file(temp.toFile()).build()).build());
+                if (!resp.success() || resp.getData() == null) {
+                    throw new IllegalStateException("飞书文件上传失败：" + resp.getCode() + " " + resp.getMsg());
+                }
+                sendContent(conn, openId, "file",
+                        JSON.createObjectNode().put("file_key", resp.getData().getFileKey()).toString());
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp);
+        }
+    }
+
+    private static String suffix(String name) {
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        return dot < 0 ? ".bin" : name.substring(dot);
+    }
+
+    @Override
+    public void send(ChannelOutboxMessage message) throws ChannelSendException {
+        if (ChannelOutboxMessage.EMPLOYEE.equals(message.senderIdentity())) {
+            if (!message.attachmentIds().isEmpty()) {
+                throw new ChannelSendException("员工身份暂不支持附件", false);
+            }
+            sendAsEmployee(message);
+            return;
+        }
+        Connection conn = connections.get(TenantContext.require());
+        if (conn == null) {
+            throw new ChannelSendException("飞书长连接未建立", true);
+        }
+        if (lease != null && !lease.owns(EventSource.FEISHU, conn.leaseVersion)) {
+            throw new ChannelSendException("这条连接不在本实例", true);
+        }
+        EventSource source = links.find(message.owner(), EventSource.FEISHU).orElse(null);
+        if (source == null || !source.enabled()) {
+            throw new ChannelSendException("该员工没有启用飞书", false);
+        }
+        if (!source.linkedTo(conn.appId)) {
+            throw new ChannelSendException("该员工还没有关联飞书", false);
+        }
+        try {
+            if (!message.body().isBlank()) {
+                sendNow(conn, source.ownerExternalId(), message.body(), message.format());
+            }
+            for (String fileId : message.attachmentIds()) {
+                sendAttachment(conn, message.owner(), source.ownerExternalId(), fileId);
+            }
+        } catch (Exception e) {
+            throw new ChannelSendException(e.getMessage(), true);
+        }
+    }
+
+    /** The same handlers for a long connection and for webhook pushes; the verification token is set by the latter. */
+    private EventDispatcher dispatcher(Connection conn, String token, String encryptKey) {
+        return EventDispatcher.newBuilder(token == null ? "" : token, encryptKey == null ? "" : encryptKey)
+                .onP2MessageReceiveV1(new ImService.P2MessageReceiveV1Handler() {
+                    @Override
+                    public void handle(P2MessageReceiveV1 event) {
+                        work.execute(() -> TenantContext.run(conn.companyId, () -> receive(conn, event)));
+                    }
+                })
+                .onP2MessageRecalledV1(new ImService.P2MessageRecalledV1Handler() {
+                    @Override
+                    public void handle(P2MessageRecalledV1 event) {
+                        work.execute(() -> TenantContext.run(conn.companyId, () -> recalled(event)));
+                    }
+                })
+                .build();
+    }
+
+    @Override
+    public String verify(String companyId, Map<String, String> query) {
+        return null; // Feishu verifies its URL with the same POST the dispatcher answers
+    }
+
+    @Override
+    public String receive(String companyId, Map<String, String> query, String body) {
+        return receive(companyId, query, Map.of(), body);
+    }
+
+    /**
+     * A webhook push: the SDK checks the signature / decrypts with the app's Encrypt Key, answers a URL check, and
+     * dispatches the event to the same handler the long connection uses.
+     */
+    @Override
+    public String receive(String companyId, Map<String, String> query, Map<String, String> headers, String body) {
+        return TenantContext.call(companyId, () -> {
+            if (!integrations.ready(IntegrationService.FEISHU)
+                    || modes.longConnection(EventSource.FEISHU)) {
+                return "";
+            }
+            String token = integrations.value(IntegrationService.FEISHU, "verificationToken").orElse(null);
+            if (token == null) {
+                return ""; // webhook mode has to verify the sender
+            }
+            try {
+                Connection conn = webhookConnection(companyId);
+                EventDispatcher dispatcher = dispatcher(conn, token,
+                        integrations.value(IntegrationService.FEISHU, "encryptKey").orElse(null));
+                EventResp response = dispatcher.handle(request(headers, body));
+                if (response == null || response.getBody() == null) {
+                    return "";
+                }
+                return new String(response.getBody(), StandardCharsets.UTF_8);
+            } catch (Throwable e) {
+                log.warn("feishu webhook: {}", e.getMessage());
+                return "";
+            }
+        });
+    }
+
+    private Connection webhookConnection(String companyId) {
+        return webhookConnections.computeIfAbsent(companyId, id -> {
+            String appId = integrations.value(IntegrationService.FEISHU, "appId").orElse("");
+            String secret = integrations.value(IntegrationService.FEISHU, "appSecret").orElse("");
+            com.lark.oapi.core.enums.BaseUrlEnum base = IntegrationService.FEISHU_DOMAIN_LARK.equals(
+                    integrations.value(IntegrationService.FEISHU, "domain").orElse(null))
+                    ? com.lark.oapi.core.enums.BaseUrlEnum.LarkSuite : com.lark.oapi.core.enums.BaseUrlEnum.FeiShu;
+            Client api = Client.newBuilder(appId, secret).openBaseUrl(base)
+                    .requestTimeout(15, TimeUnit.SECONDS).build();
+            return new Connection(id, appId, api);
+        });
+    }
+
+    private static EventReq request(Map<String, String> headers, String body) {
+        EventReq req = new EventReq();
+        req.setBody(body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8));
+        Map<String, List<String>> all = new HashMap<>();
+        headers.forEach((name, value) -> all.put(name, List.of(value)));
+        req.setHeaders(all);
+        return req;
     }
 
     // --- lookups (cached per connection) ---
@@ -513,9 +845,54 @@ public class FeishuConnector implements SmartLifecycle {
         return connections.get(conn.companyId) == conn;
     }
 
+    /** Uses the employee's own user token: Feishu's message API accepts it for a user-authorized app. */
+    private void sendAsEmployee(ChannelOutboxMessage message) throws ChannelSendException {
+        String token = employeeIdentities == null ? null
+                : employeeIdentities.token(message.owner(), EventSource.FEISHU).orElse(null);
+        if (token == null) {
+            throw new ChannelSendException("该员工还没有授权飞书身份", false);
+        }
+        EventSource source = links.find(message.owner(), EventSource.FEISHU).orElse(null);
+        if (source == null || source.ownerExternalId() == null) {
+            throw new ChannelSendException("该员工还没有关联飞书", false);
+        }
+        boolean lark = IntegrationService.FEISHU_DOMAIN_LARK.equals(
+                integrations.value(IntegrationService.FEISHU, "domain").orElse(null));
+        String base = lark ? "https://open.larksuite.com" : "https://open.feishu.cn";
+        String body = JSON.createObjectNode()
+                .put("receive_id", source.ownerExternalId())
+                .put("msg_type", "text")
+                .put("content", JSON.createObjectNode().put("text", message.body()).toString())
+                .toString();
+        try {
+            HttpRequest request = HttpRequest.newBuilder(
+                            URI.create(base + "/open-apis/im/v1/messages?receive_id_type=open_id"))
+                    .timeout(java.time.Duration.ofSeconds(15))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = http.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode answer = JSON.readTree(response.body() == null ? "{}" : response.body());
+            if (response.statusCode() >= 300 || answer.path("code").asInt(-1) != 0) {
+                throw new ChannelSendException("飞书员工身份发送失败："
+                        + answer.path("msg").asText("HTTP " + response.statusCode()), true);
+            }
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new ChannelSendException("飞书员工身份发送失败：" + e.getMessage(), true);
+        }
+    }
+
     /** For the current company (every caller runs as the connection's company). */
     private void setStatus(String status, String error) {
         integrations.setStatus(IntegrationService.FEISHU, status, error);
+        if ("connected".equals(status) && health != null) {
+            health.connected(EventSource.FEISHU);
+        }
         if (error != null) {
             log.warn("feishu ({}): {}", TenantContext.require(), error);
         }
@@ -577,6 +954,33 @@ public class FeishuConnector implements SmartLifecycle {
                 log.warn("feishu: phone matching failed for company {}: {}", conn.companyId, e.getMessage());
             }
         }), 1, 1, TimeUnit.HOURS);
+        leaseTicker.scheduleWithFixedDelay(() -> {
+            if (companies == null || lease == null) {
+                return;
+            }
+            companies.forEach(() -> {
+                try {
+                    maintainLease();
+                } catch (RuntimeException e) {
+                    log.warn("feishu: lease pass failed: {}", e.getMessage());
+                }
+            });
+        }, 30, 30, TimeUnit.SECONDS);
+    }
+
+    /** Renews the connection's lease, or takes it when this instance has no connection yet. */
+    private void maintainLease() {
+        String companyId = TenantContext.require();
+        if (!integrations.ready(IntegrationService.FEISHU) || !modes.longConnection(EventSource.FEISHU)) {
+            return;
+        }
+        if (connections.containsKey(companyId)) {
+            if (!lease.renew(EventSource.FEISHU)) {
+                reconnect(); // lost the lease: stop receiving on a connection we no longer own
+            }
+        } else if (lease.acquire(EventSource.FEISHU) > 0) {
+            reconnect();
+        }
     }
 
     @Override
@@ -584,6 +988,7 @@ public class FeishuConnector implements SmartLifecycle {
         running = false;
         connections.keySet().forEach(id -> disconnect(connections.remove(id)));
         ticker.shutdownNow();
+        leaseTicker.shutdownNow();
         work.shutdownNow();
     }
 

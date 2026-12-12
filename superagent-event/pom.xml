@@ -36,6 +36,25 @@
       <artifactId>superagent-requirement</artifactId>
     </dependency>
 
+    <!-- Inbound channel attachments land in Files; the channel layer only keeps the reference. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-files</artifactId>
+    </dependency>
+
+    <!-- Inbound voice messages are transcribed as a derived result on the attachment. -->
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-media</artifactId>
+    </dependency>
+
+    <!-- Ed25519: QQ's webhook signatures (challenge signing and event verification). -->
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcprov-jdk18on</artifactId>
+      <version>1.84</version>
+    </dependency>
+
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>

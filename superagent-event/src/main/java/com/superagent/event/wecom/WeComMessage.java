@@ -11,10 +11,41 @@ import java.nio.charset.StandardCharsets;
 
 /** One decrypted WeCom callback message (or event), as the XML WeCom sends. */
 record WeComMessage(String toUser, String fromUser, long createTime, String msgType, String content, String msgId,
-                    String agentId, String chatId, String event, String eventKey) {
+                    String agentId, String chatId, String event, String eventKey, String mediaId, String fileName) {
 
     static final String TEXT = "text";
     static final String EVENT = "event";
+
+    /** What an inbox row shows for this message; media keep a readable placeholder next to the file reference. */
+    static String textOf(WeComMessage m) {
+        return switch (m.msgType()) {
+            case TEXT -> m.content() == null ? "" : m.content().strip();
+            case "image" -> "[图片]";
+            case "voice" -> "[语音]";
+            case "video" -> "[视频]";
+            case "file" -> "[文件] " + (m.fileName() == null ? "" : m.fileName());
+            default -> "[" + m.msgType() + "]";
+        };
+    }
+
+    static String mimeOf(String msgType) {
+        return switch (msgType) {
+            case "image" -> "image/jpeg";
+            case "voice" -> "audio/amr";
+            case "video" -> "video/mp4";
+            default -> "application/octet-stream";
+        };
+    }
+
+    String attachmentName() {
+        return switch (msgType()) {
+            case "image" -> "图片.jpg";
+            case "voice" -> "语音.amr";
+            case "video" -> "视频.mp4";
+            case "file" -> fileName() == null || fileName().isBlank() ? "文件" : fileName();
+            default -> "附件";
+        };
+    }
 
     /** The outer envelope's {@code <Encrypt>}, before anything is decrypted. */
     static String encryptOf(String xml) {
@@ -29,7 +60,8 @@ record WeComMessage(String toUser, String fromUser, long createTime, String msgT
         }
         return new WeComMessage(text(root, "ToUserName"), text(root, "FromUserName"), number(text(root, "CreateTime")),
                 text(root, "MsgType"), text(root, "Content"), text(root, "MsgId"), text(root, "AgentID"),
-                text(root, "ChatId"), text(root, "Event"), text(root, "EventKey"));
+                text(root, "ChatId"), text(root, "Event"), text(root, "EventKey"),
+                text(root, "MediaId"), text(root, "FileName"));
     }
 
     /** Null when it isn't XML at all. External entities are refused: this comes from outside. */

@@ -60,11 +60,11 @@ body {
   font-display: swap;
   src: url("/fonts/PlusJakartaSans-700.woff2") format("woff2");
 }
-.brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 30px; }
+.brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; }
 .brand__mark { height: 52px; width: auto; flex: none; display: block; }
 .brand__word { font-family: "Plus Jakarta Sans", -apple-system, "Segoe UI", sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1; color: var(--ink, #0a0a0a); padding-top: 8px; }
 .brand__word b { font-weight: 600; color: #2563eb; }
-.brand__logo { height: 100px; width: auto; max-width: 320px; object-fit: contain; display: block; }
+.brand__logo { height: 72px; width: auto; max-width: 300px; object-fit: contain; display: block; }
 
 /* ---------- Form ---------- */
 .form { display: flex; flex-direction: column; gap: 16px; }
@@ -170,3 +170,9 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   padding: 2px 6px; border-radius: 5px; background: var(--panel); word-break: break-all;
 }
 #registeredView .btn + .btn { margin-top: 10px; }
+
+/* SSO: the identity providers this organization offers, under the password/phone forms. */
+.sso-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); text-align: center; }
+.sso-box__hint { margin: 0 0 9px; font-size: 12px; color: var(--muted); }
+.sso-box__buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.sso-btn { flex: 1 1 auto; text-align: center; text-decoration: none; }

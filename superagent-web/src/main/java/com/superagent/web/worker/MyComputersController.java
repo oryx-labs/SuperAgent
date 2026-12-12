@@ -58,7 +58,8 @@ public class MyComputersController {
             options.put(w.id(), new com.superagent.api.worker.ComputerOptionsDto(o.idleOnly(), o.maxRuns(), o.reviewModel(),
                     com.superagent.worker.hub.WorkspacePlacement.modelsOn(w)));
         });
-        return ApiResponse.ok(new MyComputersDto(personal.allowed(), mine.stream().map(w -> shown.dto(w, online.contains(w.id()))).toList(),
+        return ApiResponse.ok(new MyComputersDto(personal.allowed(), mine.stream()
+                .map(w -> shown.dto(w, online.contains(w.id()), false)).toList(),
                 own(auth.getName()), personal.offlineWaitMinutes(), options, program.file().isPresent(), settings.publicUrl(),
                 wanted(), personal.localAllowed(), online.contains(com.superagent.worker.hub.WorkerService.EMBEDDED)));
     }

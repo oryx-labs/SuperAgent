@@ -76,6 +76,8 @@ public class CredentialService {
     });
     /** Told when a provider's choice changes, so its model checks re-run against the new endpoint. */
     private final Map<String, Consumer<String>> onSwitch = new ConcurrentHashMap<>();
+    /** Entries whose check is queued or running: the page shows "checking" until each answer is in. */
+    private final Set<String> checking = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** The company's shared key pool; null in tests, which then use the per-CLI pool alone. */
     private com.superagent.platform.apikey.ApiKeyService apiKeys;
     private org.springframework.beans.factory.ObjectProvider<ProviderService> modelProviders;
@@ -381,6 +383,9 @@ public class CredentialService {
                     break;
                 } catch (ProviderInferenceProbe.ModelGoneException gone) {
                     failure = gone;      // this model is gone there; the next one may still work
+                } catch (ProviderInferenceProbe.NotCheckableException not) {
+                    // The platform only probes over the API: say why this one can't be, and leave it unknown.
+                    return saveUnlessNewerVerdict(c.id(), startedAt, c.withHealth(ProviderCredential.UNKNOWN, not.getMessage()));
                 } catch (IOException e) {
                     failure = e;         // another kind of problem: report it as it is
                     break;
@@ -458,13 +463,20 @@ public class CredentialService {
     }
 
     private void checkSoon(String id) {
-        checker.execute(TenantContext.wrap(() -> store.find(id).ifPresent(c -> {
-            String before = current(c.providerKey()).id();
-            check(c);
-            if (!current(c.providerKey()).id().equals(before)) {
-                notifySwitch(c.providerKey());
+        checking.add(id); // the page says "checking" until the answer is in, so a reload doesn't look idle
+        checker.execute(TenantContext.wrap(() -> {
+            try {
+                store.find(id).ifPresent(c -> {
+                    String before = current(c.providerKey()).id();
+                    check(c);
+                    if (!current(c.providerKey()).id().equals(before)) {
+                        notifySwitch(c.providerKey());
+                    }
+                });
+            } finally {
+                checking.remove(id);
             }
-        })));
+        }));
     }
 
     public CredentialDto checkNow(String providerKey, String id) {
@@ -587,7 +599,7 @@ public class CredentialService {
         }
         return new CredentialDto(c.id(), c.label(), c.baseUrl(), hint, c.bearer(), c.priority(), c.enabled(),
                 c.status(), c.lastError(), c.checkedAt(), c.id().equals(currentId), false, c.source(),
-                defaultBaseUrl(c.providerKey()));
+                defaultBaseUrl(c.providerKey()), checking.contains(c.id()));
     }
 
     /** Enough to recognise a key, never enough to use it. */

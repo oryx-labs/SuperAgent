@@ -63,8 +63,17 @@ class CredentialServiceTest {
     /** Keys listed in {@code down} fail their check (e.g. quota exhausted); the rest answer. */
     private static class FakeProbe extends ProviderInferenceProbe {
         final Set<String> down = new HashSet<>();
+        /** Held open to keep a check in flight (what the page shows as "checking"). */
+        volatile java.util.concurrent.CountDownLatch gate;
         FakeProbe(Path tmp) { super(new ProviderProbe(new CliPaths(tmp.resolve("node").toString()))); }
         @Override public void check(String key, String model, RunCredential c) throws IOException {
+            if (gate != null) {
+                try {
+                    gate.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (c != null && down.contains(c.apiKey())) {
                 throw new IOException("HTTP 429: quota exceeded");
             }
@@ -167,6 +176,28 @@ class CredentialServiceTest {
         svc.checkAll();
         assertThat(svc.current("claude").id()).isEqualTo(main);
         assertThat(pool.find(relay).orElseThrow().status()).isEqualTo(ProviderCredential.ERROR);
+    }
+
+    @Test
+    void aKeyBeingCheckedSaysSoUntilItsAnswerIsIn() throws Exception {
+        InMemoryPool pool = new InMemoryPool();
+        FakeProbe probe = new FakeProbe(tmp);
+        CredentialService svc = new CredentialService(pool, mock(ModelProviderStore.class),
+                new SecretCipher("", tmp.resolve("secret.key").toString()), probe, null);
+
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        probe.gate = gate;
+        String id = svc.add("deepseek", new CredentialRequests.Save("官方", "", "sk-deepseek-checking-0001", false, null)).id();
+
+        // The page opens right away: the entry says it is being checked, not "not checked".
+        assertThat(svc.list("deepseek")).singleElement().satisfies(k -> {
+            assertThat(k.id()).isEqualTo(id);
+            assertThat(k.checking()).isTrue();
+        });
+
+        gate.countDown();
+        svc.awaitChecks();
+        assertThat(svc.list("deepseek")).singleElement().satisfies(k -> assertThat(k.checking()).isFalse());
     }
 
     @Test

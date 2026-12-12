@@ -16,6 +16,7 @@ const auEl = {
   pagerInfo: document.getElementById("auditPagerInfo"),
   prev: document.getElementById("auditPrev"),
   next: document.getElementById("auditNext"),
+  exportBtn: document.getElementById("auditExport"),
 };
 
 /** The action as people read it (falls back to the raw key). */
@@ -118,4 +119,14 @@ if (auEl.action) {
   });
   auEl.prev.addEventListener("click", () => { auditPageNo--; loadAudit(); });
   auEl.next.addEventListener("click", () => { auditPageNo++; loadAudit(); });
+  /* The same filters, as a download; the server narrows a member to their own sign-ins. */
+  auEl.exportBtn.addEventListener("click", () => {
+    const params = new URLSearchParams({ format: "csv", limit: "1000" });
+    if (auEl.action.value) params.set("action", auEl.action.value);
+    if (auEl.period.value) {
+      params.set("from", new Date(Date.now() - Number(auEl.period.value) * 86400000).toISOString());
+    }
+    if (isAdmin && auEl.actor.value.trim()) params.set("actor", auEl.actor.value.trim());
+    window.location = "/api/v1/audit/export?" + params;
+  });
 }

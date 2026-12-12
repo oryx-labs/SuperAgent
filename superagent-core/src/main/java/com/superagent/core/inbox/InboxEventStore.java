@@ -17,7 +17,19 @@ public interface InboxEventStore {
     /** The owner's most recent events, newest first. */
     List<InboxEvent> recent(String owner, int limit);
 
+    /** The owner's events after a (receivedAt, id) cursor, oldest first: what a processor pulls to take over. */
+    List<InboxEvent> deliverable(String owner, Instant after, String afterId, int limit);
+
+    /** A project's events after a (receivedAt, id) cursor, oldest first. */
+    List<InboxEvent> deliverableProject(String projectId, Instant after, String afterId, int limit);
+
+    /** Messages received in [from, to), for the audited compliance export; {@code owner} limits it to one person. */
+    List<InboxEvent> export(Instant from, Instant to, String owner, int limit);
+
     Optional<InboxEvent> findEvent(String id);
+
+    /** Every stored copy of one external message (one per recipient), for a recall or an edit to be applied. */
+    List<InboxEvent> findByExternal(String source, String externalId);
 
     /** Drops events received before {@code cutoff}; returns how many. */
     int deleteBefore(Instant cutoff);

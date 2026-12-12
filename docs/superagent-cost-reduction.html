@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>SuperAgent 降本技术方案</title>
+<title>OryxWork 降本技术方案</title>
 <style>
 :root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
 *{box-sizing:border-box}body{margin:0;font:14px/1.7 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
@@ -17,8 +17,8 @@ li{margin:2px 0}details{margin:8px 0}
 </style>
 </head>
 <body><div class="page">
-<h1>SuperAgent 降本技术方案</h1>
-<blockquote>版本：2026-11-20 · 基准分支：<code>dev-3</code>（HEAD <code>d329963e</code>）· 状态：部分实施（审查预算与小改流程、验证按树复用、平台失败不重问、审查只看增量、reviewer 档位等已上线；其余分批）</blockquote>
+<h1>OryxWork 降本技术方案</h1>
+<blockquote>版本：2026-11-20 · 基准分支：<code>dev-3</code>（HEAD <code>d329963e</code>）· 状态：部分实施（审查预算与小改流程、验证按树复用、平台失败不重问、审查只看增量、reviewer 档位、按步骤用量等已上线；其余分批）。正文的代码位置与数字是 2026-11-20 的快照，<b>「功能说明与验证」一节按当前代码核对</b>。</blockquote>
 <blockquote>依据：#57《模型选型方案》、#57 附件《模型选型-业界调研》、#68《降本改造点明细》，加本次的代码核实、本地 MySQL 只读复核和联网补充调研。</blockquote>
 <blockquote>本次只读：没有改任何代码，没有改数据库，没有 commit / push。唯一的写入是本文及 <code>docs/superagent-cost-reduction.html</code>。</blockquote>
 <blockquote>名词：SuperAgent / Agent / Share Agent 保持原文。</blockquote>
@@ -33,6 +33,46 @@ li{margin:2px 0}details{margin:8px 0}
 <tr><td>本次补充调研的重要纠正</td><td>①「Anthropic 说先低 effort 全跑、失败再升档成本约一半」<b>原文未查到</b>，不能引用；②「context editing 在 100 轮评测 token 降 84%」<b>84% 是另一个数字</b>（agent 输入 token 中位数 84% 来自 prompt cache），context editing 的官方示例是 70,000→25,000；③RouteLLM 的 3.66x 官方未查到；④Claude Code 已有 <code>--effort</code>、<code>--max-budget-usd</code>（本机 2.1.318 实测），平台至今没用；⑤Claude Code 通过 API key 时主会话缓存默认只有 5 分钟，可用 <code>CLAUDE_CODE_PROMPT_CACHE_TTL=1h</code> 改（第 6 节）。</td></tr>
 <tr><td>#68 口径纠正（4 条）</td><td>①$427 → 区间 $374–$520；②$4.93 与 $4.09 差在口径，统一为「model_choice 全部行」；③「30–40% × 48%」应为 14–19%；④设置与会话降本重叠，给出叠加算法，累计由「35–50%」改为「30–52%（中间约 40%）」（1.6 节）。</td></tr>
 </tbody></table>
+<hr>
+<h2>功能说明与验证</h2>
+<p>这一节从使用者的角度说明降本现在是什么样子、哪些还只在方案里，以及照着就能做的验证步骤；机制与依据见后面各节。</p>
+<h3>功能是什么样</h3>
+<p><b>入口。</b>降本的东西分散在四个地方：<b>用量</b>（每个人自己的「我的用量」；管理员在「分析」分组下的「用量」看全公司）、<b>模型列表</b>（「模型管理 → 模型列表」：哪些模型可用、各自价格、档位、是否允许任务用）、<b>系统设置</b>（「额度」里的每人每月默认额度与展示货币、汇率；「模型」里的默认模型、备份模型与任务固定模型；「对话」里的单轮工具调用上限）、以及<b>用户</b>与<b>任务详情</b>（单人额度、任务的「模型选择」标签与成本）。</p>
+<p><b>谁能看、谁能改。</b>每个人看自己的用量与自己这个月的额度进度（<code>GET /api/v1/usage</code>、<code>GET /api/v1/me/quota</code>，右上角显示百分比）；管理员看全公司（<code>GET /api/v1/admin/usage</code> 及其 <code>/people</code>、<code>/models</code>、<code>/export</code>）；任务成本只有发起人看得到（<code>GET /api/v1/tasks/{id}/usage</code>，别人拿到的是「不存在」）。改只有管理员：<code>/api/v1/admin/**</code> 与 <code>/api/v1/settings</code> 的写都在 <code>SecurityConfig</code> 里要求 ADMIN，普通成员写是 403；<code>/api/v1/me/quota</code> 只读。额度用满会拦住新对话和新任务，正在跑的那一轮会跑完（<code>UserQuotaService.checkCanStart</code>），本机自带账号跑的不算额度。</p>
+<p><b>已经生效的几条。</b></p>
+<ul>
+<li><b>按价格自动分档。</b>可用模型按价格分档（最便宜的三分之一 basic、中间 standard、最贵的 advanced；没有价格的算 standard），管理员可以手改档位、钉住某档的推荐模型、手填价格（<code>ModelPriceService.autoTiers</code>、<code>setTier</code>、<code>setRecommended</code>、<code>setPrice</code>）。</li>
+<li><b>任务按难度选模型、失败升档。</b>建任务时先判难度：最多用 3 个模型各判一次（先是对话在用的模型，再是最贵的），答案给出难度与它选的模型，模型能用就用它（不因和档位不符被换），用不了才退回该档最便宜的；判官给不出答案就用默认模型（默认模型不在任务可用的模型里时，用最贵的）（<code>TaskModelRouter.choose</code> / <code>verdict</code>）。失败后升一档换该档最便宜的，到顶换默认模型，不再往下换（<code>escalate</code>）。审查、检查、规划、修复各有一套取模型规则（<code>reviewer</code> / <code>checker</code> / <code>planner</code> / <code>fixer</code>）。每次选择留一条记录，任务详情「模型选择」标签能看到难度、用的模型、判断模型、候选与理由。</li>
+<li><b>固定模型。</b>系统设置的「模型」里打开「任务只用固定模型」并给出有序列表后，任务不再判难度，按列表从便宜到贵跑、失败换下一个（<code>taskFixedModelsOn</code> / <code>taskFixedModels</code>）。</li>
+<li><b>小调用用最便宜的。</b>记忆总结、文件打标签这类后台调用走 <code>cheapest()</code>，不占贵模型。</li>
+<li><b>对话默认低推理强度。</b>对话默认 <code>effort=low</code>（<code>superagent.chat.effort</code>），输入框里按需自己调高；不支持的 CLI 不传。</li>
+<li><b>一轮的工具调用上限。</b>单轮回复连续调用工具到上限就停下并提示转成任务（<code>chatTurnMaxToolCalls</code>，0 = 不限，可设 10–2000）。</li>
+<li><b>模型不可用时替补、失败后冷却。</b>某个模型调用失败后 10 分钟内跳过它；默认模型跑不了时按备份模型顺序替补，恢复后自动换回，并给管理员一条通知（<code>ModelPriceService.reportFailure</code>）。</li>
+<li><b>按金额的月度额度。</b>系统设置给默认值，用户页可以单人覆盖（0 = 不限）；到 50%、80%、90%、100% 各提醒一次，满了拦新对话与新任务（<code>UserQuotaService</code>）。</li>
+<li><b>记账不重复。</b>按轮记，resume 会话不再把累计值当本轮再记一次（<code>ClaudeUsageLedger</code>）；启动时对已污染的记录按轮修一次（<code>CumulativeUsageRepair</code>）。</li>
+<li><b>用量页的分析。</b>按天、按来源、按项目、按人、按模型，"怎么省"给的是可执行建议（缓存反复重写 <code>cache_churn</code>、明显偏贵的任务 <code>costly_tasks</code>、花费上升的人），指标有每次回复成本、每个任务成本、缓存命中率、高级档占比（<code>UsageAnalysis</code>）；金额可按公司设置的货币显示（USD 或 CNY，按汇率换算，底层仍存美元）。</li>
+<li><b>按步骤的用量。</b>任务的每一轮按步骤记账（规格、开发、审查、修复……；<code>token_usage.step</code>），任务详情的「成本」标签里按步骤列出调用数与花费（<code>UsageDtos.Task.byStep</code>）。</li>
+</ul>
+<p><b>还只在方案里。</b>prompt 缓存的 1 小时 TTL 与 <code>--max-budget-usd</code>（CLI 开关）、<code>model_outcome</code> / <code>model_bucket_stat</code> / <code>cost_guard_event</code> 三张表与数据驱动选型、对话分档（C12）都还没做，见第 4 节的分阶段与 7.2 节。按步骤的统计口径已上线，但阶段 3 的「按步骤取档」和阶段 4 的分桶统计仍属规划。</p>
+<h3>怎么验证</h3>
+<p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）。</p>
+<table><thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead><tbody>
+<tr><td>自动分档</td><td>模型列表里加一个带价格的模型；或 <code>GET /api/v1/admin/model-prices</code> 看 <code>tier</code></td><td>200；最便宜的三分之一是 basic、中间 standard、最贵 advanced，没价格的 standard；价格变了、没手改过档的模型跟着换档</td></tr>
+<tr><td>手改档位</td><td><code>PUT /api/v1/admin/model-prices/tier?model=&lt;id&gt;</code> 正文 <code>{"tier":"advanced"}</code></td><td>200，该模型进 advanced；之后 <code>PUT /api/v1/admin/model-prices/price</code> 改价也不再把它移出 advanced</td></tr>
+<tr><td>任务可用开关</td><td><code>PUT /api/v1/admin/model-prices/tasks?model=&lt;id&gt;</code> 正文 <code>{"forTasks":false}</code>，再建一个任务</td><td>200；<code>GET /api/v1/tasks/{id}/model-choices</code> 的候选里没有这个模型</td></tr>
+<tr><td>选模型与升档</td><td>建一个普通任务，跑完后看任务详情「模型选择」</td><td>第一条 <code>by=judge</code>（或 <code>fixed</code>），带难度、用的模型、判断模型、候选；失败重试后多一条 <code>by=escalation</code>，档位更高、价格更贵</td></tr>
+<tr><td>固定模型</td><td><code>PUT /api/v1/settings</code> 正文 <code>{"taskFixedModelsOn":true,"taskFixedModels":["a","b"]}</code></td><td>200；新任务第一条 <code>by=fixed</code>，从 a 起，失败换 b</td></tr>
+<tr><td>单人额度</td><td>用户页设 $1，或 <code>PUT /api/v1/admin/quotas/&lt;user&gt;</code> 正文 <code>{"usd":1}</code></td><td>200；该用户 <code>GET /api/v1/me/quota</code> 返回 <code>limitUsd=1</code>、<code>own=true</code>；用满后再发一轮 403「本月额度已用完…」，正在跑的那轮跑完</td></tr>
+<tr><td>默认额度</td><td><code>PUT /api/v1/settings</code> 正文 <code>{"userMonthlyQuotaUsd":5}</code></td><td>200；没单独设过的人 <code>GET /api/v1/me/quota</code> 是 <code>limitUsd=5</code>、<code>own=false</code></td></tr>
+<tr><td>货币</td><td><code>PUT /api/v1/settings</code> 正文 <code>{"displayCurrency":"CNY","cnyExchangeRate":7.2}</code></td><td>200；用量页与任务成本变成 ¥，数值 = 原美元 × 7.2，token 数与合计口径不变</td></tr>
+<tr><td>用量与导出</td><td><code>GET /api/v1/admin/usage?period=7</code>，再 <code>GET /api/v1/admin/usage/export?period=7</code></td><td>200；CSV 是下载附件，行数等于同窗口 <code>token_usage</code> 的记录数（网关影子行不算，与页面同口径），合计与页面一致</td></tr>
+<tr><td>不重复记账</td><td>导出同一个长会话的 CSV，看逐行花费</td><td>各轮是增量，不再出现 15.76 → 18.29 → 22.20 这样重复的累计值；同一会话各行相加接近它的会话累计，而不是数倍</td></tr>
+<tr><td>单轮工具上限</td><td><code>PUT /api/v1/settings</code> 正文 <code>{"chatTurnMaxToolCalls":10}</code>，再让 Agent 连续调工具；另试 <code>5</code></td><td>第 10 次后回复停下并提示转任务；设 5 返回 400「…要在 10 到 2000 之间」</td></tr>
+<tr><td>按步骤看用量</td><td>打开一个跑过的任务的「成本」标签，或 <code>GET /api/v1/tasks/&lt;id&gt;/usage</code></td><td>200；有「按步骤」一表，按 spec / develop / review / fix 等列出调用数与花费；各步骤相加接近任务总花费</td></tr>
+<tr><td>任务成本只给发起人</td><td>换一个成员请求同一任务的 <code>GET /api/v1/tasks/&lt;id&gt;/usage</code></td><td>404（按「不存在」处理），看不到别人任务的成本</td></tr>
+<tr><td>越权</td><td>普通成员 <code>PUT /api/v1/admin/model-prices/tier</code>、<code>PUT /api/v1/settings</code></td><td>都是 403</td></tr>
+</tbody></table>
+<p><b>自动化回归。</b><code>mvn -pl superagent-cost test -Dtest=TaskModelRouterTest</code> 覆盖按难度选、判官选中即用、升档不降档、固定模型、审查取模型；<code>mvn -pl superagent-platform test -Dtest=UserQuotaServiceTest</code> 覆盖默认额度、单人覆盖与用满拦截。记账修正的用例是 <code>CumulativeUsageRepairTest</code> 与 <code>ClaudeUsageLedgerTest</code>，在 <code>mvn -T 1C test</code> 全量里。</p>
 <hr>
 <h2>1. 目标和现状</h2>
 <h3>1.1 口径</h3>
@@ -521,4 +561,5 @@ li{margin:2px 0}details{margin:8px 0}
 <tr><td>docs 目录约定</td><td>记忆里「技术架构 HTML 放 docs 根目录」，而现有 <code>docs/prd/</code> 下才有 HTML；本次按任务说明放 <code>docs/superagent-cost-reduction.html</code>（文件已新增，未 commit）</td><td>—</td></tr>
 </tbody></table>
 
-</div></body></html>
+</div><script src="nav.js"></script>
+</body></html>

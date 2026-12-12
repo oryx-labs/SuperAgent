@@ -320,13 +320,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1 · 2026-12-02</div>
+    <div class="eyebrow">技术方案 · v0.2 · 2026-12-02</div>
     <h1>运行时隔离</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 部分已实现（bubblewrap）</dd></div>
+      <div><dt>状态</dt><dd>方案待评审 · 部分已实现（bubblewrap、Docker）；原《运行时插件与沙箱》已并入第 16 节</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>Agent CLI、构建命令、MCP 临时进程在 Worker / 本机上的隔离：现状、可插拔机制、各级别（none / bwrap / Docker / microVM / gVisor）</dd></div>
-      <div><dt>前提</dt><dd>启用 <code>superagent.runtime.sandbox.mode</code> 的同一套运行路径；Worker 路由按注册的能力选择机器</dd></div>
+      <div><dt>前提</dt><dd>启用 <code>superagent.worker.sandbox</code> 的同一套运行路径；Worker 路由按注册的能力选择机器</dd></div>
     </dl>
   </header>
 
@@ -334,19 +334,21 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与不变量</a></li>
-      <li><a href="#s2">现在怎么做</a></li>
-      <li><a href="#s3">威胁模型</a></li>
-      <li><a href="#s4">可插拔机制</a></li>
-      <li><a href="#s5">隔离级别</a></li>
-      <li><a href="#s6">能力矩阵</a></li>
-      <li><a href="#s7">挂载与状态</a></li>
-      <li><a href="#s8">网络与密钥</a></li>
-      <li><a href="#s9">资源与生命周期</a></li>
-      <li><a href="#s10">与 Worker 路由</a></li>
-      <li><a href="#s11">配置与降级</a></li>
-      <li><a href="#s12">实施步骤</a></li>
-      <li><a href="#s13">测试与验收</a></li>
-      <li><a href="#s14">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">现在怎么做</a></li>
+      <li><a href="#s4">威胁模型</a></li>
+      <li><a href="#s5">可插拔机制</a></li>
+      <li><a href="#s6">隔离级别</a></li>
+      <li><a href="#s7">能力矩阵</a></li>
+      <li><a href="#s8">挂载与状态</a></li>
+      <li><a href="#s9">网络与密钥</a></li>
+      <li><a href="#s10">资源与生命周期</a></li>
+      <li><a href="#s11">与 Worker 路由</a></li>
+      <li><a href="#s12">配置与降级</a></li>
+      <li><a href="#s13">实施步骤</a></li>
+      <li><a href="#s14">测试与验收</a></li>
+      <li><a href="#s15">风险与待定</a></li>
+      <li><a href="#s16">落地细节</a></li>
     </ol>
   </nav>
 
@@ -367,7 +369,48 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>现在怎么做</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节说明运行时隔离现在是什么样子、在哪里看得见，以及照着就能做的验证；机制细节见后面各节。和设计有出入的地方按「已实现 / 规划」标明。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>隔离是 Worker 的属性（已实现）。</b>每台 Worker 启动时用 <code>--sandbox</code>（部署配置里是 <code>superagent.worker.sandbox</code>）选一种：<code>auto</code>、<code>bwrap</code>、<code>docker</code>、<code>off</code>。<code>auto</code> 在 Linux 上能起 bubblewrap 就用它，起不来就不隔离并打一条警告；<code>bwrap</code> 和 <code>docker</code> 是强制的，这台机器上起不来 Worker 干脆不启动；<code>off</code> 不隔离。注册时这一项随 <code>register</code> 报给控制面，「执行机器」页上每台机器显示 <code>bwrap</code> / <code>docker</code> 或「未开运行隔离」，运营方一眼看得出哪台没隔离。</p>
+      <p><b>bubblewrap（已实现）。</b>每次运行一个新的 mount 和 pid namespace：只读绑 <code>/usr /bin /sbin /lib* /opt /nix</code> 和 <code>/etc</code> 里程序真要用的那几项（DNS、证书、时区、<code>passwd/group</code>、动态链接器、<code>gitconfig</code>），读写绑这次运行的 workspace、它所属 git worktree 的仓库目录（先按 git 自己写的 back-pointer 校验，Agent 改不了指向）、公司自己的 CLI 状态目录和 HOME、管理员开放的代码目录；<code>/tmp</code> 是 tmpfs；参数是 <code>--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try</code>。网络不隔离。</p>
+      <p><b>Docker（已实现）。</b>每次运行一个容器，镜像 <code>superagent-run:1</code> 由 Worker 在本机用 <code>FROM scratch</code> 自己建（不拉任何镜像），把同一份视图作为 volume 挂进去；容器带 <code>--network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 --tmpfs /tmp</code>，以 Worker 自己的 uid/gid 运行。要连 Worker 自己的服务（模型网关、文件 MCP、出口代理）时，容器里先起一个 relay，经 Unix socket 只转到 Worker 监听的端口，所以容器没有网络也能取文件、调模型；运行结束 <code>docker rm -f</code>，Worker 启动时还会清掉上次遗留的容器。</p>
+      <p><b>工作目录与家目录。</b>每次运行只在自己的 workspace（<code>&lt;data-dir&gt;/workspaces/&lt;公司&gt;/&lt;员工&gt;/&lt;领域&gt;/&lt;id&gt;</code>）里可写，别的任务、别家公司的工作区都不在视图里；HOME 是公司自己的一份，不是启动 Worker 那个人的家目录（只有内置公司——单机部署，本机就是运营方——保留本机的 CLI 登录和 Maven 缓存）。员工自己的电脑可以用 <code>SUPERAGENT_ALLOWED_DIRS</code> 再把能用的目录收紧，任务指向列表外的仓库会被拒绝。</p>
+      <p><b>进程结束。</b>取消、超时、Worker 关闭都结束整棵进程树：先记下 descendants 再强制结束（bwrap 另有 <code>--die-with-parent</code>），Docker 下再补一条 <code>docker rm -f</code>，因为杀掉 docker 客户端不会带走容器。每个运行有自己的超时（<code>timeout-seconds</code>，默认 3600 秒）。</p>
+      <p><b>网络与 Key。</b>Worker 上有一个出口代理：公司 Worker 默认放行到任何地方（只记录去了哪），用 <code>SUPERAGENT_EGRESS_ALLOW</code> 列了主机之后只放行这些，加上各家模型的地址、包仓库、GitHub 和控制面。Docker 下这是硬限制（容器没有自己的网络）；bwrap 下只是把 <code>HTTPS_PROXY</code> 指过去，绕得过。模型的 Key 不再发到 Worker：运行里拿到的是一个运行令牌，Worker 的模型网关在回环上按次向控制面要 Key，只用这一次、只在内存里；员工自己电脑上的一轮不带公司的 Key。</p>
+      <p><b>规划中的（代码里还没有）。</b>gVisor、microVM（代码里只有 <code>none</code> / <code>bwrap</code> / <code>docker</code>；决定「不同公司能不能同时跑在一台机器上」的判断只认 <code>gvisor</code>，是给以后留的口子）、cgroup 的 CPU / 内存配额（现在只有进程数上限）、按公司最低隔离级别选机器、按隔离级别筛选运行与审计页面，以及 macOS / Windows 上的强隔离（那里只有 CLI 自带的沙箱）。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>带 bubblewrap 的几项在 Linux 上做（bwrap 只在那里可用）；以 <code>--sandbox</code> 指定的级别启动 Worker，再从对话里让 Agent 动手。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>隔离生效</td><td>Linux 上以 <code>--sandbox bwrap</code> 启动 Worker，发一轮对话</td><td>启动日志「Agent runs are sandboxed with bwrap」；「执行机器」里这台显示 <code>bwrap</code></td></tr>
+        <tr><td>读不到服务器</td><td>让 Agent 执行 <code>ls ~/.ssh</code>、<code>cat /etc/shadow</code>、<code>ls ../..</code>（workspace 之外）</td><td>目录或文件不存在、命令失败；workspace 和本公司的 CLI 状态照常可用</td></tr>
+        <tr><td>写不到工作区外</td><td>让 Agent 往家目录、<code>/etc</code>、别的任务目录里写文件</td><td>失败（不存在或只读）；写自己的 workspace 成功</td></tr>
+        <tr><td>进程随父结束</td><td>让 Agent 起一个后台进程（<code>sleep 300 &amp;</code>），随后取消这一轮</td><td>Worker 上 <code>pgrep -f "sleep 300"</code> 没有结果；这一轮在运行日志里是取消</td></tr>
+        <tr><td>容器与清理</td><td>以 <code>--sandbox docker</code> 启动，跑一轮；再重启 Worker</td><td>跑的时候 <code>docker ps</code> 里有 <code>superagent-run-&lt;uuid&gt;</code>，结束后消失；重启的日志说清掉了上次遗留的容器</td></tr>
+        <tr><td>容器没有自己的网络</td><td>在容器里让 Agent <code>curl -m 5 http://1.1.1.1</code> 和一个内网地址</td><td>都失败；同一轮里取文件、调模型正常（经 relay 到 Worker 自己的端口）</td></tr>
+        <tr><td>降级看得见</td><td>在 macOS 上以 <code>auto</code> 启动；再试 <code>--sandbox bwrap</code></td><td>前者打警告「NOT sandboxed」，页面显示「未开运行隔离」；后者直接起不来，不悄悄降级</td></tr>
+        <tr><td>个人电脑的目录</td><td>个人 Worker 用 <code>SUPERAGENT_ALLOWED_DIRS</code> 只给一个目录，任务指向别的仓库</td><td>400，提示不在允许的目录里；目录内的仓库正常</td></tr>
+        <tr><td>Key 不进命令行</td><td>Docker 模式下跑一轮带 Key 的任务，看容器的启动参数</td><td>参数里只有变量名（<code>-e NAME</code>），没有 Key 的值</td></tr>
+        <tr><td>出口白名单</td><td>给 Worker 设 <code>SUPERAGENT_EGRESS_ALLOW=example.com</code> 后重启，让 Agent 访问别的站点；再清掉这项对比</td><td>有这项时只放行它、各家模型地址、包仓库、GitHub 和控制面，别的主机 403，Worker 日志一条「egress to … refused」；不设时全部放行、只记录去哪了</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-runtime test -Dtest=BwrapSandboxTest</code> 检查运行能看到的挂载：自己的 workspace、公司的 CLI 状态、系统目录，没有服务器数据、别家公司、操作者的家目录，worktree 的 git 目录只在 back-pointer 对得上时才带；<code>mvn -pl superagent-runtime test -Dtest=DockerSandboxTest</code> 在有 Docker 的机器上跑（没有就跳过）：挂载与 <code>--network none</code>、变量只按名字传、只连得到 Worker 给出的端口、结束即删容器。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>现在怎么做</h2>
     <div class="stack-text prose">
       <p>唯一的隔离入口是 <code>com.superagent.runtime.sandbox.RunSandbox</code>。所有会起进程的地方都经过它：Claude / Codex / JsonLine 系 CLI（CodeBuddy、DeepSeek、Gemini、Kimi、Qwen 等）、Grok 的 ACP 会话、以及 MCP 客户端的临时进程。</p>
       <p><b>Linux：bubblewrap</b>。每次运行创建一个新的 mount namespace，把下面这些路径只读或读写地绑进去，然后在里面启动 CLI：</p>
@@ -377,14 +420,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </ul>
       <p>隔离参数：<code>--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --proc /proc --dev /dev --tmpfs /tmp</code>。网络<b>不隔离</b>：CLI 要连模型，也要连平台的 MCP。</p>
       <p><b>macOS / Windows：没有 bwrap</b>。<code>auto</code> 模式下降级为不隔离；Claude 走它自己的 Seatbelt 沙箱（<code>claudeOwnSandbox()</code>），Codex 用它自己的 <code>-s read-only / workspace-write</code>。这一层只适合员工自己的电脑，不能用于共享部署。</p>
-      <p><b>模式</b>：<code>superagent.runtime.sandbox.mode</code> = <code>auto</code>（有 bwrap 就用，没有就警告）、<code>bwrap</code>（强制：bwrap 不能跑就拒绝启动）、<code>off</code>。</p>
+      <p><b>Linux：Docker（可选）</b>。<code>--sandbox docker</code> 时每次运行一个容器（<code>DockerSandbox</code>）：镜像由 Worker 在本机用 <code>FROM scratch</code> 自建，挂同一份视图，<code>--network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096</code>；Worker 自己的服务经容器里的 relay 走 Unix socket 转进去。细节见第 2 节。</p>
+      <p><b>模式</b>：<code>superagent.worker.sandbox</code>（环境变量 <code>SUPERAGENT_SANDBOX_MODE</code>）= <code>auto</code>（有 bwrap 就用，没有就警告）、<code>bwrap</code> / <code>docker</code>（强制：起不来就拒绝启动）、<code>off</code>。Docker 不会被 <code>auto</code> 选中，要显式指定。</p>
       <p><b>已有的边界</b>：共享内核、共享网络、没有 CPU/内存限额、进程与服务器同 uid。能挡住「读到服务器密钥和其他公司工作区」，挡不住内核逃逸、资源耗尽和内网横向移动。</p>
     </div>
-    <div class="note">现状是「一层勉强够用的隔离」：Linux 共享部署可用，个人机器没有强隔离，Docker / microVM 还只是路由文档里预留的字段（<code>isolation</code>）。这份方案把它拆成可插拔的几级。</div>
+    <div class="note">现状是「一层勉强够用的隔离」：Linux 共享部署可用（bubblewrap，或 Docker 每次一个容器），个人机器没有强隔离，microVM / gVisor 还只是路由文档里预留的字段（<code>isolation</code>）。这份方案把它拆成可插拔的几级。</div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>威胁模型</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>威胁模型</h2>
     <div class="stack-text prose">
       <p>Agent 能做的事，等于它能执行的所有命令的并集。按后果列：</p>
     </div>
@@ -401,8 +445,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>可插拔机制</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>可插拔机制</h2>
     <div class="stack-text prose">
       <p>把 <code>RunSandbox</code> 从「一个 bubblewrap 改写器」抽成「一组实现同一契约的 Sandbox」。契约不是改写 <code>ProcessBuilder</code>，而是<b>产出一个启动方式</b>：bwrap 是改 argv，Docker 和 microVM 是换启动器（<code>docker run</code> / VM 内执行），但对上层仍然是同一条 stdin/stdout 协议。</p>
     </div>
@@ -423,8 +467,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>隔离级别</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>隔离级别</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>级别</th><th>机制</th><th>隔离了什么</th><th>没隔离什么</th><th>用在哪</th></tr></thead>
       <tbody>
@@ -441,8 +485,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>能力矩阵</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>能力矩阵</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>能力</th><th>none</th><th>bwrap</th><th>docker</th><th>microvm</th></tr></thead>
       <tbody>
@@ -457,8 +501,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>挂载与状态</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>挂载与状态</h2>
     <div class="stack-text prose">
       <p>每一级都要把同样的东西送进沙箱，只是方式不同：</p>
     </div>
@@ -480,8 +524,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>网络与密钥</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>网络与密钥</h2>
     <div class="stack-text prose">
       <p><b>现状</b>：bwrap 不隔离网络，CLI 直连模型；Key 通过环境变量传给子进程（不进命令行参数），输出经过脱敏。这在单公司、自建服务器上可以接受；放到公共 Worker 上不够。</p>
       <p><b>目标</b>：</p>
@@ -495,8 +539,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>资源与生命周期</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>资源与生命周期</h2>
     <div class="stack-text prose">
       <p>超时已经存在：每个 CLI 一个 <code>timeout-seconds</code>（默认 3600），watchdog 会停掉卡住的运行。隔离级别补齐的是资源上限和生命周期：</p>
     </div>
@@ -514,8 +558,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>与 Worker 路由</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>与 Worker 路由</h2>
     <div class="stack-text prose">
       <p>Worker 注册时已经带 <code>isolation</code> 字段（<code>bwrap / docker / gvisor / microvm / none</code>）。隔离方案落地后，路由按它做硬约束：</p>
     </div>
@@ -532,12 +576,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="note">这与 Worker 文档的 W8「接沙箱插件与模型网关」是同一件事：Sandbox 是 Worker 的一个能力，路由只是按能力选机器。</div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>配置与降级</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>配置与降级</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>配置</th><th>取值</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td><code>superagent.runtime.sandbox.mode</code></td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code> / <code>off</code></td><td>当前只有前三个与 off；<code>bwrap</code> 是强制，探测失败拒绝启动</td></tr>
+        <tr><td><code>superagent.worker.sandbox</code></td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code> / <code>off</code></td><td>当前只有 <code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>off</code>；<code>bwrap</code> 和 <code>docker</code> 是强制，探测失败拒绝启动</td></tr>
         <tr><td>公司最低隔离级别</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code></td><td>系统设置里的公司策略；个人 Worker 是否可用也受它约束</td></tr>
         <tr><td>Worker 声明的能力</td><td><code>isolation</code></td><td>注册时上报，路由据此过滤</td></tr>
       </tbody>
@@ -547,18 +591,18 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>实施步骤</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>实施步骤</h2>
     <ol class="phases">
-      <li><span class="ph">P1</span><div><b>收敛现状</b><span>抽出 <code>Sandbox</code> 接口与 <code>none</code> / <code>bwrap</code> 两个实现；macOS 明确记录 Claude/Codex 自带沙箱的能力；补齐隔离测试（见第 13 节）。验收：现有 bubblewrap 行为不变，测试覆盖读不到、写不到、进程随父结束。</span></div></li>
+      <li><span class="ph">P1</span><div><b>收敛现状</b><span>抽出 <code>Sandbox</code> 接口与 <code>none</code> / <code>bwrap</code> 两个实现；macOS 明确记录 Claude/Codex 自带沙箱的能力；补齐隔离测试（见第 14 节）。验收：现有 bubblewrap 行为不变，测试覆盖读不到、写不到、进程随父结束。</span></div></li>
       <li><span class="ph">P2</span><div><b>Docker</b><span>基础镜像（各 CLI + 运行时）、workspace/状态目录挂载、cgroups 限额、出口白名单代理、暖池；Worker 注册上报 <code>docker</code>，路由只放同公司。验收：同一套隔离测试在 Docker 下通过，内网访问被拒。</span></div></li>
       <li><span class="ph">P3</span><div><b>microVM</b><span>Firecracker 或 Kata，快照预热；workspace 共享、网络网关；跨公司路由开关。验收：隔离测试通过，冷启动与预热启动的耗时达标。</span></div></li>
       <li><span class="ph">P4</span><div><b>观测与更多级别</b><span>每次运行记录隔离级别与耗时；gVisor、Kubernetes Pod、Windows（WSL2）按需要接入；模型网关让 Key 不再下发。验收：页面上能按隔离级别筛选运行，降级与拒绝有审计。</span></div></li>
     </ol>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>测试与验收</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>测试与验收</h2>
     <div class="stack-text prose">
       <p>每个 Sandbox 实现跑同一套测试——这是「可插拔」的定义：换实现不改测试。</p>
     </div>
@@ -578,8 +622,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>风险与待定</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>macOS 没有强隔离</b>：只能靠 Claude/Codex 自带的沙箱和「只允许这些目录」的约定；它是个人电脑的折中，不能当作共享部署的隔离。</li>
@@ -592,9 +636,171 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
+
+  <section id="s16">
+    <h2><span class="num">16</span>落地细节（原《运行时插件与沙箱》）</h2>
+    <div class="stack-text prose">
+      <p>这一节保留原先《运行时插件与沙箱》里的具体决策、接口和运维参数。主文第 1–15 节讲隔离模型；这一节讲怎么落到代码和部署上。原文档已并入本文，不再单独维护。</p>
+    </div>
+
+    <h3>已定决策</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>事项</th><th>决定</th></tr></thead>
+      <tbody>
+        <tr><td>运行时</td><td>Docker、gVisor、microVM 都做成插件，部署方自己选；接口按以后能接 Kubernetes 设计。117 用 gVisor。</td></tr>
+        <tr><td>模型 Key</td><td>模型网关上线前，Key 仍以环境变量进沙箱；每家公司只用自己的 Key，公司之间不串；同公司 Agent 读得到本公司 Key，接受。</td></tr>
+        <tr><td>CLI 版本</td><td>CLI 预装在沙箱镜像里，由平台统一发布；用沙箱运行时时，公司管理员不能安装、升级 CLI；本机进程运行时保留安装功能（开发用）。</td></tr>
+        <tr><td>沙箱归谁</td><td>按工作区主人：对话跑在 Agent 所有者的沙箱里（协作 Agent 的其他成员发起的一轮也是）；任务跑在任务发起人的沙箱里，子任务跟主任务一样。</td></tr>
+        <tr><td>资源</td><td>见本节「资源与回收」。</td></tr>
+        <tr><td>默认开关</td><td>上线时默认仍是本机进程，配置打开才用沙箱；开发环境始终用本机进程。</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>117 的条件</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>情况（2026-11-10 只读查看）</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>系统</td><td>Ubuntu 22.04，内核 5.15，4 核，15 GB 内存，磁盘剩 42 GB</td><td>够跑 5 个左右同时工作的沙箱</td></tr>
+        <tr><td>Docker</td><td>28.2.2，cgroup v2，overlay2；运行时只有 runc</td><td>Docker 插件可直接用；资源限制可用</td></tr>
+        <tr><td>gVisor</td><td>未安装</td><td>需要装 <code>runsc</code> 并注册为 Docker 运行时；不需要 KVM</td></tr>
+        <tr><td>microVM</td><td>117 本身是 KVM 虚拟机，没有 <code>/dev/kvm</code>，CPU 没暴露虚拟化扩展</td><td>Kata / Firecracker 在 117 上跑不了，需要物理机或开了嵌套虚拟化的云主机</td></tr>
+        <tr><td>代理</td><td>系统级 Clash（127.0.0.1:7890）</td><td>出口代理的上游接它</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>控制面接缝与沙箱管理</h3>
+    <div class="stack-text prose">
+      <p>控制面只依赖一个启动进程的接口，不关心进程跑在本机还是沙箱里：</p>
+    </div>
+    <pre class="code"><code>interface ProcessLauncher {
+    LaunchedProcess launch(LaunchSpec spec);
+}
+
+record LaunchSpec(Owner owner,                 // 公司 + 员工：决定用谁的沙箱
+                  List&lt;String&gt; argv, Map&lt;String, String&gt; env,
+                  Path workdir,                // 控制面看到的工作区路径
+                  List&lt;Path&gt; files) {}         // 运行要读的临时文件（MCP 配置、settings）
+
+interface LaunchedProcess {                    // 和 java.lang.Process 一样用
+    OutputStream stdin(); InputStream stdout(); InputStream stderr();
+    int waitFor(Duration timeout); void destroy();
+}</code></pre>
+    <div class="stack-text prose">
+      <p><code>LocalLauncher</code> 保持现状；<code>SandboxLauncher</code> 找到该员工的沙箱、把路径换成沙箱内路径，交给运行时插件执行；第二步 b 再加 <code>WorkerLauncher</code>，把启动、输入输出、取消搬到长连接上。</p>
+      <p><code>SandboxManager</code>（<code>superagent-sandbox</code>，L1，只依赖 core）负责：按员工找到或拉起沙箱、记最后使用时间、空闲回收、容量控制、服务重启后按标签认领已有沙箱。插件只负责「怎么起一个沙箱、怎么在里面执行命令」。</p>
+    </div>
+
+    <h3>运行时插件</h3>
+    <pre class="code"><code>interface SandboxRuntime {
+    String name();                         // local / docker / gvisor / kata / k8s
+    IsolationLevel isolation();            // NONE · SHARED_KERNEL · STRONG
+    Readiness check();                     // 自检：依赖是否就绪，不就绪的原因
+    Sandbox ensure(SandboxSpec spec);      // 镜像、资源上限、挂载、网络；已存在则复用、停了就启动
+    LaunchedProcess exec(Sandbox s, List&lt;String&gt; argv, Map&lt;String, String&gt; env, String workdir);
+    void stop(Sandbox s);                  // 空闲回收：停掉，保留挂载的数据
+    void remove(Sandbox s);                // 员工离开公司、公司删除时
+    List&lt;Sandbox&gt; adopt();                 // 服务重启后按标签认领
+}</code></pre>
+    <div class="table-wrap"><table>
+      <thead><tr><th>插件</th><th>隔离等级</th><th>宿主机要求</th><th>117</th><th>实现要点</th></tr></thead>
+      <tbody>
+        <tr><td><code>local</code></td><td>NONE</td><td>无</td><td>可用（开发）</td><td>现在的本机进程；只给开发和单人试用，不隔离。</td></tr>
+        <tr><td><code>docker</code></td><td>SHARED_KERNEL</td><td>Docker 20+、cgroup v2</td><td>可用</td><td>容器 + 资源限制 + 只读根文件系统 + 去掉全部 capability + no-new-privileges + 非 root；通过 Docker Engine API 操作，不调命令行。</td></tr>
+        <tr><td><code>gvisor</code></td><td>STRONG</td><td>Docker + <code>runsc</code> 注册为运行时；不需要 KVM</td><td>可用（装 runsc 后）</td><td>和 docker 插件同一份代码，建容器时指定 <code>runtime=runsc</code>；没有 KVM 时用 systrap 模式。</td></tr>
+        <tr><td><code>kata</code>（microVM）</td><td>STRONG</td><td>Docker 或 containerd + Kata；需要 <code>/dev/kvm</code></td><td>不可用</td><td>复用 docker 插件，<code>runtime=kata</code>；底下可选 Firecracker、Cloud Hypervisor 或 QEMU。不单独对接 Firecracker。</td></tr>
+        <tr><td><code>k8s</code>（以后）</td><td>由 RuntimeClass 决定</td><td>Kubernetes 集群</td><td>—</td><td>一个沙箱 = 一个 Pod，RuntimeClass 选 gvisor 或 kata；执行走 Pod exec；工作区用卷。第二步 b 之后才有意义。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p>运行时是部署级配置：<code>superagent.sandbox.runtime = local | docker | gvisor | kata | k8s</code>，默认 <code>local</code>。启动时自检：Docker 连得上、<code>runsc</code> / <code>kata</code> 已注册、需要 KVM 的有 <code>/dev/kvm</code>、镜像拉得到；不满足就报出具体原因并拒绝启动沙箱，不偷偷退回本机进程。混放规则：共享内核的 <code>docker</code> 默认只允许一家公司用这台机器；已有第二家公司时拒绝起沙箱，提示换成 gVisor 或 microVM；可用 <code>superagent.sandbox.allow-shared-kernel-multi-company=true</code> 显式放开。</p>
+    </div>
+
+    <h3>挂载与路径</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
+      <tbody>
+        <tr><td>标识</td><td>每个（公司，员工）一个沙箱，名字 <code>sa-&lt;公司&gt;-&lt;员工 id 前 12 位&gt;</code>，带标签 <code>superagent.company</code>、<code>superagent.user</code>、<code>superagent.image</code>。</td></tr>
+        <tr><td>镜像</td><td>复用 <code>docker/Dockerfile</code> 的 <code>cli-base</code> 阶段（node 24 + Claude Code、Codex、Qwen、Kimi、DeepSeek 等，装在 <code>/opt/cli</code>，非 root uid 10001），加 git、python、uv 和常用 MCP 包缓存；版本随产品发布。</td></tr>
+        <tr><td>挂载</td><td>宿主机 <code>&lt;data&gt;/sandboxes/&lt;公司&gt;/&lt;员工&gt;/work</code> 挂到 <code>/work</code>（全部对话/任务工作区、上传文件、技能）；<code>.../home</code> 挂到 <code>/home/agent</code>（CLI 会话文件、配置）。别的都不挂，尤其不挂 Docker socket。</td></tr>
+        <tr><td>路径换算</td><td>控制面继续用宿主机路径；<code>SandboxLauncher</code> 把工作目录、命令行和环境变量里的宿主机路径换成 <code>/work/...</code>；临时文件（MCP 配置、settings、DeepSeek/Qwen 配置）改写到员工工作区下，不写系统临时目录。</td></tr>
+        <tr><td>执行与令牌</td><td>每次运行在已起的沙箱里执行一次命令（Docker 系是 <code>docker exec -i</code> 的等价 API），stdin/stdout 原样接回控制面；每轮 MCP 令牌、员工连接令牌、本公司模型 Key 以环境变量传给这一次执行，不写进镜像、不留在沙箱文件里。</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>网络与出网</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
+      <tbody>
+        <tr><td>沙箱网络</td><td>每家公司一个 Docker 内部网络（<code>internal</code>，没有到外网的路由）；同公司沙箱在一起，不同公司不通。</td></tr>
+        <tr><td>出口代理</td><td>沙箱唯一能连的地址。先放在控制面进程里，单独监听一个端口（HTTP 代理，支持 CONNECT），只接受来自沙箱网络的连接；第二步 b 随 Worker 搬出去。沙箱里设 <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code>。</td></tr>
+        <tr><td>拦截规则</td><td>先解析域名，按解析出的 IP 判断，每次重定向、每次连接都重新判断（防 DNS 重绑定）：始终拦截回环、私有网段、链路本地（含 169.254.169.254 元数据）、IPv6 本地和唯一本地地址、控制面其他端口、数据库端口；管理员在「连接」里配置的内网地址自动放行。只放行 HTTP/HTTPS，git 走 HTTPS，不支持 SSH。</td></tr>
+        <tr><td>上游与控制面</td><td>放行的请求交给宿主机已有出网方式（117 上是 Clash 127.0.0.1:7890）；沙箱访问控制面 MCP 也经代理，只放行 MCP 路径并要求单次运行令牌。</td></tr>
+        <tr><td>记录</td><td>每次拦截记一条（公司、员工、目标地址、原因），在运行日志里能看到。</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>资源与回收</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>默认值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>单个沙箱</td><td>2 核、2 GB 内存（不给 swap）、512 个进程、文件句柄 4096</td><td>一个 Claude Code 加 MCP、npm、构建命令常见 0.5–1.5 GB；2 GB 留余量，跑飞了只杀它自己。</td></tr>
+        <tr><td>工作区磁盘</td><td>每人 5 GB 软上限</td><td>overlay/ext4 没有通用目录配额，先定时统计，超了提示并拒绝新运行。</td></tr>
+        <tr><td>单机容量</td><td>同时运行沙箱数 =（总内存 − 预留）÷ 单沙箱内存；预留默认 4 GB</td><td>117：(15 − 4) ÷ 2 ≈ 5 个。</td></tr>
+        <tr><td>空闲回收</td><td>15 分钟没有执行就停掉（数据保留）</td><td>常驻 Claude Code 进程 10 分钟空闲退出，沙箱再晚一点停；下次用到再启动，Docker 系 1–2 秒。</td></tr>
+        <tr><td>满了怎么办</td><td>先停最久没用的空闲沙箱；没有空闲就排队</td><td>任务本来就排队；对话最多等 60 秒，仍没位置就报「运行环境忙」。</td></tr>
+        <tr><td>删除</td><td>员工移出公司、公司删除时删沙箱和数据目录</td><td>避免残留别人的工作区。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose"><p>这些都做成部署级配置，117 先用默认值，跑一段看实际占用再调。</p></div>
+
+    <h3>要搬进沙箱的调用</h3>
+    <div class="stack-text prose"><p>凡是会执行 CLI 或第三方命令的地方，都改用 <code>ProcessLauncher</code>。不属于任何员工的调用，跑在这家公司的「系统沙箱」里（员工 id 固定为 <code>system</code>，不挂任何员工的工作区）。</p></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>调用</th><th>现在在哪</th><th>改为在谁的沙箱</th></tr></thead>
+      <tbody>
+        <tr><td>对话每一轮（含常驻 Claude Code、换模型重试）</td><td><code>ClaudeCliAgentRunner</code>、<code>CodexCliAgentRunner</code>、<code>JsonLineCliRunner</code> 及其子类</td><td>Agent 所有者</td></tr>
+        <tr><td>任务、复杂任务子任务、编码流程</td><td>同上，经 <code>TaskService</code></td><td>任务发起人</td></tr>
+        <tr><td>SuperAgent 对话和后台轮</td><td>同上，经 <code>SuperAgentService</code></td><td>SuperAgent 所属员工</td></tr>
+        <tr><td>记忆整理、文件打标签、任务选模型、任务打标签</td><td><code>AgentMemoryService</code>、<code>FileTagger</code>、<code>ModelCall</code></td><td>相关员工；没有员工的走系统沙箱</td></tr>
+        <tr><td>模型检测、Key 检测、模型列表</td><td><code>ProviderInferenceProbe</code>、<code>ProviderModelFetcher</code>、<code>ProviderProbe</code></td><td>公司的系统沙箱（用公司的 Key）</td></tr>
+        <tr><td>连接的「能力」列表（stdio 连接）</td><td><code>McpClient</code> 在控制面本机起管理员配置的命令</td><td>查看的员工；HTTP 连接仍由控制面直接请求，但同样过出网检查</td></tr>
+        <tr><td>安装、升级 CLI 和 Node</td><td><code>ProviderService</code>、<code>NodeRuntimeService</code></td><td>沙箱运行时下关闭（版本跟镜像走），本机进程运行时保留</td></tr>
+        <tr><td>CLI 配置写入</td><td>公司凭据按次传入运行进程，不写宿主机 CLI 配置</td><td>需要的配置写进员工沙箱的 HOME</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>控制面直读工作区的防护</h3>
+    <div class="stack-text prose">
+      <p>控制面还会直接读写挂载出来的工作区（送附件、<code>file_get</code>、<code>file_save</code>、安装技能、写 <code>output.md</code>）。沙箱里的 Agent 能在工作区放任何东西，所以控制面按「目录内容不可信」处理：</p>
+      <ul>
+        <li><b>符号链接</b>：读之前解析真实路径，必须仍在员工工作区内，否则拒绝；写时不跟随链接（<code>NOFOLLOW</code>），目标已存在且是链接就拒绝。</li>
+        <li><b>特殊文件</b>：只处理普通文件和目录，跳过设备文件、命名管道、套接字。</li>
+        <li><b>大小</b>：读入前先看大小，超上限拒绝，防止一个巨大文件拖垮控制面。</li>
+        <li><b>属主</b>：沙箱内是 uid 10001；控制面写进工作区的文件要能被它读写（目录统一属于 10001，写完设属主或组权限）。</li>
+      </ul>
+      <p>第二步 b 改为文件走协议后，这些检查移到 Worker 里，控制面不再碰工作区路径。</p>
+    </div>
+
+    <h3>实施步骤与验收</h3>
+    <div class="stack-text prose"><p>原文档的 S1–S9 与契约测试、隔离测试一并保留；主文第 13–14 节讲原则，这里给落地顺序：</p></div>
+    <ol class="steps">
+      <li><b>S1 切出启动进程的接缝</b>：core 加 <code>ProcessLauncher</code>，所有起进程的地方改用它；<code>LocalLauncher</code> 保持现状；临时文件改写到工作区下。</li>
+      <li><b>S2 沙箱管理与本机插件</b>：<code>superagent-sandbox</code> 模块、<code>SandboxRuntime</code>、<code>SandboxManager</code>、路径换算、<code>local</code> 插件、配置开关与自检。</li>
+      <li><b>S3 沙箱镜像</b>：<code>docker/Dockerfile</code> 加 <code>sandbox</code> 阶段（基于 <code>cli-base</code>），预装工具和 MCP 包缓存。</li>
+      <li><b>S4 Docker 和 gVisor 插件</b>：通过 Docker Engine API 建容器、加资源限制和安全选项、执行、回收、按标签认领；gVisor 只换运行时名。</li>
+      <li><b>S5 网络与出口代理</b>：每公司内部网络、控制面出口代理和拦截规则、MCP 入口经代理、拦截记录进运行日志。</li>
+      <li><b>S6 其余调用搬进沙箱</b>：模型检测、Key 检测、模型列表、记忆整理、打标签、选模型、连接能力列表；沙箱运行时下关闭 CLI 安装。</li>
+      <li><b>S7 工作区防护与隔离测试</b>：符号链接、特殊文件、大小、属主处理；隔离测试套件在 docker 和 gvisor 上都通过。</li>
+      <li><b>S8 上 117</b>：装 <code>runsc</code> 并注册到 Docker；拉镜像；配置 <code>runtime=gvisor</code>、容量 5；先只开给自己的组织跑一段。</li>
+      <li><b>S9 microVM（Kata）插件</b>：参数和自检，测试在有 KVM 的机器上跑；117 用不上，给私有化和以后的物理机节点准备。</li>
+    </ol>
+    <div class="stack-text prose"><p>验收沿用第 14 节的契约测试和隔离测试：同一套用例跑每个插件；两家公司、各两个员工，读不到彼此的工作区和 HOME、看不到彼此进程、连不上数据库/元数据/私有网段、环境变量里没有别家公司的 Key、超限只杀自己的沙箱、符号链接越界被拒。</p></div>
+  </section>
+
   <footer class="doc-foot">
-    <span>运行时隔离 · v0.1</span><span>与《Worker 与路由》配套阅读</span>
+    <span>运行时隔离 · v0.2</span><span>与《Worker 与路由》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

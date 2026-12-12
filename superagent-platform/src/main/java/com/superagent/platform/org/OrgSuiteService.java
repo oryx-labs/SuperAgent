@@ -21,8 +21,10 @@ public class OrgSuiteService {
     public static final String SYNC_STATUS = "org.sync.status";
     public static final String SYNC_ERROR = "org.sync.error";
     public static final String SYNC_DISABLED = "org.sync.disabled";
-    public static final Set<String> SUITES = Set.of(IntegrationService.FEISHU, IntegrationService.DINGTALK,
-            IntegrationService.WECOM);
+    /** Consecutive failed automatic syncs and when the next attempt is due; both are cleared by a good one. */
+    public static final String SYNC_FAILURES = "org.sync.failures";
+    public static final String SYNC_RETRY_AT = "org.sync.retryAt";
+    public static final Set<String> SUITES = Set.copyOf(IntegrationService.suiteKeys());
 
     private final SystemSettingStore settings;
     private final IntegrationService integrations;

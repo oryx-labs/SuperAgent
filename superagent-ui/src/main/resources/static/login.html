@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title data-i18n="title.login">Sign in · SuperAgent</title>
+  <title data-i18n="title.login">Sign in · OryxWork</title>
   <link rel="stylesheet" href="/login.css" />
 </head>
 <body>
@@ -14,7 +14,7 @@
   <main class="auth">
     <section class="card" aria-label="Sign in">
       <div class="brand">
-        <img class="brand__logo" src="/api/v1/branding/logo" alt="Logo" />
+        <img class="brand__logo" id="brandLogo" src="/oryxwork-logo.png" alt="Logo" />
       </div>
 
       <div id="signInView">
@@ -63,12 +63,118 @@
           <span class="field__error" id="pwPasswordError" hidden></span>
         </label>
         <button class="btn btn--primary" type="submit" id="pwSubmit" data-i18n="login.signIn">Sign in</button>
+        <p class="reset-link"><a class="link" href="#reset" id="toReset" data-i18n="login.forgot">Forgot password?</a></p>
       </form>
+
+      <div class="sso-box" id="ssoBox" hidden>
+        <label class="field" id="ssoOrgField" hidden>
+          <span class="field__label" data-i18n="login.org">Organization</span>
+          <input class="field__input" type="text" id="ssoOrg" autocomplete="organization"
+                 autocapitalize="off" spellcheck="false" data-i18n-ph="login.orgPh" />
+        </label>
+        <p class="sso-box__hint" data-i18n="login.ssoHint">Or sign in with</p>
+        <p class="auth-error" id="ssoError" hidden></p>
+        <div class="sso-box__buttons" id="ssoButtons"></div>
+      </div>
 
       <p class="card__foot">
         <span data-i18n="login.noOrg">New here?</span>
         <a class="link" href="#register" id="toRegister" data-i18n="login.registerLink">Register an organization</a>
       </p>
+      </div>
+
+      <!-- Second factor: the password / code / provider already proved who it is; this proves the device holder. -->
+      <div id="mfaView" hidden>
+        <h2 class="reg__title" data-i18n="login.mfaTitle">Two-step verification</h2>
+        <p class="reg__lead" data-i18n="login.mfaLead">Enter the code from your authenticator app, or one of your recovery codes.</p>
+        <form class="form" id="mfaForm" novalidate>
+          <label class="field">
+            <span class="field__label" data-i18n="login.mfaCode">Code</span>
+            <input class="field__input" type="text" id="mfaCode" inputmode="numeric" maxlength="10"
+                   autocomplete="one-time-code" />
+            <span class="field__error" id="mfaCodeError" hidden></span>
+          </label>
+          <p class="auth-error" id="mfaError" hidden></p>
+          <button class="btn btn--primary" type="submit" id="mfaSubmit" data-i18n="login.mfaSubmit">Verify</button>
+          <p class="card__foot"><a class="link" href="#" id="mfaCancel" data-i18n="login.mfaCancel">Back to sign in</a></p>
+        </form>
+      </div>
+
+      <!-- Forced MFA: the company requires a second factor and this person has none; set one up before continuing. -->
+      <div id="mfaEnrollView" hidden>
+        <h2 class="reg__title" data-i18n="login.mfaEnrollTitle">Set up two-step verification</h2>
+        <p class="reg__lead" data-i18n="login.mfaEnrollLead">Your company requires a second factor. Add this secret to your authenticator app, then enter the code it shows.</p>
+        <div class="token-row token-row--secret">
+          <input type="text" readonly id="mfaEnrollSecret" class="token-row__secret" />
+          <button type="button" class="btn btn--sm" id="mfaEnrollCopy" data-i18n="account.copy">Copy</button>
+        </div>
+        <p class="field-hint" id="mfaEnrollUri" style="word-break:break-all"></p>
+        <form class="form" id="mfaEnrollForm" novalidate>
+          <label class="field">
+            <span class="field__label" data-i18n="login.mfaCode">Code</span>
+            <input class="field__input" type="text" id="mfaEnrollCode" inputmode="numeric" maxlength="6"
+                   autocomplete="one-time-code" />
+            <span class="field__error" id="mfaEnrollCodeError" hidden></span>
+          </label>
+          <p class="auth-error" id="mfaEnrollError" hidden></p>
+          <button class="btn btn--primary" type="submit" id="mfaEnrollSubmit" data-i18n="login.mfaEnrollConfirm">Turn on and continue</button>
+        </form>
+        <div id="mfaEnrollRecovery" hidden>
+          <p class="field-hint" data-i18n="login.mfaEnrollRecovery">Save these recovery codes; each one works once.</p>
+          <div class="token-list" id="mfaEnrollRecoveryList"></div>
+          <button class="btn btn--primary" type="button" id="mfaEnrollContinue" data-i18n="login.mfaEnrollContinue">Continue</button>
+        </div>
+      </div>
+
+      <!-- Accepting an invitation: the one-time token names the account; the person chooses the password. -->
+      <div id="inviteView" hidden>
+        <h2 class="reg__title" data-i18n="login.inviteTitle">Join the company</h2>
+        <p class="reg__lead" id="inviteWho"></p>
+        <form class="form" id="inviteForm" novalidate>
+          <label class="field">
+            <span class="field__label" data-i18n="login.newPassword">New password</span>
+            <input class="field__input" type="password" id="ivAcceptNext" autocomplete="new-password" data-i18n-ph="login.passwordPh" />
+            <span class="field__error" id="ivAcceptNextError" hidden></span>
+          </label>
+          <label class="field">
+            <span class="field__label" data-i18n="login.confirmPassword">Confirm password</span>
+            <input class="field__input" type="password" id="ivAcceptConfirm" autocomplete="new-password" />
+            <span class="field__error" id="ivAcceptConfirmError" hidden></span>
+          </label>
+          <p class="auth-error" id="ivAcceptError" hidden></p>
+          <button class="btn btn--primary" type="submit" id="ivAcceptSubmit" data-i18n="login.inviteSubmit">Create account</button>
+          <p class="card__foot"><a class="link" href="#" id="ivAcceptBack" data-i18n="login.backToSignIn">Back to sign in</a></p>
+        </form>
+      </div>
+
+      <!-- Forgot password: the code proves the phone, then the person chooses a new password. -->
+      <div id="resetView" hidden>
+        <h2 class="reg__title" data-i18n="login.resetTitle">Reset password</h2>
+        <p class="reg__lead" data-i18n="login.resetLead">A code sent to your phone proves it's you; then choose a new password.</p>
+        <form class="form" id="resetForm" novalidate>
+          <label class="field">
+            <span class="field__label" data-i18n="login.phone">Phone</span>
+            <input class="field__input" type="tel" id="rsNumber" autocomplete="tel" data-i18n-ph="login.phonePh" />
+            <span class="field__error" id="rsNumberError" hidden></span>
+            <span class="field__hint" id="rsSentHint" hidden></span>
+          </label>
+          <label class="field">
+            <span class="field__label" data-i18n="login.code">Code</span>
+            <div class="code-row">
+              <input class="field__input" type="text" id="rsCode" inputmode="numeric" maxlength="6" data-i18n-ph="login.codePh" />
+              <button class="btn btn--ghost" type="button" id="rsSend" data-i18n="login.sendCode">Get code</button>
+            </div>
+            <span class="field__error" id="rsCodeError" hidden></span>
+          </label>
+          <label class="field">
+            <span class="field__label" data-i18n="login.newPassword">New password</span>
+            <input class="field__input" type="password" id="rsNext" autocomplete="new-password" data-i18n-ph="login.passwordPh" />
+            <span class="field__error" id="rsNextError" hidden></span>
+          </label>
+          <p class="auth-error" id="rsError" hidden></p>
+          <button class="btn btn--primary" type="submit" id="rsSubmit" data-i18n="login.resetSubmit">Reset password</button>
+          <p class="card__foot"><a class="link" href="#" id="rsBack" data-i18n="login.backToSignIn">Back to sign in</a></p>
+        </form>
       </div>
 
       <!-- Registering an organization: its name and English name (both required), then its admin sign-in, shown once. -->
@@ -104,7 +210,7 @@
         <button class="btn btn--primary" type="button" id="doneSignIn" data-i18n="reg.goSignIn">Go to sign in</button>
       </div>
     </section>
-    <footer class="auth__foot" data-i18n="login.footer">SuperAgent · Self-hosted AI work platform</footer>
+    <footer class="auth__foot" data-i18n="login.footer">OryxWork · Self-hosted AI work platform</footer>
   </main>
 
   <script src="/js/i18n.js"></script>

@@ -23,6 +23,26 @@ public final class ApiPaths {
 
     public static final String CONNECTORS = V1 + "/connectors";
 
+    /** Inbound callbacks of messaging channels: open to the internet, verified per channel. */
+    public static final String CHANNELS = V1 + "/channels";
+
+    /** How each messaging channel is doing (admins). */
+    public static final String ADMIN_CHANNEL_HEALTH = V1 + "/admin/channels/health";
+
+    /** Chat → project bindings (admins; the project page uses the same). */
+    public static final String ADMIN_CHAT_BINDINGS = V1 + "/admin/channel-chat-bindings";
+
+    /** How long received messages are kept, and the audited export of them (admins). */
+    public static final String ADMIN_CHANNEL_RETENTION = V1 + "/admin/channels/retention";
+    public static final String ADMIN_CHANNEL_EXPORT = V1 + "/admin/channels/export";
+    /** One message through a bound chat's group robot (admins). */
+    public static final String ADMIN_CHANNEL_ROBOT = V1 + "/admin/channels/robot-message";
+    /** Proactive messages waiting for approval, and a direct admin send with optional Files attachments. */
+    public static final String ADMIN_CHANNEL_APPROVALS = V1 + "/admin/channels/approvals";
+    public static final String ADMIN_CHANNEL_SEND = V1 + "/admin/channels/send";
+    /** Employees who authorized sending as themselves on a channel (admins). */
+    public static final String ADMIN_CHANNEL_EMPLOYEE_IDENTITY = V1 + "/admin/channels/employee-identity";
+
     public static final String TASKS = V1 + "/tasks";
 
     /** Work files: what agents produced (documents, images, videos). */
@@ -62,6 +82,11 @@ public final class ApiPaths {
     public static final String AUTH = V1 + "/auth";
     public static final String AUTH_PHONE_CODE = AUTH + "/phone/code";
     public static final String AUTH_PHONE_LOGIN = AUTH + "/phone/login";
+    public static final String AUTH_PASSWORD_RESET = AUTH + "/password/reset";
+    /** Accepting an invitation: no account exists yet, so the token is the credential. */
+    public static final String AUTH_INVITATIONS = AUTH + "/invitations";
+    /** SSO sign-in: providers, start and callback (public; the state and the provider prove the caller). */
+    public static final String AUTH_SSO = AUTH + "/sso";
     public static final String AUTH_LOGIN_OPTIONS = AUTH + "/login-options";
     /** The signed-in user's own account (avatar, password). */
     public static final String ACCOUNT = V1 + "/account";
@@ -86,6 +111,12 @@ public final class ApiPaths {
 
     /** The organisation: managers and teams (admin). */
     public static final String ORG = V1 + "/org";
+
+    /** The company's directory change callback: open to the internet, verified per provider and company. */
+    public static final String ORG_SYNC_CALLBACK = V1 + "/org-sync/callback";
+
+    /** The company's departments as every employee sees them (pickers: project visibility), without the member list. */
+    public static final String DIRECTORY = V1 + "/directory";
     /** Where Files keeps content: the store new files go to, and each store's settings (admin). */
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
     /** What each model that can run costs (admins). */
@@ -107,6 +138,8 @@ public final class ApiPaths {
     public static final String INTEGRATIONS = V1 + "/admin/integrations";
     /** The company logo; public, since the sign-in page shows it. */
     public static final String BRANDING_LOGO = V1 + "/branding/logo";
+    /** Whether a company logo replaces the bundled one (public: the sign-in page asks before anyone is signed in). */
+    public static final String BRANDING_CUSTOM = V1 + "/branding/custom";
 
     /** OAuth authorize/callback endpoints for connectors that use a provider handshake. */
     public static final String OAUTH = V1 + "/oauth";

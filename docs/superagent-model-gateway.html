@@ -320,10 +320,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v0.2</div>
     <h1>内部模型网关</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 现状是每进程注入 Key，暂无网关</dd></div>
+      <div><dt>状态</dt><dd>部分实现 · v0.2 · Worker 内的网关、运行令牌与按公司开关已落地；独立部署、公司自有网关、配额与报表口径切换仍是设计（见第 2、16 节）</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 运维</dd></div>
       <div><dt>范围</dt><dd>Worker 与 Runtime 的模型调用入口：协议适配、鉴权、路由、公司自有网关接入、配额记账、审计</dd></div>
       <div><dt>边界</dt><dd>只管模型调用（LLM 与语音等模型 API），不管 MCP、业务 HTTP、文件存储</dd></div>
@@ -334,21 +334,22 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与边界</a></li>
-      <li><a href="#s2">为什么需要</a></li>
-      <li><a href="#s3">总体架构</a></li>
-      <li><a href="#s4">调用方与范围</a></li>
-      <li><a href="#s5">协议适配</a></li>
-      <li><a href="#s6">鉴权与身份</a></li>
-      <li><a href="#s7">路由与上游</a></li>
-      <li><a href="#s8">公司已有内部网关</a></li>
-      <li><a href="#s9">配额、预算与记账</a></li>
-      <li><a href="#s10">数据表</a></li>
-      <li><a href="#s11">可观测与审计</a></li>
-      <li><a href="#s12">可靠性与容量</a></li>
-      <li><a href="#s13">安全</a></li>
-      <li><a href="#s14">与现有代码的关系</a></li>
-      <li><a href="#s15">演进</a></li>
-      <li><a href="#s16">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">为什么需要</a></li>
+      <li><a href="#s4">总体架构</a></li>
+      <li><a href="#s5">调用方与范围</a></li>
+      <li><a href="#s6">协议适配</a></li>
+      <li><a href="#s7">鉴权与身份</a></li>
+      <li><a href="#s8">路由与上游</a></li>
+      <li><a href="#s9">公司已有内部网关</a></li>
+      <li><a href="#s10">配额、预算与记账</a></li>
+      <li><a href="#s11">数据表</a></li>
+      <li><a href="#s12">可观测与审计</a></li>
+      <li><a href="#s13">可靠性与容量</a></li>
+      <li><a href="#s14">安全</a></li>
+      <li><a href="#s15">与现有代码的关系</a></li>
+      <li><a href="#s16">演进</a></li>
+      <li><a href="#s17">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -362,9 +363,67 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>为什么需要</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
     <div class="stack-text prose">
-      <p>现状是：`CredentialService` 为每个 CLI 维护一组端点 + Key，选一个优先级最高的注入到 CLI 的环境变量里（<code>ANTHROPIC_BASE_URL</code> / <code>ANTHROPIC_API_KEY</code> 或 <code>AUTH_TOKEN</code>，Codex 用 <code>-c openai_base_url=…</code>），失败时换下一个。这套东西现在能用，但撑不起 Worker 化之后的结构：</p>
+      <p>这一节从使用者的角度说明网关现在是什么样子、哪些还只在设计里，以及照着就能做的验证步骤；机制细节见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>开关与权限。</b>网关按公司开关，值存本公司的设置里（<code>gateway.managed-clis</code>，<code>GatewayPolicyService</code>），目前只有接口、还没有页面：<code>GET/PUT /api/v1/settings/gateway</code>（<code>GatewaySettingsController</code>）。<code>GET</code> 回三样：<code>managedClis</code>（走网关的 CLI）、<code>inherited</code>（本公司从未保存过，仍在用部署默认值）、<code>eligibleClis</code>（这个版本能标记的 CLI，当前是 <code>deepseek</code>、<code>claude</code>、<code>kimi</code>；<code>codex</code> 等要等网关支持它的协议并实测过）。<code>PUT</code> 是部分更新：省略或 <code>null</code> 不动，<code>[]</code> 明确关掉。空列表＝本公司不走网关，CLI 仍旧拿公司 Key 直连厂商。<code>SecurityConfig</code> 把 <code>/api/v1/settings/**</code> 整体收在管理员后面，所以读和写都只有管理员能做，普通成员 403；租户来自登录会话，只改本公司。</p>
+      <p><b>Key 与地址。</b>厂商 Key 留在控制面的池子里（<code>CredentialService</code>；管理员在「模型管理 → API Keys」和各 CLI 的详情页维护端点、Key、优先级与 Bearer 开关），按公司隔离，不再进 CLI 的环境变量。网关本身跑在每台 Worker 自己的机器上，只监听回环；运行里的 <code>${model-gateway}</code> 换成 <code>http://127.0.0.1:&lt;端口&gt;</code>，路径是 <code>/model/&lt;协议&gt;/…</code>（<code>ModelGateway</code>）。CLI 拿到的是一个运行令牌（<code>ModelRunGrants</code>，默认 1 小时，运行结束即撤销），放在 <code>Authorization: Bearer</code> 或 <code>x-api-key</code> 里，且只对发到的那台 Worker 有效。每次调用，网关向控制面要这个公司当前的 Key（<code>WorkerGateway.key</code>）；上游回 401/403/429 就换池子里的下一个重试，仍失败才把错误交回 CLI。</p>
+      <p><b>能调到哪。</b>受管网关只放 POST；Anthropic 只放 <code>/v1/messages</code> 与 <code>/v1/messages/count_tokens</code>，OpenAI 只放 <code>/chat/completions</code> 与 <code>/responses</code>（带不带 <code>/v1</code> 都行）；请求体里的 <code>model</code> 必须与令牌上的模型一致（允许厂商前缀和同族别名），其余一律 403（<code>GatewayRoutePolicy</code>）。请求体原样转发，超过 8 MB 直接 413。</p>
+      <p><b>计费口径。</b>每次调用结束，网关把厂商回报的用量记成一行 <code>token_usage</code>（来源 <code>gateway</code>、带运行 id；<code>GatewayShadowUsage</code>）。报表用哪一套由 <code>GatewayReportMode</code> 决定：<code>LEGACY</code>（报表只读 CLI 的 TOKENS，默认）、<code>SHADOW</code>（继续写影子行，报表仍读 CLI）、<code>GATEWAY_PRIMARY</code>（报表读网关结算）。现在接口只写 <code>managedClis</code>，没有切换口径的入口，实际一直是 <code>LEGACY</code>——用量页上「来自网关结算 / CLI 报表（网关影子记账）」这两种标注只在非默认口径下出现。</p>
+      <p><b>缓存与降频。</b>网关不做缓存：请求体原样转发，CLI 自带的 prompt cache（请求体里的 <code>cache_control</code>）照旧生效，缓存读写价在模型列表里按模型维护。降级只有两处：调用失败换下一个 Key（在网关里），以及某个模型整体不可用时 10 分钟内跳过它、默认模型不可用时按备份模型顺序替补（在 cost 侧的 <code>ModelPriceService.reportFailure</code>，不在网关上）。网关侧的缓存、限流、按公司配额都还是设计，见后面「配额、预算与记账」与「安全」两节。</p>
+      <p><b>任务成本展示。</b>任务详情里的「模型选择」和任务成本（<code>GET /api/v1/tasks/{id}/usage</code>）现在都由 CLI 报的 token 数乘模型列表里的价格算出，不区分是否走网关；<code>LEGACY</code> 下网关影子行不进报表，切到 <code>GATEWAY_PRIMARY</code> 后才按网关结算显示。</p>
+    </div>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>状态</th><th>现在的样子 / 差什么</th></tr></thead>
+      <tbody>
+        <tr><td>Worker 内的网关，Key 不出控制面</td><td><span class="pill pill--hi">已实现</span></td><td><code>ModelGateway</code> / <code>UpstreamProxy</code> / <code>WorkerKeys</code>：回环监听、运行令牌代替 Key、失败换 Key、流式透传</td></tr>
+        <tr><td>按公司的开关与 CLI 白名单</td><td><span class="pill pill--hi">已实现</span></td><td><code>GET/PUT /api/v1/settings/gateway</code>，管理员；可标记 <code>deepseek</code>、<code>claude</code>、<code>kimi</code>，其余拒绝</td></tr>
+        <tr><td>路径、方法、模型限制</td><td><span class="pill pill--hi">已实现</span></td><td><code>GatewayRoutePolicy</code>：只 POST、四个路径、模型必须与运行令牌一致、8 MB 上限</td></tr>
+        <tr><td>影子用量与报表口径</td><td><span class="pill pill--mid">部分</span></td><td>影子行与三种口径都已定义；没有切换口径的接口或页面，一直是 <code>LEGACY</code></td></tr>
+        <tr><td>管理页面</td><td><span class="pill pill--low">未做</span></td><td>设置页没有网关一项，只能调接口或改部署默认值 <code>superagent.gateway.managed-clis</code></td></tr>
+        <tr><td>公司自有网关作为上游</td><td><span class="pill pill--low">未做</span></td><td>设计见第 9 节；现在上游只有厂商地址和池子里的自定义端点</td></tr>
+        <tr><td>小调用走网关</td><td><span class="pill pill--low">未做</span></td><td>判难度、摘要这类 <code>ModelApi</code> 调用仍用公司 Key 直连厂商</td></tr>
+        <tr><td>网关侧缓存、限流、按公司配额</td><td><span class="pill pill--low">未做</span></td><td>缓存与降频现在分别在 CLI 和 cost 侧</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>下面用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；看网关那一侧（地址、令牌）要在跑着 Worker 的机器上。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>读设置</td><td>管理员请求 <code>GET /api/v1/settings/gateway</code></td><td>200；从未保存过时 <code>inherited</code> 为 <code>true</code>，<code>eligibleClis</code> 为 deepseek、claude、kimi</td></tr>
+        <tr><td>成员边界</td><td>用普通成员登录后 GET，再 <code>PUT {"managedClis":[]}</code></td><td>两个都是 403，设置不变</td></tr>
+        <tr><td>打开一个 CLI</td><td>管理员 <code>PUT /api/v1/settings/gateway</code> 正文 <code>{"managedClis":["claude"]}</code></td><td>200；<code>managedClis</code> 为 <code>["claude"]</code>、<code>inherited</code> 为 <code>false</code>；另一家公司 GET 仍是原值</td></tr>
+        <tr><td>不合格的 CLI</td><td>正文 <code>{"managedClis":["codex"]}</code></td><td>400 <code>invalid_argument</code>，消息含 <code>managed CLI not eligible: codex</code>，设置没有写入</td></tr>
+        <tr><td>关掉</td><td>正文 <code>{"managedClis":[]}</code> 后在本机新起一条 Claude 对话</td><td>200、<code>managedClis</code> 为空；CLI 环境里的 base URL 回到厂商、Key 是厂商的 <code>sk-</code>，对话照常</td></tr>
+        <tr><td>走网关的一轮</td><td>打开 <code>claude</code> 后新开一条对话，看该 CLI 进程的环境（本地 Worker）</td><td>回复正常流式；<code>ANTHROPIC_BASE_URL</code> 是 <code>http://127.0.0.1:&lt;端口&gt;/model/anthropic</code>，<code>ANTHROPIC_AUTH_TOKEN</code> 不是厂商 Key；<code>token_usage</code> 多一行来源 <code>gateway</code>；<code>LEGACY</code> 下用量页金额不变</td></tr>
+        <tr><td>未纳管的 CLI</td><td>用一个不在 <code>managedClis</code> 的 CLI（如 <code>codex</code>）新起一轮</td><td>环境里仍是厂商 base URL 与厂商 Key；网关没有这次调用，<code>token_usage</code> 只有 CLI 报表那一行</td></tr>
+        <tr><td>公司没有 Key</td><td>把这个 CLI 的所有 Key 停用后再发起一轮</td><td>网关回 403「本公司没有可用的 API Key」，CLI 报错与任务失败原因里是这句</td></tr>
+        <tr><td>越界请求</td><td>带有效令牌 <code>POST /model/anthropic/v1/files</code>；<code>GET /model/anthropic/v1/messages</code>；把正文 <code>model</code> 换成另一家厂商</td><td>403「未授权的 Anthropic 路径」；403「受管网关仅允许 POST」；403「请求模型与运行令牌不一致」</td></tr>
+        <tr><td>模型别名</td><td>正文 <code>model</code> 写成带厂商前缀的同名模型（如 <code>anthropic/claude-sonnet-4</code>），或与令牌同族的 Anthropic 短名</td><td>200，照常转发；只有换成另一家厂商的模型才 403「请求模型与运行令牌不一致」</td></tr>
+        <tr><td>令牌越界</td><td>拿 A 机器的运行令牌请求 B 机器的网关；运行结束后再用同一令牌</td><td>都是 401</td></tr>
+        <tr><td>超大请求</td><td>9 MB 的请求体</td><td>413「request body too large」</td></tr>
+        <tr><td>未知协议</td><td><code>POST /model/gemini/v1/chat/completions</code>（或其它不在 anthropic / openai 里的段名）</td><td>404「unknown protocol」，请求不离开本机</td></tr>
+        <tr><td>任务成本</td><td><code>GET /api/v1/tasks/{id}/usage</code></td><td>200，金额来自 CLI 的 token 数；与用量页同一任务一致</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-gateway test -Dtest=ModelRunGrantsTest</code> 覆盖令牌签发、撤销、过期、只发给白名单里的 CLI，以及按协议把地址换成该 Worker 的网关；<code>mvn -pl superagent-web test -Dtest=GatewaySettingsSecurityTest</code> 覆盖普通成员 403、管理员 200 且设置落库。令牌只对它发到的那台 Worker 有效由 <code>WorkerKeysTest</code> 覆盖，入口的 401 / 403 与流式透传由 <code>ModelGatewayTest</code> 覆盖，两者都在 <code>mvn -T 1C test</code> 全量里。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>为什么需要</h2>
+    <div class="stack-text prose">
+      <p>改造前是：<code>CredentialService</code> 为每个 CLI 维护一组端点 + Key，选一个优先级最高的注入到 CLI 的环境变量里（<code>ANTHROPIC_BASE_URL</code> / <code>ANTHROPIC_API_KEY</code> 或 <code>AUTH_TOKEN</code>，Codex 用 <code>-c openai_base_url=…</code>），失败时换下一个。这套东西现在仍是非受管 CLI 的默认路径，但撑不起 Worker 化之后的结构：</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>说明</th></tr></thead>
@@ -379,8 +438,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="note">一句话：把「谁能用哪个模型、用多少、花多少钱」从每个进程里收回到一个地方；Worker 只拿到地址和短期令牌。</div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>总体架构</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>总体架构</h2>
     <div class="stack-text prose">
       <p>链路上永远只有一个形态：<b>Worker / Runtime → 平台网关 → 上游</b>。上游可以是厂商直连，也可以是公司自己的 LLM 网关；平台网关始终在最前面，负责身份、路由、配额、记账与审计。</p>
     </div>
@@ -397,15 +456,16 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="stack-text prose">
       <p>网关本身无状态：配置、令牌、用量都在库里；多实例放在内部负载均衡后面。流式请求按 SSE 透传，不缓冲整段响应。</p>
     </div>
+    <div class="note">现状（12-06）：网关是 Worker 内的进程，跑在每台 Worker 自己的机器上，只监听回环；令牌由控制面签发、用量回到 <code>token_usage</code>。上表的独立部署与多实例负载均衡仍是目标形态（见第 16 节）。</div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>调用方与范围</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>调用方与范围</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>调用方</th><th>走网关的调用</th><th>不走网关</th></tr></thead>
       <tbody>
         <tr><td><b>Worker</b></td><td>CLI 的对话补全（流式、工具调用、图片输入）</td><td>MCP 工具调用（控制面）、文件上传（Files）</td></tr>
-        <tr><td><b>Runtime</b></td><td>CLI 运行；`ModelApi` 的小请求；语音转写（ASR）与后续的 TTS/嵌入</td><td>MCP、业务 HTTP</td></tr>
+        <tr><td><b>Runtime</b></td><td>CLI 运行；<code>ModelApi</code> 的小请求；语音转写（ASR）与后续的 TTS/嵌入</td><td>MCP、业务 HTTP</td></tr>
         <tr><td><b>控制面后台</b></td><td>分拣/推进/判难度这类模型调用（同一套地址与令牌体系）</td><td>——</td></tr>
       </tbody>
     </table></div>
@@ -414,8 +474,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>协议适配</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>协议适配</h2>
     <div class="stack-text prose">
       <p>CLI 不能改协议，所以网关必须「听得懂原协议」，按路径区分：</p>
     </div>
@@ -429,13 +489,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>适配层</b>把各家差异收口：模型名映射、请求/响应字段、usage 的位置、错误码、流式分片格式。上游只支持 OpenAI 协议时，Anthropic 入口的请求在网关里翻译；不支持流式或工具调用时走降级（见第 8 节）。</p>
+      <p><b>适配层</b>把各家差异收口：模型名映射、请求/响应字段、usage 的位置、错误码、流式分片格式。上游只支持 OpenAI 协议时，Anthropic 入口的请求在网关里翻译；不支持流式或工具调用时走降级（见第 9 节）。</p>
       <p>网关必须支持：<b>流式</b>（首字节到最后一个 token 全程透传）、<b>工具调用</b>（原样转发工具定义与结果）、<b>长上下文与长输出</b>（超时按调用类型配置）、<b>图片/音频输入</b>、<b>usage 回传</b>（token 与缓存命中）。</p>
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>鉴权与身份</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>鉴权与身份</h2>
     <div class="stack-text prose">
       <p>Worker 和 Runtime 拿到的不是厂商 Key，而是<b>运行令牌</b>：</p>
     </div>
@@ -446,7 +506,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>签发</td><td>控制面在派发运行或启动 Worker 时签发；Worker 不自己生成</td></tr>
         <tr><td>校验</td><td>网关按令牌解析租户与范围，拒绝跨公司、跨模型、过期、已吊销的请求；不信任客户端传来的 company id</td></tr>
         <tr><td>吊销</td><td>运行结束、任务取消、Worker 下线即吊销；令牌表带状态</td></tr>
-        <tr><td>密钥</td><td>上游 Key 只存在网关（加密存储），运行时解密到内存，不进日志、不回显</td></tr>
+        <tr><td>密钥</td><td>上游 Key 加密存在控制面的池子里（<code>CredentialService</code>），网关每次调用按公司取一个、用完即弃；不进日志、不回显，也不落到 Worker 的配置里</td></tr>
         <tr><td>管理面</td><td>管理 API 用管理员身份，与运行令牌分开</td></tr>
       </tbody>
     </table></div>
@@ -455,8 +515,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>路由与上游</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>路由与上游</h2>
     <div class="stack-text prose">
       <p>路由回答「这个模型、这个公司，这次请求该发给谁」：</p>
     </div>
@@ -477,8 +537,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>公司已有内部网关</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>公司已有内部网关</h2>
     <div class="stack-text prose">
       <p>公司已经有一个 LLM 网关时，<b>平台网关仍然在它前面</b>，公司网关作为一种上游类型接入。链路上多一跳，换来的是平台这一侧的身份、配额、记账、审计和路由不变，公司侧继续管它自己的模型准入与合规。</p>
       <p><b>接入要点</b>：</p>
@@ -501,8 +561,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>配额、预算与记账</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>配额、预算与记账</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>项</th><th>设计</th></tr></thead>
       <tbody>
@@ -517,8 +577,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>数据表</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>数据表</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
@@ -536,8 +596,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>可观测与审计</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>可观测与审计</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>观测</th><th>用途</th></tr></thead>
       <tbody>
@@ -553,8 +613,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>可靠性与容量</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>可靠性与容量</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>做法</th></tr></thead>
       <tbody>
@@ -569,12 +629,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>安全</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>安全</h2>
     <div class="stack-text prose">
-      <p>网关是模型凭据的唯一持有者，也是所有模型流量的唯一出口：</p>
+      <p>网关是模型流量的唯一出口，凭据始终留在控制面：</p>
       <ul>
-        <li><b>Key 不出网关</b>：加密存储，只在调用时解密到内存；管理页只显示掩码；日志与错误里不含 Key。</li>
+        <li><b>Key 不落到 Worker</b>：加密存在控制面的池子里，网关按次取用，只在一次调用期间存在于网关内存；管理页只显示掩码；日志与错误里不含 Key。</li>
         <li><b>令牌最小权限</b>：绑定公司、运行、模型范围、有效期；运行结束即吊销；盗用后影响面有限。</li>
         <li><b>出口白名单</b>：Worker 的沙箱只允许访问网关；网关再按路由访问上游（含公司网关），内网其他地址到不了。</li>
         <li><b>租户隔离</b>：令牌解析租户，路由与配额按公司；跨公司请求直接拒绝。</li>
@@ -584,8 +644,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>与现有代码的关系</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>与现有代码的关系</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>现有</th><th>变化</th></tr></thead>
       <tbody>
@@ -600,8 +660,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>演进</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>演进</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>阶段</th><th>形态</th></tr></thead>
       <tbody>
@@ -612,10 +672,11 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>长期</td><td>模型目录、灰度、回退、按公司策略的路由都在网关侧完成；Worker 与 Runtime 不再感知厂商差异</td></tr>
       </tbody>
     </table></div>
+    <div class="note">实际落地顺序与上表不同：先做成了 Worker 内的网关（回环监听、Key 每次向控制面取），上表第一步的独立服务与第三步的公司自有网关仍在后面。</div>
   </section>
 
-  <section id="s16">
-    <h2><span class="num">16</span>风险与待定</h2>
+  <section id="s17">
+    <h2><span class="num">17</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>网关是单点</b>：所有模型调用都过它，必须多实例、健康检查、滚动升级；否则比现在的直连更脆弱。</li>
@@ -630,8 +691,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <footer class="doc-foot">
-    <span>内部模型网关 · v0.1</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
+    <span>内部模型网关 · v0.2</span><span>与《Worker 与路由》《运行时隔离》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

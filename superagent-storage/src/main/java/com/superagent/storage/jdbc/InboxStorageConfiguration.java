@@ -13,4 +13,19 @@ public class InboxStorageConfiguration {
     MysqlInboxStore mysqlInboxStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
         return new MysqlInboxStore(jdbc);
     }
+
+    @Bean
+    MysqlEventClusterStore mysqlEventClusterStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlEventClusterStore(jdbc);
+    }
+
+    @Bean
+    MysqlEventDecisionStore mysqlEventDecisionStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlEventDecisionStore(jdbc);
+    }
+
+    @Bean
+    MysqlEventLinkStore mysqlEventLinkStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlEventLinkStore(jdbc);
+    }
 }

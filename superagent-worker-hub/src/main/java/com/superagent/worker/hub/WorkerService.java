@@ -2,6 +2,7 @@ package com.superagent.worker.hub;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.error.NotFoundException;
 import com.superagent.core.tenant.Company;
@@ -46,6 +47,7 @@ public class WorkerService {
     private final WorkerStore store;
     private final WorkerRegistry registry;
     private final String minVersion;
+    private AuditRecorder audit; // null in tests: nothing to record
 
     public WorkerService(WorkerStore store, WorkerRegistry registry) {
         this(store, registry, "");
@@ -58,6 +60,11 @@ public class WorkerService {
         this.store = store;
         this.registry = registry;
         this.minVersion = minVersion == null ? "" : minVersion.strip();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(AuditRecorder audit) {
+        this.audit = audit;
     }
 
     /** In what a Worker reported: its program's version; and why it was last refused (shown on the Workers page). */
@@ -278,24 +285,46 @@ public class WorkerService {
                 UUID.randomUUID().toString(), tokenName(name), hash(token), false, createdBy, Instant.now(), null,
                 Company.DEFAULT_ID);
         store.createRegistrationToken(t);
+        record(createdBy, "token.issue", t.id(), t.name(), "worker registration token");
         return new NewToken(TokenView.of(t), token);
     }
 
     /** Its name and whether it's enabled (either null: left as it is); the token itself can't change. */
     public TokenView updateToken(String id, String name, Boolean disabled) {
+        return updateToken(id, name, disabled, null);
+    }
+
+    /** {@code actor}: who changed it; disabling a token is recorded as a revocation. */
+    public TokenView updateToken(String id, String name, Boolean disabled, String actor) {
         requireOperator();
         com.superagent.core.worker.RegistrationToken t = token(id);
         String named = name == null ? t.name() : tokenName(name);
         boolean off = disabled == null ? t.disabled() : disabled;
         store.updateRegistrationToken(t.id(), named, off);
+        boolean revoked = !t.disabled() && off;
+        record(actor, revoked ? "token.revoke" : "token.update", t.id(), named,
+                revoked ? "disabled" : "name=" + named + "; disabled=" + off);
         return TokenView.of(t.renamed(named).withDisabled(off));
     }
 
     /** Gone: Workers already registered with it keep their credentials. */
     public void deleteToken(String id) {
+        deleteToken(id, null);
+    }
+
+    /** {@code actor}: who removed it. */
+    public void deleteToken(String id, String actor) {
         requireOperator();
-        token(id);
+        com.superagent.core.worker.RegistrationToken t = token(id);
         store.deleteRegistrationToken(id);
+        record(actor, "token.revoke", id, t.name(), "deleted");
+    }
+
+    private void record(String actor, String action, String targetId, String targetName, String detail) {
+        if (audit == null || actor == null) {
+            return;
+        }
+        audit.record(actor, action, "worker_token", targetId, targetName, detail);
     }
 
     private com.superagent.core.worker.RegistrationToken token(String id) {
@@ -381,14 +410,30 @@ public class WorkerService {
         return store.list();
     }
 
+    /**
+     * What the caller may see: the platform operator everything; a company's admins the shared machines plus their
+     * own people's computers (never another company's).
+     */
+    public List<Worker> listFor(boolean operator) {
+        if (operator) {
+            return store.list();
+        }
+        String company = TenantContext.require();
+        return store.list().stream()
+                .filter(w -> !w.personal() || company.equals(w.companyId()))
+                .toList();
+    }
+
     /** Disabled: takes no new work; what it runs goes on (equivalent to the old drain). */
     public void disable(String id) {
+        requireOperator();
         require(id);
         store.setState(id, Worker.State.DRAINING);
     }
 
     /** A disabled Worker takes work again: online if it's connected, else lost until it is. */
     public void enable(String id) {
+        requireOperator();
         require(id);
         if (store.find(id).orElseThrow().state() == Worker.State.DRAINING) {
             store.setState(id, registry.online().contains(id) ? Worker.State.ONLINE : Worker.State.LOST);
@@ -400,6 +445,7 @@ public class WorkerService {
      * Workers registered with it are not affected (they have credentials of their own).
      */
     public void delete(String id) {
+        requireOperator();
         require(id);
         int running = registry.runs(id);
         if (running > 0) {

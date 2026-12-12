@@ -7,6 +7,7 @@ import com.superagent.api.settings.SystemSettingsDto;
 import com.superagent.platform.settings.BrandingService;
 import com.superagent.platform.settings.LoginSettingsService;
 import com.superagent.platform.settings.SettingsService;
+import com.superagent.platform.tenant.CompanyStatusService;
 import com.superagent.runtime.attachment.ImageAttachmentStore;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -29,10 +30,19 @@ public class SettingsController {
     private final SettingsService settingsService;
     private final BrandingService branding;
     private final LoginSettingsService loginSettings;
-    public SettingsController(SettingsService settingsService, BrandingService branding, LoginSettingsService loginSettings) {
+    private final CompanyStatusService companyStatus;
+    public SettingsController(SettingsService settingsService, BrandingService branding, LoginSettingsService loginSettings,
+                              CompanyStatusService companyStatus) {
         this.settingsService = settingsService;
         this.branding = branding;
         this.loginSettings = loginSettings;
+        this.companyStatus = companyStatus;
+    }
+
+    /** The company's state and limits, read-only: the platform system owns them. */
+    @GetMapping(ApiPaths.SETTINGS + "/company-status")
+    public ApiResponse<com.superagent.api.settings.CompanyStatusDto> companyStatus() {
+        return ApiResponse.ok(companyStatus.status());
     }
 
     @GetMapping(ApiPaths.SETTINGS)
@@ -79,6 +89,12 @@ public class SettingsController {
     /** Whether a company logo replaces SuperAgent's. */
     @GetMapping(ApiPaths.SETTINGS + "/logo")
     public ApiResponse<Boolean> hasLogo() {
+        return ApiResponse.ok(branding.custom());
+    }
+
+    /** The same answer for the sign-in page, which has no one signed in yet: the bundled mark shows unless this is true. */
+    @GetMapping(ApiPaths.BRANDING_CUSTOM)
+    public ApiResponse<Boolean> customOnLogin() {
         return ApiResponse.ok(branding.custom());
     }
 

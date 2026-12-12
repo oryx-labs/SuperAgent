@@ -116,7 +116,11 @@ public class PhoneLoginService {
      * Verifies a phone + code and returns the authenticated company and user. Distinct failure reasons are surfaced
      * as {@link IllegalArgumentException} or {@link ForbiddenException}.
      */
-    public UserStore.PhoneAccount verifyAndLogin(String rawPhone, String rawCode) {
+    /**
+     * Proves ownership of the phone number with a code, without signing in: the account the number belongs to. Used
+     * both by the sign-in and by the password reset, so the code and its lock-out rules are the same.
+     */
+    public UserStore.PhoneAccount verifyCode(String rawPhone, String rawCode) {
         String phone = PhoneNumbers.normalize(rawPhone);
         String code = rawCode == null ? "" : rawCode.strip();
         if (code.isEmpty()) {
@@ -167,11 +171,17 @@ public class PhoneLoginService {
         if (!user.enabled()) {
             throw new ForbiddenException("账号已停用，无法登录");
         }
-        boolean phoneAllowed = TenantContext.call(companyId, loginSettings::phoneEnabled);
-        if (!phoneAllowed) {
+        return account;
+    }
+
+    /** Verifies a phone + code and signs the account in: the company's phone sign-in must be on. */
+    public UserStore.PhoneAccount verifyAndLogin(String rawPhone, String rawCode) {
+        UserStore.PhoneAccount account = verifyCode(rawPhone, rawCode);
+        String companyId = account.companyId();
+        if (!TenantContext.call(companyId, loginSettings::phoneEnabled)) {
             throw new ForbiddenException("当前未开启手机验证码登录");
         }
-        TenantContext.run(companyId, () -> users.recordLastLoginMethod(user.id(), METHOD_PHONE));
+        TenantContext.run(companyId, () -> users.recordLastLoginMethod(account.user().id(), METHOD_PHONE));
         return account;
     }
 

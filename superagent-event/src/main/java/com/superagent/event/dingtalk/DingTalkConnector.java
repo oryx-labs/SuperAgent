@@ -6,14 +6,28 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.inbox.EventSource;
 import com.superagent.core.inbox.EventSourceStore;
+import com.superagent.core.channel.ChannelChatBinding;
 import com.superagent.core.inbox.InboxEvent;
+import com.superagent.core.channel.ChannelOutboxMessage;
+import com.superagent.core.channel.ChannelSendException;
+import com.superagent.core.channel.ChannelSender;
 import com.superagent.core.integration.IntegrationChanged;
 import com.superagent.core.tenant.CompanyStarted;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.event.InboxService;
+import com.superagent.event.channel.ChannelCapabilities;
+import com.superagent.event.channel.ChannelChatBindingService;
+import com.superagent.event.channel.ChannelConnector;
+import com.superagent.event.channel.ChannelIdentityService;
+import com.superagent.event.channel.ChannelIds;
+import com.superagent.event.channel.ChannelLeaseService;
+import com.superagent.event.channel.ChannelMediaService;
+import com.superagent.event.channel.ChannelWebhook;
+import com.superagent.platform.integration.ChannelModeService;
 import com.superagent.platform.integration.IntegrationService;
+import com.superagent.platform.tenant.CompanyService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,11 +43,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -45,8 +63,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The company's DingTalk app (System Settings → integrations), connected in Stream mode: the server dials out to
@@ -62,26 +78,32 @@ import java.util.regex.Pattern;
  * as its company.
  */
 @Component
-public class DingTalkConnector implements SmartLifecycle {
+public class DingTalkConnector implements SmartLifecycle, ChannelConnector, ChannelSender, ChannelWebhook {
 
     private static final Logger log = LoggerFactory.getLogger(DingTalkConnector.class);
     static final String BOT_TOPIC = "/v1.0/im/bot/messages/get";
-    private static final Pattern BIND = Pattern.compile("^\\s*(?:绑定|bind)\\s*([A-Za-z0-9]{6,16})\\s*$", Pattern.CASE_INSENSITIVE);
-    private static final int MAX_BIND_FAILURES = 5;
     private static final Duration HINT_EVERY = Duration.ofHours(6);
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    private static final String DIGEST_TIME = "09:00";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final IntegrationService integrations;
+    private final ChannelModeService modes;
     private final EventSourceStore links;
+    private final ChannelIdentityService identities;
     private final UserStore users;
     private final InboxService inbox;
+    private final ChannelMediaService mediaService;
+    private final ChannelChatBindingService bindings;
+    private com.superagent.event.channel.ChannelHealthService health; // null in tests
+    private ChannelLeaseService lease; // null in tests and on a single instance
+    private CompanyService companies; // for the lease retry pass; null in tests
+    private final ScheduledExecutorService leaseTicker = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "dingtalk-lease");
+        t.setDaemon(true);
+        return t;
+    });
     private final String api;
     private final String oapi;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    private final Map<String, Integer> bindFailures = new ConcurrentHashMap<>();
-    private final Map<String, Instant> hinted = new ConcurrentHashMap<>();
     private final ExecutorService work = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "dingtalk-inbox");
         t.setDaemon(true);
@@ -94,6 +116,8 @@ public class DingTalkConnector implements SmartLifecycle {
     });
     /** companyId → that company's live connection. */
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+    /** Company id → a client-only connection for signed webhook pushes (no stream). */
+    private final Map<String, Connection> webhookConnections = new ConcurrentHashMap<>();
     private final Map<String, Object> reconnecting = new ConcurrentHashMap<>();
     private volatile boolean running;
 
@@ -106,6 +130,8 @@ public class DingTalkConnector implements SmartLifecycle {
         volatile String token;
         volatile Instant tokenUntil = Instant.EPOCH;
         volatile boolean closed;
+        boolean webhook; // signed pushes through the callback URL, no stream
+        volatile long leaseVersion; // fencing version this connection was opened with
         int attempts;
 
         Connection(String companyId, String clientId, String clientSecret) {
@@ -128,16 +154,47 @@ public class DingTalkConnector implements SmartLifecycle {
         }
     }
 
-    public DingTalkConnector(IntegrationService integrations, EventSourceStore links, UserStore users, InboxService inbox,
+    public DingTalkConnector(IntegrationService integrations, ChannelModeService modes, EventSourceStore links,
+                             ChannelIdentityService identities, UserStore users, InboxService inbox,
+                             ChannelMediaService mediaService, ChannelChatBindingService bindings,
                              @Value("${superagent.dingtalk.api-url:https://api.dingtalk.com}") String api,
                              @Value("${superagent.dingtalk.oapi-url:https://oapi.dingtalk.com}") String oapi) {
         this.integrations = integrations;
+        this.modes = modes;
         this.links = links;
+        this.identities = identities;
         this.users = users;
         this.inbox = inbox;
+        this.mediaService = mediaService;
+        this.bindings = bindings;
         this.api = trim(api);
         this.oapi = trim(oapi);
         inbox.registerNotifier(EventSource.DINGTALK, this::notifyOwner);
+    }
+
+    @Override
+    public String type() {
+        return EventSource.DINGTALK;
+    }
+
+    @Override
+    public ChannelCapabilities capabilities() {
+        return ChannelCapabilities.of(type());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHealth(com.superagent.event.channel.ChannelHealthService health) {
+        this.health = health;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLease(ChannelLeaseService lease) {
+        this.lease = lease;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCompanies(CompanyService companies) {
+        this.companies = companies;
     }
 
     private static String trim(String url) {
@@ -155,6 +212,7 @@ public class DingTalkConnector implements SmartLifecycle {
     @EventListener
     public void onChanged(IntegrationChanged changed) {
         if (IntegrationService.DINGTALK.equals(changed.key()) && running && TenantContext.current().isPresent()) {
+            webhookConnections.remove(TenantContext.require());
             work.execute(TenantContext.wrap(this::reconnect));
         }
     }
@@ -164,6 +222,18 @@ public class DingTalkConnector implements SmartLifecycle {
         String companyId = TenantContext.require();
         synchronized (reconnecting.computeIfAbsent(companyId, k -> new Object())) {
             disconnect(connections.remove(companyId));
+            if (!modes.longConnection(EventSource.DINGTALK)) {
+                setStatus(companyId, "webhook", null); // events arrive on the callback URL instead
+                return;
+            }
+            long leaseVersion = 0;
+            if (lease != null) {
+                leaseVersion = lease.acquire(EventSource.DINGTALK);
+                if (leaseVersion == 0) {
+                    setStatus(companyId, "connecting", "另一个实例持有这条连接");
+                    return;
+                }
+            }
             if (integrations.ready(IntegrationService.DINGTALK)) {
                 String id = integrations.value(IntegrationService.DINGTALK, "clientId").orElse(null);
                 String secret = integrations.value(IntegrationService.DINGTALK, "clientSecret").orElse(null);
@@ -172,6 +242,7 @@ public class DingTalkConnector implements SmartLifecycle {
                     return;
                 }
                 Connection conn = new Connection(companyId, id, secret);
+                conn.leaseVersion = leaseVersion;
                 connections.put(companyId, conn);
                 open(conn);
             }
@@ -184,7 +255,7 @@ public class DingTalkConnector implements SmartLifecycle {
     }
 
     private boolean live(Connection conn) {
-        return connections.get(conn.companyId) == conn;
+        return conn.webhook || connections.get(conn.companyId) == conn;
     }
 
     private static void disconnect(Connection conn) {
@@ -311,6 +382,93 @@ public class DingTalkConnector implements SmartLifecycle {
         ws.sendText(a.toString(), true);
     }
 
+    // --- webhook transport ---
+
+    @Override
+    public String verify(String companyId, Map<String, String> query) {
+        return null; // DingTalk has no GET check; every push is signed
+    }
+
+    @Override
+    public String receive(String companyId, Map<String, String> query, String body) {
+        return receive(companyId, query, Map.of(), body);
+    }
+
+    /**
+     * A signed callback push: sha1 over token, timestamp, nonce and the encrypted payload, then AES with the robot's
+     * AesKey. The decrypted body is the same message JSON the stream carries, so it goes through the same handler.
+     */
+    @Override
+    public String receive(String companyId, Map<String, String> query, Map<String, String> headers, String body) {
+        return TenantContext.call(companyId, () -> {
+            if (!integrations.ready(IntegrationService.DINGTALK) || modes.longConnection(EventSource.DINGTALK)) {
+                return "";
+            }
+            String token = integrations.value(IntegrationService.DINGTALK, "callbackToken").orElse(null);
+            String aesKey = integrations.value(IntegrationService.DINGTALK, "callbackAesKey").orElse(null);
+            if (token == null || aesKey == null) {
+                return "";
+            }
+            try {
+                JsonNode root = JSON.readTree(body == null ? "{}" : body);
+                String encrypted = root.path("encrypt").asText("");
+                if (encrypted.isEmpty() || !signatureMatches(token, query.get("timestamp"), query.get("nonce"),
+                        encrypted, query.get("signature"))) {
+                    return "";
+                }
+                receive(webhookConnection(companyId), decrypt(aesKey, encrypted));
+            } catch (Exception e) {
+                log.warn("dingtalk webhook: {}", e.getMessage());
+            }
+            return "";
+        });
+    }
+
+    private Connection webhookConnection(String companyId) {
+        return webhookConnections.computeIfAbsent(companyId, id -> {
+            Connection conn = new Connection(id,
+                    integrations.value(IntegrationService.DINGTALK, "clientId").orElse(""),
+                    integrations.value(IntegrationService.DINGTALK, "clientSecret").orElse(""));
+            conn.webhook = true;
+            return conn;
+        });
+    }
+
+    /** DingTalk's callback proof: sort token, timestamp, nonce and the payload, join, SHA-1, hex. */
+    static boolean signatureMatches(String token, String timestamp, String nonce, String payload,
+                                    String signature) {
+        if (timestamp == null || nonce == null || signature == null) {
+            return false;
+        }
+        String[] parts = {token, timestamp, nonce, payload == null ? "" : payload};
+        Arrays.sort(parts);
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-1")
+                    .digest(String.join("", parts).getBytes(StandardCharsets.UTF_8));
+            String expected = HexFormat.of().formatHex(digest);
+            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                    signature.toLowerCase().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** AES-256-CBC with the robot's AesKey, IV being its first 16 bytes. */
+    static String decrypt(String aesKey, String encrypted) {
+        try {
+            String padded = aesKey.length() % 4 == 0 ? aesKey : aesKey + "=".repeat(4 - aesKey.length() % 4);
+            byte[] key = Base64.getUrlDecoder().decode(padded);
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(key, "AES"),
+                    new javax.crypto.spec.IvParameterSpec(Arrays.copyOfRange(key, 0, 16)));
+            byte[] plain = cipher.doFinal(Base64.getDecoder().decode(encrypted));
+            return new String(plain, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("钉钉回调无法解密", e);
+        }
+    }
+
     // --- who is who ---
 
     /** Links every employee with a phone number to their DingTalk account (userid), one lookup each. */
@@ -329,7 +487,8 @@ public class DingTalkConnector implements SmartLifecycle {
                 JsonNode r = post(oapi + "/topapi/v2/user/getbymobile?access_token=" + conn.token(), null,
                         JSON.createObjectNode().put("mobile", mobile));
                 String userId = r.path("result").path("userid").asText("");
-                if (!userId.isEmpty() && link(conn, u.id(), userId, false)) {
+                if (!userId.isEmpty()
+                        && identities.link(EventSource.DINGTALK, conn.clientId, u.id(), userId, false)) {
                     linked++;
                 }
             } catch (InterruptedException e) {
@@ -341,30 +500,23 @@ public class DingTalkConnector implements SmartLifecycle {
                 return;
             }
         }
+        Set<String> active = new java.util.HashSet<>();
+        for (User u : users.listUsers()) {
+            if (u.enabled()) {
+                active.add(u.id());
+            }
+        }
+        int cleared = identities.prune(EventSource.DINGTALK, conn.clientId, active);
         if (linked > 0) {
             log.info("dingtalk: linked {} employees by phone", linked);
         }
-    }
-
-    private boolean link(Connection conn, String owner, String userId, boolean replace) {
-        EventSource cur = links.find(owner, EventSource.DINGTALK).orElse(null);
-        if (cur != null && cur.linkedTo(conn.clientId) && (!replace || userId.equals(cur.ownerExternalId()))) {
-            return false;
+        if (cleared > 0) {
+            log.info("dingtalk: unlinked {} employees who are disabled or gone", cleared);
         }
-        links.list().stream().filter(s -> EventSource.DINGTALK.equals(s.type()) && !s.owner().equals(owner)
-                        && s.linkedTo(conn.clientId) && userId.equals(s.ownerExternalId()))
-                .forEach(s -> links.save(s.withBinding(s.appId(), null)));
-        links.save(cur == null
-                ? EventSource.create(owner, EventSource.DINGTALK, conn.clientId, userId, null, DIGEST_TIME, ZONE.getId(),
-                LocalDate.now(ZONE))
-                : cur.withBinding(conn.clientId, userId));
-        return true;
     }
 
     private Optional<String> ownerOf(Connection conn, String userId) {
-        return links.listEnabled(EventSource.DINGTALK).stream()
-                .filter(s -> s.linkedTo(conn.clientId) && userId.equals(s.ownerExternalId()))
-                .map(EventSource::owner).findFirst();
+        return identities.ownerOf(EventSource.DINGTALK, conn.clientId, userId);
     }
 
     // --- receiving ---
@@ -384,8 +536,29 @@ public class DingTalkConnector implements SmartLifecycle {
             if (single && bind(conn, sender, text)) {
                 return;
             }
+            String senderOwner = ownerOf(conn, sender).orElse(null);
+            String msgId = m.path("msgId").asText(UUID.randomUUID().toString());
+            String chatId = m.path("conversationId").asText(null);
+            ChannelChatBinding binding = single ? null : bindings.find(EventSource.DINGTALK, chatId).orElse(null);
+            boolean personMentioned = false;
+            for (JsonNode at : m.path("atUsers")) {
+                String staff = at.path("staffId").asText("");
+                if (!staff.isEmpty()) {
+                    Optional<String> mentionedOwner = ownerOf(conn, staff);
+                    if (mentionedOwner.isPresent() && !mentionedOwner.get().equals(senderOwner)) {
+                        personMentioned = true;
+                    }
+                }
+            }
+            if (binding != null && !personMentioned) {
+                deliverProject(conn, binding, m, data, sender, text, msgId);
+                saveMedia(conn, m, msgId, binding.boundBy());
+                return;
+            }
             Set<String> recipients = new LinkedHashSet<>();
-            ownerOf(conn, sender).ifPresent(recipients::add);
+            if (senderOwner != null) {
+                recipients.add(senderOwner);
+            }
             if (recipients.isEmpty() && single) {
                 hint(conn, sender);
                 return;
@@ -396,13 +569,88 @@ public class DingTalkConnector implements SmartLifecycle {
                     ownerOf(conn, staff).ifPresent(recipients::add);
                 }
             }
-            String senderOwner = ownerOf(conn, sender).orElse(null);
             for (String owner : recipients) {
-                deliver(owner, m, data, sender, text, single, owner.equals(senderOwner));
+                deliver(owner, m, data, sender, text, single, owner.equals(senderOwner), msgId);
             }
+            String mediaOwner = senderOwner != null ? senderOwner : recipients.stream().findFirst().orElse(null);
+            saveMedia(conn, m, msgId, mediaOwner);
         } catch (IOException | RuntimeException e) {
             log.warn("dingtalk message dropped: {}", e.getMessage());
         }
+    }
+
+    /** A bound group chat's message goes to its project, as the binder: one copy, no per-member fan-out. */
+    private void deliverProject(Connection conn, ChannelChatBinding binding, JsonNode m, String raw, String sender,
+                                String text, String msgId) {
+        EventSource source = links.find(binding.boundBy(), EventSource.DINGTALK).orElse(null);
+        if (source == null || !source.enabled() || !source.linkedTo(conn.clientId)) {
+            return;
+        }
+        String chatId = m.path("conversationId").asText(null);
+        long at = m.path("createAt").asLong(0);
+        InboxEvent e = new InboxEvent(
+                ChannelIds.messageId(EventSource.DINGTALK, msgId, source.owner()),
+                source.owner(), EventSource.DINGTALK, msgId, chatId,
+                m.path("conversationTitle").asText("群聊"), "group", null,
+                sender, m.path("senderNick").asText(null), text, true, raw,
+                EventPriority.P2, null, false, null,
+                at > 0 ? Instant.ofEpochMilli(at) : Instant.now(), Instant.now(), Instant.now(),
+                m.path("msgtype").asText("text"), msgId, "user", mentions(m), null, null, null, binding.projectId());
+        inbox.ingest(source, e, false, false);
+    }
+
+    /** The file a message carries, when it has one; {@code downloadCode} is exchanged for a URL. */
+    record Media(String downloadCode, String name, String mimeType) {
+    }
+
+    static Media media(JsonNode m) {
+        String code = m.path("content").path("downloadCode").asText(null);
+        if (code == null || code.isBlank()) {
+            return null;
+        }
+        return switch (m.path("msgtype").asText("")) {
+            case "picture" -> new Media(code, "图片.jpg", "image/jpeg");
+            case "file" -> new Media(code, m.path("content").path("fileName").asText("文件"),
+                    "application/octet-stream");
+            case "audio" -> new Media(code, "语音.amr", "audio/amr");
+            case "video" -> new Media(code, "视频.mp4", "video/mp4");
+            default -> null;
+        };
+    }
+
+    /** Pulls a message's file into Files once, in the background: the message itself is already stored. */
+    private void saveMedia(Connection conn, JsonNode m, String msgId, String owner) {
+        if (owner == null) {
+            return;
+        }
+        Media file = media(m);
+        if (file == null) {
+            return;
+        }
+        work.execute(() -> TenantContext.run(conn.companyId, () -> {
+            try {
+                byte[] bytes = download(conn, file.downloadCode());
+                mediaService.save(owner, EventSource.DINGTALK, msgId, file.downloadCode(),
+                        file.name(), file.mimeType(), bytes);
+            } catch (Exception e) {
+                log.warn("dingtalk: could not fetch attachment: {}", e.getMessage());
+            }
+        }));
+    }
+
+    private byte[] download(Connection conn, String downloadCode) throws IOException, InterruptedException {
+        JsonNode r = post(api + "/v1.0/robot/messageFiles/download", conn.token(),
+                JSON.createObjectNode().put("downloadCode", downloadCode).put("robotCode", conn.clientId));
+        String url = r.path("downloadUrl").asText(null);
+        if (url == null || url.isBlank()) {
+            throw new IOException("钉钉没有返回下载地址");
+        }
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET().build();
+        HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        if (resp.statusCode() != 200) {
+            throw new IOException("下载附件 HTTP " + resp.statusCode());
+        }
+        return resp.body();
     }
 
     /** The message's text; other kinds get a short placeholder (their content isn't fetched). */
@@ -427,56 +675,58 @@ public class DingTalkConnector implements SmartLifecycle {
      * The sender's own copy counts as a message to their SuperAgent even from a group (they @-mentioned the bot to
      * reach it), so it isn't taken for one of their own group remarks and ignored.
      */
-    private void deliver(String owner, JsonNode m, String raw, String sender, String text, boolean single, boolean fromOwner) {
+    private void deliver(String owner, JsonNode m, String raw, String sender, String text, boolean single,
+                         boolean fromOwner, String msgId) {
         EventSource source = links.find(owner, EventSource.DINGTALK).orElse(null);
         if (source == null || !source.enabled()) {
             return;
         }
-        String msgId = m.path("msgId").asText(UUID.randomUUID().toString());
         String chatId = m.path("conversationId").asText(null);
         long at = m.path("createAt").asLong(0);
         InboxEvent e = new InboxEvent(
-                UUID.nameUUIDFromBytes(("dingtalk:" + msgId + ":" + owner).getBytes(StandardCharsets.UTF_8)).toString(),
+                ChannelIds.messageId(EventSource.DINGTALK, msgId, owner),
                 owner, EventSource.DINGTALK, msgId, chatId,
                 single ? "私聊" : m.path("conversationTitle").asText("群聊") + (fromOwner ? "（@机器人）" : ""),
                 single || fromOwner ? "p2p" : "group", null,
                 sender, m.path("senderNick").asText(null), text, true, raw,
-                EventPriority.P2, null, false, null, at > 0 ? Instant.ofEpochMilli(at) : Instant.now(), Instant.now(), Instant.now());
+                EventPriority.P2, null, false, null, at > 0 ? Instant.ofEpochMilli(at) : Instant.now(), Instant.now(), Instant.now(),
+                m.path("msgtype").asText("text"), msgId, "user", mentions(m), null, null, null);
         inbox.ingest(source, e, fromOwner, false);
     }
 
+    /** Who a message @-ed, as the channel names them; null when nobody was. */
+    static String mentions(JsonNode m) {
+        List<String> names = new ArrayList<>();
+        for (JsonNode at : m.path("atUsers")) {
+            String staff = at.path("staffId").asText("");
+            if (!staff.isEmpty()) {
+                names.add(staff);
+            }
+        }
+        return names.isEmpty() ? null : String.join(",", names);
+    }
+
     private boolean bind(Connection conn, String userId, String text) {
-        Matcher m = BIND.matcher(text == null ? "" : text);
-        if (!m.matches()) {
-            return false;
-        }
-        String tries = conn.companyId + "/" + userId;
-        if (bindFailures.getOrDefault(tries, 0) >= MAX_BIND_FAILURES) {
-            send(conn, userId, "绑定码错误次数过多，请联系管理员。");
-            return true;
-        }
-        Optional<EventSource> match = links.list().stream()
-                .filter(s -> EventSource.DINGTALK.equals(s.type()) && m.group(1).equalsIgnoreCase(s.bindCode()))
-                .findFirst();
-        if (match.isPresent()) {
-            bindFailures.remove(tries);
-            link(conn, match.get().owner(), userId, true);
-            log.info("dingtalk: {} linked by bind code", match.get().owner());
-            send(conn, userId, "已关联。私聊我或在群里 @我 的消息会交给你的 SuperAgent，紧急的事会私聊提醒你。");
-        } else {
-            bindFailures.merge(tries, 1, Integer::sum);
-            send(conn, userId, "绑定码不正确或已失效，请在 SuperAgent 的「连接」页面重新生成。");
+        ChannelIdentityService.BindResult r =
+                identities.bind(EventSource.DINGTALK, conn.companyId, conn.clientId, userId, text);
+        switch (r.outcome()) {
+            case NOT_A_BIND -> {
+                return false;
+            }
+            case LOCKED -> send(conn, userId, "绑定码错误次数过多，请联系管理员。");
+            case BAD_CODE -> send(conn, userId, "绑定码不正确或已失效，请在 SuperAgent 的「连接」页面重新生成。");
+            case LINKED -> {
+                log.info("dingtalk: {} linked by bind code", r.owner());
+                send(conn, userId, "已关联。私聊我或在群里 @我 的消息会交给你的 SuperAgent，紧急的事会私聊提醒你。");
+            }
         }
         return true;
     }
 
     private void hint(Connection conn, String userId) {
-        String who = conn.companyId + "/" + userId;
-        Instant last = hinted.get(who);
-        if (last != null && Instant.now().isBefore(last.plus(HINT_EVERY))) {
+        if (!identities.hintAllowed(conn.companyId + "/" + userId, HINT_EVERY)) {
             return;
         }
-        hinted.put(who, Instant.now());
         send(conn, userId, "你的钉钉账号还没有关联 SuperAgent。请在 SuperAgent 的「连接」页面找到钉钉，按提示把绑定码发给我。");
     }
 
@@ -492,14 +742,66 @@ public class DingTalkConnector implements SmartLifecycle {
     /** A one-to-one message from the app's bot (robotCode is the app's client id for an app bot). */
     private void send(Connection conn, String userId, String text) {
         try {
-            ObjectNode body = JSON.createObjectNode().put("robotCode", conn.clientId).put("msgKey", "sampleText")
-                    .put("msgParam", JSON.createObjectNode().put("content", text).toString());
-            body.putArray("userIds").add(userId);
-            post(api + "/v1.0/robot/oToMessages/batchSend", conn.token(), body);
+            sendNow(conn, userId, text);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
             log.warn("dingtalk send failed: {}", e.getMessage());
+        }
+    }
+
+    private void sendNow(Connection conn, String userId, String text) throws IOException, InterruptedException {
+        sendNow(conn, userId, text, ChannelOutboxMessage.TEXT);
+    }
+
+    private void sendNow(Connection conn, String userId, String text, String format)
+            throws IOException, InterruptedException {
+        boolean markdown = ChannelOutboxMessage.MARKDOWN.equalsIgnoreCase(format)
+                || ChannelOutboxMessage.CARD.equalsIgnoreCase(format);
+        ObjectNode body = JSON.createObjectNode().put("robotCode", conn.clientId)
+                .put("msgKey", markdown ? "sampleMarkdown" : "sampleText");
+        String param = markdown
+                ? JSON.createObjectNode().put("title", firstLine(text)).put("text", text).toString()
+                : JSON.createObjectNode().put("content", text).toString();
+        body.put("msgParam", param);
+        body.putArray("userIds").add(userId);
+        post(api + "/v1.0/robot/oToMessages/batchSend", conn.token(), body);
+    }
+
+    private static String firstLine(String text) {
+        int end = text.indexOf('\n');
+        return end < 0 ? text : text.substring(0, end);
+    }
+
+    @Override
+    public void send(ChannelOutboxMessage message) throws ChannelSendException {
+        if (ChannelOutboxMessage.EMPLOYEE.equals(message.senderIdentity())) {
+            throw new ChannelSendException("钉钉不支持以员工身份发送消息", false);
+        }
+        if (!message.attachmentIds().isEmpty()) {
+            throw new ChannelSendException("钉钉暂不支持出站附件", false);
+        }
+        Connection conn = connection();
+        if (conn == null) {
+            throw new ChannelSendException("钉钉 Stream 未建立", true);
+        }
+        if (lease != null && !lease.owns(EventSource.DINGTALK, conn.leaseVersion)) {
+            throw new ChannelSendException("这条连接不在本实例", true);
+        }
+        EventSource source = links.find(message.owner(), EventSource.DINGTALK).orElse(null);
+        if (source == null || !source.enabled()) {
+            throw new ChannelSendException("该员工没有启用钉钉", false);
+        }
+        if (!source.linkedTo(conn.clientId)) {
+            throw new ChannelSendException("该员工还没有关联钉钉", false);
+        }
+        try {
+            sendNow(conn, source.ownerExternalId(), message.body(), message.format());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ChannelSendException("发送被中断", true);
+        } catch (IOException e) {
+            throw new ChannelSendException(e.getMessage(), true);
         }
     }
 
@@ -545,7 +847,12 @@ public class DingTalkConnector implements SmartLifecycle {
 
     /** Socket callbacks run on the HTTP client's threads, so the company is set here rather than assumed. */
     private void setStatus(String companyId, String status, String error) {
-        TenantContext.run(companyId, () -> integrations.setStatus(IntegrationService.DINGTALK, status, error));
+        TenantContext.run(companyId, () -> {
+            integrations.setStatus(IntegrationService.DINGTALK, status, error);
+            if ("connected".equals(status) && health != null) {
+                health.connected(EventSource.DINGTALK);
+            }
+        });
         if (error != null) {
             log.warn("dingtalk ({}): {}", companyId, error);
         }
@@ -567,6 +874,33 @@ public class DingTalkConnector implements SmartLifecycle {
                 log.warn("dingtalk: phone matching failed for company {}: {}", conn.companyId, e.getMessage());
             }
         }), 1, 1, TimeUnit.HOURS);
+        leaseTicker.scheduleWithFixedDelay(() -> {
+            if (companies == null || lease == null) {
+                return;
+            }
+            companies.forEach(() -> {
+                try {
+                    maintainLease();
+                } catch (RuntimeException e) {
+                    log.warn("dingtalk: lease pass failed: {}", e.getMessage());
+                }
+            });
+        }, 30, 30, TimeUnit.SECONDS);
+    }
+
+    /** Renews the connection's lease, or takes it when this instance has no connection yet. */
+    private void maintainLease() {
+        String companyId = TenantContext.require();
+        if (!integrations.ready(IntegrationService.DINGTALK) || !modes.longConnection(EventSource.DINGTALK)) {
+            return;
+        }
+        if (connections.containsKey(companyId)) {
+            if (!lease.renew(EventSource.DINGTALK)) {
+                reconnect(); // lost the lease: stop receiving on a connection we no longer own
+            }
+        } else if (lease.acquire(EventSource.DINGTALK) > 0) {
+            reconnect();
+        }
     }
 
     @Override
@@ -574,6 +908,7 @@ public class DingTalkConnector implements SmartLifecycle {
         running = false;
         connections.keySet().forEach(id -> disconnect(connections.remove(id)));
         ticker.shutdownNow();
+        leaseTicker.shutdownNow();
         work.shutdownNow();
     }
 

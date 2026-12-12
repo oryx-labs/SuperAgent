@@ -11,7 +11,7 @@ import java.time.Instant;
  */
 public record WorkerDto(String id, String kind, String name, String state, boolean online, String isolation, int capacity,
                         int running, String version, String info, Instant lastSeenAt, Instant createdAt, Load load,
-                        String company, String owner) {
+                        String company, String owner, boolean manageable) {
 
     /**
      * {@code cpu}: the share in use, 0 to 1; the rest in bytes (disk: where its workspaces are). Each null if unknown.

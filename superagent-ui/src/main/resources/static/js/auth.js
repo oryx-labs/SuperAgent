@@ -78,6 +78,28 @@ Object.assign(api, {
   changePassword: (current, next) => fetch("/api/v1/account/password", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current, next }),
   }).then(r => r.json()),
+  listTokens: () => fetch("/api/v1/account/tokens").then(r => r.json()),
+  createToken: body => fetch("/api/v1/account/tokens", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()),
+  revokeToken: id => fetch("/api/v1/account/tokens/" + id, { method: "DELETE" }).then(r => r.json()),
+  listSessions: () => fetch("/api/v1/account/sessions").then(r => r.json()),
+  revokeSession: id => fetch("/api/v1/account/sessions/" + encodeURIComponent(id),
+    { method: "DELETE" }).then(r => r.json()),
+  revokeOtherSessions: () => fetch("/api/v1/account/sessions/revoke-others", { method: "POST" }).then(r => r.json()),
+  getMfa: () => fetch("/api/v1/account/mfa").then(r => r.json()),
+  startMfa: () => fetch("/api/v1/account/mfa/start", { method: "POST" }).then(r => r.json()),
+  confirmMfa: code => fetch("/api/v1/account/mfa/confirm", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+  }).then(r => r.json()),
+  disableMfa: code => fetch("/api/v1/account/mfa/disable", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+  }).then(r => r.json()),
+  inviteMember: body => fetch("/api/v1/users/invitations", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()),
+  listInvitations: () => fetch("/api/v1/users/invitations").then(r => r.json()),
+  revokeInvitation: id => fetch("/api/v1/users/invitations/" + id, { method: "DELETE" }).then(r => r.json()),
 });
 
 // ---- people: owners, creators and members are recorded as user ids; show them by name ----
@@ -125,6 +147,26 @@ const acel = {
   next: document.getElementById("acNext"),
   confirm: document.getElementById("acConfirm"),
   error: document.getElementById("acError"),
+  tokenList: document.getElementById("acTokenList"),
+  tokenCreate: document.getElementById("acTokenCreate"),
+  tokenError: document.getElementById("acTokenError"),
+  sessionList: document.getElementById("acSessionList"),
+  revokeOthers: document.getElementById("acRevokeOthers"),
+  mfaStatus: document.getElementById("acMfaStatus"),
+  mfaSetup: document.getElementById("acMfaSetup"),
+  mfaSecret: document.getElementById("acMfaSecret"),
+  mfaCopy: document.getElementById("acMfaCopy"),
+  mfaUri: document.getElementById("acMfaUri"),
+  mfaCode: document.getElementById("acMfaCode"),
+  mfaError: document.getElementById("acMfaError"),
+  mfaConfirm: document.getElementById("acMfaConfirm"),
+  mfaRecovery: document.getElementById("acMfaRecovery"),
+  mfaRecoveryList: document.getElementById("acMfaRecoveryList"),
+  mfaEnable: document.getElementById("acMfaEnable"),
+  mfaDisable: document.getElementById("acMfaDisable"),
+  mfaDisableRow: document.getElementById("acMfaDisableRow"),
+  mfaDisableCode: document.getElementById("acMfaDisableCode"),
+  mfaDisableConfirm: document.getElementById("acMfaDisableConfirm"),
 };
 
 /** {@code forced}: a password someone else set, to be replaced before anything else (no way to close it). */
@@ -140,8 +182,125 @@ function openAccount(forced, tab) {
   acel.none.textContent = L("account.passwordNone");
   [acel.current, acel.next, acel.confirm].forEach(i => { i.value = ""; });
   acel.error.hidden = true;
+  acel.tokenError.hidden = true;
   acel.modal.hidden = false;
+  loadAccountTokens();
+  loadAccountSessions();
+  loadMfa();
 }
+
+async function loadAccountSessions() {
+  const res = await api.listSessions().catch(() => null);
+  const rows = (res && res.data) || [];
+  acel.revokeOthers.hidden = rows.filter(s => !s.current).length === 0;
+  acel.sessionList.replaceChildren(...rows.map(sessionRow));
+}
+
+function sessionRow(s) {
+  const row = document.createElement("div");
+  row.className = "token-row";
+  const what = document.createElement("span");
+  what.className = "token-row__what";
+  const last = s.lastSeen ? new Date(s.lastSeen).toLocaleString() : "—";
+  what.textContent = (s.device || "unknown") + " · " + (s.ip || "—") + " · "
+    + L("account.sessionLine", { login: new Date(s.loginAt).toLocaleString(), last });
+  row.appendChild(what);
+  if (s.current) {
+    const here = document.createElement("span");
+    here.className = "token-row__state";
+    here.textContent = L("account.sessionCurrent");
+    row.appendChild(here);
+  } else {
+    const out = document.createElement("button");
+    out.type = "button";
+    out.className = "link-btn link-btn--danger";
+    out.textContent = L("account.signOut");
+    out.addEventListener("click", async () => {
+      await api.revokeSession(s.id).catch(() => null);
+      await loadAccountSessions();
+    });
+    row.appendChild(out);
+  }
+  return row;
+}
+
+acel.revokeOthers.addEventListener("click", async () => {
+  await api.revokeOtherSessions().catch(() => null);
+  await loadAccountSessions();
+});
+
+async function loadAccountTokens() {
+  const res = await api.listTokens().catch(() => null);
+  acel.tokenList.replaceChildren(...(((res && res.data) || []).map(accountTokenRow)));
+}
+
+function accountTokenRow(t) {
+  const row = document.createElement("div");
+  row.className = "token-row";
+  const what = document.createElement("span");
+  what.className = "token-row__what";
+  what.textContent = L("account.tokenLine", {
+    scopes: (t.scopes || []).join(" · "),
+    created: new Date(t.createdAt).toLocaleDateString(),
+    expires: t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : L("account.tokenNever"),
+    last: t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : L("account.tokenUnused"),
+  });
+  row.appendChild(what);
+  if (t.revokedAt) {
+    const state = document.createElement("span");
+    state.className = "token-row__state";
+    state.textContent = L("account.tokenRevoked");
+    row.appendChild(state);
+  } else {
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.className = "link-btn link-btn--danger";
+    revoke.textContent = L("account.revoke");
+    revoke.addEventListener("click", async () => {
+      await api.revokeToken(t.id).catch(() => null);
+      await loadAccountTokens();
+    });
+    row.appendChild(revoke);
+  }
+  return row;
+}
+
+/** The secret exists only here: shown once, with a copy button, until the next reload. */
+function showTokenSecret(secret) {
+  const row = document.createElement("div");
+  row.className = "token-row token-row--secret";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.readOnly = true;
+  input.value = secret;
+  input.className = "token-row__secret";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "btn btn--sm";
+  copy.textContent = L("account.copy");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(secret);
+      copy.textContent = L("account.copied");
+    } catch (e) {
+      input.select();
+    }
+  });
+  row.append(input, copy);
+  acel.tokenList.prepend(row);
+}
+
+acel.tokenCreate.addEventListener("click", async () => {
+  acel.tokenError.hidden = true;
+  const res = await api.createToken({ scopes: ["mcp"], expiresInDays: 90 }).catch(() => null);
+  if (!res || !res.data) {
+    acel.tokenError.textContent = L("account.tokenFailed");
+    acel.tokenError.hidden = false;
+    return;
+  }
+  await loadAccountTokens();
+  showTokenSecret(res.data.token);
+});
 
 function renderAccountAvatar() {
   const me = currentMe;
@@ -237,7 +396,7 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
 // --- users admin ---
 // Two tabs: everyone who can sign in, and the organisation (read-only — it's kept by an external directory and
 // recorded on the users). Adding someone is just a username + password, or a pre-registered phone number.
-const ROLE_LABEL = { ADMIN: "users.roleAdmin", USER: "users.roleUser" };
+const ROLE_LABEL = { ADMIN: "users.roleAdmin", USER: "users.roleUser", GUEST: "users.roleGuest" };
 const uel = {
   rows: document.getElementById("userRows"),
   empty: document.getElementById("usersEmpty"),
@@ -251,6 +410,7 @@ const uel = {
   displayName: document.getElementById("ufDisplayName"),
   displayLabel: document.getElementById("ufDisplayLabel"),
   phone: document.getElementById("ufPhone"),
+  email: document.getElementById("ufEmail"),
   password: document.getElementById("ufPassword"),
   passwordLabel: document.getElementById("ufPasswordLabel"),
   role: document.getElementById("ufRole"),
@@ -435,6 +595,7 @@ function openUserModal(u) {
   uel.username.disabled = !!u;
   uel.displayName.value = u && u.displayName ? u.displayName : "";
   uel.phone.value = u && u.phone ? u.phone : "";
+  uel.email.value = u && u.email ? u.email : "";
   uel.phone.disabled = false; // an admin may correct or add the number here
   uel.password.value = "";
   uel.passwordLabel.textContent = L(u ? "users.fNewPassword" : "users.fPassword");
@@ -459,19 +620,22 @@ uel.form.addEventListener("submit", async e => {
   if (editingUser) {
     const phone = uel.phone.value.replace(/[\s\-()（）]/g, "");
     if (phone && !/^\+?\d{6,15}$/.test(phone)) { showToast(L("users.phoneInvalid"), true); return; }
-    body = { displayName: uel.displayName.value.trim(), roles: [uel.role.value], phone };
+    body = { displayName: uel.displayName.value.trim(), roles: [uel.role.value], phone,
+      email: uel.email.value.trim() };
     if (uel.password.value) body.password = uel.password.value;
   } else if (userKind === "phone") {
     const phone = uel.phone.value.replace(/[\s-]/g, "");
     const name = uel.displayName.value.trim();
     if (!/^\+?\d{6,15}$/.test(phone)) { showToast(L("users.phoneInvalid"), true); return; }
     if (!name) { showToast(L("users.nameRequired"), true); return; }
-    body = { username: phone, displayName: name, phone, source: "phone", roles: [uel.role.value] };
+    body = { username: phone, displayName: name, phone, email: uel.email.value.trim(), source: "phone",
+      roles: [uel.role.value] };
   } else {
     const username = uel.username.value.trim();
     if (!username) { showToast(L("users.usernameRequired"), true); return; }
     if (!uel.password.value) { showToast(L("users.passwordRequired"), true); return; }
-    body = { username, displayName: uel.displayName.value.trim(), password: uel.password.value, source: "local", roles: [uel.role.value] };
+    body = { username, displayName: uel.displayName.value.trim(), password: uel.password.value,
+      email: uel.email.value.trim(), source: "local", roles: [uel.role.value] };
   }
   uel.submit.disabled = true;
   try {
@@ -601,3 +765,176 @@ if (langSwitch) {
 }
 
 // Guard first, then load the app only when authenticated.
+
+// ---- invitations: a one-time link instead of a password the admin invents ----
+const ivel = {
+  btn: document.getElementById("inviteMemberBtn"),
+  modal: document.getElementById("inviteMemberModal"),
+  form: document.getElementById("inviteMemberForm"),
+  username: document.getElementById("ivUsername"),
+  displayName: document.getElementById("ivDisplayName"),
+  phone: document.getElementById("ivPhone"),
+  error: document.getElementById("ivError"),
+  list: document.getElementById("ivList"),
+  submit: document.getElementById("ivSubmit"),
+};
+
+function openInviteModal() {
+  ivel.error.hidden = true;
+  ivel.username.value = "";
+  ivel.displayName.value = "";
+  ivel.phone.value = "";
+  ivel.list.replaceChildren();
+  ivel.modal.hidden = false;
+  ivel.username.focus();
+  loadInvitations();
+}
+
+async function loadInvitations() {
+  const res = await api.listInvitations().catch(() => null);
+  const rows = (res && res.data) || [];
+  ivel.list.replaceChildren(...rows.map(invitationRow));
+}
+
+function invitationRow(inv) {
+  const row = document.createElement("div");
+  row.className = "token-row";
+  const what = document.createElement("span");
+  what.className = "token-row__what";
+  what.textContent = L("users.inviteListLine", {
+    who: inv.displayName || inv.username,
+    time: new Date(inv.expiresAt).toLocaleDateString(),
+  });
+  row.appendChild(what);
+  const revoke = document.createElement("button");
+  revoke.type = "button";
+  revoke.className = "link-btn link-btn--danger";
+  revoke.textContent = L("account.revoke");
+  revoke.addEventListener("click", async () => {
+    await api.revokeInvitation(inv.id).catch(() => null);
+    await loadInvitations();
+  });
+  row.appendChild(revoke);
+  return row;
+}
+
+ivel.btn.addEventListener("click", openInviteModal);
+ivel.form.addEventListener("submit", async e => {
+  e.preventDefault();
+  ivel.error.hidden = true;
+  ivel.submit.disabled = true;
+  try {
+    const res = await api.inviteMember({
+      username: ivel.username.value.trim(),
+      displayName: ivel.displayName.value.trim(),
+      phone: ivel.phone.value.trim(),
+    }).catch(() => null);
+    if (!res || !res.data) {
+      ivel.error.textContent = (res && res.message) || L("users.inviteFailed");
+      ivel.error.hidden = false;
+      return;
+    }
+    const link = location.origin + "/login#invite=" + encodeURIComponent(res.data.token);
+    const row = document.createElement("div");
+    row.className = "token-row token-row--secret";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.readOnly = true;
+    input.className = "token-row__secret";
+    input.value = link;
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "btn btn--sm";
+    copy.textContent = L("account.copy");
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(link); copy.textContent = L("account.copied"); } catch (err) { input.select(); }
+    });
+    row.append(input, copy);
+    ivel.list.prepend(row);
+    ivel.username.value = "";
+    ivel.displayName.value = "";
+    ivel.phone.value = "";
+    await loadInvitations();
+  } finally {
+    ivel.submit.disabled = false;
+  }
+});
+
+// ---- two-step verification (authenticator app) ----
+async function loadMfa() {
+  const res = await api.getMfa().catch(() => null);
+  const status = (res && res.data) || { enabled: false, pending: false };
+  acel.mfaStatus.textContent = L(status.enabled ? "account.mfaOn" : "account.mfaOff");
+  acel.mfaEnable.hidden = status.enabled;
+  acel.mfaDisable.hidden = !status.enabled;
+  acel.mfaSetup.hidden = true;
+  acel.mfaDisableRow.hidden = true;
+  acel.mfaError.hidden = true;
+}
+
+acel.mfaEnable.addEventListener("click", async () => {
+  acel.mfaError.hidden = true;
+  const res = await api.startMfa().catch(() => null);
+  if (!res || !res.data) {
+    acel.mfaError.textContent = L("account.mfaFailed");
+    acel.mfaError.hidden = false;
+    return;
+  }
+  acel.mfaSecret.value = res.data.secret || "";
+  acel.mfaUri.textContent = res.data.otpauthUri || "";
+  acel.mfaRecovery.hidden = true;
+  acel.mfaRecoveryList.replaceChildren();
+  acel.mfaSetup.hidden = false;
+  acel.mfaCode.value = "";
+  acel.mfaCode.focus();
+});
+
+acel.mfaCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(acel.mfaSecret.value);
+    acel.mfaCopy.textContent = L("account.copied");
+  } catch (e) {
+    acel.mfaSecret.select();
+  }
+});
+
+acel.mfaConfirm.addEventListener("click", async () => {
+  acel.mfaError.hidden = true;
+  const res = await api.confirmMfa(acel.mfaCode.value.trim()).catch(() => null);
+  if (!res || !res.data) {
+    acel.mfaError.textContent = L("account.mfaFailed");
+    acel.mfaError.hidden = false;
+    return;
+  }
+  acel.mfaRecoveryList.replaceChildren(...((res.data.recoveryCodes || []).map(code => {
+    const row = document.createElement("div");
+    row.className = "token-row";
+    const span = document.createElement("span");
+    span.className = "token-row__what";
+    span.textContent = code;
+    row.appendChild(span);
+    return row;
+  })));
+  acel.mfaRecovery.hidden = false;
+  acel.mfaStatus.textContent = L("account.mfaOn");
+  acel.mfaEnable.hidden = true;
+  acel.mfaDisable.hidden = false;
+});
+
+acel.mfaDisable.addEventListener("click", () => {
+  acel.mfaDisableRow.hidden = !acel.mfaDisableRow.hidden;
+  if (!acel.mfaDisableRow.hidden) {
+    acel.mfaDisableCode.value = "";
+    acel.mfaDisableCode.focus();
+  }
+});
+
+acel.mfaDisableConfirm.addEventListener("click", async () => {
+  const res = await api.disableMfa(acel.mfaDisableCode.value.trim()).catch(() => null);
+  if (!res || res.code !== "ok") {
+    acel.mfaError.textContent = L("account.mfaFailed");
+    acel.mfaError.hidden = false;
+    return;
+  }
+  await loadMfa();
+});

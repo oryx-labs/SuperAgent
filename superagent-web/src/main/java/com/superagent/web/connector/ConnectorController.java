@@ -73,8 +73,8 @@ public class ConnectorController {
     }
 
     @DeleteMapping(ApiPaths.CONNECTORS + "/{id}")
-    public ApiResponse<Void> delete(@PathVariable String id) {
-        connectorService.delete(id);
+    public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
+        connectorService.delete(id, auth == null ? null : auth.getName());
         return ApiResponse.empty();
     }
 

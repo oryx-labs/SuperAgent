@@ -61,8 +61,8 @@ class DingTalkDirectoryClient implements DirectoryClient {
                     in.removeIf(x -> x.equals(String.valueOf(ROOT)));
                     String manager = u.path("manager_userid").asText(null);
                     people.putIfAbsent(id, new DirectorySnapshot.Person(id, u.path("name").asText(id),
-                            u.path("mobile").asText(null), u.path("title").asText(null), in,
-                            manager == null || manager.isBlank() ? null : manager, true));
+                            u.path("email").asText(null), u.path("mobile").asText(null), u.path("title").asText(null),
+                            in, manager == null || manager.isBlank() ? null : manager, true));
                 }
                 if (!r.path("result").path("has_more").asBoolean(false)) {
                     break;

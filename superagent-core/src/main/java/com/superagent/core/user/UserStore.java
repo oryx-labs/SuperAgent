@@ -49,6 +49,11 @@ public interface UserStore {
         return findByPhone(phone).filter(u -> !u.id().equals(exceptUserId)).isPresent();
     }
 
+    /** The user in the current company with this email (stored lower-case), used by directory matching. */
+    default Optional<User> findByEmail(String email) {
+        return Optional.empty();
+    }
+
     Optional<User> findByExternalId(String externalId);
 
     /** Inserts or replaces the user by id. */

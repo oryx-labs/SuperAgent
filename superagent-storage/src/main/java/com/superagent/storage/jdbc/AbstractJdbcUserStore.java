@@ -53,7 +53,8 @@ abstract class AbstractJdbcUserStore implements UserStore {
             instant(rs, "updated_at"),
             rs.getBoolean("must_change_password"),
             emptyToNull(rs.getString("manager_user_id")),
-            instant(rs, "left_at"));
+            instant(rs, "left_at"),
+            emptyToNull(rs.getString("email")));
 
     @Override
     public List<User> listUsers() {
@@ -120,6 +121,13 @@ abstract class AbstractJdbcUserStore implements UserStore {
     }
 
     @Override
+    public Optional<User> findByEmail(String email) {
+        String stored = emailOrNull(email);
+        return stored == null ? Optional.empty()
+                : one("SELECT * FROM app_user" + userFinal() + " WHERE company_id = ? AND email = ?", stored);
+    }
+
+    @Override
     public Optional<User> findByExternalId(String externalId) {
         return externalId == null ? Optional.empty()
                 : one("SELECT * FROM app_user" + userFinal() + " WHERE company_id = ? AND external_id = ?", externalId);
@@ -131,14 +139,19 @@ abstract class AbstractJdbcUserStore implements UserStore {
 
     protected static final String COLUMNS =
             "(company_id, id, username, display_name, roles, enabled, password_hash, phone, external_id, source, "
-                    + "created_at, updated_at, must_change_password, manager_user_id, left_at)";
+                    + "created_at, updated_at, must_change_password, manager_user_id, left_at, email)";
 
     protected Object[] params(User u) {
         return new Object[]{
                 TenantSchema.company(), u.id(), u.username(), nn(u.displayName()), String.join(",", u.roles()), u.enabled(),
                 nn(u.passwordHash()), phoneOrNull(u.phone()), nn(u.externalId()), u.source().name(),
                 utc(u.createdAt()), utc(u.updatedAt()), u.mustChangePassword(), nn(u.managerUserId()),
-                utc(u.leftAt())};
+                utc(u.leftAt()), emailOrNull(u.email())};
+    }
+
+    /** Emails are compared case-insensitively; a blank one is stored as NULL so it never matches. */
+    protected static String emailOrNull(String email) {
+        return email == null || email.isBlank() ? null : email.strip().toLowerCase(java.util.Locale.ROOT);
     }
 
     /** NULL, not "", for no number: the unique key on phone lets any number of rows have none. */
@@ -155,7 +168,8 @@ abstract class AbstractJdbcUserStore implements UserStore {
     }
 
     protected void insert(User u) {
-        jdbc.update("INSERT INTO app_user " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", params(u));
+        jdbc.update("INSERT INTO app_user " + COLUMNS
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", params(u));
     }
 
     private static Set<String> parseRoles(String csv) {

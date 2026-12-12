@@ -56,11 +56,38 @@ public class CompanyService {
 
     /** Saves a new company and runs its start-up work (seeded connectors and skills, its IM connections). */
     public Company create(String id, String name) {
+        return create(id, name, null);
+    }
+
+    /** A new company whose owner is {@code ownerUserId} (the account registration creates). */
+    public Company create(String id, String name, String ownerUserId) {
         java.time.Instant now = java.time.Instant.now();
-        Company c = companies.save(new Company(id, name, true, null, now, now));
+        Company c = companies.save(new Company(id, name, true, null, null, null, null, ownerUserId, now, now));
         TenantContext.run(id, () -> events.publishEvent(new CompanyStarted(id)));
-        log.info("company {} ({}) created", id, name);
+        log.info("company {} ({}) created, owner {}", id, name, ownerUserId);
         return c;
+    }
+
+    /** The company's owner (super administrator), or null when one was never recorded. */
+    public String ownerOf(String companyId) {
+        return companies.find(companyId).map(Company::ownerUserId).orElse(null);
+    }
+
+    /** Whether {@code userId} is this company's owner. */
+    public boolean isOwner(String companyId, String userId) {
+        return userId != null && userId.equals(ownerOf(companyId));
+    }
+
+    /** Records an owner for a company that has none (companies created before owners existed); never replaces one. */
+    public void assignOwnerIfAbsent(String companyId, String userId) {
+        companies.find(companyId).filter(c -> c.ownerUserId() == null)
+                .ifPresent(c -> companies.save(c.withOwner(userId)));
+    }
+
+    /** Makes {@code userId} the owner, replacing whoever held it; callers do the access check and confirmation. */
+    public Company setOwner(String companyId, String userId) {
+        Company c = companies.find(companyId).orElseThrow(() -> new IllegalStateException("No such company: " + companyId));
+        return companies.save(c.withOwner(userId));
     }
 
     public List<String> enabledIds() {

@@ -69,7 +69,7 @@ class UserServicePhoneTest {
     }
 
     private static SaveUserRequest phone(String raw) {
-        return new SaveUserRequest(null, null, null, null, null, raw, null, null);
+        return new SaveUserRequest(null, null, null, null, null, raw, null, null, null);
     }
 
     @Test

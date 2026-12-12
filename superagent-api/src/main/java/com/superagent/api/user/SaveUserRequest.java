@@ -14,6 +14,7 @@ public record SaveUserRequest(
         Boolean enabled,
         String password,
         String phone,
+        String email,
         String externalId,
         String source) {
 }

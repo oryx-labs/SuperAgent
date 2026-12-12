@@ -320,10 +320,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v0.2</div>
     <h1>项目实现方案</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 项目模块已有基础，新模型待落地</dd></div>
+      <div><dt>状态</dt><dd>方案待评审 · 已有能力已按代码核对（见第 2 节），新模型待落地</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
       <div><dt>范围</dt><dd>项目作为协作与工作的单位：角色、项目 SuperAgent、项目内 Agent、需求与任务、文件与仓库、共同上下文、渠道、成本、生命周期</dd></div>
       <div><dt>边界</dt><dd>串联已有方案，不重复它们的设计：渠道、事件分拣、自主推进、Worker、模型网关各自成文</dd></div>
@@ -334,25 +334,26 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与边界</a></li>
-      <li><a href="#s2">项目是什么</a></li>
-      <li><a href="#s3">现状与差距</a></li>
-      <li><a href="#s4">领域模型</a></li>
-      <li><a href="#s5">角色与权限</a></li>
-      <li><a href="#s6">项目 SuperAgent</a></li>
-      <li><a href="#s7">人与项目的交互</a></li>
-      <li><a href="#s8">项目内 Agent</a></li>
-      <li><a href="#s9">需求与任务</a></li>
-      <li><a href="#s10">文件与仓库</a></li>
-      <li><a href="#s11">共同上下文</a></li>
-      <li><a href="#s12">渠道与项目收件箱</a></li>
-      <li><a href="#s13">事件、分拣与推进</a></li>
-      <li><a href="#s14">项目成本</a></li>
-      <li><a href="#s15">数据表</a></li>
-      <li><a href="#s16">API 与页面</a></li>
-      <li><a href="#s17">生命周期</a></li>
-      <li><a href="#s18">与现有模块的映射</a></li>
-      <li><a href="#s19">演进</a></li>
-      <li><a href="#s20">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">项目是什么</a></li>
+      <li><a href="#s4">现状与差距</a></li>
+      <li><a href="#s5">领域模型</a></li>
+      <li><a href="#s6">角色与权限</a></li>
+      <li><a href="#s7">项目 SuperAgent</a></li>
+      <li><a href="#s8">人与项目的交互</a></li>
+      <li><a href="#s9">项目内 Agent</a></li>
+      <li><a href="#s10">需求与任务</a></li>
+      <li><a href="#s11">文件与仓库</a></li>
+      <li><a href="#s12">共同上下文</a></li>
+      <li><a href="#s13">渠道与项目收件箱</a></li>
+      <li><a href="#s14">事件、分拣与推进</a></li>
+      <li><a href="#s15">项目成本</a></li>
+      <li><a href="#s16">数据表</a></li>
+      <li><a href="#s17">API 与页面</a></li>
+      <li><a href="#s18">生命周期</a></li>
+      <li><a href="#s19">与现有模块的映射</a></li>
+      <li><a href="#s20">演进</a></li>
+      <li><a href="#s21">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -366,7 +367,61 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>项目是什么</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从使用者的角度说明项目最终是什么样，以及照着就能做的验证步骤；机制细节见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>项目是什么。</b>一个项目是公司里「一块工作」的容器：一群人，加一个主 Agent。建项目时系统自动建一个和项目同名的主 Agent，归项目所有；成员在项目对话里说的话、要做的事，都先到它这里。人不需要、也不能把自己的 Agent 拉进来。</p>
+      <p><b>怎么建。</b>侧栏「项目」下面点「+ 新建项目」，填名称（说明可选）保存即建好，创建人就是负责人；打开项目，右侧就是和主 Agent 的对话，可以立刻下指令。负责人还可以邀请成员、填项目说明（目标、背景、规范、术语）、登记代码仓库并为每个成员记下本机的仓库路径、往项目记忆里记决策和约定；这些都会作为共同上下文交给项目里的 Agent。</p>
+      <p><b>谁可见。</b>成员能看到项目里的全部内容：主 Agent、任务、产出文件、资料目录、需求看板、自动化，还能往项目记忆里记东西。负责人还能把项目开放给几个部门：这些部门的人会在项目列表里看到并打开它，但只能看——改项目、读项目里的任务和仓库都不行。既不是成员、部门也没有开的人，拿项目 id 请求一律按「不存在」处理，不返回内容。</p>
+      <p><b>归档只读。</b>负责人归档后整个项目变成只读：换仓库、写项目说明、写记忆、建任务、往项目目录里放文件、新建或修改需求都会被拒绝（409），已有内容全部保留、照常可看；点「恢复」回到 ACTIVE，写操作随即可用。</p>
+      <p><b>项目里的东西。</b>项目页有「任务」「产出」「资料」「需求」「自动化」五个标签：任务带项目归属、按项目列；产出和资料是项目自己的目录，和个人文件分开，成员都能看到；需求属于项目，没有归属项目的需求放在公司需求池；自动化是挂在项目上的定时任务。项目详情页另有「Agents / 仓库 / 说明与记忆 / 成员 / 需求来源」几个标签，是负责人维护设置的地方。</p>
+      <p><b>现在与规划。</b>按当前代码，项目的能力分两档：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>现在</th></tr></thead>
+      <tbody>
+        <tr><td>建项目、自动建主 Agent</td><td><b>已实现</b>：建项目即建一个同名主 Agent 归到项目，项目里就它一个 Agent。</td></tr>
+        <tr><td>成员与可见范围</td><td><b>已实现</b>：负责人邀请与移除成员；成员共享项目里的 Agent、任务、文件和记忆；可以另开若干部门只读可见。</td></tr>
+        <tr><td>归档与恢复</td><td><b>已实现</b>：归档后写操作被拒、读照常；恢复后照旧可写。</td></tr>
+        <tr><td>仓库、项目说明、项目记忆</td><td><b>已实现</b>：负责人维护仓库和说明，成员可写记忆；每个成员记自己电脑上仓库的路径。</td></tr>
+        <tr><td>任务、文件、需求挂项目</td><td><b>已实现</b>：任务与文件按项目归集，项目需求看板与公司需求池是同一套数据。</td></tr>
+        <tr><td>项目 SuperAgent 按需创建项目内的 Agent</td><td><b>规划中</b>：现在只有一个主 Agent，没有「由它创建并管理项目内 Agent」这件事。</td></tr>
+        <tr><td>项目概览、成本与预算</td><td><b>规划中</b>：没有按项目归集的成本视图，也没有预算。</td></tr>
+        <tr><td>渠道绑定与项目收件箱</td><td><b>规划中</b>：项目还不能绑定群/会话，消息不进项目收件箱。</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>用本机实例（默认 <code>localhost:18080</code>）和三个账号做：负责人、被邀请的成员、以及一个既不是成员也不在可见部门里的人。接口直接用登录后的 Cookie 请求。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>建项目</td><td>项目 →「+ 新建项目」填名称保存；或 <code>POST /api/v1/projects</code>，body <code>{"name":"数据看板"}</code></td><td>200；返回里有 <code>id</code>、<code>owner</code> 和非空的 <code>leadAgentId</code>；<code>GET /api/v1/projects</code> 里出现它，<code>status=active</code></td></tr>
+        <tr><td>成员能看、能一起做</td><td>负责人 <code>POST /api/v1/projects/{id}/members</code>，body <code>{"usernames":["bob"]}</code>；再以 bob 登录 <code>GET /api/v1/projects</code>、<code>GET /api/v1/projects/{id}</code>、<code>GET /api/v1/projects/{id}/repos</code></td><td>邀请 200；bob 的列表里有这个项目，详情里 <code>mine=false</code>，仓库读到的和负责人一致</td></tr>
+        <tr><td>非成员看不到</td><td>换一个既不是成员、部门也没开的人 <code>GET /api/v1/projects/{id}</code></td><td>404，响应只有 <code>not_found</code>，没有项目内容</td></tr>
+        <tr><td>只有负责人能动成员</td><td>bob <code>POST /api/v1/projects/{id}/members</code> 再拉一个人；负责人 <code>DELETE /api/v1/projects/{id}/members/{bob}</code>，最后删负责人自己</td><td>bob 403；删 bob 200；删负责人 400（负责人不能移出项目）</td></tr>
+        <tr><td>部门只读</td><td>负责人 <code>PUT /api/v1/projects/{id}/departments</code>，body <code>{"departmentIds":["d1"]}</code>；d1 里的人 <code>GET /api/v1/projects</code> 后 <code>PUT /api/v1/projects/{id}</code> 改名</td><td>列表里出现项目、详情可读；改名 404，写操作都不行</td></tr>
+        <tr><td>归档只读</td><td>负责人 <code>POST /api/v1/projects/{id}/archive</code>；再 <code>POST /api/v1/projects/{id}/repos</code>、<code>PUT /api/v1/projects/{id}/brief</code>、<code>POST /api/v1/projects/{id}/requirements</code></td><td>归档 200，<code>status=archived</code>；三个写操作都是 409；<code>GET /api/v1/projects/{id}/memory</code> 仍 200</td></tr>
+        <tr><td>恢复</td><td>负责人 <code>POST /api/v1/projects/{id}/reopen</code> 后再建一个仓库</td><td>200，<code>status=active</code>；建仓库成功</td></tr>
+        <tr><td>项目里的任务与文件</td><td>成员 <code>GET /api/v1/tasks?project={id}</code>、<code>GET /api/v1/files?project={id}</code></td><td>只返回这个项目的任务和项目目录里的文件，别的项目的不出现</td></tr>
+        <tr><td>说明与记忆</td><td>负责人 <code>PUT /api/v1/projects/{id}/brief</code>；成员 <code>POST /api/v1/projects/{id}/memory</code>，body <code>{"title":"分页统一 100","content":"…"}</code>；再以成员 <code>PUT</code> 同一份 brief</td><td>前两个 200；成员改说明 403（说明与仓库只有负责人能改），记忆成员可写</td></tr>
+        <tr><td>仓库路径按人记</td><td>负责人 <code>POST /api/v1/projects/{id}/repos</code> 登记一个仓库；bob <code>PUT /api/v1/projects/{id}/repos/{repoId}/my-path</code>，body <code>{"path":"/Users/bob/code/app"}</code>，两人各 <code>GET /api/v1/projects/{id}/repos</code></td><td>200；<code>myPath</code> 各是各的：bob 看到自己的路径，负责人那条仍为空</td></tr>
+        <tr><td>需求看板</td><td><code>GET /api/v1/projects/{id}/requirements</code>；再 <code>POST</code> 同路径，body <code>{"title":"给公开 API 加上限流"}</code></td><td>GET 200、<code>source=builtin</code>；POST 200，新建后卡片在「待做」，编号 <code>#N</code>，同一项目内递增</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-project test -Dtest=ProjectServiceTest</code> 覆盖成员共享、部门只读、只有主 Agent、归档只读、仓库与记忆的权限；<code>mvn -pl superagent-project test -Dtest=ProjectMcpToolsTest</code> 覆盖项目 Agent 读上下文、写记忆、改项目说明的边界。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>项目是什么</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>组成</th><th>说明</th></tr></thead>
       <tbody>
@@ -384,8 +439,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>现状与差距</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>现状与差距</h2>
     <div class="stack-text prose">
       <p><b>已有</b>：<code>Project</code>（所有者、ACTIVE/ARCHIVED）、<code>ProjectMember</code>（人）、<code>ProjectRepo</code>（多仓库）、项目资料目录、<code>ProjectBrief</code>（目标/背景/规范/术语）、<code>ProjectMemory</code>（带来源）、<code>ProjectItemKind</code>（AGENT/TASK/FILE）、项目 lead 的创建（<code>ProjectLeads</code>）、需求与任务的 <code>project_id</code>。</p>
       <p><b>差距</b>：</p>
@@ -404,8 +459,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>领域模型</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>领域模型</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>对象</th><th>内容</th><th>关系</th></tr></thead>
       <tbody>
@@ -425,8 +480,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>角色与权限</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>角色与权限</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>角色</th><th>能做</th><th>不能做</th></tr></thead>
       <tbody>
@@ -441,8 +496,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>项目 SuperAgent</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>项目 SuperAgent</h2>
     <div class="stack-text prose">
       <p><b>创建</b>：建项目时自动创建一个真实的 Agent，标记为这个项目的 SuperAgent；每个项目恰好一个。它不是虚拟角色，会出现在项目页的 Agent 列表里。</p>
       <p><b>职责</b>：</p>
@@ -459,8 +514,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>人与项目的交互</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>人与项目的交互</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>人做什么</th><th>怎么落地</th></tr></thead>
       <tbody>
@@ -475,8 +530,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>项目内 Agent</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>项目内 Agent</h2>
     <div class="stack-text prose">
       <p>项目内的 Agent 由项目 SuperAgent 按需要创建和管理：</p>
       <ul>
@@ -490,8 +545,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>需求与任务</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>需求与任务</h2>
     <div class="stack-text prose">
       <p><b>需求</b>：同一个需求表，<code>project_id</code> 指向项目；项目页里就是这个项目的全部需求。需求可以是「待做 / 进行中 / 完成」，带「需要你」提示；项目之外的需求在公司需求池（<code>project_id</code> 为空）。</p>
       <p><b>任务</b>：项目 SuperAgent 把需求拆成任务，交给项目内的 Agent。任务带 <code>project_id</code>；编码任务使用项目的仓库，普通/工作类型任务使用项目的共享目录；任务状态回写需求状态。</p>
@@ -499,16 +554,16 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>文件与仓库</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>文件与仓库</h2>
     <div class="stack-text prose">
       <p><b>项目文件</b>：项目自己的一套共享资料目录（树），和个人文件分开。成员都能看到；项目内的 Agent 读写这里；任务产出默认回到项目目录。文件记录来源（哪个任务、哪个 Agent）。</p>
       <p><b>仓库</b>：一个项目可以登记多个代码仓库，每个带默认分支、交付方式（merge / PR）与用途。编码任务只能使用项目登记的仓库；项目 SuperAgent 按仓库分配任务，避免同一个仓库被并行改乱。</p>
     </div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>共同上下文</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>共同上下文</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>组成</th><th>内容</th><th>谁维护</th></tr></thead>
       <tbody>
@@ -522,8 +577,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>渠道与项目收件箱</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>渠道与项目收件箱</h2>
     <div class="stack-text prose">
       <p><b>对外是 OryxWork 应用</b>：员工在飞书/钉钉等渠道里和 OryxWork 应用对话或把它拉进群；平台内部按绑定把消息分发到对应项目。</p>
       <p><b>绑定</b>：一个项目可以绑定多个群/会话（例如项目群、需求群、值班群）；消息进项目收件箱，由项目 SuperAgent 处理；回复发回来源会话。绑定由所有者设置，成员可见。</p>
@@ -531,8 +586,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>事件、分拣与推进</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>事件、分拣与推进</h2>
     <div class="stack-text prose">
       <p>项目里的消息与需求形成项目的事件簇，交给项目 SuperAgent：</p>
     </div>
@@ -547,8 +602,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>项目成本</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>项目成本</h2>
     <div class="stack-text prose">
       <p>项目里所有模型调用（项目 SuperAgent、项目内 Agent、任务运行）都带 <code>project_id</code>，按项目归集：</p>
     </div>
@@ -563,8 +618,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>数据表</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>数据表</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
@@ -582,8 +637,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s16">
-    <h2><span class="num">16</span>API 与页面</h2>
+  <section id="s17">
+    <h2><span class="num">17</span>API 与页面</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>页面</th><th>内容</th></tr></thead>
       <tbody>
@@ -598,10 +653,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><b>对话</b></td><td>和项目 SuperAgent 的对话：下指令、确认、澄清</td></tr>
       </tbody>
     </table></div>
+    <div class="stack-text prose">
+      <p class="note">这一节写的是目标页面结构，不是现状：现在项目页是「任务 / 产出 / 资料 / 需求 / 自动化」五个标签，右边是和主 Agent 的对话，详情里另有「Agents / 仓库 / 说明与记忆 / 成员 / 需求来源」；「概览」和「设置」里的成本、预算、渠道绑定还属规划。已实现的接口以第 2 节列出的为准。</p>
+    </div>
   </section>
 
-  <section id="s17">
-    <h2><span class="num">17</span>生命周期</h2>
+  <section id="s18">
+    <h2><span class="num">18</span>生命周期</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>阶段</th><th>发生什么</th></tr></thead>
       <tbody>
@@ -614,8 +672,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s18">
-    <h2><span class="num">18</span>与现有模块的映射</h2>
+  <section id="s19">
+    <h2><span class="num">19</span>与现有模块的映射</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>模块</th><th>关系</th></tr></thead>
       <tbody>
@@ -631,8 +689,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s19">
-    <h2><span class="num">19</span>演进</h2>
+  <section id="s20">
+    <h2><span class="num">20</span>演进</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>阶段</th><th>内容</th></tr></thead>
       <tbody>
@@ -644,8 +702,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s20">
-    <h2><span class="num">20</span>风险与待定</h2>
+  <section id="s21">
+    <h2><span class="num">21</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>SuperAgent 建 Agent 的权限</b>：它能创建多少、要不要人确认、创建后如何命名与停用；需要额度与审计。</li>
@@ -660,8 +718,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <footer class="doc-foot">
-    <span>项目实现方案 · v0.1</span><span>与《消息渠道与对外连接》《事件分拣与任务沉淀》《自主推进》配套阅读</span>
+    <span>项目实现方案 · v0.2</span><span>与《消息渠道与对外连接》《事件分拣与任务沉淀》《自主推进》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

@@ -36,7 +36,16 @@ public class IntegrationService {
     public static final String GITEE = "gitee";
     public static final String DINGTALK = "dingtalk";
     public static final String WECOM = "wecom";
+    public static final String OIDC = "oidc";
     public static final String NOTION = "notion";
+    /** WeChat official accounts (公众号), a webhook-only channel. */
+    public static final String WECHAT_MP = "wechat_mp";
+    /** QQ's official bot platform, webhook events. */
+    public static final String QQ_BOT = "qq_bot";
+    public static final String SLACK = "slack";
+    /** Personal WeChat / QQ through a third-party gateway; off by default, the agreement is the operator's. */
+    public static final String WECHAT_PERSONAL = "wechat_personal";
+    public static final String QQ_PERSONAL = "qq_personal";
     /** The OAuth app employees authorize Jira Cloud connectors through. */
     public static final String ATLASSIAN = "atlassian";
     /** The company's Confluence site: no app to make, only where it is (self-hosted or Cloud). */
@@ -44,12 +53,18 @@ public class IntegrationService {
 
     /**
      * {@code options}: the values it can take (a choice, shown as a select), else free text; {@code defaultValue}
-     * makes it optional, and stands in while it's unset.
+     * stands in while it's unset. A field is required unless the definition says otherwise: one only some transports
+     * need (Feishu's webhook Verification Token) is optional, so a long-connection-only setup can still be enabled.
      */
-    public record FieldDef(String key, String label, boolean secret, List<IntegrationDto.Option> options, String defaultValue) {
+    public record FieldDef(String key, String label, boolean secret, List<IntegrationDto.Option> options,
+                           String defaultValue, boolean required) {
 
         public FieldDef(String key, String label, boolean secret) {
-            this(key, label, secret, List.of(), null);
+            this(key, label, secret, List.of(), null, true);
+        }
+
+        public FieldDef(String key, String label, boolean secret, List<IntegrationDto.Option> options, String defaultValue) {
+            this(key, label, secret, options, defaultValue, defaultValue == null);
         }
     }
 
@@ -57,41 +72,81 @@ public class IntegrationService {
     public static final String FEISHU_DOMAIN_FEISHU = "feishu";
     public static final String FEISHU_DOMAIN_LARK = "lark";
 
-    /** {@code callbackPath}: the path the provider redirects back to, or null when it has none. */
-    public record Definition(String key, String name, String callbackPath, List<FieldDef> fields) {
+    /** An office suite: company settings with their own page, and a candidate source for the organisation. */
+    public static final String SUITE = "suite";
+    /** Everything else: the Integrations page. */
+    public static final String APP = "app";
+
+    /** {@code kind}: {@link #SUITE} or {@link #APP}; {@code callbackPath}: where the provider redirects back to, or null. */
+    public record Definition(String key, String name, String kind, String callbackPath, List<FieldDef> fields) {
     }
 
     private static final List<Definition> DEFINITIONS = List.of(
-            new Definition(GITHUB, "GitHub", "/api/v1/oauth/github/callback", List.of(
+            new Definition(GITHUB, "GitHub", APP, "/api/v1/oauth/github/callback", List.of(
                     new FieldDef("clientId", "Client ID", false),
                     new FieldDef("clientSecret", "Client Secret", true))),
-            new Definition(GITEE, "Gitee（码云）", "/api/v1/oauth/gitee/callback", List.of(
+            new Definition(GITEE, "Gitee（码云）", APP, "/api/v1/oauth/gitee/callback", List.of(
                     new FieldDef("clientId", "Client ID", false),
                     new FieldDef("clientSecret", "Client Secret", true))),
-            new Definition(FEISHU, "飞书 / Lark", "/api/v1/oauth/feishu-docs/callback", List.of(
+            new Definition(FEISHU, "飞书 / Lark", SUITE, "/api/v1/oauth/feishu-docs/callback", List.of(
                     new FieldDef("domain", "版本", false, List.of(
                             new IntegrationDto.Option(FEISHU_DOMAIN_FEISHU, "飞书（中国版，open.feishu.cn）"),
                             new IntegrationDto.Option(FEISHU_DOMAIN_LARK, "Lark（国际版，open.larksuite.com）")), FEISHU_DOMAIN_FEISHU),
                     new FieldDef("appId", "App ID", false),
-                    new FieldDef("appSecret", "App Secret", true))),
-            new Definition(DINGTALK, "钉钉", null, List.of(
+                    new FieldDef("appSecret", "App Secret", true),
+                    new FieldDef("verificationToken", "事件订阅 Verification Token", true, List.of(), null, false),
+                    new FieldDef("encryptKey", "事件订阅 Encrypt Key（加密推送时）", true, List.of(), null, false))),
+            new Definition(DINGTALK, "钉钉", SUITE, "/api/v1/channels/dingtalk/callback", List.of(
                     new FieldDef("clientId", "Client ID（AppKey）", false),
-                    new FieldDef("clientSecret", "Client Secret（AppSecret）", true))),
+                    new FieldDef("clientSecret", "Client Secret（AppSecret）", true),
+                    new FieldDef("callbackToken", "回调 Token", true, List.of(), null, false),
+                    new FieldDef("callbackAesKey", "回调 AesKey（加密推送时）", true, List.of(), null, false))),
             // The callback URL is shown per company (the path ends in the company's id): see toDto.
-            new Definition(WECOM, "企业微信", "/api/v1/wecom/callback", List.of(
+            new Definition(WECOM, "企业微信", SUITE, "/api/v1/wecom/callback", List.of(
                     new FieldDef("corpId", "企业 ID（CorpId）", false),
                     new FieldDef("agentId", "应用 AgentId", false),
                     new FieldDef("secret", "应用 Secret", true),
                     new FieldDef("callbackToken", "回调 Token", true),
                     new FieldDef("encodingAesKey", "回调 EncodingAESKey", true))),
-            new Definition(NOTION, "Notion", "/api/v1/oauth/notion/callback", List.of(
+            // Sign-in through an OpenID Connect provider; the redirect URI ends in /api/v1/auth/sso/oidc/callback.
+            new Definition(OIDC, "SSO（OIDC）", APP, "/api/v1/auth/sso/oidc/callback", List.of(
+                    new FieldDef("label", "登录页显示名", false, List.of(), "", false),
+                    new FieldDef("issuer", "Issuer（如 https://accounts.google.com）", false),
+                    new FieldDef("clientId", "Client ID", false),
+                    new FieldDef("clientSecret", "Client Secret", true),
+                    new FieldDef("scopes", "Scope", false, List.of(), "openid email profile", false))),
+            new Definition(NOTION, "Notion", APP, "/api/v1/oauth/notion/callback", List.of(
                     new FieldDef("clientId", "OAuth Client ID", false),
                     new FieldDef("clientSecret", "OAuth Client Secret", true))),
-            new Definition(ATLASSIAN, "Atlassian（Jira Cloud）", "/api/v1/oauth/atlassian/callback", List.of(
+            new Definition(WECHAT_MP, "微信公众号", APP, null, List.of(
+                    new FieldDef("appId", "AppID", false),
+                    new FieldDef("appSecret", "AppSecret", true),
+                    new FieldDef("token", "服务器 Token", true),
+                    new FieldDef("encodingAesKey", "EncodingAESKey（安全模式）", true, List.of(), null, false))),
+            new Definition(QQ_BOT, "QQ 机器人", APP, null, List.of(
+                    new FieldDef("appId", "AppID", false),
+                    new FieldDef("secret", "Secret", true),
+                    new FieldDef("token", "Webhook Token", true))),
+            new Definition(SLACK, "Slack", APP, null, List.of(
+                    new FieldDef("botToken", "Bot Token", true),
+                    new FieldDef("verificationToken", "Verification Token", true, List.of(), null, false),
+                    new FieldDef("signingSecret", "Signing Secret", true, List.of(), null, false))),
+            new Definition(WECHAT_PERSONAL, "微信（个人）", APP, null, List.of(
+                    new FieldDef("gatewayUrl", "网关地址", false),
+                    new FieldDef("gatewayToken", "网关 Token", true))),
+            new Definition(QQ_PERSONAL, "QQ（个人）", APP, null, List.of(
+                    new FieldDef("gatewayUrl", "网关地址", false),
+                    new FieldDef("gatewayToken", "网关 Token", true))),
+            new Definition(ATLASSIAN, "Atlassian（Jira Cloud）", APP, "/api/v1/oauth/atlassian/callback", List.of(
                     new FieldDef("clientId", "Client ID", false),
                     new FieldDef("clientSecret", "Client Secret", true))),
-            new Definition(CONFLUENCE, "Confluence", null, List.of(
+            new Definition(CONFLUENCE, "Confluence", APP, null, List.of(
                     new FieldDef("url", "站点地址", false))));
+
+    /** The office suites: what the office-software page lists, and what the organisation can follow. */
+    public static List<String> suiteKeys() {
+        return DEFINITIONS.stream().filter(d -> SUITE.equals(d.kind())).map(Definition::key).toList();
+    }
 
     /**
      * Live connection state reported by whatever runs an integration (Feishu's long connection), per company; not
@@ -103,12 +158,15 @@ public class IntegrationService {
     private final SystemSettingStore store;
     private final SecretCipher cipher;
     private final ApplicationEventPublisher publisher;
+    private final ChannelModeService modes;
     private final Map<String, Status> statuses = new ConcurrentHashMap<>();
 
-    public IntegrationService(SystemSettingStore store, SecretCipher cipher, ApplicationEventPublisher publisher) {
+    public IntegrationService(SystemSettingStore store, SecretCipher cipher, ApplicationEventPublisher publisher,
+                              ChannelModeService modes) {
         this.store = store;
         this.cipher = cipher;
         this.publisher = publisher;
+        this.modes = modes;
     }
 
     /** Every integration, for administrators; {@code baseUrl} is how this server is reached, for callback URLs. */
@@ -139,7 +197,7 @@ public class IntegrationService {
         boolean enabled = request.enabled() != null ? request.enabled() : "true".equals(all.get(name(key, "enabled")));
         if (enabled) {
             for (FieldDef f : d.fields()) {
-                if (next.get(f.key()) == null && f.defaultValue() == null) {
+                if (f.required() && next.get(f.key()) == null) {
                     throw new IllegalArgumentException(f.label() + " is required to enable " + d.name());
                 }
             }
@@ -159,9 +217,9 @@ public class IntegrationService {
         Definition d = definition(key);
         Map<String, String> all = store.all();
         for (FieldDef f : d.fields()) {
-            if (f.defaultValue() == null && blank(all.get(name(key, f.key()))) == null) {
+            if (f.required() && blank(all.get(name(key, f.key()))) == null) {
                 throw new IllegalArgumentException(f.label() + " is required to enable " + d.name()
-                        + "; fill it in under Connections first");
+                        + "; fill it in under " + (SUITE.equals(d.kind()) ? "Office suites" : "Connections") + " first");
             }
         }
         store.put(name(key, "enabled"), "true");
@@ -175,7 +233,7 @@ public class IntegrationService {
         Map<String, String> all = store.all();
         Definition d = definition(key);
         return "true".equals(all.get(name(key, "enabled")))
-                && d.fields().stream().allMatch(f -> f.defaultValue() != null || blank(all.get(name(key, f.key()))) != null);
+                && d.fields().stream().allMatch(f -> !f.required() || blank(all.get(name(key, f.key()))) != null);
     }
 
     /** A field's value (secrets decrypted) when the integration is ready, else empty. */
@@ -240,14 +298,18 @@ public class IntegrationService {
             return new IntegrationDto.Field(f.key(), f.label(), f.secret(), f.secret() ? null : shown, shown != null, f.options());
         }).toList();
         boolean enabled = "true".equals(all.get(name(d.key(), "enabled")));
-        boolean configured = fields.stream().allMatch(IntegrationDto.Field::set);
+        boolean configured = d.fields().stream().allMatch(f -> !f.required()
+                || blank(all.get(name(d.key(), f.key()))) != null || f.defaultValue() != null);
         String callback = d.callbackPath(); // WeCom's ends in the company: one URL per company, in its own app
-        if (WECOM.equals(d.key()) && callback != null) {
-            callback = callback + "/" + com.superagent.core.tenant.TenantContext.require();
+        String company = com.superagent.core.tenant.TenantContext.current().orElse(null);
+        if ((WECOM.equals(d.key()) || DINGTALK.equals(d.key())) && callback != null && company != null) {
+            callback = callback + "/" + company;
         }
-        return new IntegrationDto(d.key(), d.name(), enabled, configured,
+        boolean channel = modes.isChannel(d.key());
+        return new IntegrationDto(d.key(), d.name(), d.kind(), enabled, configured,
                 callback == null ? null : trimSlash(baseUrl) + callback,
-                enabled ? status(d.key()) : null, enabled ? lastError(d.key()) : null, fields);
+                enabled ? status(d.key()) : null, enabled ? lastError(d.key()) : null, fields,
+                channel ? modes.mode(d.key()) : null, channel ? modes.supportedModes(d.key()) : List.of());
     }
 
     private static Definition definition(String key) {

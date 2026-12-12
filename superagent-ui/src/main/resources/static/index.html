@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title data-i18n="title.app">SuperAgent · AI collaborative work system for companies</title>
+  <title data-i18n="title.app">OryxWork · AI collaborative work system for companies</title>
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
@@ -102,7 +102,7 @@
       </div>
       <div class="messages" id="messages">
         <div class="empty-state" id="emptyState">
-          <img class="empty-state__logo" src="/superagent-logo.png" alt="" aria-hidden="true" />
+          <img class="empty-state__logo" src="/oryxwork-logo.png" alt="" aria-hidden="true" />
           <p data-i18n="chat.empty">Start a new conversation and work with SuperAgent.</p>
         </div>
       </div>
@@ -220,6 +220,17 @@
         </div>
         <!-- The message stream: what Feishu / DingTalk brought to the user's SuperAgent, and what it did with each. -->
         <div id="todoMessages" hidden>
+          <!-- Events: messages grouped into the thing they are about, with the owner's corrections. -->
+          <div class="ib-clusters-head">
+            <span class="ib-clusters-title" data-i18n="ib.clustersTitle">Events</span>
+            <span class="ib-clusters-hint" data-i18n="ib.clustersHint">Messages about the same conversation. Mark one as noise, reopen it, put it aside, or finish it.</span>
+          </div>
+          <table class="ctable ib-clusters">
+            <colgroup><col /><col class="ib-c-state" /><col class="ib-c-count" /><col class="ib-c-time" /><col class="ib-c-actions" /></colgroup>
+            <thead><tr><th data-i18n="ib.colCluster">Event</th><th data-i18n="ib.colState">State</th><th data-i18n="ib.colCount">Messages</th><th class="ib-time" data-i18n="ib.colActivity">Last activity</th><th class="ctable__actions-col"></th></tr></thead>
+            <tbody id="ibClusters"></tbody>
+          </table>
+          <p class="kb-empty" id="ibClustersEmpty" data-i18n="ib.clustersEmpty" hidden>No events yet.</p>
           <div class="ib-bar">
             <select id="ibFilterPriority" aria-label="Priority"></select>
             <select id="ibFilterHandling" aria-label="Handling"></select>
@@ -519,8 +530,6 @@
 
     <!-- Administration: one sidebar for every admin page, current and future. -->
     <aside class="admin-side" id="adminSide" hidden>
-      <button type="button" class="admin-side__toggle" id="adminSideToggle" aria-expanded="true"
-              data-i18n-title="nav.collapse" title="Collapse"><span aria-hidden="true">«</span></button>
       <nav class="nav" aria-label="Administration">
         <div class="nav__group" data-group="users">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span><span class="nav__caret" aria-hidden="true"></span></button>
@@ -549,8 +558,9 @@
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.settings">System Settings</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Basic</span></a>
-            <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login</span></a>
-            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement</span></a>
+            <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login settings</span></a>
+            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
+            <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
             <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.settingsWorkers">Workers</span></a>
@@ -558,6 +568,9 @@
         </div>
       </nav>
     </aside>
+    <!-- The sidebar's fold handle rides the divider, vertically centred: no header row of its own. -->
+    <button type="button" class="admin-side__toggle" id="adminSideToggle" aria-expanded="true"
+            data-i18n-title="nav.collapse" title="Collapse"><span aria-hidden="true">«</span></button>
 
     <!-- Token usage, the raw cost of model runs: my own (avatar menu → My usage), or the company's (Admin → Analytics →
          Usage, with a breakdown by person). This month by default; the detail in two kinds, agents and tasks. -->
@@ -731,6 +744,7 @@
             </select></label>
           <label class="field" id="auditActorField"><span data-i18n="au.filterActor">Person</span>
             <input type="search" id="auditActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
+          <button type="button" class="btn btn--sm" id="auditExport" data-i18n="au.export">Export CSV</button>
         </div>
         <div class="us-scroll">
           <table class="ctable">
@@ -754,7 +768,10 @@
     <section class="admin" data-pane="users" aria-label="Users" hidden>
       <div class="admin__head">
         <h2 class="admin__title" data-i18n="users.title">Users</h2>
-        <button class="btn btn--primary" id="addUserBtn" type="button" data-i18n="users.add">+ Add User</button>
+        <div class="admin__head-actions">
+          <button class="btn" id="inviteMemberBtn" type="button" data-i18n="users.invite">Invite by link</button>
+          <button class="btn btn--primary" id="addUserBtn" type="button" data-i18n="users.add">+ Add User</button>
+        </div>
       </div>
       <div class="admin__body">
         <div>
@@ -783,14 +800,20 @@
         </div>
         <div class="org-toolbar">
           <span class="org-synced" id="orgSynced"></span>
+          <button type="button" class="btn btn--sm" id="orgSuiteBtn" data-i18n="org.syncSettings">Sync settings</button>
           <button type="button" class="btn btn--sm" id="orgSyncBtn" hidden data-i18n="org.syncNow">Sync now</button>
           <button type="button" class="btn btn--sm" id="orgManualBtn" hidden data-i18n="org.backToManual">Switch back to manual</button>
           <button type="button" class="btn btn--primary btn--sm" id="orgNewDept" hidden data-i18n="org.newDept">+ New department</button>
         </div>
       </div>
       <p class="admin__sub" id="orgSub" data-i18n="org.sub">Departments, members and direct managers.</p>
+      <div class="model-tabs org-tabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-org-tab="members" data-i18n="org.tabMembers">Members</button>
+        <button type="button" class="model-tab" data-org-tab="pending"><span data-i18n="org.tabPending">Pending</span><span class="org-tabs__count" id="orgPendingCount" hidden></span></button>
+        <button type="button" class="model-tab" data-org-tab="conflicts"><span data-i18n="org.tabConflicts">Conflicts</span><span class="org-tabs__count" id="orgConflictCount" hidden></span></button>
+      </div>
       <div class="admin__body">
-        <div class="org-layout">
+        <div class="org-layout" id="orgMembersPane">
           <div class="org-panel org-panel--tree">
             <div class="org-panel__head">
               <b data-i18n="org.departments">Departments</b>
@@ -828,6 +851,57 @@
             </div>
           </div>
         </div>
+        <div id="orgPendingPane" hidden>
+          <div class="org-panel">
+            <div class="org-panel__head">
+              <b data-i18n="org.pendingTitle">Waiting for activation</b>
+              <span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="org.pendingHint">New people from the directory wait here; an account is made when you activate them.</span></span>
+              <div class="org-panel__actions">
+                <input type="search" id="orgPendingSearch" class="org-search" data-i18n-ph="org.searchPerson" aria-label="Search people" />
+                <button type="button" class="btn btn--sm" id="orgActivateSelected" data-i18n="org.activateSelected" hidden>Activate selected</button>
+                <button type="button" class="btn btn--sm" id="orgActivateAll" data-i18n="org.activateAll">Activate all</button>
+              </div>
+            </div>
+            <div class="org-table-wrap">
+              <table class="ctable org-table">
+                <thead>
+                  <tr>
+                    <th class="org-table__check"><input type="checkbox" id="orgPendingAll" aria-label="Select all" /></th>
+                    <th data-i18n="org.name">Name</th>
+                    <th data-i18n="org.phone">Phone</th>
+                    <th data-i18n="org.department">Department</th>
+                    <th data-i18n="org.jobTitle">Title</th>
+                    <th data-i18n="org.manager">Direct manager</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="orgPendingRows"></tbody>
+              </table>
+              <p class="admin__empty" id="orgPendingEmpty" hidden></p>
+            </div>
+          </div>
+        </div>
+        <div id="orgConflictPane" hidden>
+          <div class="org-panel">
+            <div class="org-panel__head">
+              <b data-i18n="org.conflictTitle">What the sync could not settle</b>
+              <span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="org.conflictHint">People the directory could not match to an account: a same-name account, a different phone, a manager or department that isn't there. Bind them to the right account, or ignore them.</span></span>
+            </div>
+            <div class="org-table-wrap">
+              <table class="ctable org-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="org.name">Name</th>
+                    <th data-i18n="org.conflictIssue">Issue</th>
+                    <th data-i18n="org.conflictAction">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="orgConflictRows"></tbody>
+              </table>
+              <p class="admin__empty" id="orgConflictEmpty" hidden></p>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -837,9 +911,8 @@
       <h3 class="org-drawer__title" data-i18n="org.drawerTitle">Edit member</h3>
       <p class="org-drawer__who" id="orgDrawerWho"></p>
       <div class="org-field">
-        <label data-i18n="org.memberOf">Departments</label>
+        <span class="org-field__label"><span data-i18n="org.memberOf">Departments</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="org.primaryHint">Visibility and notifications follow the primary department (★).</span></span></span>
         <div class="org-multi" id="orgDrawerDepts"></div>
-        <p class="org-field__hint" data-i18n="org.primaryHint">Visibility and notifications follow the primary department (★).</p>
       </div>
       <div class="org-field">
         <label for="orgDrawerTitle" data-i18n="org.jobTitle">Title</label>
@@ -875,6 +948,30 @@
         <div class="org-drawer__actions">
           <button type="button" class="btn btn--primary" id="orgDeptSave" data-i18n="org.save">Save</button>
           <button type="button" class="btn" id="orgDeptCancel" data-i18n="org.cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Which office suite the organisation follows, and whether it syncs by itself. -->
+    <div class="org-modal" id="orgSuiteModal" hidden>
+      <div class="org-modal__card">
+        <h3 class="org-modal__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
+        <label class="org-field"><span data-i18n="suite.label">Office suite</span>
+          <select id="orgSuiteProvider">
+            <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
+            <option value="feishu">飞书 / Lark</option>
+            <option value="dingtalk">钉钉</option>
+            <option value="wecom">企业微信</option>
+          </select></label>
+        <label class="check-field" id="orgSuiteAutoField" hidden><input type="checkbox" id="orgSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
+        <p class="org-field__hint" id="orgSuiteStatus"></p>
+        <div class="org-field" id="orgSuiteRunsField" hidden>
+          <span data-i18n="suite.history">Recent syncs</span>
+          <div class="org-runs" id="orgSuiteRuns"></div>
+        </div>
+        <div class="org-drawer__actions">
+          <button type="button" class="btn btn--primary" id="orgSuiteSave" data-i18n="org.save">Save</button>
+          <button type="button" class="btn" id="orgSuiteCancel" data-i18n="org.cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -1287,15 +1384,32 @@
         </div>
       </div>
       <div class="admin__body settings-body">
+        <div class="model-tabs page-tabs login-tabs" id="loginTabs" role="tablist">
+          <button type="button" class="model-tab is-active" role="tab" aria-selected="true"
+                  data-login-tab="methods" data-i18n="lc.tabMethods">Sign-in methods</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-login-tab="sms" data-i18n="lc.tabSms">SMS</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-login-tab="codes" data-i18n="lc.tabCodes">Code limits</button>
+        </div>
         <form class="settings-form" id="loginConfigForm">
+          <div class="login-panel" data-login-panel="methods">
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secMethods">Sign-in methods</h3>
             <label class="check-field"><input type="checkbox" id="lcPasswordEnabled" checked />
               <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
             <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" />
               <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
+            <label class="check-field"><input type="checkbox" id="lcForceSso" />
+              <span data-i18n="lc.ssoForced">Only allow SSO sign-in</span></label>
+            <label class="check-field"><input type="checkbox" id="lcForceMfa" />
+              <span data-i18n="lc.mfaForced">Require two-step verification for everyone</span></label>
+            <p class="field-hint" data-i18n="lc.mfaForcedHint">People without an authenticator app set one up the next time they sign in; nobody is locked out.</p>
+            <p class="field-hint" data-i18n="lc.ssoForcedHint">When on, password and phone sign-in are refused for everyone. Configure at least one SSO method (WeCom / Feishu / DingTalk / OIDC) first.</p>
             <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
           </section>
+          </div>
+          <div class="login-panel" data-login-panel="sms" hidden>
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
             <div class="field-row">
@@ -1316,6 +1430,8 @@
             </div>
             <p class="field-hint" id="lcCredHint"></p>
           </section>
+          </div>
+          <div class="login-panel" data-login-panel="codes" hidden>
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secRules">Verification code limits</h3>
             <div class="field-row">
@@ -1327,7 +1443,7 @@
                 <input type="number" id="lcDailyLimit" min="1" max="100" step="1" value="10" /></label>
             </div>
           </section>
-          <p class="field-hint"><a href="#audit" id="lcHistoryLink" data-i18n="lc.historyLink">See the change history in the audit log</a></p>
+          </div>
           <p class="field-hint kb-modal__error" id="lcError" hidden></p>
           <div class="settings-actions">
             <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
@@ -1355,6 +1471,91 @@
           <tbody id="intRows"></tbody>
         </table>
 
+      </div>
+    </section>
+
+    <section class="admin" data-pane="office-suites" aria-label="Office suites" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="suite.pageTitle">Office suites</h2>
+          <p class="admin__sub" data-i18n="suite.pageSub">The company's office software: its app credentials, and what the organisation follows.</p>
+        </div>
+      </div>
+      <div class="admin__body">
+        <div class="model-tabs page-tabs office-tabs" id="officeTabs" role="tablist">
+          <button type="button" class="model-tab is-active" role="tab" aria-selected="true"
+                  data-office-tab="suites" data-i18n="suite.tabSuites">Office suites</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-office-tab="messages" data-i18n="suite.tabMessages">Messages</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-office-tab="bindings" data-i18n="suite.tabBindings">Chat bindings</button>
+          <button type="button" class="model-tab" role="tab" aria-selected="false"
+                  data-office-tab="compliance" data-i18n="suite.tabCompliance">Retention and export</button>
+        </div>
+
+        <div class="office-panel" data-office-panel="suites">
+          <div class="suite-grid" id="suitePanels"></div>
+        </div>
+
+        <div class="office-panel" data-office-panel="messages" hidden>
+          <section class="settings-card" aria-labelledby="channelApprovalsTitle">
+            <h3 id="channelApprovalsTitle" data-i18n="chan.approvals">Messages waiting for approval</h3>
+            <p class="admin__sub" data-i18n="chan.approvalsSub">A proactive message an agent wants to put on a channel waits here until an administrator approves it.</p>
+            <div id="channelApprovalRows"></div>
+            <p class="admin__empty" id="channelApprovalsEmpty" data-i18n="chan.noApprovals" hidden>Nothing is waiting.</p>
+          </section>
+
+          <section class="settings-card" aria-labelledby="channelSendTitle">
+            <h3 id="channelSendTitle" data-i18n="chan.send">Send a message</h3>
+            <p class="admin__sub" data-i18n="chan.sendHint">Attachments are Files ids, comma-separated. Feishu and WeCom send them; DingTalk does not yet.</p>
+            <form class="channel-form" id="channelSendForm">
+              <label><span data-i18n="chan.owner">Recipient user id</span><input id="csOwner" required></label>
+              <label><span data-i18n="chan.channel">Channel</span><select id="csChannel"></select></label>
+              <label><span data-i18n="chan.text">Text</span><textarea id="csText" rows="2"></textarea></label>
+              <label><span data-i18n="chan.files">Attachment file ids (comma-separated)</span><input id="csFiles"></label>
+              <label><span data-i18n="chan.format">Format</span><select id="csFormat">
+                <option value="text" data-i18n="chan.formatText">Text</option>
+                <option value="markdown" data-i18n="chan.formatMarkdown">Markdown</option>
+                <option value="card" data-i18n="chan.formatCard">Card</option>
+              </select></label>
+              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.sendBtn">Send</button>
+            </form>
+          </section>
+        </div>
+
+        <div class="office-panel" data-office-panel="bindings" hidden>
+          <section class="settings-card" aria-labelledby="channelBindingsTitle">
+            <h3 id="channelBindingsTitle" data-i18n="chan.bindings">Chats bound to projects</h3>
+            <p class="admin__sub" data-i18n="chan.bindingsSub">Messages in a bound chat feed that project's inbox.</p>
+            <div id="channelBindingRows"></div>
+            <p class="admin__empty" id="channelBindingsEmpty" data-i18n="chan.noBindings" hidden>No chat is bound yet.</p>
+            <form class="channel-form" id="channelBindingForm">
+              <label><span data-i18n="chan.channel">Channel</span><select id="cbChannel"></select></label>
+              <label><span data-i18n="chan.chatId">Chat id</span><input id="cbChat" required></label>
+              <label><span data-i18n="chan.projectId">Project id</span><input id="cbProject" required></label>
+              <label><span data-i18n="chan.robotWebhook">Group robot webhook (optional)</span><input id="cbWebhook"></label>
+              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.bind">Bind</button>
+            </form>
+          </section>
+        </div>
+
+        <div class="office-panel" data-office-panel="compliance" hidden>
+          <section class="settings-card" aria-labelledby="channelComplianceTitle">
+            <h3 id="channelComplianceTitle" data-i18n="chan.compliance">Retention and export</h3>
+            <p class="admin__sub" data-i18n="chan.complianceSub">Received messages are cleared after the retention period; an export is written to the audit log.</p>
+            <form class="channel-form" id="channelRetentionForm">
+              <label><span data-i18n="chan.retentionDays">Retention (days)</span><input id="crDays" type="number" min="1" required></label>
+              <button type="submit" class="btn btn--primary btn--sm" data-i18n="chan.saveRetention">Save</button>
+            </form>
+            <form class="channel-form" id="channelExportForm">
+              <label><span data-i18n="chan.from">From</span><input id="ceFrom" type="datetime-local" required></label>
+              <label><span data-i18n="chan.to">To</span><input id="ceTo" type="datetime-local" required></label>
+              <label><span data-i18n="chan.ownerOptional">User id (optional)</span><input id="ceOwner"></label>
+              <button type="submit" class="btn btn--sm" data-i18n="chan.export">Export</button>
+            </form>
+            <p class="admin__sub" id="channelExportHint" hidden></p>
+          </section>
+        </div>
       </div>
     </section>
 
@@ -1389,7 +1590,7 @@
                   <div class="logo-setting__actions">
                     <label class="btn btn--sm"><span data-i18n="settings.logoUpload">Upload logo</span>
                       <input type="file" id="sfLogoInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
-                    <button type="button" class="link-btn link-btn--muted" id="sfLogoReset" data-i18n="settings.logoReset" hidden>Use SuperAgent's logo</button>
+                    <button type="button" class="link-btn link-btn--muted" id="sfLogoReset" data-i18n="settings.logoReset" hidden>Use OryxWork's logo</button>
                   </div>
                 </div>
               </div>
@@ -1408,21 +1609,32 @@
               <label class="check-field" id="sfSuiteAutoField" hidden><input type="checkbox" id="sfSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
               <p class="field-hint" id="sfSuiteStatus"></p>
             </section>
+            <section class="settings-card" id="sfOwnerCard">
+              <h3 class="settings-card__title"><span data-i18n="settings.ownerTitle">Company owner</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.ownerHint">The owner is the company's super administrator: only they can grant administrators and transfer ownership. The owner cannot be disabled, deleted or demoted; transfer it instead.</span></span></h3>
+              <p class="field-hint" id="sfOwnerName"></p>
+              <div id="sfOwnerTransfer" hidden>
+                <label class="field"><span data-i18n="settings.ownerNew">New owner</span>
+                  <select id="sfOwnerSelect"></select></label>
+                <button type="button" class="btn btn--sm" id="sfOwnerTransferBtn" data-i18n="settings.ownerTransfer">Transfer ownership</button>
+              </div>
+            </section>
+            <section class="settings-card" id="sfStatusCard">
+              <h3 class="settings-card__title"><span data-i18n="settings.statusTitle">Company status and quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.statusHint">Set by the platform system and shown here read-only: accounts, running tasks and the month's model tokens.</span></span></h3>
+              <dl class="suite-panel__fields" id="sfStatusList"></dl>
+            </section>
           </div>
           <div class="settings-panel" data-settings-panel="quota" hidden>
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="quota.settingsTitle">Monthly quota</h3>
-              <label class="field"><span data-i18n="quota.defaultLabel">Each person's monthly quota (USD)</span>
+              <label class="field"><span class="field__label"><span data-i18n="quota.defaultLabel">Each person's monthly quota (USD)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="quota.defaultHint">Applies to everyone, admins included, unless set apart for someone under Users. Used up: no new chats or tasks until the 1st; what's running finishes. 0 = no limit; 500 to start with.</span></span></span>
                 <input type="number" id="sfUserQuota" min="0" step="1" data-i18n-ph="quota.defaultPh" /></label>
-              <label class="field"><span data-i18n="settings.displayCurrency">Currency for usage amounts</span>
+              <label class="field"><span class="field__label"><span data-i18n="settings.displayCurrency">Currency for usage amounts</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.displayCurrencyHint">Usage pages and task costs show amounts in this currency; they are kept in USD and converted at this rate.</span></span></span>
                 <select id="sfDisplayCurrency">
                   <option value="USD">USD ($)</option>
                   <option value="CNY">CNY (¥)</option>
                 </select></label>
               <label class="field" id="sfCnyRateField" hidden><span data-i18n="settings.cnyRate">CNY per USD</span>
                 <input type="number" id="sfCnyRate" min="0" step="0.0001" /></label>
-              <p class="field-hint" data-i18n="settings.displayCurrencyHint">Usage pages and task costs show amounts in this currency; they are kept in USD and converted at this rate.</p>
-              <p class="field-hint" data-i18n="quota.defaultHint">Applies to everyone, admins included, unless set apart for someone under Users. Used up: no new chats or tasks until the 1st; what's running finishes. 0 = no limit; 500 to start with.</p>
             </section>
           </div>
           <div class="settings-panel" data-settings-panel="models" hidden>
@@ -1483,6 +1695,15 @@
                 <input type="time" id="sfInboxDigest" step="60" /></label>
               <label class="check-field"><input type="checkbox" id="sfInboxUpgradeNotify" /><span class="field__label"><span data-i18n="settings.inboxUpgradeNotify">A private message is at least a notice</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeNotifyHint">Even when SuperAgent judges a private message routine, it won't file it away silently: it tells you at least once. Turn off to let it stay a record.</span></span></span></label>
               <label class="check-field"><input type="checkbox" id="sfInboxUpgradeTodo" /><span class="field__label"><span data-i18n="settings.inboxUpgradeTodo">A request with a deadline is at least a to-do</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeTodoHint">When a message asks you to do something and names a deadline, SuperAgent records at least a to-do, whatever else it decides.</span></span></span></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedKeywords">Blocked keywords (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedKeywordsHint">Messages containing one of these words are filtered out before triage; the original is still stored and can be replayed.</span></span></span>
+                <input id="sfInboxBlockedKeywords" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedSources">Blocked sources (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedSourcesHint">Channel keys such as feishu, dingtalk, wecom; every message from them is filtered out.</span></span></span>
+                <input id="sfInboxBlockedSources" /></label>
+              <label class="check-field"><input type="checkbox" id="sfInboxAutoTask" /><span class="field__label"><span data-i18n="settings.inboxAutoTask">Propose a task when a message asks for work</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskHint">A message that clearly asks the owner to do something becomes a to-do marked as a possible task, with the original attached. Nothing is created until the owner or their SuperAgent turns it into a task.</span></span></span></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskKeywords">Words that mean work (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskKeywordsHint">A message containing one of these words counts as asking for work. Only urgent and important messages are considered.</span></span></span>
+                <input id="sfInboxAutoTaskKeywords" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskMax">At most this many task proposals a day</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskMaxHint">One proposal per conversation, and no more than this many per person per day, so a busy group cannot flood the to-do page.</span></span></span>
+                <input id="sfInboxAutoTaskMax" type="number" min="1" max="50" /></label>
             </section>
           </div>
           <div class="settings-form__actions" id="settingsActions">
@@ -1621,11 +1842,15 @@
 
     <section class="admin admin--center" data-pane="placeholder" aria-label="Coming soon" hidden>
       <div class="placeholder">
-        <img class="placeholder__logo" src="/superagent-logo.png" alt="" aria-hidden="true" />
+        <img class="placeholder__logo" src="/oryxwork-logo.png" alt="" aria-hidden="true" />
         <p id="placeholderText" data-i18n="placeholder.default">Coming soon.</p>
       </div>
     </section>
   </div>
+
+  <footer class="app-foot" id="appFoot">
+    <span class="app-foot__brand">OryxWork<span data-i18n="app.footTagline">企业 AI 协作办公平台</span></span>
+  </footer>
 
   <div class="drawer" id="rqDrawer" hidden>
     <div class="drawer__backdrop" data-close></div>
@@ -1743,6 +1968,8 @@
     <div class="modal__backdrop" data-close></div>
     <form class="modal__card" id="intForm">
       <h3 class="modal__title" id="intModalTitle"></h3>
+      <label class="field" id="intModeField" hidden><span data-i18n="int.mode">Connection mode</span>
+        <select id="intMode"></select></label>
       <div class="conn-section" id="intFields"></div>
       <label class="field" id="intCallbackField"><span data-i18n="int.callback">Callback URL</span>
         <input type="text" id="intCallback" readonly />
@@ -1931,6 +2158,48 @@
           <div class="account-actions"><button type="submit" class="btn btn--primary" data-i18n="account.change">Change password</button></div>
         </div>
       </form>
+      <section class="account-section" id="acTokensSection">
+        <h4 class="account-section__title" data-i18n="account.tokens">Access tokens</h4>
+        <p class="field-hint" data-i18n="account.tokensHint">For scripts and MCP clients. The secret is shown once; anyone holding it acts as you until it expires or you revoke it.</p>
+        <div class="token-list" id="acTokenList"></div>
+        <p class="field-hint kb-modal__error" id="acTokenError" hidden></p>
+        <div class="account-actions"><button class="btn" type="button" id="acTokenCreate" data-i18n="account.createToken">Create token</button></div>
+      </section>
+      <section class="account-section" id="acSessionsSection">
+        <h4 class="account-section__title" data-i18n="account.sessions">Signed-in devices</h4>
+        <p class="field-hint" data-i18n="account.sessionsHint">Sign out a device you don't recognise; changing your password signs out all of them.</p>
+        <div class="token-list" id="acSessionList"></div>
+        <div class="account-actions"><button class="btn" type="button" id="acRevokeOthers" data-i18n="account.signOutOthers">Sign out other devices</button></div>
+      </section>
+      <section class="account-section" id="acMfaSection">
+        <h4 class="account-section__title" data-i18n="account.mfa">Two-step verification</h4>
+        <p class="field-hint" id="acMfaStatus"></p>
+        <div id="acMfaSetup" hidden>
+          <p class="field-hint" data-i18n="account.mfaScan">Add this secret to your authenticator app, or open the link on that device:</p>
+          <div class="token-row token-row--secret">
+            <input type="text" readonly id="acMfaSecret" class="token-row__secret" />
+            <button type="button" class="btn btn--sm" id="acMfaCopy" data-i18n="account.copy">Copy</button>
+          </div>
+          <p class="field-hint" id="acMfaUri" style="word-break:break-all"></p>
+          <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
+            <input type="text" id="acMfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
+          <p class="field-hint kb-modal__error" id="acMfaError" hidden></p>
+          <div class="account-actions"><button type="button" class="btn btn--primary" id="acMfaConfirm" data-i18n="account.mfaConfirm">Turn on</button></div>
+          <div id="acMfaRecovery" hidden>
+            <p class="field-hint" data-i18n="account.mfaRecovery">Save these recovery codes; each one works once.</p>
+            <div class="token-list" id="acMfaRecoveryList"></div>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button type="button" class="btn" id="acMfaEnable" data-i18n="account.mfaEnable">Turn on two-step verification</button>
+          <button type="button" class="btn" id="acMfaDisable" data-i18n="account.mfaDisable" hidden>Turn off</button>
+        </div>
+        <div id="acMfaDisableRow" hidden>
+          <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
+            <input type="text" id="acMfaDisableCode" inputmode="numeric" maxlength="10" /></label>
+          <div class="account-actions"><button type="button" class="btn" id="acMfaDisableConfirm" data-i18n="account.mfaDisable">Turn off</button></div>
+        </div>
+      </section>
       </div>
       <!-- Each person's own rule: what SuperAgent may confirm for them. A project can have its own (project settings). -->
       <div data-ac-panel="proxy" hidden>
@@ -1939,6 +2208,26 @@
       </div>
       <div class="modal__actions"><button type="button" class="btn" data-close data-i18n="common.close">Close</button></div>
     </div>
+  </div>
+
+  <div class="modal" id="inviteMemberModal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <form class="modal__card user-modal" id="inviteMemberForm">
+      <h3 class="modal__title" data-i18n="users.inviteTitle">Invite a member</h3>
+      <p class="field-hint" data-i18n="users.inviteHint">They open the link and choose their own password; the account is made then, and the link only works once.</p>
+      <label class="field"><span data-i18n="users.fUsername">Username</span>
+        <input type="text" id="ivUsername" autocomplete="off" required /></label>
+      <label class="field"><span data-i18n="users.fDisplay">Display name</span>
+        <input type="text" id="ivDisplayName" autocomplete="off" /></label>
+      <label class="field"><span data-i18n="users.fPhone">Phone</span>
+        <input type="tel" id="ivPhone" autocomplete="off" data-i18n-ph="users.fPhonePh" /></label>
+      <p class="field-hint kb-modal__error" id="ivError" hidden></p>
+      <div class="token-list" id="ivList"></div>
+      <div class="modal__actions">
+        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn btn--primary" id="ivSubmit" data-i18n="users.inviteCreate">Create link</button>
+      </div>
+    </form>
   </div>
 
   <div class="modal" id="handoverModal" hidden>
@@ -1979,6 +2268,9 @@
       <label class="field" data-for="phone"><span data-i18n="users.fPhone">Phone</span>
         <input type="tel" id="ufPhone" autocomplete="off" data-i18n-ph="users.fPhonePh" />
       </label>
+      <label class="field"><span data-i18n="users.fEmail">Email</span>
+        <input type="email" id="ufEmail" autocomplete="off" data-i18n-ph="users.fEmailPh" />
+      </label>
       <label class="field" data-for="local"><span id="ufPasswordLabel" data-i18n="users.fPassword">Password</span>
         <input type="password" id="ufPassword" autocomplete="new-password" />
       </label>
@@ -1986,6 +2278,7 @@
         <select id="ufRole">
           <option value="USER" data-i18n="users.roleUser">Member</option>
           <option value="ADMIN" data-i18n="users.roleAdmin">Administrator</option>
+          <option value="GUEST" data-i18n="users.roleGuest">Guest (external collaborator)</option>
         </select>
       </label>
       <div class="field" id="ufIdentitiesField" hidden>
@@ -2049,6 +2342,7 @@
           <div>
             <h2 class="admin__title"><span id="projName"></span> <span class="pill proj-state" id="projState"></span></h2>
             <p class="admin__sub" id="projDesc"></p>
+            <p class="admin__sub proj-visibility" id="projVisibility" hidden></p>
           </div>
           <div class="proj-head__actions">
             <button class="btn btn--primary" id="projInviteBtn" type="button" data-i18n="proj.invite">+ Invite</button>
@@ -2145,6 +2439,11 @@
       <h3 class="modal__title" id="projModalTitle"></h3>
       <label class="field"><span data-i18n="proj.name">Name</span><input type="text" id="projFormName" maxlength="80" required /></label>
       <label class="field"><span data-i18n="proj.desc">What it's for</span><textarea id="projFormDesc" rows="3" data-i18n-ph="proj.descPh"></textarea></label>
+      <div class="field" id="projFormDeptsField" hidden>
+        <span data-i18n="proj.visibility">Visible to departments</span>
+        <div class="org-multi" id="projFormDepts"></div>
+        <p class="field-hint" data-i18n="proj.visibilityHint">People in these departments can read the project but change nothing. Empty: members only.</p>
+      </div>
       <p class="field-hint kb-modal__error" id="projFormError" hidden></p>
       <div class="modal__actions proj-modal__actions">
         <button type="button" class="btn proj-modal__archive" id="projFormArchive" data-i18n="proj.archiveProject" hidden>Archive project</button>
@@ -2555,6 +2854,7 @@
   <script src="/js/model-prices.js"></script>
   <script src="/js/api-keys.js"></script>
   <script src="/js/integrations.js"></script>
+  <script src="/js/office-suites.js"></script>
   <script src="/js/file-storage.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/analytics.js"></script>
