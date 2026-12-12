@@ -35,8 +35,17 @@ public class MysqlInboxStore extends AbstractJdbcInboxStore {
               occurred_at   DATETIME(3),
               received_at   DATETIME(3)  NOT NULL,
               updated_at    DATETIME(3)  NOT NULL,
+              msg_kind      VARCHAR(32),
+              event_id      VARCHAR(128),
+              sender_type   VARCHAR(16),
+              mentions      TEXT,
+              reply_to      VARCHAR(128),
+              revised_at    DATETIME(3),
+              recalled_at   DATETIME(3),
+              project_id    VARCHAR(64),
               PRIMARY KEY (company_id, id),
               KEY idx_inbox_pending (company_id, owner, priority, processed, received_at),
+              KEY idx_inbox_project (company_id, project_id, received_at),
               KEY idx_inbox_received (company_id, received_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """,
@@ -91,6 +100,16 @@ public class MysqlInboxStore extends AbstractJdbcInboxStore {
                 + "AND LOWER(table_name) = 'inbox_event' AND LOWER(column_name) = 'handling'", Integer.class);
         if (present == null || present == 0) { // older tables predate SuperAgent handling the inbox
             jdbc.execute("ALTER TABLE inbox_event ADD COLUMN handling VARCHAR(16)");
+        }
+        for (String column : List.of("msg_kind VARCHAR(32)", "event_id VARCHAR(128)", "sender_type VARCHAR(16)",
+                "mentions TEXT", "reply_to VARCHAR(128)", "revised_at DATETIME(3)", "recalled_at DATETIME(3)",
+                "project_id VARCHAR(64)")) {
+            String name = column.substring(0, column.indexOf(' '));
+            Integer has = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA() "
+                    + "AND LOWER(table_name) = 'inbox_event' AND LOWER(column_name) = ?", Integer.class, name);
+            if (has == null || has == 0) { // older tables predate message kinds and lifecycle state
+                jdbc.execute("ALTER TABLE inbox_event ADD COLUMN " + column);
+            }
         }
         Integer requirement = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA() "
                 + "AND LOWER(table_name) = 'inbox_todo' AND LOWER(column_name) = 'requirement'", Integer.class);

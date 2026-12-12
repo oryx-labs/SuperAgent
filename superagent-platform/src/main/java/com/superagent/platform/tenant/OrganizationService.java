@@ -83,14 +83,15 @@ public class OrganizationService {
             throw new IllegalArgumentException("英文名「" + org + "」是保留词，请换一个");
         }
         String password = newPassword();
+        User owner = admin(org, clean, password);
         synchronized (this) {
             if (companies.exists(org)) {
                 throw new ShortNameTakenException(org);
             }
-            companies.create(org, clean);
-            TenantContext.run(org, () -> users.save(admin(org, clean, password)));
+            companies.create(org, clean, owner.id());
+            TenantContext.run(org, () -> users.save(owner));
         }
-        log.info("organization {} ({}) registered", org, clean);
+        log.info("organization {} ({}) registered, owner {}", org, clean, owner.id());
         return new Registered(org, clean, org, password);
     }
 
@@ -101,13 +102,20 @@ public class OrganizationService {
     public synchronized java.util.Optional<String> ensureOperator() {
         String org = Company.DEFAULT_ID;
         if (!companies.exists(org)) {
-            companies.create(org, OPERATOR_NAME);
+            String password = newPassword();
+            User owner = admin(org, OPERATOR_NAME, password);
+            companies.create(org, OPERATOR_NAME, owner.id());
+            TenantContext.run(org, () -> users.save(owner));
+            log.info("platform operator's organization created: {}, owner {}", org, owner.id());
+            return java.util.Optional.of(password);
         }
         if (!TenantContext.call(org, users::listUsers).isEmpty()) {
             return java.util.Optional.empty();
         }
         String password = newPassword();
-        TenantContext.run(org, () -> users.save(admin(org, OPERATOR_NAME, password)));
+        User admin = admin(org, OPERATOR_NAME, password);
+        companies.assignOwnerIfAbsent(org, admin.id());
+        TenantContext.run(org, () -> users.save(admin));
         log.info("platform operator's admin created: organization {}, username {}", org, org);
         return java.util.Optional.of(password);
     }

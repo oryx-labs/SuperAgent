@@ -1,6 +1,25 @@
 // SuperAgent UI — System Settings → Login Configuration (admin).
 "use strict";
 
+// Three views of one form: sign-in methods, SMS provider and verification limits share the same Save.
+const loginTabBar = document.getElementById("loginTabs");
+
+function showLoginTab(tab) {
+  loginTabBar.querySelectorAll("[data-login-tab]").forEach(button => {
+    const on = button.dataset.loginTab === tab;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll("[data-login-panel]").forEach(panel => {
+    panel.hidden = panel.dataset.loginPanel !== tab;
+  });
+}
+
+loginTabBar.addEventListener("click", event => {
+  const button = event.target.closest("[data-login-tab]");
+  if (button) showLoginTab(button.dataset.loginTab);
+});
+
 Object.assign(api, {
   getLoginSettings: () => fetch("/api/v1/settings/login").then(r => r.json()),
   updateLoginSettings: body => fetch("/api/v1/settings/login", {
@@ -16,6 +35,8 @@ const lcel = {
   form: document.getElementById("loginConfigForm"),
   passwordEnabled: document.getElementById("lcPasswordEnabled"),
   phoneEnabled: document.getElementById("lcPhoneEnabled"),
+  forceSso: document.getElementById("lcForceSso"),
+  forceMfa: document.getElementById("lcForceMfa"),
   smsProvider: document.getElementById("lcSmsProvider"),
   signName: document.getElementById("lcSignName"),
   templateCode: document.getElementById("lcTemplateCode"),
@@ -34,6 +55,8 @@ function renderLoginConfig(data) {
   if (!data || !lcel.form) return;
   lcel.passwordEnabled.checked = data.passwordEnabled !== false;
   lcel.phoneEnabled.checked = data.phoneEnabled === true;
+  lcel.forceSso.checked = data.ssoForced === true;
+  lcel.forceMfa.checked = data.mfaForced === true;
   lcel.smsProvider.value = data.smsProvider || "aliyun";
   lcel.signName.value = data.signName || "";
   lcel.templateCode.value = data.loginTemplateCode || "";
@@ -64,7 +87,7 @@ if (lcel.form) {
     e.preventDefault();
     lcel.error.hidden = true;
     lcel.status.textContent = "";
-    if (!lcel.passwordEnabled.checked && !lcel.phoneEnabled.checked) {
+    if (!lcel.passwordEnabled.checked && !lcel.phoneEnabled.checked && !lcel.forceSso.checked) {
       lcel.error.textContent = L("lc.errBothOff");
       lcel.error.hidden = false;
       return;
@@ -74,6 +97,8 @@ if (lcel.form) {
       const body = {
         passwordEnabled: lcel.passwordEnabled.checked,
         phoneEnabled: lcel.phoneEnabled.checked,
+        ssoForced: lcel.forceSso.checked,
+        mfaForced: lcel.forceMfa.checked,
         smsProvider: lcel.smsProvider.value,
         signName: lcel.signName.value.trim(),
         loginTemplateCode: lcel.templateCode.value.trim(),
@@ -92,14 +117,5 @@ if (lcel.form) {
     } finally {
       lcel.saveBtn.disabled = false;
     }
-  });
-}
-
-// The change history now lives in the audit log, narrowed to sign-in configuration changes.
-const lcHistoryLink = document.getElementById("lcHistoryLink");
-if (lcHistoryLink) {
-  lcHistoryLink.addEventListener("click", e => {
-    e.preventDefault();
-    openAudit("login.update");
   });
 }

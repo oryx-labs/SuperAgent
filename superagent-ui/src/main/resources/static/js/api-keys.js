@@ -92,14 +92,24 @@ async function loadApiKeys() {
     akProviders = [];
   }
   ak.importAll.hidden = !akProviders.some(p => p.machineImport); // the built-in company only
-  renderApiKeys();
-  clearTimeout(akCountTimer);
+  // A model sweep runs in the background too: the row says "checking" until its answer is in, so a page opened
+  // mid-check doesn't look idle (or broken).
   if (currentView === "api-keys") {
     try {
-      const checking = await Promise.all(akList.filter(k => k.enabled).map(k => api.apiKeyModelsChecking(k.id).catch(() => false)));
-      if (checking.some(Boolean)) akCountTimer = setTimeout(loadApiKeys, 2000);
-    } catch (e) { /* retain the last completed counts */ }
+      const enabled = akList.filter(k => k.enabled);
+      const flags = await Promise.all(enabled.map(k => api.apiKeyModelsChecking(k.id).catch(() => null)));
+      enabled.forEach((k, i) => {
+        const p = flags[i];
+        if (p && p.checking) {
+          k.checking = true;
+          k.progress = p; // done / total, so the row says how far the check has got
+        }
+      });
+    } catch (e) { /* keep the last known state */ }
   }
+  renderApiKeys();
+  clearTimeout(akCountTimer);
+  if (currentView === "api-keys" && akList.some(k => k.checking)) akCountTimer = setTimeout(loadApiKeys, 2000);
 }
 
 function renderApiKeys() {
@@ -158,9 +168,11 @@ function akRow(k, index) {
   const key = cell(k.keyHint || "••••", "cred-key");
   const status = document.createElement("td");
   const badge = document.createElement("span");
-  const st = akChecking.has(k.id) ? "checking" : (k.status || "unknown");
-  badge.className = "status-badge is-cred-" + (st === "ok" ? "ok" : st === "error" ? "error" : "unknown");
-  badge.textContent = L("apikeys.status." + st);
+  const st = (k.checking || akChecking.has(k.id)) ? "checking" : (k.status || "unknown");
+  badge.className = "status-badge is-cred-" + (st === "ok" ? "ok" : st === "error" ? "error" : st === "checking" ? "checking" : "unknown");
+  badge.textContent = st === "checking" && k.progress && k.progress.total
+      ? L("apikeys.status.checking") + " " + k.progress.done + "/" + k.progress.total
+      : L("apikeys.status." + st);
   if (k.lastError && st === "error") {
     const tip = document.createElement("span");
     tip.className = "cred-tip";
@@ -341,9 +353,11 @@ ak.importAll?.addEventListener("click", async () => {
 
 
 function paintKeyStatus(el, k) {
-  const st = k.status || "unknown";
-  el.className = "status-badge is-cred-" + (st === "ok" ? "ok" : st === "error" ? "error" : "unknown");
-  el.textContent = L("apikeys.status." + st);
+  const st = (k.checking || k.progress || akChecking.has(k.id)) ? "checking" : (k.status || "unknown");
+  el.className = "status-badge is-cred-" + (st === "ok" ? "ok" : st === "error" ? "error" : st === "checking" ? "checking" : "unknown");
+  el.textContent = st === "checking" && k.progress && k.progress.total
+      ? L("apikeys.status.checking") + " " + k.progress.done + "/" + k.progress.total
+      : L("apikeys.status." + st);
   el.title = st === "error" && k.lastError ? k.lastError : "";
 }
 
@@ -501,6 +515,7 @@ async function refreshKeyDetail() {
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = L("models.refreshing");
+  paintKeyStatus(ak.detailStatus, { status: "checking" }); // the checks run in the background: say so meanwhile
   try {
     if (akDetailLocalLogin) {
       akModels = (await api.refreshLocalCodexModels()) || [];
@@ -513,8 +528,12 @@ async function refreshKeyDetail() {
     if (akDetailId !== id) return;
     akModels = models;
     renderKeyModels(providerMap());
-    while (akDetailId === id && await api.apiKeyModelsChecking(id)) {
-      await new Promise(r => setTimeout(r, 2000));
+    // The checks run in the background: poll and say how far they have got (done / total).
+    let st = await api.apiKeyModelsChecking(id).catch(() => null);
+    while (akDetailId === id && st && st.checking) {
+      paintKeyStatus(ak.detailStatus, { status: "checking", progress: st });
+      await new Promise(r => setTimeout(r, 1500));
+      st = await api.apiKeyModelsChecking(id).catch(() => null);
     }
     if (akDetailId !== id) return;
     akModels = (await api.apiKeyModels(id)) || [];
@@ -526,6 +545,7 @@ async function refreshKeyDetail() {
     if (akDetailId === id) {
       btn.disabled = false;
       btn.textContent = label;
+      paintKeyStatus(ak.detailStatus, akList.find(x => x.id === id) || { status: "unknown" });
     }
   }
 }

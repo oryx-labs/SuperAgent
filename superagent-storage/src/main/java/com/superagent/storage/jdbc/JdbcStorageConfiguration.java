@@ -105,6 +105,21 @@ public class JdbcStorageConfiguration {
         UserIdentityStore mysqlUserIdentityStore(JdbcTemplate mysqlJdbcTemplate) {
             return new MysqlUserIdentityStore(mysqlJdbcTemplate);
         }
+
+        @Bean
+        com.superagent.core.token.ApiTokenStore mysqlApiTokenStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlApiTokenStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
+        com.superagent.core.invitation.InvitationStore mysqlInvitationStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlInvitationStore(mysqlJdbcTemplate);
+        }
+
+        @Bean
+        com.superagent.core.mfa.MfaStore mysqlMfaStore(JdbcTemplate mysqlJdbcTemplate) {
+            return new MysqlMfaStore(mysqlJdbcTemplate);
+        }
     }
 
     /** ClickHouse, for the analytics tables only (see the class comment). */

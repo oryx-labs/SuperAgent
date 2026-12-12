@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SuperAgent 连接器（Connectors）设计与现状</title>
+<title>OryxWork 连接器（Connectors）设计与现状</title>
 <style>
 :root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
 *{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
@@ -23,7 +23,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>连接器（Connectors）设计与现状</h1>
-<blockquote>版本：2026-12-04 · 状态：第一版已实现（两页、必须/可选、OAuth 授权、启停）· 相关：<a href="superagent-requirement-mcp.html">需求空间接入外部需求系统</a>、<a href="superagent-knowledge.html">资料检索方案</a></blockquote>
+<blockquote>版本：2026-12-04 · 修订 1.1 · 状态：第一版已实现（两页、必须/可选、OAuth 授权、启停）· 相关：<a href="superagent-requirements.html">需求空间（外部来源）</a>、<a href="superagent-knowledge.html">资料检索方案</a></blockquote>
 
 <p>连接器是 SuperAgent 接入外部系统的唯一入口：代码托管、文档、办公协作、数据库，以及公司自己部署的 MCP 服务。Agent 通过连接器使用这些系统，而不是各接各的。</p>
 <p>这一版的核心决定只有一句：<b>配置是管理员的事，员工只做「连接」这一个动作。</b></p>
@@ -38,11 +38,63 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </table></div>
 <p>两个页面用的是同一份连接器数据，职责不重叠：员工页只有「连自己」，管理员页只有「配系统」。</p>
 
-<h2>二、核心概念</h2>
-<h3>2.1 连接器</h3>
+<h2>二、功能说明与验证</h2>
+<p>这一节只写最终是什么样、哪些连接器已经能用，以及照着就能做的验证步骤；机制、数据模型与接口清单在后面各节。</p>
+
+<h3>2.1 功能是什么样</h3>
+<p><b>员工（Resources → Connectors）。</b>一张表，四列：连接器、类型、状态、操作。类型只有「必须 / 可选」两种，决定这件事发生在谁身上；顶部按分类分标签（全部、代码托管、文档与知识、办公协作、基础设施、平台、其他），标签后面跟数量，某个分类没有连接器时那一个标签不出现。停用的连接器在员工页整行不出现，接口里还带着（<code>enabled=false</code>）。</p>
+<p>状态只有几种：已连接、未连接、未配置（等管理员；管理员自己在这一页会多一个「去配置」的入口）、消息类的「通常按手机号自动关联」与「已关联」。按钮永远在，不会因为没配好而消失：未连接是「连接」，已连接是「重新连接」和「断开连接」；管理员还没配好时点「连接」，弹的是「还没配置好，请联系管理员」。</p>
+<p>员工只做「连自己」这一个动作，分三种做法。<b>OAuth 类</b>（GitHub、Gitee、Notion、飞书 / Lark 文档）整页跳到对方系统登录并同意，回来落在连接器页并弹一句结果；<b>个人令牌类</b>（GitLab、Jira Data Center、Confluence）由员工自己贴令牌：Confluence 云版还要填与令牌配对的邮箱，GitLab 还要填它所在站点的地址，Confluence 的站点地址由管理员在系统设置里配好；令牌先对着站点校验通过才保存；<b>消息类</b>（飞书 / Lark、钉钉、企业微信）不是授权而是关联，默认按手机号自动关联，匹配不上时点「连接」拿到一个绑定码，发给公司机器人就完成。不管哪一种，Agent 使用的都是发这条消息、发起这个任务的那个人的身份。</p>
+<p><b>管理员（Admin → Integrations）。</b>也是一张表：系统、来源（内置 / 自建）、类型、状态、设置、操作。公司应用和它对应的连接器合成一行，一行里既有应用配置也有连接器状态与开关；不需要公司应用的连接器（Notion、Confluence、GitLab、自定义 MCP）作为同样的行接在下面。状态列带「n 人已授权」，设置列显示它指向哪里（stdio 是命令，http 是地址）。系统自带的连接器只能拨开关，不能编辑或删除；管理员自己加的可以改和删。飞书 / 钉钉 / 企业微信这三套应用属于办公套件，公司侧的 App ID / Secret 在 Admin → Office suites 配。</p>
+<p><b>密钥怎么配。</b>新增 / 编辑弹窗填：名称、分类、说明、传输方式（stdio / http）、认证方式（无、公司令牌、个人令牌、公司令牌 + 个人令牌）、地址或命令、Token 环境变量、Token、必须 / 可选、启用；右上角是「+ 添加连接」。Jira 单独一条：选 Cloud（Atlassian 官方远程 MCP，走 OAuth）或 Data Center（填站点地址，员工用个人访问令牌）。Token 加密存进凭据表，接口只回「已设置」，任何时候不回传原文；公司令牌让服务端以公司身份读取和跑后台，写操作只用发起人本人的凭据，对方系统因此记的是真正动手的那个人。</p>
+<p><b>已经能用的连接器</b>（以代码里的预置为准）：</p>
+<div class="scroll"><table>
+<thead><tr><th>连接器</th><th>类型 / 认证</th><th>现状</th></tr></thead>
+<tbody>
+<tr><td>SuperAgent</td><td>必须 / 无</td><td>自带 MCP（任务、文件、技能、自动化、团队），永远第一行、每次运行都交给 Agent，只能看不能改；状态来自启动时的自检</td></tr>
+<tr><td>飞书 / Lark（消息 + 文档）</td><td>必须 / 无（消息）、可选 / OAuth（文档）</td><td>一行两件事：消息按手机号关联；文档用员工本人 OAuth，复用公司的飞书应用，不另建应用</td></tr>
+<tr><td>钉钉（消息 + 工具）</td><td>必须 / 无</td><td>消息按手机号关联；「钉钉工具」是钉钉官方 MCP（通讯录、日程、待办、日志），以公司应用身份调用，默认关闭，工具随应用配置走</td></tr>
+<tr><td>企业微信</td><td>必须 / 无</td><td>消息按手机号关联，应用在 Admin → Office suites 配</td></tr>
+<tr><td>GitHub</td><td>可选 / OAuth</td><td>空库首次安装时预置，本地 stdio MCP</td></tr>
+<tr><td>Gitee（码云）</td><td>可选 / OAuth</td><td>一次性预置：Gitee 官方远程 MCP，令牌到期前自动续期，被拒就丢掉凭据、回到未连接</td></tr>
+<tr><td>Notion</td><td>可选 / OAuth</td><td>员工连自己的工作区，授权时选共享哪些页面</td></tr>
+<tr><td>Confluence</td><td>可选 / 个人令牌</td><td>公司自建版和 Cloud 都支持；站点地址在系统设置里，员工用自己的令牌</td></tr>
+<tr><td>GitLab</td><td>可选 / 个人令牌</td><td>不起 MCP 服务：编码任务用员工自己的身份推分支、开 Merge Request，令牌只发给它创建时的那台 GitLab</td></tr>
+<tr><td>Jira（Cloud / Data Center）</td><td>可选 / OAuth、个人令牌</td><td>管理员新增；Cloud 走 Atlassian 官方远程 MCP，Data Center 用自建站点的个人访问令牌</td></tr>
+<tr><td>自定义 MCP</td><td>必须或可选 / 无、公司令牌、个人令牌、公司令牌 + 个人令牌</td><td>管理员填命令或地址即可接入公司自己的 MCP 服务；OAuth 只留给内置的那几个，新加的不给选</td></tr>
+</tbody>
+</table></div>
+<p><b>还没做的</b>：连接器健康检查（定时探测可用性，现在状态来自配置完成度和实时自检）、消息类解除关联、管理员自定义分类、个人令牌类统一改 OAuth，详见「已实现与待定」一节。</p>
+
+<h3>2.2 怎么验证</h3>
+<p>起一个本机实例（<code>scripts/run-local.sh</code>，默认 <code>localhost:18080</code>），用登录后的 Cookie 直接请求接口；一个管理员加一个普通成员就够。下表的 <code>{id}</code> 指连接器 id，预置的是 <code>github</code>、<code>gitee</code>、<code>feishu</code>、<code>feishu-docs</code>、<code>dingtalk</code>、<code>dingtalk-tools</code>、<code>wecom</code>、<code>notion</code>、<code>confluence</code>、<code>gitlab</code>。</p>
+<div class="scroll"><table>
+<thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+<tbody>
+<tr><td>员工看列表</td><td>普通成员请求 <code>GET /api/v1/connectors</code>，或直接打开 Resources → Connectors</td><td>200；第一行是 SuperAgent，来源列显示「内置」；飞书 / 钉钉 / 企业微信三行即使还没配置也在；管理员字段为空：<code>endpoint</code> / <code>tokenEnv</code> 为 <code>null</code>、<code>authorizedCount</code> 为 0、<code>companySecretSet</code> 为 false</td></tr>
+<tr><td>员工只连自己</td><td>普通成员请求 <code>POST /api/v1/connectors</code>、<code>PUT /api/v1/connectors/{id}</code>、<code>DELETE /api/v1/connectors/{id}</code></td><td>403（这几类要管理员）；同一个成员对自己的授权接口（<code>PUT /api/v1/connectors/confluence/token</code>、<code>POST /api/v1/connectors/feishu/bind-code</code>）不是 403，接口对所有人开放</td></tr>
+<tr><td>没配好就点连接</td><td>GitHub 的 OAuth app 还没填时，员工请求 <code>GET /api/v1/oauth/github/authorize?connectorId=github</code></td><td>302 回 <code>/?connect_error=not_configured#connectors</code>，页面提示还没配置好；把 app 填好并启用后同样请求 302 到 GitHub 授权页</td></tr>
+<tr><td>加一个自定义 MCP</td><td>管理员 <code>POST /api/v1/connectors</code>，body <code>{"name":"crm","transport":"http","endpoint":"https://mcp.example.com/sse","authMethod":"none","required":true,"enabled":true}</code></td><td>200；员工页多一行，显示「必须 · 已连接」，看不到地址；管理员页设置列显示这个地址，行尾是编辑和删除</td></tr>
+<tr><td>连接器校验</td><td>管理员 <code>POST /api/v1/connectors</code>，分别试：认证方式填 <code>oauth</code>；stdio 不给 <code>tokenEnv</code>；http 地址不写 <code>http(s)://</code></td><td>三次都是 400，提示分别是「OAuth is only available for built-in connectors」「A stdio server needs the name of the environment variable…」「URL must start with http:// or https://」</td></tr>
+<tr><td>共享令牌</td><td>管理员 <code>POST /api/v1/connectors</code>，<code>authMethod=shared_token</code> 先不带 <code>secret</code>；再带上 <code>secret</code> 重发</td><td>第一次 400「Token is required」；第二次 200，<code>GET</code> 回来 <code>companySecretSet=true</code>，响应里没有任何密钥原文</td></tr>
+<tr><td>系统自带只能启停</td><td>管理员 <code>PUT /api/v1/connectors/github</code> 改名；再 <code>PUT /api/v1/connectors/github/enabled</code>，body <code>{"enabled":false}</code></td><td>改名 403「系统自带的连接不能编辑或删除，只能启用或停用」；停用 200，员工页 GitHub 整行消失，Agent 也不再拿到它的工具</td></tr>
+<tr><td>消息类不可停用</td><td>管理员 <code>PUT /api/v1/connectors/feishu/enabled</code></td><td>403「This messaging app is set up under System Settings → integrations」；飞书 / 钉钉 / 企业微信的开关在 Admin → Office suites 那一侧</td></tr>
+<tr><td>授权前后的能力</td><td>员工请求 <code>GET /api/v1/connectors/github/tools</code>；然后在 Admin → Integrations 的 GitHub 行点「能力」（<code>…/tools?refresh=true</code>）</td><td>没授权（或应用没配好、连接被停用）：403「连接启用并授权之后才能查看它的能力」；授权后：200，列出这个 MCP 服务器的工具、参数和读写标记，同一份结果缓存 10 分钟</td></tr>
+<tr><td>个人令牌授权</td><td>先配好 Confluence 站点地址，员工 <code>PUT /api/v1/connectors/confluence/token</code>，body <code>{"token":"…","account":"me@example.com"}</code></td><td>校验通过 200、状态变「已连接」、<code>account</code> 显示为邮箱；令牌对不上站点 400 且不落库；<code>DELETE /api/v1/connectors/confluence/token</code> 200 回到「未连接」</td></tr>
+<tr><td>绑定码只给消息类</td><td>成员请求 <code>POST /api/v1/connectors/github/bind-code</code></td><td>400「Binding is only for Feishu, DingTalk or WeCom, once enabled in System Settings」</td></tr>
+<tr><td>新增 Jira</td><td>管理员 <code>POST /api/v1/connectors/jira</code>，<code>product</code> 先留空，再分别填 <code>jira-cloud</code> 与 <code>jira-dc</code></td><td>留空 400「Jira 类型要选 Cloud 或 Data Center」；Cloud 200、认证方式是 OAuth（走 Atlassian 官方远程 MCP），Data Center 200、认证方式是个人令牌；之后编辑和删除仍走普通的连接器接口</td></tr>
+<tr><td>授权只作用于自己</td><td>同一公司里 A 授权 GitHub、B 不授权，两人各让 Agent 做一件要读仓库的活</td><td>A 的那次运行里有 <code>mcp__github</code> 这组工具，B 的没有；B 不会借用 A 的个人凭据，也不会回落到公司凭据</td></tr>
+<tr><td>钉钉工具</td><td>管理员把钉钉行的工具开关打开：<code>PUT /api/v1/connectors/dingtalk-tools/enabled</code>，body <code>{"enabled":true}</code>；再请求 <code>GET /api/v1/connectors/dingtalk/tools</code></td><td>开关 200；钉钉应用没配好时工具接口 403「钉钉还没在系统设置里启用」，配好后返回 <code>dingtalk_doc_*</code> 那组工具</td></tr>
+<tr><td>删掉自定义连接器</td><td>管理员 <code>DELETE /api/v1/connectors/{刚加的 id}</code></td><td>200；员工页不再有这一行，之后的运行也拿不到它的工具（系统自带的删不掉，403）</td></tr>
+</tbody>
+</table></div>
+<p><b>自动化回归。</b><code>mvn -pl superagent-platform test -Dtest=ConnectorServiceTest</code> 覆盖预置与列表、必须 / 可选、共享令牌与个人令牌各用谁的凭据、OAuth 令牌续期与失效、分类回填、Confluence 与 Jira 的令牌校验；<code>mvn -pl superagent-platform test</code> 跑整个平台模块。</p>
+
+<h2>三、核心概念</h2>
+<h3>3.1 连接器</h3>
 <p>一个连接器 = 一个外部系统在 SuperAgent 里的入口。它记录：指向哪里（命令或地址）、怎么认证、属于哪一类、是必须还是可选、是否启用。</p>
 
-<h3>2.2 类型：必须 / 可选</h3>
+<h3>3.2 类型：必须 / 可选</h3>
 <div class="scroll"><table>
 <thead><tr><th>类型</th><th>含义</th><th>员工看到什么</th><th>典型例子</th></tr></thead>
 <tbody>
@@ -52,31 +104,31 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </table></div>
 <p>类型决定了「授权」发生在谁身上：必须类型发生在公司，可选类型发生在每个员工。</p>
 
-<h3>2.3 授权方式（底层实现，员工不需要知道）</h3>
+<h3>3.3 授权方式（底层实现，员工不需要知道）</h3>
 <div class="scroll"><table>
 <thead><tr><th>auth_method</th><th>怎么用</th><th>员工需要做什么</th></tr></thead>
 <tbody>
 <tr><td><code>oauth</code></td><td>员工点「连接」→ 跳转对方系统授权 → 回到平台</td><td>点一次，登录对方账号</td></tr>
 <tr><td><code>shared_token</code></td><td>公司一个 Token，服务端使用</td><td>什么都不用做</td></tr>
 <tr><td><code>shared_and_personal</code></td><td>公司 Token 做读取和后台；写操作只用发起人的个人凭据</td><td>点一次授权</td></tr>
-<tr><td><code>personal_token</code></td><td>个人令牌</td><td><b>不再允许员工填写</b>：统一由管理员配置，或改成 OAuth</td></tr>
+<tr><td><code>personal_token</code></td><td>个人令牌</td><td>自己填个人令牌（Confluence 云版还要填邮箱，GitLab 还要填站点）；统一改 OAuth 是后续方向</td></tr>
 <tr><td><code>none</code> / 消息类</td><td>飞书、钉钉、企业微信按手机号关联（绑定码兜底）</td><td>关联一次</td></tr>
 </tbody>
 </table></div>
 
-<h3>2.4 公司应用与连接器</h3>
+<h3>3.4 公司应用与连接器</h3>
 <p>GitHub、Gitee、飞书、钉钉、企业微信需要公司先有一个「应用」（Client ID / Secret、App ID / Secret）。这个应用在 Admin → Integrations 里配置，和对外的连接器是一一对应的，所以页面上<b>一行同时显示「应用配置」和「连接器状态、开关」</b>，不重复出现两行。</p>
 <p>不需要公司应用的连接器（Confluence、Notion、GitLab、SuperAgent 自带、自定义 MCP）直接作为同样的行接在下面。</p>
 
-<h3>2.5 分类与启停</h3>
+<h3>3.5 分类与启停</h3>
 <ul>
 <li>分类：代码托管、文档与知识、办公协作、基础设施、平台、其他。只用于员工页的分组筛选。</li>
 <li>启停：管理员可以停用任意连接器；停用后员工页完全不显示，Agent 也拿不到它的工具。</li>
 </ul>
 
-<h2>三、员工视角（Resources → Connectors）</h2>
+<h2>四、员工视角（Resources → Connectors）</h2>
 <ul>
-<li>列表三列：连接器、状态、操作。每行显示「必须 / 可选」标签。</li>
+<li>列表四列：连接器、类型、状态、操作。类型列显示「必须 / 可选」标签。</li>
 <li>状态只有几种：已连接、未连接、未配置（等管理员）、待关联（消息类，附绑定码）。</li>
 <li><b>按钮永远在</b>：未连接「连接」，已连接「重新连接」和「断开连接」。</li>
 <li>系统没配置好时点「连接」弹提示「还没配置好，请联系管理员」——而不是按钮消失，让人以为没有这个功能。</li>
@@ -84,7 +136,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>停用的连接器不显示。</li>
 </ul>
 
-<h2>四、管理员视角（Admin → Integrations）</h2>
+<h2>五、管理员视角（Admin → Integrations）</h2>
 <ul>
 <li>一张表：System / Status / Settings / 操作。公司应用行和连接器行合在一起。</li>
 <li>公司应用行：配置摘要（哪些字段已填，密钥只显示「已设置」）、Setup guide、Edit；行尾带连接器的开关（如飞书的 Docs 开关、钉钉的工具开关、GitHub 的启用开关）。</li>
@@ -93,7 +145,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>右上角 <code>+ Add connector</code>。</li>
 </ul>
 
-<h2>五、授权流程</h2>
+<h2>六、授权流程</h2>
 <h3>OAuth（可选类型）</h3>
 <ol>
 <li>员工点「连接」→ 平台跳到对方系统的授权页。</li>
@@ -112,7 +164,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>已关联显示「已关联」。</li>
 </ol>
 
-<h2>六、数据模型</h2>
+<h2>七、数据模型</h2>
 <pre><code>CREATE TABLE connector (
   company_id  VARCHAR(64)  NOT NULL,
   id          VARCHAR(64)  NOT NULL,
@@ -136,12 +188,13 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>内置 / 预置连接器带 <code>system</code> 标记，只能启停，不能删除。</li>
 </ul>
 
-<h2>七、接口</h2>
+<h2>八、接口</h2>
 <div class="scroll"><table>
 <thead><tr><th>接口</th><th>用途</th><th>谁</th></tr></thead>
 <tbody>
 <tr><td><code>GET /api/v1/connectors</code></td><td>连接器列表（每人看到的「我的授权」不同）</td><td>登录用户</td></tr>
 <tr><td><code>POST /api/v1/connectors</code></td><td>新增连接器</td><td>管理员</td></tr>
+<tr><td><code>POST /api/v1/connectors/jira</code></td><td>新增 Jira（Cloud 走 OAuth，Data Center 走个人令牌）</td><td>管理员</td></tr>
 <tr><td><code>PUT /api/v1/connectors/{id}</code></td><td>编辑（名称、地址、认证方式、必须/可选、启用）</td><td>管理员</td></tr>
 <tr><td><code>DELETE /api/v1/connectors/{id}</code></td><td>删除</td><td>管理员</td></tr>
 <tr><td><code>PUT /api/v1/connectors/{id}/enabled</code></td><td>启用 / 停用</td><td>管理员</td></tr>
@@ -153,7 +206,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </tbody>
 </table></div>
 
-<h2>八、安全</h2>
+<h2>九、安全</h2>
 <ul>
 <li>凭据加密存储，接口永远不回传密钥原文，只回「已设置」。</li>
 <li>停用连接器 = 员工看不到 + Agent 拿不到工具，双重生效。</li>
@@ -162,26 +215,26 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>OAuth 回调校验 state，绑定到发起授权的人。</li>
 </ul>
 
-<h2>九、已实现与待定</h2>
+<h2>十、已实现与待定</h2>
 <h3>已实现</h3>
 <ul>
 <li>两页分离：员工页只有状态和连接按钮；管理员页集中配置。</li>
 <li>必须 / 可选类型（新增 <code>is_required</code> 字段与界面标签、编辑项）。</li>
 <li>按钮始终显示，未配置时点击提示。</li>
-<li>员工不再填写 Token（个人 Token 输入从员工页移除）。</li>
+<li>个人令牌类的令牌由员工自己填（弹窗填令牌；Confluence 云版还要填配对邮箱、GitLab 还要填站点），填完对着站点校验通过才落库。</li>
 <li>启停：管理员可停用，员工页隐藏。</li>
 <li>公司应用与连接器合并成一行。</li>
 </ul>
 <h3>待定 / 后续</h3>
 <ul>
-<li><b>个人 Token 类连接器的归宿</b>：改为 OAuth，或由管理员配公司 Token 并设为「必须」。目前员工页对这类只显示状态和一个提示性按钮。</li>
+<li><b>个人 Token 类连接器的归宿</b>：改为 OAuth，或由管理员配公司 Token 并设为「必须」。目前员工页对这类仍是员工自己「填写 / 更换 Token」。</li>
 <li><b>消息类解除关联</b>：目前没有解绑接口；需要的话加一个「解除关联」。</li>
 <li><b>必须类型的 OAuth 语义</b>：如果某个 OAuth 连接器被设为「必须」，需要明确用谁的账号（建议禁止这样配，必须类型只允许公司凭据）。</li>
 <li>分类是否允许管理员自定义（目前固定几种）。</li>
 <li>连接器健康检查（定时探测可用性），目前状态来自配置完成度与服务端实时结果。</li>
 </ul>
 
-<h2>十、需要对齐的判断</h2>
+<h2>十一、需要对齐的判断</h2>
 <div class="scroll"><table>
 <thead><tr><th>问题</th><th>建议</th></tr></thead>
 <tbody>
@@ -191,5 +244,6 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td>停用的连接器，员工页与 Agent 工具是否都隐藏？</td><td>都隐藏。</td></tr>
 </tbody>
 </table></div>
-</div></body>
+</div><script src="nav.js"></script>
+</body>
 </html>

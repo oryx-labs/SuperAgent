@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SuperAgent 产品思考</title>
+<title>OryxWork 产品思考</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -437,7 +437,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
 <div class="page">
   <header class="doc-head">
     <div class="eyebrow">产品思考 · 2026-11</div>
-    <h1>SuperAgent：让 AI 的工作留在公司里</h1>
+    <h1>OryxWork：让 AI 的工作留在公司里</h1>
   </header>
 
   <nav class="toc" aria-label="目录">
@@ -446,7 +446,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       <li><a href="#p1">一个观察</a></li>
       <li><a href="#p2">个人助手的局限</a></li>
       <li><a href="#p3">产品定位</a></li>
-      <li><a href="#p4">九个产品判断</a></li>
+      <li><a href="#p4">十三个产品判断</a></li>
       <li><a href="#p5">产品价值</a></li>
       <li><a href="#p6">三个场景</a></li>
       <li><a href="#goal">长期目标</a></li>
@@ -459,11 +459,14 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
   <section id="p1">
     <h2><span class="num">1</span>一个观察</h2>
     <div class="prose stack-text">
+      <p><b>模型能干活了。</b>它们能写代码、写文档、做分析、读资料，能连续几十分钟独立推进一件事。这已经不是「回答问题」，而是「完成工作」。</p>
+      <p><b>Agent 成熟了。</b>Claude Code、Codex 这一类官方 Agent，把模型变成了真正能在电脑上执行、读写文件、调用工具的工作者，而且每周都在变强。</p>
+      <p><b>员工已经在用了。</b>几乎每家公司都有人自己买 token、自己装 Agent，在自己的电脑上让 AI 干活。效率实实在在地提升了。</p>
       <p>今天几乎每家公司都有人在用 AI。有人用它写代码，有人用它改方案，有人用它整理会议纪要。效率确实上去了，可是我越看越觉得哪里不对：<b>AI 在公司里，是一个人一个人地在用。</b></p>
       <p>每个人有自己的账号、自己的对话、自己慢慢摸索出来的提示词和做法。张三花了一个月调教出一套写周报的方法，李四完全不知道；王五离职了，他和 AI 一起做过的所有东西，跟着他的账号一起消失了。</p>
       <p>公司表面上「用上了 AI」，但这些能力没有一样属于公司。它们散落在每个人的电脑里，没法共享，没法积累，也没法交接。</p>
       <p class="quote">AI 让每个人都变快了，公司却没有因此变得更强。</p>
-      <p>SuperAgent 要做的，是一个<b>让 AI 的工作留在公司里</b>的系统。</p>
+      <p>OryxWork 要做的，是一个<b>让 AI 的工作留在公司里</b>的系统。</p>
     </div>
   </section>
 
@@ -471,22 +474,25 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
   <section id="p2">
     <h2><span class="num">2</span>个人助手的局限</h2>
     <div class="prose stack-text">
-      <p>个人助手是为一个人设计的，而公司是一群人一起做事。把它原样搬进公司，会遇到五个结构性的问题：</p>
+      <p>个人助手是为一个人设计的，而公司是一群人一起做事。把它原样搬进公司，会遇到八个结构性的问题：</p>
     </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>问题</th><th>在公司里是什么样子</th></tr></thead>
         <tbody>
-          <tr><td>工作跟着人走</td><td>对话、上下文、做出来的文件都在个人账号里。有人转岗或离职，公司只能从头再来。</td></tr>
-          <tr><td>没法接着别人做</td><td>同一件事，同事没法和同一个 AI 一起推进；接手的人也接不上前任的进度。</td></tr>
-          <tr><td>什么都沉淀不下来</td><td>一个人摸索出的好方法，变不成团队或公司能复用的东西，每个人都在重复摸索。</td></tr>
-          <tr><td>成本分散</td><td>每个人自己订阅，或者干脆用不上；所有事情都用最贵的模型，没人知道钱花在了哪里。</td></tr>
-          <tr><td>公司看不见</td><td>AI 做了什么、动了哪些数据，公司一概不知，也没法让人在关键处拍板。</td></tr>
+          <tr><td>用不起来</td><td>要自己买、自己装、自己配，会折腾的人用得好，其他人用不上。</td></tr>
+          <tr><td>留不下来</td><td>成果和经验在个人账号和硬盘里，人一走就没了。</td></tr>
+          <tr><td>接不上</td><td>同一件事没法一起推进，接手的人从头再来。</td></tr>
+          <tr><td>复用不了</td><td>一个人摸索出的好方法，别人不知道。</td></tr>
+          <tr><td>花得乱</td><td>各自订阅、重复付费，什么事都用最贵的模型。</td></tr>
+          <tr><td>看不见、管不住</td><td>AI 做了什么、动了什么数据，公司不知道。</td></tr>
+          <tr><td>和公司割裂</td><td>个人的 Agent 接不上公司的飞书、钉钉、GitLab 和各种内部系统。</td></tr>
+          <tr><td>跑不稳</td><td>复杂任务在个人电脑上跑，断了、卡了、失败了没人管。</td></tr>
         </tbody>
       </table>
     </div>
     <div class="prose stack-text">
-      <p>这五个问题有一个共同的根源：<b>工作发生在个人的地方</b>。只要工作还在个人账号里发生，再好的助手也解决不了它们。</p>
+      <p>这八个问题有一个共同的根源：<b>工作发生在个人的地方</b>。只要工作还在个人账号里发生，再好的助手也解决不了它们。</p>
     </div>
   </section>
 
@@ -509,7 +515,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
     <h3>3.1 它在什么位置</h3>
     <div class="table-wrap">
       <table class="pos">
-        <thead><tr><th></th><th>个人 AI 助手</th><th>办公协同套件</th><th>SuperAgent</th></tr></thead>
+        <thead><tr><th></th><th>个人 AI 助手</th><th>办公协同套件</th><th>OryxWork</th></tr></thead>
         <tbody>
           <tr><td>服务谁</td><td>一个人</td><td>全公司</td><td class="me">全公司和每位员工</td></tr>
           <tr><td>核心是什么</td><td>回答和生成</td><td>沟通、文档、流程</td><td class="me">AI 把活干完</td></tr>
@@ -522,11 +528,11 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
     </div>
     <h3>3.2 它是工作平台，不是 AI 平台</h3>
     <div class="prose stack-text">
-      <p>SuperAgent 的品类是<b>公司的工作平台</b>。这条线决定了做什么，也决定了怎么衡量做得好不好。</p>
+      <p>OryxWork 的品类是<b>公司的工作平台</b>。这条线决定了做什么，也决定了怎么衡量做得好不好。</p>
     </div>
     <div class="table-wrap">
       <table class="pos">
-        <thead><tr><th></th><th>AI 智能体 / 工作流平台</th><th>SuperAgent</th></tr></thead>
+        <thead><tr><th></th><th>AI 智能体 / 工作流平台</th><th>OryxWork</th></tr></thead>
         <tbody>
           <tr><td>谁在用</td><td>搭建者：开发、AI 工程师</td><td class="me">公司的每一位员工</td></tr>
           <tr><td>用来做什么</td><td>搭出一个 Agent 或一个应用</td><td class="me">把手上的工作做完</td></tr>
@@ -536,20 +542,39 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       </table>
     </div>
     <div class="prose stack-text">
-      <p>所以，AI 能力的每一次增强，在 SuperAgent 里都应该体现为某件具体的工作做得更快、更好、更少要人管，而不是多一个给人去配置的 AI 功能。</p>
+      <p>所以，AI 能力的每一次增强，在 OryxWork 里都应该体现为某件具体的工作做得更快、更好、更少要人管，而不是多一个给人去配置的 AI 功能。</p>
+
+    <h3>3.3 为谁而做</h3>
+    <div class="prose stack-text">
+      <p>OryxWork 为<b>公司</b>而做，用户是公司里的每一个人。</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>谁</th><th>关心什么</th><th>OryxWork 给他什么</th></tr></thead>
+        <tbody>
+          <tr><td>员工</td><td>好用，省事，能把活干完</td><td>入职就有能干活的 AI 团队，说一句要什么，有人拆、有人做、有人跟进</td></tr>
+          <tr><td>团队负责人</td><td>大家能一起推进，人员变动不断档</td><td>围绕同一个 Agent 协作，好方法变成团队的技能，交接时有一个熟悉情况的 Agent</td></tr>
+          <tr><td>公司负责人</td><td>效率、成本、风险，以及公司攒下了什么</td><td>全公司 AI 使用的审计、分析、管控和治理；成本由系统优化；资产越积越多</td></tr>
+          <tr><td>IT 与安全</td><td>部署、权限、数据、合规</td><td>部署一次全员可用；统一的 Key 和授权；Agent 隔离运行、有据可查；可以私有化部署</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="prose stack-text">
+      <p>最先需要它的，是这样的公司：知识型工作多、员工已经在自发地用 AI、希望把它统一管起来、用到更多人身上。研发、产品、运营、咨询、内容这些团队，是 AI 最先能大规模干活的地方。</p>
+    </div>
     </div>
   </section>
 
   <!-- 4 -->
   <section id="p4">
-    <h2><span class="num">4</span>九个产品判断</h2>
+    <h2><span class="num">4</span>十三个产品判断</h2>
 
     <div class="beliefs">
       <article class="belief">
         <div class="b-n">01</div>
         <div class="b-body">
           <h3>工作在哪里发生，资产就留在哪里</h3>
-          <p>沉淀不是事后整理出来的。要求员工把成果「上传到知识库」，几乎没人做；只有让工作本身就在公司的系统里发生，成果才会自然留下。所以 SuperAgent 首先是一个大家每天都愿意来干活的地方，沉淀是这件事的副产品。Agent 产出的文件、员工发来的资料，都自动归档到「文件」里，不需要谁额外动手。</p>
+          <p>沉淀不是事后整理出来的。要求员工把成果「上传到知识库」，几乎没人做；只有让工作本身就在公司的系统里发生，成果才会自然留下。所以 OryxWork 首先是一个大家每天都愿意来干活的地方，沉淀是这件事的副产品。Agent 产出的文件、员工发来的资料，都自动归档到「文件」里，不需要谁额外动手。</p>
         </div>
       </article>
       <article class="belief">
@@ -591,7 +616,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
         <div class="b-n">07</div>
         <div class="b-body">
           <h3>不绑定任何一家模型厂商</h3>
-          <p>SuperAgent 对模型厂商保持中立。Claude、GPT、DeepSeek、Kimi、通义千问、GLM，以及客户自己的模型网关和私有部署的模型，都可以接进来一起用。每一类工作，用当下最合适的那一家：难的交给最强的，日常的交给又好又便宜的。模型格局变化很快，今天最好的明天未必最好；公司积累的文件、记忆和技能属于公司，不属于任何一家模型，换模型时一样都不会丢。</p>
+          <p>OryxWork 对模型厂商保持中立。Claude、GPT、DeepSeek、Kimi、通义千问、GLM，以及客户自己的模型网关和私有部署的模型，都可以接进来一起用。每一类工作，用当下最合适的那一家：难的交给最强的，日常的交给又好又便宜的。模型格局变化很快，今天最好的明天未必最好；公司积累的文件、记忆和技能属于公司，不属于任何一家模型，换模型时一样都不会丢。</p>
         </div>
       </article>
       <article class="belief">
@@ -606,6 +631,34 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
         <div class="b-body">
           <h3>消息是原料，待办才是结果</h3>
           <p>飞书、钉钉里每天有大量消息，真正需要你做的事藏在里面。SuperAgent 替你看消息、分轻重：紧急的马上告诉你，需要你做的变成待办，其余的汇总成每日简报。打开 SuperAgent，首页看到的不是消息列表，而是需要你处理的事。我也有意让它不追求即时：消息按批处理，因为大多数事情并不需要立刻回应。</p>
+        </div>
+      </article>
+      <article class="belief">
+        <div class="b-n">10</div>
+        <div class="b-body">
+          <h3>智能交给模型和官方 Agent，我们不重造</h3>
+          <p>直接调用模型 API、自己搭运行循环、自己写工具调用，一定跟不上官方 Agent：模型和它自家的 Agent 是一起调教、一起迭代的，几乎每周都在进步。所以 OryxWork 不做执行框架、不做推理循环，也不和模型去抢「怎么把一件事做好」。我们走 runtime + CLI 的路线：直接驱动官方的 Agent，让它们去干活。模型和 Agent 的每一次进步，都会直接变成 OryxWork 的进步。</p>
+        </div>
+      </article>
+      <article class="belief">
+        <div class="b-n">11</div>
+        <div class="b-body">
+          <h3>价值在组织层</h3>
+          <p>一个 Agent 再强，也只是在一个人的一次会话里把一件事做好。公司需要的是另一层东西：成果归谁、谁能看、怎么交接、谁来做、花了多少、做了什么、和哪些系统打通、出了问题谁负责。这些都是跨人、跨时间、跨系统的事，只能由一个公司级的系统来承担。OryxWork 要做的，就是这一层：让公司用好 AI，降本提效。</p>
+        </div>
+      </article>
+      <article class="belief">
+        <div class="b-n">12</div>
+        <div class="b-body">
+          <h3>让 Agent 守规矩，公司才敢用</h3>
+          <p>Agent 能执行任意命令、读写任意文件，这是它强大的地方，也是公司不敢放手的原因。OryxWork 要让它守规矩：每个 Agent 都在隔离的环境里运行，只能碰它该碰的东西；凭证由公司统一保管；它做的每件事都有记录；关键决定回到人手里。能被管住，才能被放手。</p>
+        </div>
+      </article>
+      <article class="belief">
+        <div class="b-n">13</div>
+        <div class="b-body">
+          <h3>任务越来越复杂，越需要一个系统来跑</h3>
+          <p>交给 AI 的任务会越来越长、越来越复杂：从几分钟到几小时，从一个人到一个团队，从一次性到每天自动运行。公司会越来越需要一个系统来分配、调度、追踪、运行这些任务，保证它们持续、可靠、低成本地跑完：该找谁做、放在哪里跑、卡住了怎么办、失败了怎么重来、结果交给谁。</p>
         </div>
       </article>
     </div>
@@ -666,7 +719,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
           <text class="t-s" x="125" y="136" text-anchor="middle">说要做什么</text>
 
           <rect class="lbox" x="300" y="70" width="190" height="100" rx="3"/>
-          <text class="t-b" x="395" y="112" text-anchor="middle">SuperAgent</text>
+          <text class="t-b" x="395" y="112" text-anchor="middle">OryxWork</text>
           <text class="t-s" x="395" y="136" text-anchor="middle">拆解 · 分发 · 跟进</text>
 
           <rect class="lbox" x="570" y="70" width="190" height="100" rx="3"/>
@@ -690,8 +743,17 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
           <text class="m t-brand" x="540" y="272" text-anchor="middle">下一次工作更快、更好：用上已有的文件、记忆和方法</text>
         </svg>
       </div>
-      <figcaption>工作和资产形成循环。每完成一件事，公司就多一点东西；每多一点东西，下一件事就做得更好。个人助手的价值停在个人身上，SuperAgent 的价值会累积。</figcaption>
+      <figcaption>工作和资产形成循环。每完成一件事，公司就多一点东西；每多一点东西，下一件事就做得更好。个人助手的价值停在个人身上，OryxWork 的价值会累积。</figcaption>
     </figure>
+
+    <h3>5.3 支撑它们的三个选择</h3>
+    <div class="prose stack-text">
+      <ul class="tight">
+        <li><b>站在最强的 Agent 上</b>：走 runtime + CLI 路线，直接驱动官方 Agent。Agent 的智能来自整个行业最好的那一批，并且自动跟着变强。</li>
+        <li><b>做在组织层</b>：只做跨人、跨时间、跨系统的事。这一层和模型的进步互相成全：模型越能干，越需要被管起来、攒下来、调度好。</li>
+        <li><b>一套系统，两种形态</b>：同一套代码，既能作为 SaaS 服务很多家公司，也能私有化部署在一家公司里；接得上客户自己的模型和内部系统。</li>
+      </ul>
+    </div>
   </section>
 
   <!-- 6 -->
@@ -738,7 +800,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
 
     <h4>越用越省</h4>
     <div class="prose stack-text">
-      <p>AI 的成本问题，往往不是单价太贵，而是花得没有章法：每个人各自订阅，什么事都用最贵的模型，同一个问题被不同的人反复摸索。SuperAgent 把成本优化做成系统自己的事，不需要谁去盯着。</p>
+      <p>AI 的成本问题，往往不是单价太贵，而是花得没有章法：每个人各自订阅，什么事都用最贵的模型，同一个问题被不同的人反复摸索。OryxWork 把成本优化做成系统自己的事，不需要谁去盯着。</p>
     </div>
     <div class="table-wrap">
       <table class="cost">
@@ -886,7 +948,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       <div class="statement-sub">同样的人，做更多的事；同样的事，需要更少的人。</div>
     </div>
     <div class="prose stack-text">
-      <p>今天，SuperAgent 帮每个人和 AI 一起把事做完；长期看，公司越来越多的工作由系统自己完成，人只负责方向、判断和例外。</p>
+      <p>今天，OryxWork 帮每个人和 AI 一起把事做完；长期看，公司越来越多的工作由系统自己完成，人只负责方向、判断和例外。</p>
       <ul class="tight">
         <li><b>自动化</b>：重复出现的工作变成流程，Agent 自己从头做到尾，不再需要人一步步推动。</li>
         <li><b>智能化</b>：系统越来越懂这家公司的业务、做法和偏好，交给它的事情可以越来越复杂、越来越少需要解释。</li>
@@ -901,7 +963,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       <div class="force force--hi"><b>业务知识积累</b><span>技能、记忆、文件越攒越多，Agent 越来越懂这家公司。这一项只能在公司的日常工作里慢慢长出来，也是每家公司自己独有的。</span></div>
     </div>
     <div class="prose stack-text">
-      <p>三者缺一不可：模型再强，不懂公司的业务也做不好公司的事；业务知识攒得再多，没有成熟的工具也落不了地。第三股力量正是 SuperAgent 把「沉淀资产」放在第一位的原因：<b>今天攒下的每一份文件、每一条记忆、每一个技能，都是明天自动化的燃料。</b></p>
+      <p>三者缺一不可：模型再强，不懂公司的业务也做不好公司的事；业务知识攒得再多，没有成熟的工具也落不了地。第三股力量正是 OryxWork 把「沉淀资产」放在第一位的原因：<b>今天攒下的每一份文件、每一条记忆、每一个技能，都是明天自动化的燃料。</b></p>
     </div>
 
     <h3>7.2 一步一步走过去</h3>
@@ -912,7 +974,7 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       <li><span class="lv-n">4</span><div><b>全天候运转，人定方向</b><span>系统持续地接收、处理、交付；人负责目标、判断，以及真正重要的决定。</span></div></li>
     </ol>
     <div class="prose stack-text">
-      <p>没有哪一步是一次跳过去的。每家公司、每类工作走到哪一步，取决于模型、工具和这家公司自己的积累，也取决于人对系统的信任。SuperAgent 要做的，是让每一步都走得稳，并让下一步自然到来。</p>
+      <p>没有哪一步是一次跳过去的。每家公司、每类工作走到哪一步，取决于模型、工具和这家公司自己的积累，也取决于人对系统的信任。OryxWork 要做的，是让每一步都走得稳，并让下一步自然到来。</p>
     </div>
 
     <h3>7.3 目标始终落在「工作」上</h3>
@@ -923,8 +985,32 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
         <li>它有没有让公司<b>攒下</b>更多东西，下一次能复用？</li>
         <li>员工是否<b>不需要学任何 AI 知识</b>就能得到它的好处？</li>
       </ul>
-      <p>三个问题都能回答「是」，才是 SuperAgent 该做的事。衡量进展的指标也一样：做完了多少事，每个人多做了多少，人要介入的地方少了多少。</p>
+      <p>三个问题都能回答「是」，才是 OryxWork 该做的事。衡量进展的指标也一样：做完了多少事，每个人多做了多少，人要介入的地方少了多少。</p>
     </div>
+
+    <h3>7.4 要做成的样子</h3>
+    <div class="prose stack-text">
+      <ul class="tight">
+        <li><b>员工每天在这里干活。</b>打开它，看到的是需要自己处理的事；说一句要什么，有一个 AI 团队去做。</li>
+        <li><b>每个人都有一个 AI 团队。</b>SuperAgent 是负责人，下面是各有专长的 Agent，人负责提要求和做决定。</li>
+        <li><b>它是公司所有 AI 工作的总入口和总账。</b>谁在用、做了什么、花了多少、攒下了什么，都在这里。</li>
+        <li><b>它连着公司的一切。</b>飞书、钉钉、代码仓库、文档、内部系统，Agent 用员工自己的身份去读写。</li>
+        <li><b>它让任务跑得稳。</b>大大小小的任务被分配、调度、追踪，持续、可靠、低成本地完成。</li>
+      </ul>
+    </div>
+
+    <h3>7.5 判断成立的前提</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>前提</th><th>它支撑了什么</th></tr></thead>
+      <tbody>
+        <tr><td>模型会持续变强、变便宜</td><td>AI 能接手的工作越来越多，自动化的路能走下去；按任务选模型的省钱空间一直存在。</td></tr>
+        <tr><td>官方 Agent 会持续进步，并以 CLI 等形式可以被驱动</td><td>runtime + CLI 路线成立：我们不重造智能，而是站在最强的 Agent 上。</td></tr>
+        <tr><td>不会只有一家模型一直领先</td><td>中立有价值：不同任务、不同时期，最合适的模型不同。</td></tr>
+        <tr><td>公司会把 AI 当作需要管理的生产力</td><td>收拢是必然：管控、积累、成本成为公司的真实需求。</td></tr>
+        <tr><td>业务知识能在日常工作中积累下来，并且越积越有用</td><td>沉淀资产成为最核心的价值，也是自动化最重要的燃料。</td></tr>
+      </tbody>
+    </table></div>
+    <p class="quote">模型负责变强，Agent 负责把事做好，OryxWork 负责让公司用好它们：管得住、攒得下、花得省、跑得稳。</p>
   </section>
 
   <!-- 7 -->
@@ -950,8 +1036,9 @@ ol.ladder span:not(.lv-n) { font-size: 14px; color: var(--muted); }
       <li><b>人和 AI 的边界在哪？</b>哪些事情应该停下来问人，哪些可以放手让 AI 做，这条线会随着信任的建立而移动，我还在找它该怎么移动。</li>
       <li><b>一个 SuperAgent 能带多大的团队？</b>团队太大，管理本身就会变成负担。小而清晰的分工目前看是对的，但边界在哪里还不清楚。</li>
     </ul>
-    <p class="closing prose">我相信，AI 在公司里真正的价值，在于让公司作为一个整体越来越会做事：今天让每个人和 AI 一起把事做完，明天让越来越多的事由系统自己做完。SuperAgent 想做的，就是这件事。</p>
+    <p class="closing prose">我相信，AI 在公司里真正的价值，在于让公司作为一个整体越来越会做事：今天让每个人和 AI 一起把事做完，明天让越来越多的事由系统自己做完。OryxWork 想做的，就是这件事。</p>
   </section>
 </div>
+<script src="../nav.js"></script>
 </body>
 </html>

@@ -32,9 +32,11 @@ class OfficeSuiteSettingsTest {
         TenantContext.set("acme");
         ApplicationEventPublisher publisher = event -> { };
         IntegrationService integrations = new IntegrationService(
-                new FakeSettings(values), new SecretCipher("", tmp.resolve("k").toString()), publisher);
+                new FakeSettings(values), new SecretCipher("", tmp.resolve("k").toString()), publisher,
+                new com.superagent.platform.integration.ChannelModeService(new FakeSettings(values), publisher));
         suite = new OrgSuiteService(new FakeSettings(values), integrations);
-        integrations.update("feishu", new SaveIntegrationRequest(true, Map.of("appId", "a", "appSecret", "s")), "");
+        integrations.update("feishu", new SaveIntegrationRequest(true,
+                Map.of("appId", "a", "appSecret", "s", "verificationToken", "v")), "");
     }
 
     @AfterEach
@@ -56,7 +58,7 @@ class OfficeSuiteSettingsTest {
     @Test
     void choosingASuiteWithMissingCredentialsIsRefused() {
         assertThatThrownBy(() -> suite.save(new OrgSuiteDto.Save("dingtalk", true)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Connections");
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Office suites");
         assertThat(values.get(OrgService.SYNC_MODE)).isNull();
         assertThatThrownBy(() -> suite.save(new OrgSuiteDto.Save("slack", true)))
                 .isInstanceOf(IllegalArgumentException.class);

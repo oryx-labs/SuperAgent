@@ -18,4 +18,19 @@ class FeishuMessagesTest {
         assertThat(FeishuMessages.text("image", "{\"image_key\":\"k\"}", Map.of())).isEqualTo("[图片]");
         assertThat(FeishuMessages.text("text", "not json", Map.of())).isEqualTo("[无法解析的消息]");
     }
+
+    @Test
+    void readsTheFileAMessageCarries() {
+        FeishuMessages.Media image = FeishuMessages.media("image", "{\"image_key\":\"img-1\"}");
+        assertThat(image.key()).isEqualTo("img-1");
+        assertThat(image.type()).isEqualTo("image");
+
+        FeishuMessages.Media file = FeishuMessages.media("file",
+                "{\"file_key\":\"file-1\",\"file_name\":\"报价.pdf\"}");
+        assertThat(file.key()).isEqualTo("file-1");
+        assertThat(file.type()).isEqualTo("file");
+        assertThat(file.name()).isEqualTo("报价.pdf");
+
+        assertThat(FeishuMessages.media("text", "{\"text\":\"hi\"}")).isNull();
+    }
 }

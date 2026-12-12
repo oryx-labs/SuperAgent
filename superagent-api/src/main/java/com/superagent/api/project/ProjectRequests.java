@@ -11,6 +11,10 @@ public final class ProjectRequests {
     public record Members(List<String> usernames) {
     }
 
+    /** Departments that may read the project besides its members; empty takes that back to members only. */
+    public record Departments(List<String> departmentIds) {
+    }
+
     /** A repository; {@code delivery} merge or pr (blank = merge). */
     /** Where the member keeps a repository on their own computer; blank forgets it. */
     public record RepoPath(String path) {

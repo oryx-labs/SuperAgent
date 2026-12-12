@@ -11,6 +11,7 @@ import com.superagent.core.org.DepartmentMember;
 import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.org.OrgStore;
 import com.superagent.core.settings.SystemSettingStore;
+import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import org.springframework.stereotype.Service;
@@ -49,10 +50,23 @@ public class OrgService implements OrgDirectory {
     private final UserStore users;
     private final SystemSettingStore settings;
 
+    private com.superagent.core.tenant.CompanyStore companies; // null in tests: no ownership rule to enforce
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
+
     public OrgService(OrgStore store, UserStore users, SystemSettingStore settings) {
         this.store = store;
         this.users = users;
         this.settings = settings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCompanies(com.superagent.core.tenant.CompanyStore companies) {
+        this.companies = companies;
     }
 
     // ---- reading ----
@@ -63,6 +77,7 @@ public class OrgService implements OrgDirectory {
                 integer(config.get(SYNC_UPDATED)), integer(config.get(OrgSuiteService.SYNC_DISABLED)),
                 blankToNull(config.get(OrgSuiteService.SYNC_STATUS)), blankToNull(config.get(OrgSuiteService.SYNC_ERROR)),
                 blankToNull(config.get(OrgSuiteService.PROVIDER)), "true".equals(config.get(OrgSuiteService.AUTO_SYNC)),
+                integer(config.get(OrgSuiteService.SYNC_FAILURES)), instant(config.get(OrgSuiteService.SYNC_RETRY_AT)),
                 tree(), members(null));
     }
 
@@ -201,8 +216,15 @@ public class OrgService implements OrgDirectory {
 
     /** Replaces a person's placement: departments (one primary), title, manager and roles. */
     public OrgMemberDto updateMember(String userId, OrgRequests.SaveMember request) {
+        return updateMember(userId, request, null);
+    }
+
+    /** {@code actor}: who is doing it; only the owner may change another administrator's placement or roles. */
+    public OrgMemberDto updateMember(String userId, OrgRequests.SaveMember request, String actor) {
         requireWritable();
         User user = users.findById(userId).orElseThrow(() -> new NotFoundException("User not found: " + userId));
+        Set<String> nextRoles = request.roles() != null ? new LinkedHashSet<>(request.roles()) : user.roles();
+        requireCanManage(actor, user, nextRoles);
         Map<String, Department> departments = new HashMap<>();
         store.departments().forEach(d -> departments.put(d.id(), d));
 
@@ -250,7 +272,9 @@ public class OrgService implements OrgDirectory {
                 roles.add("USER");
             }
             if (!roles.equals(updated.roles())) {
+                requireOwnerKeepsAdmin(updated, roles);
                 requireAnAdminLeft(updated, roles);
+                auditRoles(actor, updated, roles);
                 updated = updated.withRoles(roles);
             }
         }
@@ -392,10 +416,58 @@ public class OrgService implements OrgDirectory {
     }
 
     private void requireAnAdminLeft(User user, Set<String> newRoles) {
-        if (user.isAdmin() && !newRoles.contains("ADMIN")
-                && users.listUsers().stream().noneMatch(u -> !u.id().equals(user.id()) && u.isAdmin())) {
+        boolean wasAdmin = isAdminOrOwner(user);
+        boolean stillAdmin = newRoles.contains("ADMIN") || isOwner(user.id());
+        if (wasAdmin && !stillAdmin && users.listUsers().stream()
+                .noneMatch(u -> !u.id().equals(user.id()) && isAdminOrOwner(u))) {
             throw new ConflictException("The company needs at least one administrator");
         }
+    }
+
+    /** Administrators by role, and the company's owner whatever their stored roles say. */
+    private boolean isAdminOrOwner(User user) {
+        return user.isAdmin() || isOwner(user.id());
+    }
+
+    private void auditRoles(String actor, User before, Set<String> nextRoles) {
+        if (audit == null || actor == null) {
+            return;
+        }
+        audit.record(actor, "user.roles", "user", before.id(), label(before),
+                "roles " + before.roles() + " → " + nextRoles);
+    }
+
+    /** The owner is a company attribute: no role edit can take its administrator rights away; only transfer does. */
+    private void requireOwnerKeepsAdmin(User user, Set<String> newRoles) {
+        if (newRoles.contains("ADMIN") || !isOwner(user.id())) {
+            return;
+        }
+        throw new ConflictException("公司所有者不能取消管理员角色，请先转让所有权");
+    }
+
+    /** Only the owner grants or takes away ADMIN; an administrator may edit members, not other administrators. */
+    private void requireCanManage(String actor, User target, Set<String> nextRoles) {
+        if (companies == null || actor == null || isOwner(actor)) {
+            return;
+        }
+        String owner = TenantContext.current().flatMap(companies::find)
+                .map(c -> c.ownerUserId()).orElse(null);
+        if (owner != null && owner.equals(target.id())) {
+            throw new ConflictException("只有公司所有者可以修改公司所有者");
+        }
+        if (target.isAdmin() && !target.id().equals(actor)) {
+            throw new ConflictException("只有公司所有者可以修改其他管理员");
+        }
+        boolean granting = nextRoles != null && nextRoles.contains("ADMIN") && !target.isAdmin();
+        boolean revoking = target.isAdmin() && (nextRoles == null || !nextRoles.contains("ADMIN"));
+        if (granting || revoking) {
+            throw new ConflictException("只有公司所有者可以授予或撤销管理员");
+        }
+    }
+
+    private boolean isOwner(String userId) {
+        return companies != null && TenantContext.current().flatMap(companies::find)
+                .map(c -> userId.equals(c.ownerUserId())).orElse(false);
     }
 
     private String manager(String managerUserId) {

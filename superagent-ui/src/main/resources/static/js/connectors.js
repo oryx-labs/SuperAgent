@@ -337,9 +337,6 @@ function connectorRow(c) {
   return tr;
 }
 
-/** Company apps whose connector lives on the same row: github, gitee, feishu, dingtalk, wecom. */
-const APP_CONNECTORS = new Set(["github", "gitee", "feishu", "dingtalk", "wecom"]);
-
 /**
  * Admin → Integrations, one list: the apps' rows come from integrations.js; their connector's switches join them
  * (a Feishu app carries the docs switch, DingTalk carries its tools), and connectors with no company app get rows of
@@ -363,7 +360,10 @@ function renderAdminConnectorRows(tbody, apps) {
       act.appendChild(systemSwitch(part, c.docs ? L("conn.part.docs") : null));
     }
   });
-  connList.filter(c => !APP_CONNECTORS.has(c.kind) && !APP_CONNECTORS.has(c.id))
+  // Connectors of an app on this page join its row; the rest get rows of their own. An office suite's app moved to
+  // System Settings → Office suites, so its connectors (Feishu docs, DingTalk tools) stay listed here.
+  const attached = new Set((apps || []).map(i => i.key));
+  connList.filter(c => !attached.has(c.kind) && !attached.has(c.id))
     .forEach(c => tbody.appendChild(connectorSettingsRow(c)));
 }
 

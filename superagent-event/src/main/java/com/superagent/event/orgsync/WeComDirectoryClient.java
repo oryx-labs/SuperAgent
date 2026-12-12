@@ -63,7 +63,7 @@ class WeComDirectoryClient implements DirectoryClient {
             String leader = n.path("direct_leader").isArray() && n.path("direct_leader").size() > 0
                     ? n.path("direct_leader").get(0).asText() : null;
             people.add(new DirectorySnapshot.Person(n.path("userid").asText(), n.path("name").asText(),
-                    n.path("mobile").asText(null), n.path("position").asText(null), in,
+                    n.path("email").asText(null), n.path("mobile").asText(null), n.path("position").asText(null), in,
                     leader == null || leader.isBlank() ? null : leader, n.path("status").asInt(1) != LEFT));
         }
         return new DirectorySnapshot(depts, people);

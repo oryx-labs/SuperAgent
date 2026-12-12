@@ -3,7 +3,9 @@ package com.superagent.web.integration;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.integration.IntegrationDto;
+import com.superagent.api.integration.SaveChannelModeRequest;
 import com.superagent.api.integration.SaveIntegrationRequest;
+import com.superagent.platform.integration.ChannelModeService;
 import com.superagent.platform.integration.IntegrationService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,10 +21,12 @@ import java.util.List;
 public class IntegrationController {
 
     private final IntegrationService integrations;
+    private final ChannelModeService modes;
     private final AppUrl appUrl;
 
-    public IntegrationController(IntegrationService integrations, AppUrl appUrl) {
+    public IntegrationController(IntegrationService integrations, ChannelModeService modes, AppUrl appUrl) {
         this.integrations = integrations;
+        this.modes = modes;
         this.appUrl = appUrl;
     }
 
@@ -35,5 +39,12 @@ public class IntegrationController {
     public ApiResponse<IntegrationDto> update(@PathVariable String key, @RequestBody SaveIntegrationRequest body,
                                               HttpServletRequest request) {
         return ApiResponse.ok(integrations.update(key, body, appUrl.base(request)));
+    }
+
+    /** The channel's inbound transport: long | webhook | auto. Connectors reconnect on the change. */
+    @PutMapping(ApiPaths.INTEGRATIONS + "/{key}/mode")
+    public ApiResponse<Void> setMode(@PathVariable String key, @RequestBody SaveChannelModeRequest body) {
+        modes.setMode(key, body.mode());
+        return ApiResponse.empty();
     }
 }

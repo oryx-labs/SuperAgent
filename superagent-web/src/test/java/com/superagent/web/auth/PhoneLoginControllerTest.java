@@ -21,6 +21,7 @@ import com.superagent.core.user.UserStore;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.VerificationCode;
 import com.superagent.core.verification.VerificationStore;
+import com.superagent.platform.mfa.MfaService;
 import com.superagent.platform.settings.BrandingService;
 import com.superagent.platform.settings.LoginSettingsService;
 import com.superagent.platform.settings.SettingsService;
@@ -28,6 +29,7 @@ import com.superagent.platform.sms.SmsService;
 import com.superagent.platform.tenant.CompanyService;
 import com.superagent.platform.tenant.QuotaService;
 import com.superagent.platform.user.AccountService;
+import com.superagent.platform.user.PasswordResetService;
 import com.superagent.platform.user.PhoneLoginService;
 import com.superagent.platform.user.UserIdentityService;
 import com.superagent.platform.user.UserService;
@@ -109,6 +111,50 @@ class PhoneLoginControllerTest {
         @Bean
         MutableClock mutableClock() {
             return new MutableClock(Instant.parse("2026-12-04T10:00:00Z"));
+        }
+
+        @Bean
+        LoginAttempts loginAttempts() {
+            return new LoginAttempts();
+        }
+
+        @Bean
+        SessionDirectory sessionDirectory() {
+            return new SessionDirectory();
+        }
+
+        @Bean
+        MfaChallenges mfaChallenges() {
+            return new MfaChallenges();
+        }
+
+        @Bean
+        MfaService mfaService(UserStore users) {
+            SecretCipher cipher = new SecretCipher(Base64.getEncoder().encodeToString(new byte[32]), "unused");
+            return new MfaService(new com.superagent.core.mfa.MfaStore() {
+                private final Map<String, com.superagent.core.mfa.MfaSetting> rows = new ConcurrentHashMap<>();
+
+                @Override
+                public Optional<com.superagent.core.mfa.MfaSetting> find(String userId) {
+                    return Optional.ofNullable(rows.get(userId));
+                }
+
+                @Override
+                public com.superagent.core.mfa.MfaSetting save(com.superagent.core.mfa.MfaSetting setting) {
+                    rows.put(setting.userId(), setting);
+                    return setting;
+                }
+
+                @Override
+                public void delete(String userId) {
+                    rows.remove(userId);
+                }
+            }, cipher, users);
+        }
+
+        @Bean
+        PasswordResetService passwordResetService(PhoneLoginService phoneLogin, UserService users) {
+            return new PasswordResetService(phoneLogin, users);
         }
 
         @Bean
@@ -412,6 +458,12 @@ class PhoneLoginControllerTest {
         @Bean
         SettingsService settingsService(SystemSettingStore store) {
             return new SettingsService(store, null);
+        }
+
+        /** The settings page reads the company's status; this test never exercises that page. */
+        @Bean
+        com.superagent.platform.tenant.CompanyStatusService companyStatusService() {
+            return org.mockito.Mockito.mock(com.superagent.platform.tenant.CompanyStatusService.class);
         }
 
         @Bean

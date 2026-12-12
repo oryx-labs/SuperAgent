@@ -50,8 +50,8 @@ class FeishuDirectoryClient implements DirectoryClient {
                 u.path("department_ids").forEach(x -> in.add(x.asText()));
                 String leader = u.path("leader_user_id").asText(null);
                 people.putIfAbsent(id, new DirectorySnapshot.Person(id, u.path("name").asText(id),
-                        u.path("mobile").asText(null), u.path("job_title").asText(null), in,
-                        leader == null || leader.isBlank() ? null : leader,
+                        u.path("email").asText(null), u.path("mobile").asText(null), u.path("job_title").asText(null),
+                        in, leader == null || leader.isBlank() ? null : leader,
                         !u.path("status").path("is_resigned").asBoolean(false)));
             }
         }

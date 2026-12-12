@@ -129,7 +129,7 @@ public class HandoverService {
 
             boolean disabled = false;
             if (disableFromUser) {
-                users.update(pair.from().id(), new SaveUserRequest(null, null, null, false, null, null, null, null));
+                users.update(pair.from().id(), new SaveUserRequest(null, null, null, false, null, null, null, null, null));
                 disabled = true;
             }
 

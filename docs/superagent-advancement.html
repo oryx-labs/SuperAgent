@@ -320,7 +320,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.2</div>
+    <div class="eyebrow">技术方案 · v0.3</div>
     <h1>自主推进</h1>
     <dl class="meta">
       <div><dt>状态</dt><dd>任务自动推进已实现（第 0 节）· 需求、待办、事件簇、项目 SuperAgent 待做</dd></div>
@@ -335,20 +335,21 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <ol>
       <li><a href="#s0">已实现：任务自动推进</a></li>
       <li><a href="#s1">目标与边界</a></li>
-      <li><a href="#s2">两个角色</a></li>
-      <li><a href="#s3">推进对象与状态</a></li>
-      <li><a href="#s4">推进循环</a></li>
-      <li><a href="#s5">推进决策</a></li>
-      <li><a href="#s6">权限分级</a></li>
-      <li><a href="#s7">个人分身</a></li>
-      <li><a href="#s8">项目 AI 管理者</a></li>
-      <li><a href="#s9">卡住与失败</a></li>
-      <li><a href="#s10">人确认，以及不必确认</a></li>
-      <li><a href="#s11">护栏</a></li>
-      <li><a href="#s12">数据表</a></li>
-      <li><a href="#s13">与现有代码的映射</a></li>
-      <li><a href="#s14">观测与调优</a></li>
-      <li><a href="#s15">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">两个角色</a></li>
+      <li><a href="#s4">推进对象与状态</a></li>
+      <li><a href="#s5">推进循环</a></li>
+      <li><a href="#s6">推进决策</a></li>
+      <li><a href="#s7">权限分级</a></li>
+      <li><a href="#s8">个人分身</a></li>
+      <li><a href="#s9">项目 AI 管理者</a></li>
+      <li><a href="#s10">卡住与失败</a></li>
+      <li><a href="#s11">人确认，以及不必确认</a></li>
+      <li><a href="#s12">护栏</a></li>
+      <li><a href="#s13">数据表</a></li>
+      <li><a href="#s14">与现有代码的映射</a></li>
+      <li><a href="#s15">观测与调优</a></li>
+      <li><a href="#s16">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -414,7 +415,46 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>两个角色</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从使用者的角度说明任务自动推进现在是什么样、在任务里怎么看得出来，以及照着就能做的验证步骤；已经实现的能力清单见第 0 节，机制细节见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>默认开着（已实现）。</b>「代我确认」在个人设置里，没设置过的人按第 1 档全开；项目里也能设一套，项目没设就沿用本人的全局规则。关掉之后 SuperAgent 完全不代，任务停在原地等人，和没有这个功能时一样。</p>
+      <p><b>代答与代确认。</b>任务中途提问、方案 / 规格 / 写作提纲待确认时，SuperAgent 读任务说明、关联的需求、执行 Agent 的记忆和最近几条对话，能答就答、能确认就确认，并在任务记录里写明「SuperAgent 按你的『代我确认』规则替你回答了 / 确认了方案（依据：……）」，任务接着往下跑。任务说明里没有的、要账号或权限的、要改范围的、对外或不可逆的，一律不代。</p>
+      <p><b>检查用尽换一轮。</b>普通任务或工作类型的检查连续不过（编码验证 3 轮不过也算）、编码审查触发停止规则时，先按档位换更强的模型，从停下的那一步再来一轮；只换一次。</p>
+      <p><b>其余交给本人。</b>权限、仓库路径、分支、环境、合并冲突这类只有本人能解的，任务失败，没开对应的代确认类型，已经代答过一次却还停在同一个问题，这个任务代处理满 6 次或本人当天满 50 次，没有更强的模型可换（模型是指定的、已经最强，或没开按难度选模型），模型说拿不准或输出读不懂，推进本身出错——都停下来等人。第 3 档（开 PR、删除、超预算、密钥、协作者）永远不代。</p>
+      <p><b>在任务详情里怎么体现。</b>任务记录里多一条系统行，说明替你做了什么、依据是什么；换模型的那次任务会重新排队，并从停下的那一步续跑。对应到待办页，这个任务的那条通知正文是「等待你确认后继续」，被交回本人的会再跟一行「SuperAgent 没有替你处理：……」，等满 4 小时追加一次提醒。每次代处理同时写进代我确认记录和 SuperAgent 运行日志，推进明细落在 <code>advancement_run</code>。</p>
+      <p><b>节奏与上限。</b>每家公司每 20 秒看一轮（<code>superagent.advancement.tick-seconds</code>），每轮最多处理 5 个任务；同一任务同一时间只有一个推进者（5 分钟租约）；每个任务最多代处理 6 次，每人每天最多 50 次；整个机制可以关掉（<code>superagent.advancement.enabled</code>）。</p>
+      <p><b>还没做。</b>需求、待办、事件簇作为推进对象，失败后的自动处理，一键全停，以及独立的推进记录页，见第 0 节。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>下面用本机实例（默认 <code>localhost:18080</code>）。接口用登录后的 Cookie 直接请求；推进是后台循环，最长等一轮（20 秒）就能看到结果。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>规则默认</td><td><code>GET /api/v1/proxy-confirm/rule</code></td><td>200；<code>enabled</code> 为 <code>true</code>，<code>TASK_ANSWER</code> 与 <code>TASK_RETRY</code> 都是启用状态（第 1 档）</td></tr>
+        <tr><td>关掉代处理</td><td><code>PUT /api/v1/proxy-confirm/rule</code> 传 <code>{"enabled":false}</code>，再让一个任务停在提问</td><td>200，<code>enabled</code> 为 <code>false</code>；任务停在原处等人，之后不再增加代处理记录</td></tr>
+        <tr><td>项目规则</td><td>用自己所属的项目：先 <code>GET /api/v1/proxy-confirm/rule?projectId=&lt;项目 id&gt;</code>，再 <code>PUT</code> 同一个地址传 <code>{"enabled":false}</code>，最后 <code>DELETE</code> 同一个地址</td><td>第一次 200 且 <code>inherited</code> 为 <code>true</code>（显示本人的全局规则）；PUT 后 <code>inherited</code> 为 <code>false</code>，以项目这套为准；DELETE 后回到沿用全局规则</td></tr>
+        <tr><td>代答留痕</td><td>让一个普通任务停在提问，等一轮后 <code>GET /api/v1/tasks/{id}/events</code></td><td>出现系统行「SuperAgent 按你的『代我确认』规则替你回答了：……（依据：……）」；任务离开等待、继续执行</td></tr>
+        <tr><td>交本人</td><td>让任务停在要权限 / 路径的问题</td><td>任务仍在等待；<code>GET /api/v1/notices</code> 里这个任务的通知正文以「等待你确认后继续」和「SuperAgent 没有替你处理：……」出现，4 小时后多一行提醒</td></tr>
+        <tr><td>记录</td><td><code>GET /api/v1/proxy-confirm/records</code></td><td>200；每条带类型、对象、理由、时间；不同账号只看到自己的记录</td></tr>
+        <tr><td>撤回</td><td>对上一条里 <code>TASK_ANSWER</code> 的记录 <code>POST /api/v1/proxy-confirm/records/{id}/revoke</code></td><td>409：这类记录不可撤回（只有能撤回的类型、且任务还没开始时才回到待你确认）</td></tr>
+        <tr><td>无会话</td><td>不带 Cookie <code>GET /api/v1/proxy-confirm/rule</code></td><td>401</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-orchestrator test -Dtest=TaskAdvancerTest</code> 覆盖从资料代答一次、同一问题再来交本人、只做本人允许的类型并守住每日上限、换强模型只做一轮、读不懂的决策不执行；<code>mvn -pl superagent-storage test -Dtest=AdvancementStoreTest</code> 覆盖租约只被一个推进者拿到、推进记录按公司隔离。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>两个角色</h2>
     <div class="table-wrap"><table>
       <thead><tr><th></th><th>个人 SuperAgent（分身）</th><th>项目 SuperAgent（AI 管理者）</th></tr></thead>
       <tbody>
@@ -431,8 +471,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>推进对象与状态</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>推进对象与状态</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>工作项</th><th>来源</th><th>推进目标</th><th>结束条件</th></tr></thead>
       <tbody>
@@ -447,25 +487,25 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>推进循环</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>推进循环</h2>
     <div class="stack-text prose">
       <p>驱动来自两类事件：<b>变化</b>（任务状态变了、用户回了话、确认结果到了、Agent 产出了东西）和<b>时间</b>（按优先级排的检查点）。循环本身很短：</p>
     </div>
     <ol class="steps">
       <li><b>取租约</b>：同一个工作项同一时间只有一个推进者；租约过期自动释放。</li>
       <li><b>读状态</b>：工作项状态、最后一次动作、错误、审查结论、预算、依赖、人说过的话。</li>
-      <li><b>定下一步</b>：从允许的动作集合里选一个（第 5 节），给出理由与置信度。</li>
-      <li><b>执行或提议</b>：按权限分级决定直接做、做了再知会、还是停下来确认（第 6 节）。</li>
+      <li><b>定下一步</b>：从允许的动作集合里选一个（第 6 节），给出理由与置信度。</li>
+      <li><b>执行或提议</b>：按权限分级决定直接做、做了再知会、还是停下来确认（第 7 节）。</li>
       <li><b>记录与排期</b>：写决策与结果，算下一次检查时间；没事做就退避，别空转。</li>
     </ol>
     <div class="stack-text prose">
-      <p><b>节奏</b>：P0 分钟级看一次，P1 按小时，P2 进日报；失败退避；没有进展的按第 9 节处理。<b>预算</b>：每个工作项每小时/每天有步数上限，超了停到下一个窗口，避免一个坏循环烧钱。<b>终止</b>：完成、归档、取消即释放租约，不再调度。</p>
+      <p><b>节奏</b>：P0 分钟级看一次，P1 按小时，P2 进日报；失败退避；没有进展的按第 10 节处理。<b>预算</b>：每个工作项每小时/每天有步数上限，超了停到下一个窗口，避免一个坏循环烧钱。<b>终止</b>：完成、归档、取消即释放租约，不再调度。</p>
     </div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>推进决策</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>推进决策</h2>
     <div class="stack-text prose">
       <p>推进者能做的动作是有限的，每个动作都有前置条件与风险级别：</p>
     </div>
@@ -492,8 +532,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>权限分级</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>权限分级</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>级别</th><th>含义</th><th>典型动作</th></tr></thead>
       <tbody>
@@ -508,13 +548,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>个人分身</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>个人分身</h2>
     <div class="stack-text prose">
       <p>个人 SuperAgent 代表员工处理「跟我有关」的工作：</p>
       <ul>
         <li><b>推进自己的任务</b>：查状态、催、失败时重试或换模型、卡住时补问、完成后把结果回原对话并收口。</li>
-        <li><b>处理自己的事件簇</b>：通知、待办、需求、建任务（按第 6 节权限）。</li>
+        <li><b>处理自己的事件簇</b>：通知、待办、需求、建任务（按第 7 节权限）。</li>
         <li><b>提醒与代办</b>：待办到期提醒；能自己做的（回复、整理、查资料）直接做。</li>
         <li><b>给自己的 Agent 派活</b>：只派给这个人自己的 Agent，派之前按确认策略；派完继续跟进。</li>
         <li><b>汇报</b>：日报/周报里只出现这个人的事，不泄露别人的。</li>
@@ -523,14 +563,14 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>项目 AI 管理者</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>项目 AI 管理者</h2>
     <div class="stack-text prose">
       <p>项目 SuperAgent 代表项目所有者推进整个项目（后续开发项，结构先定）：</p>
       <ul>
         <li><b>接需求</b>：把项目的事件/需求转成可执行的任务，拆好、排好依赖。</li>
         <li><b>派活</b>：按需要创建项目内的 Agent，把任务交给它们；人只提供信息与确认。</li>
-        <li><b>盯进度</b>：跟进每个任务，卡住时按第 9 节处理；汇总成项目进展。</li>
+        <li><b>盯进度</b>：跟进每个任务，卡住时按第 10 节处理；汇总成项目进展。</li>
         <li><b>协调冲突</b>：同一个仓库/模块的并行任务、先后依赖、合并冲突，提前发现并调整。</li>
         <li><b>更新需求状态</b>：需求做到哪、还差什么、要不要改范围（改范围必须所有者确认）。</li>
         <li><b>汇报</b>：定期给所有者一份「做了什么、卡在哪、下一步、要不要你拍板」。</li>
@@ -539,8 +579,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>卡住与失败</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>卡住与失败</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>信号</th><th>处理</th></tr></thead>
       <tbody>
@@ -559,8 +599,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>人确认，以及不必确认</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>人确认，以及不必确认</h2>
     <div class="stack-text prose">
       <p>默认人确认；但「不必确认」是这套机制真正的价值。做法是把授权写成明确的策略，而不是默认放行：</p>
     </div>
@@ -582,8 +622,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>护栏</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>护栏</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>护栏</th><th>说明</th></tr></thead>
       <tbody>
@@ -599,8 +639,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>数据表</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>数据表</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
@@ -615,8 +655,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>与现有代码的映射</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>与现有代码的映射</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>现有</th><th>在推进里的位置</th></tr></thead>
       <tbody>
@@ -631,8 +671,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>观测与调优</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>观测与调优</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>指标</th><th>用途</th></tr></thead>
       <tbody>
@@ -646,8 +686,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>风险与待定</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>跑飞</b>：推进循环自己造活、反复重试、重复派发。靠租约、步数/预算、幂等、熔断、秒停兜底。</li>
@@ -661,8 +701,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <footer class="doc-foot">
-    <span>自主推进 · v0.1</span><span>接《事件分拣与任务沉淀》，与《消息渠道与对外连接》配套阅读</span>
+    <span>自主推进 · v0.3</span><span>接《事件分拣与任务沉淀》，与《消息渠道与对外连接》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

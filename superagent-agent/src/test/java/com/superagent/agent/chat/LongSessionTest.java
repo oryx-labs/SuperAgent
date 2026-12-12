@@ -163,24 +163,7 @@ class LongSessionTest {
 
     /** v0.4 §7: the CLIs on their own computer that run here are theirs to pick there, key or none. */
     @Test
-    void theClisOnTheirOwnComputerAreOfferedAsTheirOwnModels() {
-        com.superagent.core.chat.AgentRunner qoder = mock(com.superagent.core.chat.AgentRunner.class);
-        when(qoder.type()).thenReturn(AgentType.QODER);
-        when(qoder.runsOnOwnSignIn()).thenReturn(true);
-        ChatService withQoder = new ChatService(store, null, mock(SettingsService.class), null, null, null, null, memory,
-                runLog, List.of(qoder), mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session",
-                "", "Read", false, 1000, false, "");
-        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
-        when(placement.runnersOnTheirComputer("bob")).thenReturn(List.of("claude", "qoder"));
-        when(placement.modelsOnTheirComputer("bob", "qoder")).thenReturn(List.of("GLM-5.4"));
-        withQoder.setPlacement(placement);
-
-        // claude has no runner here; qoder: its account's default, then each model the account there lists.
-        assertThat(withQoder.ownComputerModels("bob")).extracting(m -> m.id()).containsExactly("local:qoder", "local:qoder/GLM-5.4");
-        assertThat(withQoder.ownComputerModels("bob")).allSatisfy(m ->
-                assertThat(m.tier()).isEqualTo(com.superagent.api.provider.ChatModelsDto.OWN_COMPUTER));
-        assertThat(withQoder.ownComputerModels("alice")).isEmpty();
-
+    void aLocalModelIdNamesItsCliAndModel() {
         assertThat(com.superagent.api.provider.ChatModelsDto.localCli("local:qoder/GLM-5.4")).isEqualTo("qoder");
         assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder/GLM-5.4")).isEqualTo("GLM-5.4");
         assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder")).isNull(); // the account's default

@@ -17,6 +17,8 @@ public record OrgOverviewDto(
         String lastSyncError,
         String provider,
         boolean autoSyncEnabled,
+        Integer syncFailures,
+        Instant syncRetryAt,
         List<OrgDepartmentDto> departments,
         List<OrgMemberDto> members) {
 

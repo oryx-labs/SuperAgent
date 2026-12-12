@@ -121,7 +121,8 @@ class ConnectorServiceTest {
             @Override public void put(String key, String value) { settings.put(key, value); }
         };
         cipher = new SecretCipher("", tmp.resolve("secret.key").toString());
-        integrations = new IntegrationService(settingStore, cipher, published::add);
+        integrations = new IntegrationService(settingStore, cipher, published::add,
+                new com.superagent.platform.integration.ChannelModeService(settingStore, published::add));
         ConnectorOAuthService oauth = new ConnectorOAuthService(store, creds, List.of(new GitHubOAuthClient(), gitee, atlassian),
                 cipher, integrations);
         service = new ConnectorService(store, creds, sources, oauth, cipher,
@@ -361,7 +362,8 @@ class ConnectorServiceTest {
         // Shown before the app is set up (the page is where an administrator learns it must be), but not linked.
         assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("feishu")).singleElement()
                 .satisfies(c -> assertThat(c.name()).isEqualTo("飞书 / Lark"));
-        integrations.update("feishu", new SaveIntegrationRequest(true, Map.of("appId", "cli_a", "appSecret", "s")), "x");
+        integrations.update("feishu", new SaveIntegrationRequest(true,
+                Map.of("appId", "cli_a", "appSecret", "s", "verificationToken", "v")), "x");
         ConnectorDto mine = service.newBindCode(ConnectorService.FEISHU_ID, "ada", false);
         assertThat(mine.authorized()).isFalse();
         assertThat(mine.bindCode()).hasSize(8);
@@ -371,7 +373,8 @@ class ConnectorServiceTest {
                 .singleElement().satisfies(c -> assertThat(c.authorized()).isTrue());
         assertThatThrownBy(() -> service.delete(ConnectorService.FEISHU_ID)).isInstanceOf(ForbiddenException.class);
 
-        integrations.update("feishu", new SaveIntegrationRequest(true, Map.of("appId", "cli_new")), "x"); // ids differ per app
+        integrations.update("feishu", new SaveIntegrationRequest(true,
+                Map.of("appId", "cli_new", "verificationToken", "v")), "x"); // ids differ per app
         assertThat(service.list("ada", false)).filteredOn(c -> c.kind().equals("feishu"))
                 .singleElement().satisfies(c -> assertThat(c.authorized()).isFalse());
     }
@@ -384,7 +387,8 @@ class ConnectorServiceTest {
     @Test
     void feishuDefaultsToTheChinaDomainAndCanBeSwitchedToLark() {
         IntegrationDto f = integrations.update("feishu",
-                new SaveIntegrationRequest(true, Map.of("appId", "cli_1", "appSecret", "s")), "https://sa.example");
+                new SaveIntegrationRequest(true,
+                        Map.of("appId", "cli_1", "appSecret", "s", "verificationToken", "v")), "https://sa.example");
         assertThat(integrations.ready("feishu")).isTrue(); // the domain has a default, so it's not required
         assertThat(integrations.value("feishu", "domain")).hasValue("feishu");
         assertThat(f.fields()).filteredOn(x -> x.key().equals("domain")).singleElement()

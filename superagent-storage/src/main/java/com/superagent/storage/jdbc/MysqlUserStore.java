@@ -35,10 +35,12 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
               last_login_method VARCHAR(32),
               manager_user_id VARCHAR(64),
               left_at       DATETIME(3),
+              email         VARCHAR(190),
               PRIMARY KEY (company_id, id),
               UNIQUE KEY uq_user_username (company_id, username),
               UNIQUE KEY uq_user_phone (phone), -- global on purpose: one number is one person across all companies, so sign-in by phone is unambiguous
-              KEY idx_user_external (company_id, external_id)
+              KEY idx_user_external (company_id, external_id),
+              KEY idx_user_email (company_id, email)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """);
 
@@ -53,6 +55,12 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
         }
         if (!TenantSchema.hasColumn(jdbc, "app_user", "left_at")) {
             jdbc.execute("ALTER TABLE app_user ADD COLUMN left_at DATETIME(3)");
+        }
+        if (!TenantSchema.hasColumn(jdbc, "app_user", "email")) {
+            jdbc.execute("ALTER TABLE app_user ADD COLUMN email VARCHAR(190)");
+        }
+        if (!hasIndex("idx_user_email")) {
+            jdbc.execute("CREATE INDEX idx_user_email ON app_user (company_id, email)");
         }
     }
 
@@ -102,6 +110,21 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
         }
     }
 
+    private boolean hasIndex(String name) {
+        return Boolean.TRUE.equals(jdbc.execute((java.sql.Connection c) -> {
+            for (String table : new String[]{"app_user", "APP_USER"}) {
+                try (ResultSet rs = c.getMetaData().getIndexInfo(c.getCatalog(), null, table, false, false)) {
+                    while (rs.next()) {
+                        if (name.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }));
+    }
+
     private boolean hasUniquePhone() {
         return Boolean.TRUE.equals(jdbc.execute((java.sql.Connection c) -> {
             for (String table : new String[]{"app_user", "APP_USER"}) {
@@ -127,10 +150,11 @@ public class MysqlUserStore extends AbstractJdbcUserStore {
     @Override
     public User save(User u) {
         int updated = jdbc.update("UPDATE app_user SET username = ?, display_name = ?, roles = ?, enabled = ?, "
-                        + "password_hash = ?, phone = ?, external_id = ?, source = ?, updated_at = ?, must_change_password = ? "
-                        + "WHERE company_id = ? AND id = ?",
+                        + "password_hash = ?, phone = ?, external_id = ?, source = ?, updated_at = ?, must_change_password = ?, "
+                        + "email = ? WHERE company_id = ? AND id = ?",
                 u.username(), nn(u.displayName()), String.join(",", u.roles()), u.enabled(), nn(u.passwordHash()),
-                phoneOrNull(u.phone()), nn(u.externalId()), u.source().name(), utc(u.updatedAt()), u.mustChangePassword(), TenantSchema.company(), u.id());
+                phoneOrNull(u.phone()), nn(u.externalId()), u.source().name(), utc(u.updatedAt()), u.mustChangePassword(),
+                emailOrNull(u.email()), TenantSchema.company(), u.id());
         if (updated == 0) {
             insert(u);
         }

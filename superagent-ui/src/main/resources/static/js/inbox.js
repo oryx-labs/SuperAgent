@@ -6,6 +6,10 @@
 Object.assign(api, {
   ibSummary: () => fetch("/api/v1/inbox/summary").then(kbJson),
   ibEvents: () => fetch("/api/v1/inbox/events?limit=500").then(kbJson),
+  ibClusters: () => fetch("/api/v1/inbox/clusters?limit=200").then(kbJson),
+  ibClusterAction: (id, action, body) => fetch("/api/v1/inbox/clusters/" + encodeURIComponent(id) + "/" + action, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
+  }).then(kbJson),
 });
 
 const IB_SOURCES = { feishu: "ib.source.feishu", dingtalk: "ib.source.dingtalk", wecom: "ib.source.wecom" };
@@ -14,20 +18,89 @@ const IB_HANDLINGS = ["delivered", "notified", "todo", "task", "read", "ignored"
 const ibel = {
   events: document.getElementById("ibEvents"),
   eventsEmpty: document.getElementById("ibEventsEmpty"),
+  clusters: document.getElementById("ibClusters"),
+  clustersEmpty: document.getElementById("ibClustersEmpty"),
   fPriority: document.getElementById("ibFilterPriority"),
   fHandling: document.getElementById("ibFilterHandling"),
 };
 let ibEventList = [];
+let ibClusterList = [];
 
 async function loadInbox() {
-  const [summary, list] = await Promise.all([
+  const [summary, list, clusters] = await Promise.all([
     api.ibSummary().catch(() => null),
     api.ibEvents().catch(e => { showToast(e.message, true); return []; }),
+    api.ibClusters().catch(() => []),
   ]);
   if (summary) setTodoMessagesCount(summary.today);
   ibEventList = list || [];
+  ibClusterList = clusters || [];
   fillIbFilters();
+  renderIbClusters();
   renderIbEvents();
+}
+
+/** Events: the thing a conversation is about, its state, how many messages it holds, and what the owner can do. */
+function renderIbClusters() {
+  if (!ibel.clusters) return;
+  ibel.clusters.innerHTML = "";
+  ibel.clustersEmpty.hidden = ibClusterList.length > 0;
+  ibClusterList.slice(0, 30).forEach(c => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const title = document.createElement("div");
+    title.className = "ib-cluster-title";
+    title.textContent = c.title || L("ib.clusterUntitled");
+    name.appendChild(title);
+    if (c.summary) {
+      const s = document.createElement("div");
+      s.className = "ib-cluster-summary";
+      s.textContent = c.summary;
+      name.appendChild(s);
+    }
+    const state = document.createElement("td");
+    const badge = document.createElement("span");
+    badge.className = "ib-state is-" + c.state;
+    badge.textContent = L("ib.state." + c.state);
+    state.appendChild(badge);
+    const count = document.createElement("td");
+    count.textContent = String(c.messageCount || 0);
+    const when = document.createElement("td");
+    when.className = "ib-time";
+    when.textContent = ibWhen(c.lastActivityAt);
+    when.title = formatDateTime(c.lastActivityAt);
+    const actions = document.createElement("td");
+    actions.className = "ctable__actions";
+    actions.append(
+      ibAction(c, "noise", "ib.n.actNoise"),
+      ibAction(c, "reopen", "ib.n.actReopen"),
+      ibAction(c, "done", "ib.n.actDone"),
+      ibAction(c, "snooze", "ib.n.actSnooze", { minutes: 60 }),
+    );
+    tr.append(name, state, count, when, actions);
+    ibel.clusters.appendChild(tr);
+  });
+}
+
+function ibAction(cluster, action, labelKey, body) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "link-btn";
+  b.textContent = L(labelKey);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      await api.ibClusterAction(cluster.id, action, body);
+      ibClusterList = await api.ibClusters();
+      renderIbClusters();
+      showToast(L("ib.n." + action + "Done"));
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
 }
 
 function fillIbFilters() {

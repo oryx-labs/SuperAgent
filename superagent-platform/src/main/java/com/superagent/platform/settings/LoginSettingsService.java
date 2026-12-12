@@ -32,6 +32,15 @@ public class LoginSettingsService implements LoginPolicy {
         this.audit = audit;
     }
 
+    // Needed when the switch is turned on: at least one SSO method must actually be usable. Without the service we
+    // refuse rather than save a configuration nobody can sign in with.
+    private com.superagent.platform.sso.SsoService sso; // null in unit tests that never enable SSO
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSso(com.superagent.platform.sso.SsoService sso) {
+        this.sso = sso;
+    }
+
     public LoginSettingsDto get() {
         Map<String, String> all = store.all();
         SmsConfig sms = smsService.config().orElse(null);
@@ -47,18 +56,24 @@ public class LoginSettingsService implements LoginPolicy {
                 credsSet,
                 LoginSettings.codeTtlMinutes(all),
                 LoginSettings.resendIntervalSeconds(all),
-                LoginSettings.dailyLimit(all));
+                LoginSettings.dailyLimit(all),
+                LoginSettings.ssoForced(all),
+                LoginSettings.mfaForced(all));
     }
 
     public LoginOptionsDto options() {
         Map<String, String> all = store.all();
-        return new LoginOptionsDto(LoginSettings.passwordEnabled(all), LoginSettings.phoneEnabled(all));
+        boolean forced = LoginSettings.ssoForced(all);
+        return new LoginOptionsDto(LoginSettings.passwordEnabled(all) && !forced,
+                LoginSettings.phoneEnabled(all) && !forced);
     }
 
     public LoginSettingsDto update(LoginSettingsDto request, String actor) {
         Map<String, String> all = store.all();
         boolean oldPw = LoginSettings.passwordEnabled(all);
         boolean oldPh = LoginSettings.phoneEnabled(all);
+        boolean oldForced = LoginSettings.ssoForced(all);
+        boolean oldMfaForced = LoginSettings.mfaForced(all);
         String oldProvider = LoginSettings.smsProvider(all);
         int oldTtl = LoginSettings.codeTtlMinutes(all);
         int oldResend = LoginSettings.resendIntervalSeconds(all);
@@ -66,7 +81,18 @@ public class LoginSettingsService implements LoginPolicy {
 
         boolean nextPw = request.passwordEnabled() != null ? request.passwordEnabled() : oldPw;
         boolean nextPh = request.phoneEnabled() != null ? request.phoneEnabled() : oldPh;
-        if (!nextPw && !nextPh) {
+        boolean nextForced = request.ssoForced() != null ? request.ssoForced() : oldForced;
+        boolean nextMfaForced = request.mfaForced() != null ? request.mfaForced() : oldMfaForced;
+        if (nextForced && !oldForced) {
+            // Fail closed: switching everyone to SSO-only without a working provider would lock the company out.
+            if (sso == null) {
+                throw new IllegalStateException("SSO 服务不可用，暂时不能开启强制 SSO");
+            }
+            if (sso.providers(com.superagent.core.tenant.TenantContext.require()).isEmpty()) {
+                throw new IllegalArgumentException("请先配置至少一种 SSO 登录方式（企业微信 / 飞书 / 钉钉 / OIDC）");
+            }
+        }
+        if (!nextPw && !nextPh && !nextForced) {
             throw new IllegalArgumentException("不能同时关闭密码登录和手机验证码登录，至少保留一种登录方式");
         }
 
@@ -96,6 +122,12 @@ public class LoginSettingsService implements LoginPolicy {
         if (request.phoneEnabled() != null && nextPh != oldPh) {
             store.put(LoginSettings.PHONE_ENABLED, String.valueOf(nextPh));
         }
+        if (request.ssoForced() != null && nextForced != oldForced) {
+            store.put(LoginSettings.SSO_FORCED, String.valueOf(nextForced));
+        }
+        if (request.mfaForced() != null && nextMfaForced != oldMfaForced) {
+            store.put(LoginSettings.MFA_FORCED, String.valueOf(nextMfaForced));
+        }
         if (request.smsProvider() != null && !Objects.equals(nextProvider, oldProvider)) {
             store.put(LoginSettings.SMS_PROVIDER, nextProvider);
         }
@@ -119,6 +151,8 @@ public class LoginSettingsService implements LoginPolicy {
 
         audit.recordChange(actor, "login", "passwordEnabled", oldPw, nextPw);
         audit.recordChange(actor, "login", "phoneEnabled", oldPh, nextPh);
+        audit.recordChange(actor, "login", "ssoForced", oldForced, nextForced);
+        audit.recordChange(actor, "login", "mfaForced", oldMfaForced, nextMfaForced);
         audit.recordChange(actor, "login", "smsProvider", oldProvider, nextProvider);
         audit.recordChange(actor, "login", "codeTtlMinutes", oldTtl, nextTtl);
         audit.recordChange(actor, "login", "resendIntervalSeconds", oldResend, nextResend);
@@ -133,12 +167,19 @@ public class LoginSettingsService implements LoginPolicy {
 
     @Override
     public boolean passwordEnabled() {
-        return LoginSettings.passwordEnabled(store.all());
+        Map<String, String> all = store.all();
+        return LoginSettings.passwordEnabled(all) && !LoginSettings.ssoForced(all);
+    }
+
+    /** Whether a second factor is required for everyone in this company. */
+    public boolean mfaForced() {
+        return LoginSettings.mfaForced(store.all());
     }
 
     @Override
     public boolean phoneEnabled() {
-        return LoginSettings.phoneEnabled(store.all());
+        Map<String, String> all = store.all();
+        return LoginSettings.phoneEnabled(all) && !LoginSettings.ssoForced(all);
     }
 
     @Override

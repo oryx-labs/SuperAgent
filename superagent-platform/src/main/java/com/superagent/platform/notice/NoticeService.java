@@ -251,6 +251,19 @@ public class NoticeService {
                 "usage", null));
     }
 
+    /** The admins hear when a channel's connection fails: messages may not arrive until it recovers. */
+    @EventListener
+    public void onChannelUnhealthy(NoticeEvents.ChannelUnhealthy e) {
+        String label = com.superagent.core.inbox.EventSource.label(e.channel());
+        String title = label + " 连接异常，消息可能收不到";
+        String body = "原因：" + (e.reason() == null || e.reason().isBlank() ? "未知" : e.reason())
+                + "。可到「办公软件」检查配置，或等它自动重连。";
+        for (String admin : admins()) {
+            guard(() -> upsert(admin, "channel-unhealthy:" + e.channel(), Notice.Kind.NOTICE, title, body,
+                    "系统", "office-suites", null));
+        }
+    }
+
     /** The admins hear when conversations leave the default model, and when they're back on it (same item). */
     @EventListener
     public void onDefaultModel(NoticeEvents.DefaultModelChanged e) {

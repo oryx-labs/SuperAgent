@@ -58,30 +58,108 @@ class WeComClient {
     /** One application message to one employee; a failure is logged, never thrown into the message flow. */
     void send(String corpId, String secret, String agentId, String userId, String text) {
         try {
-            String token = token(corpId, secret);
-            String body = JSON.createObjectNode()
-                    .put("touser", userId)
-                    .put("msgtype", "text")
-                    .put("agentid", Long.parseLong(agentId == null ? "0" : agentId.strip()))
-                    .set("text", JSON.createObjectNode().put("content", text))
-                    .toString();
-            HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/cgi-bin/message/send?access_token=" + enc(token)))
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                    .build();
-            JsonNode answer = JSON.readTree(http.send(req, HttpResponse.BodyHandlers.ofString()).body());
-            if (answer.path("errcode").asInt(0) != 0) {
-                log.warn("wecom send failed: {} {}", answer.path("errcode").asInt(), answer.path("errmsg").asText());
-            }
+            sendNow(corpId, secret, agentId, userId, text);
         } catch (NumberFormatException e) {
             log.warn("wecom send failed: AgentId 不是数字：{}", agentId);
-        } catch (IOException | InterruptedException | RuntimeException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("wecom send failed: {}", e.getMessage());
+        } catch (IOException | RuntimeException e) {
             log.warn("wecom send failed: {}", e.getMessage());
         }
+    }
+
+    /** The same message, throwing so the outbox can decide whether to retry. */
+    void sendNow(String corpId, String secret, String agentId, String userId, String text)
+            throws IOException, InterruptedException {
+        sendNow(corpId, secret, agentId, userId, text, false);
+    }
+
+    /** {@code markdown}: the markdown form; a card is sent the same way (title as the first line). */
+    void sendNow(String corpId, String secret, String agentId, String userId, String text, boolean markdown)
+            throws IOException, InterruptedException {
+        String token = token(corpId, secret);
+        String type = markdown ? "markdown" : "text";
+        String body = JSON.createObjectNode()
+                .put("touser", userId)
+                .put("msgtype", type)
+                .put("agentid", Long.parseLong(agentId == null ? "0" : agentId.strip()))
+                .set(type, JSON.createObjectNode().put("content", text))
+                .toString();
+        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/cgi-bin/message/send?access_token=" + enc(token)))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+        JsonNode answer = JSON.readTree(http.send(req, HttpResponse.BodyHandlers.ofString()).body());
+        if (answer.path("errcode").asInt(0) != 0) {
+            throw new IOException("企业微信发送失败：" + answer.path("errcode").asInt() + " " + answer.path("errmsg").asText());
+        }
+    }
+
+    byte[] download(String corpId, String secret, String mediaId) throws IOException, InterruptedException {
+        String token = token(corpId, secret);
+        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/cgi-bin/media/get?access_token=" + enc(token)
+                        + "&media_id=" + enc(mediaId)))
+                .timeout(Duration.ofSeconds(30))
+                .GET()
+                .build();
+        HttpResponse<byte[]> response = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() != 200) {
+            throw new IOException("企业微信返回 HTTP " + response.statusCode());
+        }
+        return response.body();
+    }
+
+    /** Uploads one file as {@code image} / {@code file} / {@code voice}; returns the media id to send with. */
+    String uploadMedia(String corpId, String secret, String type, String name, byte[] bytes)
+            throws IOException, InterruptedException {
+        String token = token(corpId, secret);
+        String boundary = "----superagent" + java.util.UUID.randomUUID();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        body.write(("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"media\"; filename=\"" + safeName(name) + "\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(bytes);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/cgi-bin/media/upload?access_token=" + enc(token)
+                        + "&type=" + enc(type)))
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .build();
+        JsonNode answer = JSON.readTree(http.send(req, HttpResponse.BodyHandlers.ofString()).body());
+        String mediaId = answer.path("media_id").asText(null);
+        if (mediaId == null || mediaId.isBlank()) {
+            throw new IOException("企业微信上传失败：" + answer.path("errcode").asInt() + " "
+                    + answer.path("errmsg").asText());
+        }
+        return mediaId;
+    }
+
+    /** One uploaded file as its own message: {@code image} or {@code file}. */
+    void sendMediaNow(String corpId, String secret, String agentId, String userId, String msgType, String mediaId)
+            throws IOException, InterruptedException {
+        String token = token(corpId, secret);
+        String body = JSON.createObjectNode()
+                .put("touser", userId)
+                .put("msgtype", msgType)
+                .put("agentid", Long.parseLong(agentId == null ? "0" : agentId.strip()))
+                .set(msgType, JSON.createObjectNode().put("media_id", mediaId))
+                .toString();
+        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/cgi-bin/message/send?access_token=" + enc(token)))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+        JsonNode answer = JSON.readTree(http.send(req, HttpResponse.BodyHandlers.ofString()).body());
+        if (answer.path("errcode").asInt(0) != 0) {
+            throw new IOException("企业微信发送失败：" + answer.path("errcode").asInt() + " " + answer.path("errmsg").asText());
+        }
+    }
+
+    private static String safeName(String name) {
+        return name == null || name.isBlank() ? "file" : name.replaceAll("[\"\\r\\n]", "_");
     }
 
     private JsonNode get(URI uri) throws IOException, InterruptedException {

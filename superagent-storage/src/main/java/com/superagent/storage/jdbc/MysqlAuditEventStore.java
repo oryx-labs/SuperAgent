@@ -58,8 +58,41 @@ public class MysqlAuditEventStore implements AuditEventStore {
 
     @Override
     public AuditPage query(AuditQuery q) {
-        StringBuilder where = new StringBuilder(" WHERE company_id = ?");
         List<Object> args = new ArrayList<>();
+        String where = where(q, args);
+        int size = Math.min(Math.max(1, q.size()), MAX_SIZE);
+        int page = Math.max(1, q.page());
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM audit_event" + where, Long.class, args.toArray());
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(size);
+        pageArgs.add((long) (page - 1) * size);
+        List<AuditEvent> items = jdbc.query("SELECT " + COLUMNS + " FROM audit_event" + where
+                        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (rs, n) -> event(rs), pageArgs.toArray());
+        return new AuditPage(items, total == null ? 0 : total, page, size);
+    }
+
+    @Override
+    public List<AuditEvent> export(AuditQuery q, int limit) {
+        List<Object> args = new ArrayList<>();
+        String where = where(q, args);
+        args.add(Math.max(1, limit));
+        return jdbc.query("SELECT " + COLUMNS + " FROM audit_event" + where
+                        + " ORDER BY created_at DESC, id DESC LIMIT ?",
+                (rs, n) -> event(rs), args.toArray());
+    }
+
+    @Override
+    public int deleteBefore(Instant cutoff) {
+        if (cutoff == null) {
+            return 0; // never everything by accident
+        }
+        return jdbc.update("DELETE FROM audit_event WHERE company_id = ? AND created_at < ?",
+                TenantSchema.company(), time(cutoff));
+    }
+
+    private String where(AuditQuery q, List<Object> args) {
+        StringBuilder where = new StringBuilder(" WHERE company_id = ?");
         args.add(TenantSchema.company());
         if (q.actions() != null && !q.actions().isEmpty()) {
             where.append(" AND action IN (").append("?,".repeat(q.actions().size()), 0, q.actions().size() * 2 - 1).append(")");
@@ -78,22 +111,16 @@ public class MysqlAuditEventStore implements AuditEventStore {
             where.append(" AND created_at < ?");
             args.add(time(q.to()));
         }
-        int size = Math.min(Math.max(1, q.size()), MAX_SIZE);
-        int page = Math.max(1, q.page());
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM audit_event" + where, Long.class, args.toArray());
-        List<Object> pageArgs = new ArrayList<>(args);
-        pageArgs.add(size);
-        pageArgs.add((long) (page - 1) * size);
-        List<AuditEvent> items = jdbc.query("SELECT " + COLUMNS + " FROM audit_event" + where
-                        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
-                (rs, n) -> new AuditEvent(
-                        rs.getString("id"), rs.getString("actor"), rs.getString("actor_name"),
-                        rs.getString("actor_type"), rs.getString("action"), rs.getString("target_type"),
-                        rs.getString("target_id"), rs.getString("target_name"), rs.getString("result"),
-                        rs.getString("ip"), rs.getString("user_agent"), rs.getString("detail"),
-                        instant(rs.getTimestamp("created_at"))),
-                pageArgs.toArray());
-        return new AuditPage(items, total == null ? 0 : total, page, size);
+        return where.toString();
+    }
+
+    private static AuditEvent event(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new AuditEvent(
+                rs.getString("id"), rs.getString("actor"), rs.getString("actor_name"),
+                rs.getString("actor_type"), rs.getString("action"), rs.getString("target_type"),
+                rs.getString("target_id"), rs.getString("target_name"), rs.getString("result"),
+                rs.getString("ip"), rs.getString("user_agent"), rs.getString("detail"),
+                instant(rs.getTimestamp("created_at")));
     }
 
     private static LocalDateTime time(Instant i) {

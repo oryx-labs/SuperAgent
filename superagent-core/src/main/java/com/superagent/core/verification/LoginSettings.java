@@ -14,6 +14,10 @@ public final class LoginSettings {
     public static final String CODE_TTL_MINUTES = "login.code.ttl-minutes";
     public static final String RESEND_INTERVAL_SECONDS = "login.code.resend-seconds";
     public static final String DAILY_LIMIT = "login.code.daily-limit";
+    /** When on, password and phone sign-in are refused for everyone: only SSO gets in. */
+    public static final String SSO_FORCED = "login.sso.forced";
+    /** When on, a person without a second factor must set one up at their next sign-in. */
+    public static final String MFA_FORCED = "login.mfa.forced";
 
     public static final boolean DEFAULT_PASSWORD_ENABLED = true;
     public static final boolean DEFAULT_PHONE_ENABLED = false;
@@ -21,6 +25,8 @@ public final class LoginSettings {
     public static final int DEFAULT_CODE_TTL_MINUTES = 5;
     public static final int DEFAULT_RESEND_INTERVAL_SECONDS = 60;
     public static final int DEFAULT_DAILY_LIMIT = 10;
+    public static final boolean DEFAULT_SSO_FORCED = false;
+    public static final boolean DEFAULT_MFA_FORCED = false;
 
     private LoginSettings() {
     }
@@ -31,6 +37,14 @@ public final class LoginSettings {
 
     public static boolean phoneEnabled(Map<String, String> all) {
         return bool(all, PHONE_ENABLED, DEFAULT_PHONE_ENABLED);
+    }
+
+    public static boolean ssoForced(Map<String, String> all) {
+        return bool(all, SSO_FORCED, DEFAULT_SSO_FORCED);
+    }
+
+    public static boolean mfaForced(Map<String, String> all) {
+        return bool(all, MFA_FORCED, DEFAULT_MFA_FORCED);
     }
 
     public static String smsProvider(Map<String, String> all) {

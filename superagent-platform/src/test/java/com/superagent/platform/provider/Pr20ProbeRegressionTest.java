@@ -10,10 +10,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** PR #20 review regressions: version≠key-OK, explicit CLI errors must fail the probe. */
+/**
+ * PR #20 review regressions, on the API-only policy: version output alone never validates a key, and a provider
+ * without an API probe is reported as not checkable instead of being run through its CLI.
+ */
 class Pr20ProbeRegressionTest {
 
     @TempDir
@@ -45,58 +47,17 @@ class Pr20ProbeRegressionTest {
     }
 
     @Test
-    void codebuddyExplicitErrorMustFailProbe() throws Exception {
+    void aCliOnlyProviderIsNotProbed() throws Exception {
         var probe = fake("{\"type\":\"result\",\"is_error\":true,\"result\":\"Unauthorized: invalid key\"}");
         assertThatThrownBy(() -> probe.check("codebuddy", "auto", new RunCredential("c", null, "invalid", false)))
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("Unauthorized");
+                .isInstanceOf(ProviderInferenceProbe.NotCheckableException.class)
+                .hasMessageContaining("API");
     }
 
     @Test
-    void codebuddySuccessStillPasses() throws Exception {
-        var probe = fake("{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}");
-        assertThatCode(() -> probe.check("codebuddy", "auto", new RunCredential("c", null, "sk", false)))
-                .doesNotThrowAnyException();
-    }
-
-    /** A Gemini endpoint on a free port answering every call with {@code status} and {@code body}. */
-    private static com.sun.net.httpserver.HttpServer gemini(int status, String body, java.util.List<String> seen) throws IOException {
-        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", ex -> {
-            seen.add(ex.getRequestURI().getPath() + " " + ex.getRequestHeaders().getFirst("x-goog-api-key"));
-            byte[] out = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            ex.sendResponseHeaders(status, out.length);
-            ex.getResponseBody().write(out);
-            ex.close();
-        });
-        server.start();
-        return server;
-    }
-
-    @Test
-    void geminiIsCheckedOverItsApiNotTheCli() throws Exception {
+    void geminiIsNotProbedOverTheCliEither() throws Exception {
         var probe = fake("this CLI must not be run");
-        java.util.List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
-        var bad = gemini(400, "{\"error\":{\"code\":400,\"message\":\"API key not valid\"}}", seen);
-        try {
-            String base = "http://127.0.0.1:" + bad.getAddress().getPort();
-            assertThatThrownBy(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", base, "bad", false)))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("API key not valid");
-        } finally {
-            bad.stop(0);
-        }
-        var ok = gemini(200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],"
-                + "\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":1}}", seen);
-        try {
-            String base = "http://127.0.0.1:" + ok.getAddress().getPort();
-            assertThatCode(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", base, "sk", false)))
-                    .doesNotThrowAnyException();
-        } finally {
-            ok.stop(0);
-        }
-        org.assertj.core.api.Assertions.assertThat(seen)
-                .containsExactly("/v1beta/models/gemini-2.5-flash:generateContent bad",
-                        "/v1beta/models/gemini-2.5-flash:generateContent sk");
+        assertThatThrownBy(() -> probe.check("gemini", "gemini-2.5-flash", new RunCredential("c", null, "sk", false)))
+                .isInstanceOf(ProviderInferenceProbe.NotCheckableException.class);
     }
 }

@@ -12,16 +12,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class ChatModelController {
 
     private final ModelPriceService prices;
-    private final com.superagent.agent.chat.ChatService chats;
 
-    public ChatModelController(ModelPriceService prices, com.superagent.agent.chat.ChatService chats) {
+    public ChatModelController(ModelPriceService prices) {
         this.prices = prices;
-        this.chats = chats;
     }
 
-    /** The company's models, then the CLIs on the caller's own computer (for chats that run there). */
+    /** The company's models: what a chat runs on. */
     @GetMapping(ApiPaths.CHAT_MODELS)
-    public ApiResponse<ChatModelsDto> list(org.springframework.security.core.Authentication auth) {
-        return ApiResponse.ok(prices.chatChoices().with(chats.ownComputerModels(auth.getName())));
+    public ApiResponse<ChatModelsDto> list() {
+        return ApiResponse.ok(prices.chatChoices());
     }
 }

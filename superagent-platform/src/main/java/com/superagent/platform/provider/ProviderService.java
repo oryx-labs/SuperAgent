@@ -710,6 +710,9 @@ public class ProviderService {
         if (!hasCheckCredential(entry.key())) {
             return true; // neither an own key nor an enabled, logged-in local CLI can test these models
         }
+        if (!ProviderInferenceProbe.API_CHECKABLE.contains(entry.key())) {
+            return true; // 只做 API 探测：这个 CLI 没有可探测的 API 端点，不启动 CLI
+        }
         if (speechProbes != null && speechOk != null) {
             speechProbes.check(entry.key(), speechOk, speechFailing); // the speech models on this key: subtitle tasks use what answers
         }
@@ -736,6 +739,8 @@ public class ProviderService {
                         ? credential : currentCredential(runningCli);
                 inferenceProbe.check(runningCli, m.id(), runCredential);
                 results.put(m.id(), m.checked(true, null, Instant.now()));
+            } catch (ProviderInferenceProbe.NotCheckableException skip) {
+                // 只做 API 探测：这个 CLI 的模型不在这里检查（不启动 CLI）
             } catch (ProbeUnreachableException e) {
                 unreachableCount.incrementAndGet();
                 lastUnreachableRef.set(e.getMessage());

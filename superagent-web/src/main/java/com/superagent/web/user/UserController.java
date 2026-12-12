@@ -8,6 +8,7 @@ import com.superagent.api.user.UserDto;
 import com.superagent.api.user.UserIdentityDto;
 import com.superagent.platform.user.UserIdentityService;
 import com.superagent.platform.user.UserService;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,18 +38,19 @@ public class UserController {
     }
 
     @PostMapping(ApiPaths.USERS)
-    public ApiResponse<UserDto> create(@RequestBody SaveUserRequest request) {
-        return ApiResponse.ok(userService.create(request));
+    public ApiResponse<UserDto> create(@RequestBody SaveUserRequest request, Authentication auth) {
+        return ApiResponse.ok(userService.create(request, auth == null ? null : auth.getName()));
     }
 
     @PutMapping(ApiPaths.USERS + "/{id}")
-    public ApiResponse<UserDto> update(@PathVariable String id, @RequestBody SaveUserRequest request) {
-        return ApiResponse.ok(userService.update(id, request));
+    public ApiResponse<UserDto> update(@PathVariable String id, @RequestBody SaveUserRequest request,
+                                       Authentication auth) {
+        return ApiResponse.ok(userService.update(id, request, auth == null ? null : auth.getName()));
     }
 
     @DeleteMapping(ApiPaths.USERS + "/{id}")
-    public ApiResponse<Void> delete(@PathVariable String id) {
-        userService.delete(id);
+    public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
+        userService.delete(id, auth == null ? null : auth.getName());
         return ApiResponse.empty();
     }
 

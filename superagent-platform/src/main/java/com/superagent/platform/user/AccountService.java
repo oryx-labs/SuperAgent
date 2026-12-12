@@ -1,6 +1,7 @@
 package com.superagent.platform.user;
 
 import com.superagent.core.tenant.TenantPaths;
+import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.runtime.attachment.ImageAttachmentStore;
@@ -69,6 +70,16 @@ public class AccountService {
             throw new IllegalArgumentException("新密码不能与当前密码相同");
         }
         users.save(user.withPasswordHash(encoder.encode(next)));
+        if (events != null) {
+            events.publishEvent(new com.superagent.core.user.PasswordChanged(TenantContext.require(), userId));
+        }
+    }
+
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
     }
 
     /** Replaces the user's avatar (PNG, JPEG, GIF or WebP, sniffed from the bytes); returns its new version. */

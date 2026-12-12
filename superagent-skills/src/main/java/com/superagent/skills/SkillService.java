@@ -60,12 +60,18 @@ public class SkillService {
     private final SystemSettingStore settings;
     private final UserStore users;
     private final Path root;
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
     /** Built-ins the plugins bring (the writing plugin's work types and genre standards). */
     private List<com.superagent.plugin.api.BuiltInSkills> plugins = List.of();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setPlugins(List<com.superagent.plugin.api.BuiltInSkills> plugins) {
         this.plugins = List.copyOf(plugins);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -97,6 +103,7 @@ public class SkillService {
     public SkillDto create(SkillRequest req, String user) {
         Skill s = insert(req, target(req.space(), user), user);
         log.info("skill {} ({}) created by {} in {}", s.id(), s.name(), user, s.space());
+        record(user, "skill.create", s.id(), s.name(), "space=" + s.space());
         return toDto(s, editableBy(user));
     }
 
@@ -119,16 +126,25 @@ public class SkillService {
                 req.enabled() == null ? cur.enabled() : req.enabled(),
                 false, cur.createdBy(), user, cur.createdAt(), Instant.now());
         store.save(s);
+        record(user, "skill.update", s.id(), s.name(), "space=" + s.space());
         return toDto(s, editableBy(user));
     }
 
     public void delete(String id, String user) {
-        store.save(deletable(id, user).withDeleted(user));
+        Skill s = deletable(id, user);
+        store.save(s.withDeleted(user));
+        record(user, "skill.delete", s.id(), s.name(), "space=" + s.space());
     }
 
     /** The skill {@code user} may delete, by name: fails the same way {@link #delete} would. */
     public String requireDeletable(String id, String user) {
         return deletable(id, user).name();
+    }
+
+    private void record(String actor, String action, String id, String name, String detail) {
+        if (audit != null && actor != null) {
+            audit.record(actor, action, "skill", id, name, detail);
+        }
     }
 
     private Skill deletable(String id, String user) {

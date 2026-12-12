@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OryxWork 可观测体系</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --paper: #f6f7f9; --surface: #ffffff; --ink: #14171d; --muted: #5a606c;
+  --line: #dde0e6; --line-strong: #b9bec8; --brand: #2457f5; --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe; --brand-line: #a9bdf8; --trust-hi: #f0f4fe; --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea; --trust-low-line: #d99a55;
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+    --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+    --brand-soft: #1b2440; --brand-line: #3a4f8f; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+    --trust-low: #2a1f13; --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+  --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+  --brand-soft: #1b2440; --brand-line: #3a4f8f; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+  --trust-low: #2a1f13; --trust-low-line: #a8743a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--font-ui);
+  font-size: 15px; line-height: 1.7;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+h1 { font-size: 31px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 22px; line-height: 1.35; margin: 0; font-weight: 600; }
+h3 { font-size: 16.5px; margin: 14px 0 0; font-weight: 600; }
+p { margin: 0; }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 8px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover { color: var(--brand-ink); border-color: var(--brand); }
+section { display: grid; gap: 14px; padding-top: 22px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+section:first-of-type { border-top: 0; padding-top: 0; }
+.num { font-family: var(--font-mono); font-size: 14px; color: var(--brand-ink); margin-right: 10px; }
+.prose { display: grid; gap: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--paper); letter-spacing: 0.04em; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 12.5px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+.flow { display: block; width: 100%; min-width: 980px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.doc-foot { border-top: 1px solid var(--line); padding-top: 14px; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+@media (max-width: 760px) {
+  h1 { font-size: 26px; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+  .meta { flex-direction: column; gap: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>OryxWork 可观测体系</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案 · v0.1 · 未开发</dd></div>
+      <div><dt>读者</dt><dd>研发团队 · 产品 · 运维</dd></div>
+      <div><dt>范围</dt><dd>透视任务/对话的底层运行：成本、耗时、效果三条主线；传统指标 + 模型可观测；采集、存储、页面、告警、分期</dd></div>
+      <div><dt>边界</dt><dd>不做通用 APM / 日志平台 / 数据仓库；默认不采集 prompt/response 正文；第一期只做「看清」，不自动改路由或流程</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">总体架构</a></li>
+      <li><a href="#s3">统一事件模型</a></li>
+      <li><a href="#s4">成本</a></li>
+      <li><a href="#s5">耗时</a></li>
+      <li><a href="#s6">效果</a></li>
+      <li><a href="#s7">传统可观测</a></li>
+      <li><a href="#s8">模型可观测</a></li>
+      <li><a href="#s9">采集点与埋点</a></li>
+      <li><a href="#s10">数据模型与存储</a></li>
+      <li><a href="#s11">查询与页面</a></li>
+      <li><a href="#s12">告警与反馈闭环</a></li>
+      <li><a href="#s13">安全与多租户</a></li>
+      <li><a href="#s14">分期与验收</a></li>
+      <li><a href="#s15">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="prose">
+      <p><b>目标</b>：一眼看清一次任务或一轮对话在底层发生了什么——钱花在哪、时间耗在哪、效果差在哪；从公司总览一路下钻到某一次模型调用、某一次工具调用、某一次重试。</p>
+      <p><b>三条主线</b>：成本、耗时、效果。它们不是三个独立看板，而是同一份运行事件流的三个切面。</p>
+      <ul class="tight">
+        <li><b>成本</b>：token、缓存、模型单价、CLI 启动、工具与 MCP；按公司、人、Agent、项目、任务、模型、步骤归集。</li>
+        <li><b>耗时</b>：排队、调度、CLI 启动、模型首字与总耗时、工具、文件、审查、人工等待、重试；区分机器时间和等人时间。</li>
+        <li><b>效果</b>：任务成功、一次通过、审查/检查结果、返工、人工介入、用户接受；不把效果压成一个「AI 分数」。</li>
+      </ul>
+      <p><b>原则</b>：先统一事件模型，再做指标和页面；口径可解释、可复现；采集异步、不拖慢主流程；默认不碰正文；所有数据按公司隔离。</p>
+      <p><b>不做</b>：不做通用 APM、日志平台或数据仓库；不替代公司现有监控；不做跨公司比较；第一期只「看清」，不自动改模型路由、提示词或流程。</p>
+    </div>
+
+    <h3>已定决策</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>事项</th><th>决定</th></tr></thead>
+      <tbody>
+        <tr><td>主单位</td><td>Trace = 一个任务或一轮对话；Span 覆盖排队、Worker、CLI 启动、模型、工具/MCP、文件、审查、人工等待、重试、交付。</td></tr>
+        <tr><td>存储</td><td>MySQL 存明细、账本、质量信号和汇总；高基数明细可选 ClickHouse（沿用现有 <code>storage.analytics=clickhouse</code>），第一期不强制。</td></tr>
+        <tr><td>效果主指标</td><td>公司级看「任务成功率 + 一次通过率」；返工、人工介入、用户接受作为过程指标，不合成单一分数。</td></tr>
+        <tr><td>隐私</td><td>默认只存元数据，不存 prompt/response 正文；需要样本时按公司开关、脱敏、短保留。</td></tr>
+        <tr><td>视角</td><td>公司内可观测；平台运营方只看内置公司的运维视图；不做跨公司比较。</td></tr>
+        <tr><td>实时性</td><td>任务 X-ray 和公司总览分钟级；趋势和模型对比用小时级汇总。</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">一句话：先把「一次运行」看清，再把「一家公司」看清，最后才谈自动优化。</div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>总体架构</h2>
+    <figure>
+      <div class="canvas" style="overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px">
+        <svg class="flow" viewBox="0 0 1120 420" role="img" aria-label="可观测体系：采集、管道、存储、查询与反馈">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-b" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+
+          <rect class="zone-hi" x="8" y="26" width="240" height="370" rx="4"/>
+          <text class="t-b" x="22" y="48">① 采集</text>
+          <text class="t-s" x="86" y="48">现有模块 + SDK</text>
+
+          <rect class="box" x="24" y="66" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="87">任务 / 对话</text><text class="t-s" x="36" y="101">排队、调度、重试、交付</text>
+
+          <rect class="box" x="24" y="120" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="141">Runtime / CLI</text><text class="t-s" x="36" y="155">启动、首字、token、工具</text>
+
+          <rect class="box" x="24" y="174" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="195">模型网关 / 模型调用</text><text class="t-s" x="36" y="209">协议、重试、限流</text>
+
+          <rect class="box" x="24" y="228" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="249">MCP / 工具 / 文件</text><text class="t-s" x="36" y="263">调用、耗时、状态</text>
+
+          <rect class="box" x="24" y="282" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="303">Worker / 渠道</text><text class="t-s" x="36" y="317">分配、心跳、发送</text>
+
+          <rect class="box" x="24" y="336" width="208" height="42" rx="3"/>
+          <text class="t-b" x="36" y="357">HTTP / DB / 队列</text><text class="t-s" x="36" y="371">Micrometer / OTel</text>
+
+          <rect class="zone-run" x="282" y="26" width="244" height="370" rx="4"/>
+          <text class="t-b" x="296" y="48">② 管道</text>
+          <rect class="box-new" x="298" y="86" width="212" height="86" rx="3"/>
+          <text class="t-b" x="310" y="108">OTel SDK + Micrometer</text>
+          <text class="t-s" x="310" y="126">统一 Span / 指标</text>
+          <text class="t-s" x="310" y="143">租户上下文 · 脱敏</text>
+          <text class="t-s" x="310" y="160">采样 · 异步批量</text>
+
+          <rect class="box" x="298" y="200" width="212" height="70" rx="3"/>
+          <text class="t-b" x="310" y="222">实时查询</text>
+          <text class="t-s" x="310" y="240">任务 X-ray · 总览</text>
+          <text class="t-s" x="310" y="257">分钟级</text>
+
+          <rect class="box" x="298" y="300" width="212" height="70" rx="3"/>
+          <text class="t-b" x="310" y="322">汇总任务</text>
+          <text class="t-s" x="310" y="340">小时 / 天</text>
+          <text class="t-s" x="310" y="357">成本 · 延迟 · 质量</text>
+
+          <rect class="zone-run" x="562" y="26" width="252" height="370" rx="4"/>
+          <text class="t-b" x="576" y="48">③ 存储</text>
+          <rect class="box-new" x="578" y="86" width="220" height="100" rx="3"/>
+          <text class="t-b" x="590" y="108">MySQL</text>
+          <text class="t-s" x="590" y="126">obs_span · obs_model_call</text>
+          <text class="t-s" x="590" y="143">obs_quality_signal</text>
+          <text class="t-s" x="590" y="160">成本 / 延迟 / 质量汇总</text>
+
+          <rect class="box" x="578" y="208" width="220" height="82" rx="3"/>
+          <text class="t-b" x="590" y="230">ClickHouse（可选）</text>
+          <text class="t-s" x="590" y="248">高基数 Span 明细</text>
+          <text class="t-s" x="590" y="265">采样 · 长保留</text>
+
+          <rect class="box" x="578" y="310" width="220" height="60" rx="3"/>
+          <text class="t-b" x="590" y="332">保留与归档</text>
+          <text class="t-s" x="590" y="350">明细 30 天 · 汇总 13 个月</text>
+
+          <rect class="zone-hi" x="850" y="26" width="262" height="370" rx="4"/>
+          <text class="t-b" x="864" y="48">④ 查询与反馈</text>
+          <rect class="box-new" x="866" y="66" width="230" height="44" rx="3"/>
+          <text class="t-b" x="878" y="86">任务 X-ray</text><text class="t-s" x="878" y="101">时间线 · 成本 · 重试</text>
+          <rect class="box" x="866" y="122" width="230" height="44" rx="3"/>
+          <text class="t-b" x="878" y="142">公司总览</text><text class="t-s" x="878" y="157">成本 · 任务 · 成功 · p95</text>
+          <rect class="box" x="866" y="178" width="230" height="44" rx="3"/>
+          <text class="t-b" x="878" y="198">模型页</text><text class="t-s" x="878" y="213">成本 · 延迟 · 质量</text>
+          <rect class="box" x="866" y="234" width="230" height="44" rx="3"/>
+          <text class="t-b" x="878" y="254">质量页</text><text class="t-s" x="878" y="269">一次通过 · 返工 · 介入</text>
+          <rect class="box" x="866" y="290" width="230" height="44" rx="3"/>
+          <text class="t-b" x="878" y="310">告警</text><text class="t-s" x="878" y="325">成本 · 失败 · 延迟 · Provider</text>
+          <rect class="box" x="866" y="346" width="230" height="36" rx="3"/>
+          <text class="t-b" x="878" y="369">反馈：路由 · 成本 · 质量 · 容量</text>
+
+          <path class="ln" d="M232 87 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln" d="M232 141 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln" d="M232 195 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln" d="M232 249 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln" d="M232 303 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln" d="M232 357 H254 V200 H282" marker-end="url(#ah)"/>
+          <path class="ln-b" d="M510 130 H562" marker-end="url(#ahb)"/>
+          <path class="ln" d="M404 278 V300" marker-end="url(#ah)"/>
+          <path class="ln-b" d="M814 136 H850" marker-end="url(#ahb)"/>
+          <path class="ln" d="M814 330 H850" marker-end="url(#ah)"/>
+        </svg>
+      </div>
+      <figcaption>图 1　采集点把运行拆成 Span；管道统一租户、脱敏、采样；MySQL 存明细与汇总，ClickHouse 可选；查询层提供 X-ray、总览、模型和质量页，告警复用通知组件。</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <thead><tr><th>层</th><th>职责</th><th>不做什么</th></tr></thead>
+      <tbody>
+        <tr><td>采集</td><td>在任务、Runtime、模型、工具、Worker、渠道、HTTP/DB 处产生 Span 和指标</td><td>不阻塞主流程；不采集正文和密钥</td></tr>
+        <tr><td>管道</td><td>租户上下文、脱敏、采样、异步批量、错误归类</td><td>不做业务判断</td></tr>
+        <tr><td>存储</td><td>明细、成本账本、质量信号、按小时/天汇总</td><td>不做数据仓库；不无限期保留明细</td></tr>
+        <tr><td>查询</td><td>任务 X-ray、公司总览、模型页、质量页、成本页、告警</td><td>不做跨公司比较</td></tr>
+        <tr><td>反馈</td><td>把观察结果交给模型路由、成本优化、工作类型和容量规划</td><td>第一期只读，不自动改行为</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>统一事件模型</h2>
+    <div class="prose">
+      <p>所有数据都从同一份事件流来：<b>Trace</b> 是一个任务或一轮对话，<b>Span</b> 是其中一个环节。指标和页面都是这份事件流的派生视图。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Span 类型</th><th>覆盖什么</th><th>关键字段</th></tr></thead>
+      <tbody>
+        <tr><td><code>queue</code></td><td>任务从创建到被调度</td><td>等待时长、队列深度、优先级</td></tr>
+        <tr><td><code>schedule</code></td><td>选 Worker、选模型、准备上下文</td><td>路由结果、候选、理由</td></tr>
+        <tr><td><code>worker</code></td><td>Worker 分配、会话复用、草稿区</td><td>Worker id、冷/热启动、传输</td></tr>
+        <tr><td><code>cli_start</code></td><td>CLI 进程启动到可输入</td><td>CLI、版本、启动耗时、重试</td></tr>
+        <tr><td><code>model</code></td><td>一次模型调用</td><td>模型、Provider、输入/输出/缓存 token、首字、总耗时、状态</td></tr>
+        <tr><td><code>tool</code> / <code>mcp</code></td><td>一次工具或 MCP 调用</td><td>工具名、耗时、状态、结果大小</td></tr>
+        <tr><td><code>file</code></td><td>文件读写、附件、归档</td><td>方向、大小、耗时、失败</td></tr>
+        <tr><td><code>review</code> / <code>check</code></td><td>审查、检查、验收</td><td>轮次、结论、问题数、模型</td></tr>
+        <tr><td><code>human_wait</code></td><td>等人确认、等人回答</td><td>等待时长、确认类型、结果</td></tr>
+        <tr><td><code>retry</code></td><td>失败重试、升档、换模型</td><td>原因、从哪一步重来、第几次</td></tr>
+        <tr><td><code>deliver</code></td><td>交付、回写、通知</td><td>目标、状态、耗时</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>字段组</th><th>字段</th></tr></thead>
+      <tbody>
+        <tr><td>标识</td><td><code>trace_id</code>、<code>span_id</code>、<code>parent_span_id</code>、<code>company_id</code></td></tr>
+        <tr><td>主体</td><td><code>user_id</code>、<code>agent_id</code>、<code>project_id</code>、<code>task_id</code>、<code>requirement_id</code></td></tr>
+        <tr><td>运行</td><td><code>kind</code>、<code>name</code>、<code>step</code>、<code>attempt</code>、<code>started_at</code>、<code>ended_at</code>、<code>status</code>、<code>error_code</code></td></tr>
+        <tr><td>模型</td><td><code>model</code>、<code>provider</code>、<code>tokens_in</code>、<code>tokens_out</code>、<code>tokens_cache_read</code>、<code>tokens_cache_write</code>、<code>cost</code></td></tr>
+        <tr><td>附加</td><td><code>attributes</code>（JSON，受控键值）、<code>sample_rate</code></td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>生命周期</b>：Span 开始写一条，结束更新；状态为 <code>ok</code> / <code>error</code> / <code>cancelled</code>；重试用 <code>retry</code> Span 指向被重试的父 Span。</p>
+      <p><b>采样</b>：任务级全量；工具/HTTP 这类高频 Span 按比例采样；错误和慢请求全留。采样率写进 Span，汇总时按权重还原。</p>
+    </div>
+    <div class="note">一个任务的时间线示例：排队 2s → 调度 0.3s → CLI 启动 6s → 模型 3 次（首字 1.2s / 总 18s）→ 工具 7 次 → 审查 1 轮 → 人工确认等 14 分钟 → 交付。</div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>成本</h2>
+    <div class="prose">
+      <p>成本的核心不是「总共花了多少」，而是「花在哪、值不值、浪费了多少」。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>成本项</th><th>怎么算</th><th>注意</th></tr></thead>
+      <tbody>
+        <tr><td>模型输入 / 输出</td><td>token × 单价（含缓存读写倍率）</td><td>价格用调用时的目录快照，不用今天的价格回算历史</td></tr>
+        <tr><td>缓存读 / 写</td><td>缓存 token × 对应倍率</td><td>缓存命中率单独看；长任务里缓存是主要成本</td></tr>
+        <tr><td>CLI 启动 / 运行</td><td>按运行时长或固定单价分摊</td><td>单独成项，避免被模型成本掩盖</td></tr>
+        <tr><td>工具 / MCP</td><td>按调用次数或外部计费</td><td>外部系统自己的费用记到对应工具</td></tr>
+        <tr><td>基础设施</td><td>Worker、存储、网络的固定池</td><td>按任务或按公司分摊，口径写清楚</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>指标</th><th>回答什么</th></tr></thead>
+      <tbody>
+        <tr><td>总成本 / 每任务成本</td><td>这个月花了多少，平均一单多少</td></tr>
+        <tr><td>每成功任务成本 / 每被接受结果成本</td><td>钱有没有花在「做成」上</td></tr>
+        <tr><td>浪费成本</td><td>重试、平台错误、失败运行、缓存未命中、超档使用各占多少</td></tr>
+        <tr><td>缓存命中率</td><td>长任务里缓存用得好不好</td></tr>
+        <tr><td>token 效率</td><td>输出 token / 输入 token、每千 token 产出</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>归集维度</b>：公司 / 人 / Agent / 项目 / 任务 / 需求 / 工作类型 / 模型 / Provider / 步骤 / 第几次尝试。每个维度都能从总览下钻到具体 Span。</p>
+      <p><b>成本账本</b>：一次模型调用一行，记模型、Provider、token、价格快照、金额、任务与步骤；汇总按天/小时生成。现有的 <code>token_usage</code>、价格目录、<code>TaskModelRouter</code> 统一进来，不再各算一套。</p>
+    </div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>耗时</h2>
+    <div class="prose">
+      <p>耗时最容易被混在一起：机器在跑、人在确认、系统在排队，三件事必须分开。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>段</th><th>含义</th><th>典型问题</th></tr></thead>
+      <tbody>
+        <tr><td>排队</td><td>任务创建到被调度</td><td>容量不够、Worker 离线、优先级</td></tr>
+        <tr><td>调度</td><td>选 Worker、选模型、备上下文</td><td>路由慢、模型探测</td></tr>
+        <tr><td>CLI 启动</td><td>进程启动到可输入</td><td>冷启动、镜像、沙箱准备</td></tr>
+        <tr><td>模型首字 / 总耗时</td><td>TTFT、一次调用总时长</td><td>Provider 慢、上下文太长、限流</td></tr>
+        <tr><td>工具 / MCP</td><td>一次外部调用</td><td>外部系统慢、超时、重试</td></tr>
+        <tr><td>审查 / 检查</td><td>一轮审查或检查</td><td>轮次多、模型慢</td></tr>
+        <tr><td>人工等待</td><td>等人确认、等人回答</td><td>不算机器耗时；单独看</td></tr>
+        <tr><td>重试 / 升档</td><td>失败后重来</td><td>浪费的时间要单列</td></tr>
+        <tr><td>交付</td><td>回写、通知、归档</td><td>渠道慢、文件大</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>指标</b>：端到端 p50 / p95 / p99；每段 p50 / p95；关键路径；排队深度；CLI 冷启动占比；模型 TTFT；重试耗时占比。</p>
+      <p><b>两个时钟</b>：<code>wall clock</code>（人感受到的总时长）和 <code>machine time</code>（真正在跑的时间）。人工等待只进 wall clock，不进 machine time；否则模型延迟会被误判。</p>
+    </div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>效果</h2>
+    <div class="prose">
+      <p>效果是最难的一块，因为「做完」不等于「做好」。先把信号分层，再谈指标。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>信号</th><th>来源</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>任务成功 / 失败</td><td>任务终态</td><td>硬指标；成功率</td></tr>
+        <tr><td>检查 / 审查通过</td><td>检查、审查、验收结果</td><td>硬指标；通过率、轮次</td></tr>
+        <tr><td>一次通过</td><td>没有返工、没有人工补做</td><td>质量核心指标</td></tr>
+        <tr><td>返工次数</td><td>重试、重开、补做</td><td>过程指标；成本与质量的连接</td></tr>
+        <tr><td>人工介入</td><td>代答、代确认、人工修改</td><td>过程指标；自动化程度</td></tr>
+        <tr><td>用户接受 / 修改 / 重跑</td><td>页面操作、反馈</td><td>软指标；结果是否被采用</td></tr>
+        <tr><td>格式 / 长度 / 完整性</td><td>自动检查</td><td>可自动化的质量信号</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>指标</b>：任务成功率、一次通过率、审查/检查通过率、返工率、人工介入率、用户接受率。公司级标题看「成功率 + 一次通过率」；返工和介入作为过程指标，解释为什么。</p>
+      <p><b>不做单一分数</b>：不把效果压成一个「AI 分」。不同工作类型、不同模型、不同难度要分开看；否则只是把不可比的东西平均掉。</p>
+      <p><b>模型对比的口径</b>：控制任务类型和难度，比较同一批任务的通过率、返工率、人工介入率和每成功任务成本；样本量不足时不给结论。</p>
+    </div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>传统可观测</h2>
+    <div class="prose">
+      <p>这部分是标准能力，不另起炉灶：</p>
+      <ul class="tight">
+        <li><b>指标</b>：HTTP、DB、队列、Worker、渠道、Provider 的 RED / USE；沿用 Micrometer + <code>/actuator/prometheus</code>。</li>
+        <li><b>日志</b>：结构化日志，带 <code>trace_id</code>；Agent 运行日志、任务日志、审计接进来。</li>
+        <li><b>链路</b>：OpenTelemetry 语义；Span 模型和上面的运行模型对齐，未来可导出到公司自己的 APM。</li>
+        <li><b>健康</b>：<code>/actuator/health</code>、Worker 心跳、渠道健康、Provider 探测。</li>
+        <li><b>告警</b>：成本异常、失败率突增、延迟回退、Provider 超时/限流、Worker 离线、渠道断连；复用「告警与通知」的投递。</li>
+      </ul>
+      <p><b>现有资产</b>：<code>ChannelHealthService</code>、<code>WorkerRegistry</code>、<code>AuditService</code>、<code>AgentLogService</code>、token 用量、轮次耗时。可观测体系把它们统一到同一套 trace / span 下，不再各做一套。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>模型可观测</h2>
+    <div class="prose">
+      <p>这是和普通 APM 最不一样的部分：不仅看「服务好不好」，还要看「模型合不合适」。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>维度</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>模型 / 版本 / Provider</td><td>调用量、token、缓存命中、成本、TTFT、总耗时、错误/超时/限流、升档</td></tr>
+        <tr><td>任务类型 / 难度</td><td>成功率、一次通过率、返工率、人工介入率、每成功任务成本</td></tr>
+        <tr><td>路由决策</td><td>为什么选它（难度、档位、能力、价格）、候选有谁、结果如何</td></tr>
+        <tr><td>漂移</td><td>同一模型版本的价格、延迟、质量变化；Provider 稳定性</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>对比规则</b>：同一任务类型和难度下比较；样本量不足不给结论；不把不同任务组合的平均值直接对比。模型页展示「同类任务对照」和「最近变化」，不做全局排行榜。</p>
+      <p><b>反馈</b>：路由决策和结果回流到模型选择与能力档案（见《模型选择与路由》），但第一期只记录和展示，不自动改路由。</p>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>采集点与埋点</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>位置</th><th>采集什么</th><th>Span</th></tr></thead>
+      <tbody>
+        <tr><td><code>TaskService</code> / <code>TaskScheduler</code></td><td>创建、排队、调度、重试、升档、交付</td><td>queue / schedule / retry / deliver</td></tr>
+        <tr><td><code>superagent-runtime</code> CLI runner</td><td>进程启动、首字、token、工具调用、退出</td><td>cli_start / model / tool</td></tr>
+        <tr><td>模型网关（未来）</td><td>协议适配、上游、限流、重试</td><td>model</td></tr>
+        <tr><td>MCP 客户端 / 工具</td><td>工具名、耗时、状态、结果大小</td><td>tool / mcp</td></tr>
+        <tr><td>Worker / 路由</td><td>分配、心跳、冷热启动、传输</td><td>worker</td></tr>
+        <tr><td>Files</td><td>读写、附件、归档、大小</td><td>file</td></tr>
+        <tr><td>Channel outbox</td><td>发送、失败、退避</td><td>deliver</td></tr>
+        <tr><td>HTTP / DB / 队列</td><td>RED / USE</td><td>http / db / queue</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>埋点规则</b>：异步、非阻塞；错误和慢请求全量；高频工具 Span 采样；只记元数据和受控属性，不记 prompt/response 正文、密钥、令牌；所有写入带 <code>company_id</code>；采样率随 Span 保存。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>数据模型与存储</h2>
+    <div class="prose"><p>所有表带 <code>company_id</code>，查询走 <code>TenantContext.require()</code>。明细与汇总分开：明细用于 X-ray 和排查，汇总用于看板和趋势。</p></div>
+    <pre class="code"><code>-- One trace per task or conversation turn
+CREATE TABLE obs_trace (
+  company_id   VARCHAR(64) NOT NULL,
+  trace_id     VARCHAR(64) NOT NULL,
+  kind         VARCHAR(16) NOT NULL,          -- TASK / TURN
+  subject_id   VARCHAR(64),                   -- task id / agent+session
+  user_id      VARCHAR(64),
+  agent_id     VARCHAR(64),
+  project_id   VARCHAR(64),
+  started_at   DATETIME(3) NOT NULL,
+  ended_at     DATETIME(3),
+  status       VARCHAR(16) NOT NULL,          -- RUNNING / OK / ERROR / CANCELLED
+  summary      JSON,                          -- cost, tokens, durations, outcome
+  PRIMARY KEY (company_id, trace_id),
+  KEY idx_trace_subject (company_id, subject_id, started_at),
+  KEY idx_trace_time (company_id, started_at)
+);
+
+-- One row per span; the timeline is these rows ordered by started_at
+CREATE TABLE obs_span (
+  company_id       VARCHAR(64) NOT NULL,
+  trace_id         VARCHAR(64) NOT NULL,
+  span_id          VARCHAR(64) NOT NULL,
+  parent_span_id   VARCHAR(64),
+  kind             VARCHAR(24) NOT NULL,      -- queue / model / tool / ...
+  name             VARCHAR(120) NOT NULL,
+  step             VARCHAR(32),
+  attempt          INT NOT NULL DEFAULT 1,
+  started_at       DATETIME(3) NOT NULL,
+  ended_at         DATETIME(3),
+  status           VARCHAR(16) NOT NULL,
+  error_code       VARCHAR(64),
+  model            VARCHAR(80),
+  provider         VARCHAR(40),
+  tokens_in        INT,
+  tokens_out       INT,
+  tokens_cache_read  INT,
+  tokens_cache_write INT,
+  cost_usd         DECIMAL(12,6),
+  attributes       JSON,
+  sample_rate      DOUBLE NOT NULL DEFAULT 1,
+  PRIMARY KEY (company_id, span_id),
+  KEY idx_span_trace (company_id, trace_id, started_at),
+  KEY idx_span_kind (company_id, kind, started_at)
+);
+
+-- One row per model call: the cost ledger
+CREATE TABLE obs_model_call (
+  company_id       VARCHAR(64) NOT NULL,
+  call_id          VARCHAR(64) NOT NULL,
+  trace_id         VARCHAR(64) NOT NULL,
+  span_id          VARCHAR(64) NOT NULL,
+  model            VARCHAR(80) NOT NULL,
+  provider         VARCHAR(40) NOT NULL,
+  price_snapshot   JSON NOT NULL,
+  tokens_in        INT NOT NULL,
+  tokens_out       INT NOT NULL,
+  tokens_cache_read  INT NOT NULL DEFAULT 0,
+  tokens_cache_write INT NOT NULL DEFAULT 0,
+  cost_usd         DECIMAL(12,6) NOT NULL,
+  ttft_ms          INT,
+  total_ms         INT,
+  status           VARCHAR(16) NOT NULL,
+  error_code       VARCHAR(64),
+  created_at       DATETIME(3) NOT NULL,
+  PRIMARY KEY (company_id, call_id),
+  KEY idx_call_trace (company_id, trace_id),
+  KEY idx_call_model (company_id, model, created_at)
+);
+
+-- Quality signals, one row per signal
+CREATE TABLE obs_quality_signal (
+  company_id   VARCHAR(64) NOT NULL,
+  id           VARCHAR(64) NOT NULL,
+  trace_id     VARCHAR(64) NOT NULL,
+  task_id      VARCHAR(64),
+  type         VARCHAR(32) NOT NULL,          -- SUCCESS / CHECK_PASS / REVIEW_PASS / REWORK / HUMAN_INTERVENTION / USER_ACCEPT / USER_EDIT
+  value        DECIMAL(12,4),
+  source       VARCHAR(32) NOT NULL,          -- SYSTEM / CHECK / REVIEWER / USER
+  confidence   DOUBLE,
+  created_at   DATETIME(3) NOT NULL,
+  PRIMARY KEY (company_id, id),
+  KEY idx_q_trace (company_id, trace_id),
+  KEY idx_q_type (company_id, type, created_at)
+);</code></pre>
+    <div class="table-wrap"><table>
+      <thead><tr><th>汇总表</th><th>粒度</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><code>obs_cost_rollup</code></td><td>公司 / 天 / 小时 × 维度</td><td>成本、token、调用数、失败数</td></tr>
+        <tr><td><code>obs_latency_rollup</code></td><td>公司 / 天 / 小时 × 段</td><td>p50 / p95 / p99、计数</td></tr>
+        <tr><td><code>obs_quality_rollup</code></td><td>公司 / 天 × 工作类型 × 模型</td><td>成功、一次通过、返工、介入、接受</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>存储</b>：第一期 MySQL；明细按月分区，保留 30 天；汇总保留 13 个月。高基数明细（工具、HTTP）可迁 ClickHouse，沿用现有可选分析存储；汇总仍留在 MySQL 供页面直接查。</p>
+      <p><b>隐私</b>：默认不存 prompt/response 正文；需要样本时单独建受控表，按公司开关、脱敏、短保留。样本表不参与常规查询。</p>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>查询与页面</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>页面</th><th>内容</th><th>面对谁</th></tr></thead>
+      <tbody>
+        <tr><td>任务 X-ray</td><td>时间线、成本拆分、token/缓存、重试、人工等待、错误；任务详情页的一个标签</td><td>发起人、管理员</td></tr>
+        <tr><td>公司总览</td><td>成本、任务量、成功率、p95；按人/项目/Agent/模型/步骤下钻</td><td>管理员</td></tr>
+        <tr><td>模型页</td><td>每个模型的成本、延迟、成功率、一次通过、返工、路由决策</td><td>管理员、模型维护者</td></tr>
+        <tr><td>质量页</td><td>按工作类型看一次通过、返工、人工介入、用户接受</td><td>管理员、团队负责人</td></tr>
+        <tr><td>成本页</td><td>成本构成、浪费、异常、每成功任务成本</td><td>管理员</td></tr>
+        <tr><td>Trace 检索（P1）</td><td>按任务、人、模型、状态、耗时筛选</td><td>研发、运维</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>接口</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /api/v1/observability/tasks/{id}/trace</code></td><td>任务 X-ray：Span 时间线、成本、质量信号</td></tr>
+        <tr><td><code>GET /api/v1/observability/summary</code></td><td>公司总览：成本、任务、成功率、p95</td></tr>
+        <tr><td><code>GET /api/v1/observability/models</code></td><td>模型对比：成本、延迟、质量、路由决策</td></tr>
+        <tr><td><code>GET /api/v1/observability/quality</code></td><td>质量趋势：按工作类型拆分</td></tr>
+        <tr><td><code>GET /api/v1/observability/costs</code></td><td>成本构成、浪费、异常</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">新鲜度：X-ray 和总览分钟级；趋势和模型对比小时级汇总。页面不直接扫全量明细，除非是单任务的 X-ray。</div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>告警与反馈闭环</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>告警</th><th>触发</th><th>级别</th></tr></thead>
+      <tbody>
+        <tr><td>成本异常</td><td>日成本环比超阈值，或单任务成本超阈值</td><td>warning / major</td></tr>
+        <tr><td>失败率突增</td><td>某任务类型或模型失败率明显上升</td><td>major</td></tr>
+        <tr><td>延迟回退</td><td>p95 端到端或某段耗时超基线</td><td>warning</td></tr>
+        <tr><td>Provider 异常</td><td>超时、限流、鉴权失败连续发生</td><td>major</td></tr>
+        <tr><td>Worker / 渠道</td><td>离线、心跳丢失、连续发送失败</td><td>major</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose">
+      <p><b>投递</b>：复用《告警与通知》的统一模型和渠道，不新建一套发送逻辑。</p>
+      <p><b>反馈闭环</b>：成本异常 → 看模型/缓存/步骤；失败率 → 看模型/提示词/检查；延迟 → 看 Provider/CLI/Worker；质量 → 看工作类型/审查规则。第一期只记录和展示，第二期再谈自动调路由或阈值。</p>
+    </div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>安全与多租户</h2>
+    <ul class="tight">
+      <li><b>租户隔离</b>：所有表带 <code>company_id</code>，查询 fail-closed；跨公司一律拒绝。</li>
+      <li><b>不碰正文</b>：默认只存元数据；不存 prompt、response、附件正文、密钥、令牌。需要的样本单独开关、脱敏、短保留。</li>
+      <li><b>权限</b>：管理员看全公司；成员看自己的任务/对话；模型页和成本页管理员可见。</li>
+      <li><b>保留期</b>：明细 30 天、汇总 13 个月，按公司可调；到期清理。</li>
+      <li><b>不做跨公司比较</b>：平台运营方只看内置公司的运维视图，不做跨租户排行或基准。</li>
+      <li><b>审计</b>：查看敏感汇总、导出数据写审计。</li>
+    </ul>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>分期与验收</h2>
+    <ol class="phases">
+      <li><span class="ph">P0</span><div><b>先看清一次运行</b><span>统一 Span 模型、任务 X-ray、成本账本、公司总览（成本/任务/成功率/p95）、模型调用明细。复用现有 token 用量、耗时、运行日志。</span></div></li>
+      <li><span class="ph">P1</span><div><b>看清效果和模型</b><span>质量信号（一次通过、返工、人工介入、用户接受）、模型对比、成本/失败告警、汇总表、Trace 检索。</span></div></li>
+      <li><span class="ph">P2</span><div><b>接外部与闭环</b><span>OpenTelemetry 导出、ClickHouse 明细、SLO、采样策略、对照实验、外部 APM 接入。</span></div></li>
+    </ol>
+    <h3>验收</h3>
+    <ul class="tight">
+      <li>任务 X-ray 能列出每个环节的耗时和成本，成本合计与账本一致（误差可解释）。</li>
+      <li>公司总览的数字能对上 <code>token_usage</code> 和成本账本；p95 按段拆开，人工等待不混进机器耗时。</li>
+      <li>质量信号能记录成功、一次通过、返工、人工介入；模型对比控制任务类型和难度，样本不足时明确提示。</li>
+      <li>成本/失败/延迟告警能触发并走统一通知；同一问题不重复刷屏。</li>
+      <li>租户隔离和权限用例通过；默认数据里没有 prompt/response 正文。</li>
+      <li>埋点不阻塞主流程；高频 Span 采样后，汇总可按权重还原。</li>
+    </ul>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>风险与待定</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>问题</th><th>判断</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>效果定义主观</td><td>成功不等于做好，用户接受又难拿</td><td>先硬信号（成功、检查、审查、一次通过），软信号后补；不合成单一分数</td></tr>
+        <tr><td>埋点开销</td><td>Span 多了会影响主流程</td><td>异步、批量、采样；错误和慢请求全留</td></tr>
+        <tr><td>模型对比不公平</td><td>任务组合不同，平均值不可比</td><td>控制任务类型和难度；样本不足不给结论</td></tr>
+        <tr><td>共享成本分摊</td><td>CLI、基础设施怎么算到任务上</td><td>固定池按任务/公司分摊，口径写清楚</td></tr>
+        <tr><td>数据量</td><td>明细增长快</td><td>MySQL 分区 + 30 天；高基数迁 ClickHouse</td></tr>
+        <tr><td>隐私合规</td><td>正文可能含客户数据</td><td>默认不存；样本按公司开关、脱敏、短保留</td></tr>
+        <tr><td>现有数据质量</td><td>token、耗时有过重复记账和历史口径</td><td>以 Span/账本为准，旧表只做迁移对照</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">第一期只解决「看清」：成本、耗时、效果能下钻到一次运行。自动优化、跨公司基准、因果分析留到后面。</div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>OryxWork 可观测体系 · v0.1</span>
+    <span>方案阶段 · 未开发 · 实现后按代码现状回填进度</span>
+  </footer>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

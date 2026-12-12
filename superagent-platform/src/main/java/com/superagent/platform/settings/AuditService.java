@@ -4,6 +4,7 @@ import com.superagent.core.audit.AuditContext;
 import com.superagent.core.audit.AuditEvent;
 import com.superagent.core.audit.AuditEventStore;
 import com.superagent.core.audit.AuditQuery;
+import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import org.slf4j.Logger;
@@ -22,11 +23,13 @@ import java.util.regex.Pattern;
  * a broken audit write is logged and dropped.
  */
 @Service
-public class AuditService {
+public class AuditService implements AuditRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
     private static final int VALUE_CHARS = 500;
     private static final int MAX_SIZE = 200;
+    /** An export is bounded too: a company's whole trail can be large, and nobody wants it in one request. */
+    private static final int MAX_EXPORT = 10_000;
     /** A field whose name says it could carry a secret: its values are never written down, whatever the caller passed. */
     private static final Pattern SECRET_FIELD =
             Pattern.compile("(?i).*(key|token|secret|password|credential|authorization).*");
@@ -68,6 +71,13 @@ public class AuditService {
         record(actor, action, targetType, targetId, null, AuditEvent.SUCCESS, detail);
     }
 
+    /** {@link AuditRecorder}: a successful action, with the target's name when the caller knows it. */
+    @Override
+    public void record(String actor, String action, String targetType, String targetId, String targetName,
+                       String detail) {
+        record(actor, action, targetType, targetId, targetName, AuditEvent.SUCCESS, detail);
+    }
+
     public void record(String actor, String action, String targetType, String targetId, String targetName,
                        String result, String detail) {
         recordWith(actor, nameOf(actor), action, targetType, targetId, targetName, result, detail);
@@ -93,6 +103,17 @@ public class AuditService {
     /** Newest first; {@code person} limits it to one person's own events (a member's view of their sign-ins). */
     public AuditEventStore.AuditPage list(List<String> actions, String person, Instant from, Instant to, int page, int size) {
         return store.query(new AuditQuery(actions, person, from, to, Math.max(1, page), Math.min(Math.max(1, size), MAX_SIZE)));
+    }
+
+    /** Up to {@code limit} events for an administrator's export (CSV/JSON), newest first. */
+    public List<AuditEvent> export(List<String> actions, String person, Instant from, Instant to, int limit) {
+        return store.export(new AuditQuery(actions, person, from, to, 1, limit),
+                Math.min(Math.max(1, limit), MAX_EXPORT));
+    }
+
+    /** Retention: drops events older than {@code cutoff} and returns how many went. */
+    public int pruneBefore(Instant cutoff) {
+        return store.deleteBefore(cutoff);
     }
 
     private String nameOf(String userId) {

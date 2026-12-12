@@ -36,16 +36,6 @@ public record ChatModelsDto(String defaultModel, List<Model> models) {
         return model.isBlank() ? null : model;
     }
 
-    /** These models, and then {@code more}. */
-    public ChatModelsDto with(List<Model> more) {
-        if (more.isEmpty()) {
-            return this;
-        }
-        List<Model> all = new java.util.ArrayList<>(models);
-        all.addAll(more);
-        return new ChatModelsDto(defaultModel, List.copyOf(all));
-    }
-
     /**
      * {@code vendor}: who makes it (anthropic, openai, …); {@code tier}: basic / standard / advanced; {@code efforts}:
      * the reasoning levels a chat on it may ask for, weakest first (empty: its CLI takes none).

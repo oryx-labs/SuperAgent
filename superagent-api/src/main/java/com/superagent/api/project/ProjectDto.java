@@ -13,6 +13,7 @@ public record ProjectDto(
         String status,
         boolean mine,
         List<Member> members,
+        List<Department> departments,
         String leadAgentId,
         int taskCount,
         int fileCount,
@@ -21,5 +22,9 @@ public record ProjectDto(
         Instant archivedAt) {
 
     public record Member(String username, String displayName, boolean owner) {
+    }
+
+    /** A department the project is visible to, for people in it who aren't members. */
+    public record Department(String id, String name) {
     }
 }

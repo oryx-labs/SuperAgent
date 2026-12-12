@@ -425,16 +425,15 @@ function superThread(a) {
   const stage = document.createElement("span");
   stage.className = "super-robot-stage";
   stage.setAttribute("aria-hidden", "true");
-  const language = window.I18N.getLang() === "zh" ? "zh" : "en";
   const picture = document.createElement("picture");
   const still = document.createElement("source");
   still.media = "(prefers-reduced-motion: reduce)";
-  still.srcset = "/super-robot-" + language + "-still.png";
-  const robot = document.createElement("img");
-  robot.className = "super-robot";
-  robot.src = "/super-robot-" + language + ".gif";
-  robot.alt = "";
-  picture.append(still, robot);
+  still.srcset = "/oryxwork-mascot-still.png";
+  const mascot = document.createElement("img");
+  mascot.className = "super-mascot";
+  mascot.src = "/oryxwork-mascot.gif";
+  mascot.alt = "";
+  picture.append(still, mascot);
   stage.appendChild(picture);
   const nameRow = document.createElement("span");
   nameRow.className = "thread--super__namerow";
@@ -575,7 +574,7 @@ function renderAgentPanel(agent) {
   const avatar = document.getElementById("agentInfoAvatar");
   if (agent.kind === "super") {
     const icon = document.createElement("img");
-    icon.src = "/super-robot-en-still.png";
+    icon.src = "/oryxwork-mascot-still.png";
     icon.className = "super-panel-avatar";
     icon.alt = "";
     avatar.replaceChildren(icon);
@@ -655,9 +654,8 @@ const mpickEl = {
   effort: document.getElementById("modelEffort"),
   effortSeg: document.getElementById("modelEffortSeg"),
 };
-// own_computer: the CLIs on the sender's own computer (id local:<cli>), on its own sign-in; only for chats run there.
-const MPICK_TIERS = ["basic", "standard", "advanced", "own_computer"];
-const companyModels = res => ((res && res.models) || []).filter(m => m.tier !== "own_computer");
+const MPICK_TIERS = ["basic", "standard", "advanced"];
+const companyModels = res => (res && res.models) || [];
 const MPICK_VENDORS = { anthropic: "Anthropic", openai: "OpenAI", zhipu: "智谱 GLM", moonshot: "Kimi", alibaba: "Qwen",
   deepseek: "DeepSeek", google: "Gemini", xai: "xAI", minimax: "MiniMax" };
 let chatModelChoices = { defaultModel: null, models: [] };

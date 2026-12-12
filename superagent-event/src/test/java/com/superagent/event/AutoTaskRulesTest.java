@@ -1,0 +1,146 @@
+package com.superagent.event;
+
+import com.superagent.core.inbox.EventCluster;
+import com.superagent.core.inbox.EventClusterStore;
+import com.superagent.core.inbox.EventDecision;
+import com.superagent.core.inbox.EventDecisionStore;
+import com.superagent.core.inbox.EventPriority;
+import com.superagent.core.inbox.EventSource;
+import com.superagent.core.inbox.InboxEvent;
+import com.superagent.core.inbox.InboxSettings;
+import com.superagent.core.inbox.InboxTodo;
+import com.superagent.core.inbox.InboxTodoStore;
+import com.superagent.core.settings.SystemSettingStore;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** A message that asks for work becomes a proposal — one per conversation, capped per day, never a task itself. */
+class AutoTaskRulesTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-05T02:00:00Z");
+
+    private final Map<String, String> values = new HashMap<>();
+    private final List<InboxTodo> todos = new ArrayList<>();
+    private final Map<String, EventCluster> clusters = new LinkedHashMap<>();
+    private final List<EventDecision> decisions = new ArrayList<>();
+
+    private final SystemSettingStore settings = new SystemSettingStore() {
+        @Override public Map<String, String> all() { return values; }
+        @Override public void put(String key, String value) { values.put(key, value); }
+    };
+
+    private final InboxTodoStore todoStore = new InboxTodoStore() {
+        @Override public void save(InboxTodo todo) { todos.add(todo); }
+        @Override public Optional<InboxTodo> find(String id) {
+            return todos.stream().filter(t -> t.id().equals(id)).findFirst();
+        }
+        @Override public List<InboxTodo> list(String owner) {
+            return todos.stream().filter(t -> t.owner().equals(owner)).toList();
+        }
+    };
+
+    private final EventClusterStore clusterStore = new EventClusterStore() {
+        @Override public Optional<EventCluster> find(String key) { return Optional.ofNullable(clusters.get(key)); }
+        @Override public Optional<EventCluster> findById(String id) {
+            return clusters.values().stream().filter(c -> c.id().equals(id)).findFirst();
+        }
+        @Override public EventCluster save(EventCluster c) { clusters.put(c.id(), c); return c; }
+        @Override public List<EventCluster> byOwner(String owner, int limit) {
+            return clusters.values().stream().filter(c -> owner.equals(c.owner())).limit(limit).toList();
+        }
+        @Override public List<EventCluster> byProject(String projectId, int limit) {
+            return clusters.values().stream().filter(c -> projectId.equals(c.projectId())).limit(limit).toList();
+        }
+    };
+
+    private final EventDecisionStore decisionStore = new EventDecisionStore() {
+        @Override public void add(EventDecision decision) { decisions.add(decision); }
+        @Override public List<EventDecision> byCluster(String clusterId, int limit) {
+            return decisions.stream().filter(d -> d.clusterId().equals(clusterId)).limit(limit).toList();
+        }
+    };
+
+    private final AutoTaskRules rules = new AutoTaskRules(todoStore, clusterStore, decisionStore);
+
+    {
+        rules.setSettings(settings);
+        rules.useClock(() -> NOW);
+    }
+
+    private EventCluster cluster() {
+        EventCluster c = EventCluster.open("k1", EventCluster.USER, "ada", null, "项目群", NOW);
+        clusterStore.save(c);
+        return c;
+    }
+
+    private InboxEvent message(EventPriority priority, String text) {
+        return new InboxEvent("e1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老板",
+                text, true, null, priority, "理由", false, null, NOW, NOW, NOW, "text", null, "user", null, null, null,
+                null, null);
+    }
+
+    @Test
+    void offByDefaultProposesNothing() {
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster())).isNull();
+        assertThat(todos).isEmpty();
+    }
+
+    @Test
+    void aMessageAskingForWorkBecomesAProposal() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+
+        InboxTodo todo = rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), cluster());
+
+        assertThat(todo).isNotNull();
+        assertThat(todo.title()).startsWith(AutoTaskRules.PREFIX);
+        assertThat(todo.eventIds()).isEqualTo("e1");
+        assertThat(decisions).extracting(EventDecision::action).containsExactly("propose");
+        assertThat(clusters.values().iterator().next().state()).isEqualTo(EventCluster.State.WAITING_HUMAN);
+    }
+
+    @Test
+    void routineChatterIsNotAProposal() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+
+        assertThat(rules.maybePropose(message(EventPriority.P2, "请尽快出报价单"), cluster())).isNull();
+        assertThat(rules.maybePropose(message(EventPriority.P1, "午饭吃什么"), cluster())).isNull();
+    }
+
+    @Test
+    void oneProposalPerConversation() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        EventCluster c = cluster();
+
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快出报价单"), c)).isNotNull();
+        assertThat(rules.maybePropose(message(EventPriority.P1, "还需要合同"), c)).isNull();
+    }
+
+    @Test
+    void theDailyCapStopsTheFlood() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        values.put(InboxSettings.AUTO_TASK_MAX, "1");
+
+        assertThat(rules.maybePropose(message(EventPriority.P0, "请马上回复"), cluster())).isNotNull();
+        EventCluster second = EventCluster.open("k2", EventCluster.USER, "ada", null, "另一个群", NOW);
+        clusterStore.save(second);
+        assertThat(rules.maybePropose(message(EventPriority.P0, "需要你确认"), second)).isNull();
+    }
+
+    @Test
+    void aCustomKeywordReplacesTheDefaultList() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        values.put(InboxSettings.AUTO_TASK_KEYWORDS, "报价");
+
+        assertThat(rules.maybePropose(message(EventPriority.P1, "麻烦出个报价"), cluster())).isNotNull();
+        assertThat(rules.maybePropose(message(EventPriority.P1, "请尽快回复"), cluster())).isNull();
+    }
+}

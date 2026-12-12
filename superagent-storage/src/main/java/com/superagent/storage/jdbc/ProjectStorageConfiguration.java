@@ -2,6 +2,7 @@ package com.superagent.storage.jdbc;
 
 import com.superagent.core.file.ProjectFolderStore;
 import com.superagent.core.project.ProjectContextStore;
+import com.superagent.core.project.ProjectDepartmentStore;
 import com.superagent.core.project.ProjectItemStore;
 import com.superagent.core.project.ProjectStore;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -36,5 +37,10 @@ public class ProjectStorageConfiguration {
     @Bean
     ProjectFolderStore mysqlProjectFolderStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
         return new MysqlProjectFolderStore(jdbc);
+    }
+
+    @Bean
+    ProjectDepartmentStore mysqlProjectDepartmentStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+        return new MysqlProjectDepartmentStore(jdbc);
     }
 }

@@ -29,6 +29,23 @@ class WeComMessageTest {
     }
 
     @Test
+    void readsMediaAndItsName() {
+        WeComMessage m = WeComMessage.parse("""
+                <xml>
+                  <FromUserName>zhangsan</FromUserName>
+                  <MsgType>file</MsgType>
+                  <MediaId>media-1</MediaId>
+                  <FileName>方案.pdf</FileName>
+                  <MsgId>42</MsgId>
+                </xml>
+                """);
+        assertThat(m.mediaId()).isEqualTo("media-1");
+        assertThat(m.fileName()).isEqualTo("方案.pdf");
+        assertThat(m.attachmentName()).isEqualTo("方案.pdf");
+        assertThat(WeComMessage.textOf(m)).isEqualTo("[文件] 方案.pdf");
+    }
+
+    @Test
     void theOuterEnvelopeOnlyHoldsTheCiphertext() {
         assertThat(WeComMessage.encryptOf("<xml><ToUserName>corp</ToUserName><Encrypt><![CDATA[abc==]]></Encrypt></xml>"))
                 .isEqualTo("abc==");

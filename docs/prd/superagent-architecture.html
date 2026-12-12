@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SuperAgent 技术架构</title>
+<title>OryxWork 技术架构</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -300,7 +300,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <div class="page">
   <header class="doc-head">
     <div class="eyebrow">技术文档 · v0.1 · 2026-11-08</div>
-    <h1>SuperAgent 技术架构</h1>
+    <h1>OryxWork 技术架构</h1>
     <dl class="meta">
       <div><dt>状态</dt><dd>方向已定 · 待评审 · 未实施</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
@@ -328,7 +328,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s1">
     <h2><span class="num">1</span>概述</h2>
     <div class="prose stack-text">
-      <p>SuperAgent 是给公司用的 AI 协作工作系统：公司里每个人都和 AI 一起干活，干出来的东西沉淀为公司的资产。它的核心价值按优先级排序是：沉淀资产、协作交接、方法复用、成本路由、审计与治理。</p>
+      <p>OryxWork 是给公司用的 AI 协作工作系统：公司里每个人都和 AI 一起干活，干出来的东西沉淀为公司的资产。它的核心价值按优先级排序是：沉淀资产、协作交接、方法复用、成本路由、审计与治理。</p>
       <p>系统的特殊之处在于：Agent 底层是 Claude Code、Codex 这类命令行工具（下称 CLI），它们会在自己所在的机器上执行任意命令、读写文件。所以这套架构的核心问题是：<b>如何让很多家公司、很多员工共用一套系统，同时让每个 Agent 只能碰到它该碰的东西。</b></p>
     </div>
 
@@ -368,7 +368,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s2">
     <h2><span class="num">2</span>整体架构</h2>
     <div class="prose stack-text">
-      <p>SuperAgent 采用<b>三层架构</b>：控制面、Worker、运行时沙箱。后两层合起来叫运行面。这样分的根本原因是，Agent 会执行它自己生成的任意命令，必须当作不可信的代码对待。所以系统把「决定做什么」和「在哪里做」分开：业务决策、数据和凭证都留在控制面；Agent 的执行放到隔离的沙箱里；中间由 Worker 负责把控制面的指令落到具体机器上。</p>
+      <p>OryxWork 采用<b>三层架构</b>：控制面、Worker、运行时沙箱。后两层合起来叫运行面。这样分的根本原因是，Agent 会执行它自己生成的任意命令，必须当作不可信的代码对待。所以系统把「决定做什么」和「在哪里做」分开：业务决策、数据和凭证都留在控制面；Agent 的执行放到隔离的沙箱里；中间由 Worker 负责把控制面的指令落到具体机器上。</p>
     </div>
 
     <h3>2.1 三层的分工</h3>
@@ -1221,7 +1221,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
     <ol class="phases">
       <li><span class="ph">第一步</span><div><b>数据层多租户</b><span>公司表和公司上下文；所有表加公司字段，存储层统一加条件；登录时识别公司；两级管理员；设置、集成、Key、连接归公司。</span></div></li>
-      <li><span class="ph">第二步 a</span><div><b>运行时插件和沙箱（仍在控制面进程里）</b><span>先在控制面里切出执行接口：控制面只组装一次运行（CLI、模型、提示词、MCP 配置、单次运行令牌、工作区），交给执行后端；第一个后端就是现在的本机进程，行为不变。再在它下面接运行时插件：本机进程（开发用）和 Docker（可选 gVisor）。每个员工一个沙箱，镜像预装全部 CLI；工作区先以目录挂载进沙箱，控制面现有的读写工作区代码不用改；沙箱只能连出口代理和控制面的 MCP 入口。上线后不同公司在进程、文件、网络上彼此隔离。详见 <a href="superagent-runtime-sandbox.html">运行时插件与沙箱</a>。</span></div></li>
+      <li><span class="ph">第二步 a</span><div><b>运行时插件和沙箱（仍在控制面进程里）</b><span>先在控制面里切出执行接口：控制面只组装一次运行（CLI、模型、提示词、MCP 配置、单次运行令牌、工作区），交给执行后端；第一个后端就是现在的本机进程，行为不变。再在它下面接运行时插件：本机进程（开发用）和 Docker（可选 gVisor）。每个员工一个沙箱，镜像预装全部 CLI；工作区先以目录挂载进沙箱，控制面现有的读写工作区代码不用改；沙箱只能连出口代理和控制面的 MCP 入口。上线后不同公司在进程、文件、网络上彼此隔离。详见 <a href="../superagent-runtime-isolation.html">运行时隔离</a>。</span></div></li>
       <li><span class="ph">第二步 b</span><div><b>控制面与 Worker 分离</b><span>把 2a 的执行接口变成协议：Worker 主动长连接控制面，按指令启停沙箱、转发输出、上报心跳和容量；文件进出改走协议，控制面不再直接读写工作区路径；单机部署用 compose 同时拉起控制面和一个 Worker。模型网关在这一步或紧随其后上线，Key 撤出沙箱。私有化和多机部署从这一步开始可用。</span></div></li>
       <li><span class="ph">第三步</span><div><b>microVM 和调度器</b><span>Firecracker / Kata 插件；按隔离等级、配额、亲和、容量调度；工作区快照与故障迁移。之后不同公司可以混跑在同一台机器上。</span></div></li>
       <li><span class="ph">第四步</span><div><b>控制面高可用</b><span>事件总线；后台循环和 IM 长连接改用租约；先一主一备，再做多实例同时工作。</span></div></li>
@@ -1235,7 +1235,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <table>
         <thead><tr><th>事项</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td>第二步 a 的决策</td><td>2026-11-10 已定：运行时全做成插件由部署方选（117 用 gVisor）；Key 进沙箱到 2b 为止；CLI 由平台统一发布；对话跑在 Agent 所有者的沙箱、任务跑在发起人的沙箱；资源和默认开关见 <a href="superagent-runtime-sandbox.html">运行时插件与沙箱</a>。</td></tr>
+          <tr><td>第二步 a 的决策</td><td>2026-11-10 已定：运行时全做成插件由部署方选（117 用 gVisor）；Key 进沙箱到 2b 为止；CLI 由平台统一发布；对话跑在 Agent 所有者的沙箱、任务跑在发起人的沙箱；资源和默认开关见 <a href="../superagent-runtime-isolation.html">运行时隔离</a>。</td></tr>
           <tr><td>开始时间</td><td>存量改造什么时候启动，与产品迭代怎么穿插。</td></tr>
           <tr><td>事件总线</td><td>数据库轮询、Redis 还是消息队列；影响控制面多实例的方案。</td></tr>
           <tr><td>协议转换</td><td>是否支持「上游只有 OpenAI 协议时也用 Claude Code」；如果要支持，选哪个开源组件。</td></tr>
@@ -1253,5 +1253,6 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 </div>
+<script src="../nav.js"></script>
 </body>
 </html>

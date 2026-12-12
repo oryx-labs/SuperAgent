@@ -5,6 +5,7 @@ import com.superagent.api.ApiResponse;
 import com.superagent.api.apikey.ApiKeyDto;
 import com.superagent.platform.apikey.ApiKeyService;
 import com.superagent.platform.provider.ProviderService;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -90,18 +91,19 @@ public class ApiKeyController {
     }
 
     @PostMapping(ApiPaths.ADMIN_API_KEYS)
-    public ApiResponse<ApiKeyDto> create(@RequestBody ApiKeyDto.Save body) {
-        return ApiResponse.ok(keys.create(body));
+    public ApiResponse<ApiKeyDto> create(@RequestBody ApiKeyDto.Save body, Authentication auth) {
+        return ApiResponse.ok(keys.create(body, auth.getName()));
     }
 
     @PutMapping(ApiPaths.ADMIN_API_KEYS + "/{id}")
-    public ApiResponse<ApiKeyDto> update(@PathVariable String id, @RequestBody ApiKeyDto.Save body) {
-        return ApiResponse.ok(keys.update(id, body));
+    public ApiResponse<ApiKeyDto> update(@PathVariable String id, @RequestBody ApiKeyDto.Save body,
+                                         Authentication auth) {
+        return ApiResponse.ok(keys.update(id, body, auth.getName()));
     }
 
     @DeleteMapping(ApiPaths.ADMIN_API_KEYS + "/{id}")
-    public ApiResponse<Void> delete(@PathVariable String id) {
-        keys.delete(id);
+    public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
+        keys.delete(id, auth.getName());
         return ApiResponse.ok(null);
     }
 
@@ -117,8 +119,8 @@ public class ApiKeyController {
     }
 
     @GetMapping(ApiPaths.ADMIN_API_KEYS + "/{id}/models/checking")
-    public ApiResponse<Boolean> modelsChecking(@PathVariable String id) {
-        return ApiResponse.ok(keys.modelsChecking(id));
+    public ApiResponse<com.superagent.platform.apikey.ApiKeyService.CheckProgress> modelsChecking(@PathVariable String id) {
+        return ApiResponse.ok(keys.progress(id));
     }
 
     /** One real call through the key's endpoint now; the result also updates its status. */

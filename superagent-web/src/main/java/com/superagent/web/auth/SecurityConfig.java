@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.ApiPaths;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.UserStore;
+import com.superagent.platform.mfa.MfaService;
+import com.superagent.platform.settings.LoginSettingsService;
 import com.superagent.platform.user.AccountService;
 import com.superagent.platform.user.PhoneLoginService;
 import jakarta.servlet.DispatcherType;
@@ -26,6 +28,11 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.security.core.session.SessionRegistryImpl;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 import java.io.IOException;
 import java.util.Map;
@@ -54,12 +61,27 @@ public class SecurityConfig {
     }
 
     @Bean
+    SessionRegistry sessionRegistry() {
+        return new SessionRegistryImpl();
+    }
+
+    /** Session timeouts and sign-outs reach the registry, so a device list never lists a session that is gone. */
+    @Bean
+    static HttpSessionEventPublisher httpSessionEventPublisher() {
+        return new HttpSessionEventPublisher();
+    }
+
+    @Bean
     SecurityFilterChain filterChain(HttpSecurity http, AccountService account, UserStore users,
-                                    com.superagent.platform.settings.AuditService audit) throws Exception {
+                                    com.superagent.platform.settings.AuditService audit,
+                                    LoginAttempts attempts, SessionRegistry sessionRegistry,
+                                    SessionDirectory sessions, MfaService mfa, MfaChallenges challenges,
+                                    LoginSettingsService loginSettings) throws Exception {
         http
                 .addFilterBefore(new OrgLoginFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
                 .addFilterAfter(new PasswordChangeFilter(account), TenantFilter.class)
+                .addFilterAfter(new GuestAccessFilter(), PasswordChangeFilter.class)
                 .csrf(csrf -> csrf.disable())
                 // The Files drawer shows a PDF in a frame of this same site; other sites still can't frame any page.
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))
@@ -68,9 +90,12 @@ public class SecurityConfig {
                         // which breaks clients that expect the real 4xx.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/login", "/login.html", "/login.css", "/login.js", "/app.css", "/js/**",
-                                "/fonts/**", "/superagent-logo.png", "/favicon.ico", "/error").permitAll()
-                        .requestMatchers("/api/v1/meta", "/actuator/health", "/api/v1/branding/logo").permitAll()
+                                "/fonts/**", "/oryxwork-logo.png", "/favicon.ico", "/error").permitAll()
+                        .requestMatchers("/api/v1/meta", "/actuator/health", "/api/v1/branding/logo",
+                                "/api/v1/branding/custom").permitAll()
                         .requestMatchers("/api/v1/auth/login", "/api/v1/auth/phone/code", "/api/v1/auth/phone/login",
+                                "/api/v1/auth/password/reset", "/api/v1/auth/invitations/**",
+                                "/api/v1/auth/sso/**", "/api/v1/auth/mfa/**",
                                 "/api/v1/auth/login-options").permitAll()
                         // Anyone may register an organization, where the server allows it.
                         .requestMatchers(HttpMethod.POST, "/api/v1/orgs").permitAll()
@@ -82,6 +107,8 @@ public class SecurityConfig {
                         .requestMatchers("/worker-api/**").permitAll() // a run's own token, checked per request
                         .requestMatchers(ApiPaths.WORKERS, ApiPaths.WORKERS + "/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/wecom/callback/**").permitAll() // signature-checked per company
+                        .requestMatchers(ApiPaths.CHANNELS + "/**").permitAll() // each channel checks its own signature
+                        .requestMatchers(ApiPaths.ORG_SYNC_CALLBACK + "/**").permitAll() // verified per provider and company
                         // External callers: gated by the automation's own X-Automation-Token in AutomationService.
                         .requestMatchers(HttpMethod.POST, "/api/v1/automations/*/trigger").permitAll()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
@@ -100,20 +127,45 @@ public class SecurityConfig {
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginProcessingUrl("/api/v1/auth/login")
-                        .successHandler(successHandler(users, audit))
-                        .failureHandler(failureHandler()))
+                        .successHandler(successHandler(users, audit, attempts, sessions, mfa, sessionRegistry,
+                                challenges, loginSettings))
+                        .failureHandler(failureHandler(attempts, audit)))
                 .logout(logout -> logout
                         .logoutUrl("/api/v1/auth/logout")
                         .logoutSuccessHandler((req, res, auth) -> res.setStatus(HttpStatus.OK.value())))
+                // Tracked, not limited: the device list and signing a device out need every session known.
+                .sessionManagement(sm -> sm.maximumSessions(-1).sessionRegistry(sessionRegistry))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint()));
         return http.build();
     }
 
-    private AuthenticationSuccessHandler successHandler(UserStore users, com.superagent.platform.settings.AuditService audit) {
+    private AuthenticationSuccessHandler successHandler(UserStore users, com.superagent.platform.settings.AuditService audit,
+                                                        LoginAttempts attempts, SessionDirectory sessions,
+                                                        MfaService mfa, SessionRegistry sessionRegistry,
+                                                        MfaChallenges challenges, LoginSettingsService loginSettings) {
         return (request, response, authentication) -> {
             HttpSession session = request.getSession(true);
             session.setAttribute(AuthController.SESSION_LOGIN_METHOD, PhoneLoginService.METHOD_PASSWORD);
             if (authentication.getPrincipal() instanceof TenantUser u) {
+                attempts.succeeded(u.companyId(), u.loginName());
+                boolean hasMfa = mfa != null
+                        && TenantContext.call(u.companyId(), () -> mfa.enabled(u.getUsername()));
+                boolean mfaForced = loginSettings != null
+                        && TenantContext.call(u.companyId(), loginSettings::mfaForced);
+                if (hasMfa || mfaForced) {
+                    // The password was right; the session must not count until the second factor is in place.
+                    sessionRegistry.removeSessionInformation(session.getId());
+                    session.removeAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+                    SecurityContextHolder.clearContext();
+                    challenges.start(session, u.companyId(), u.getUsername(), u.loginName(),
+                            PhoneLoginService.METHOD_PASSWORD,
+                            hasMfa ? MfaChallenges.VERIFY : MfaChallenges.ENROLL);
+                    writeJson(response, HttpStatus.OK,
+                            hasMfa ? Map.of("mfaRequired", true) : Map.of("mfaEnrollRequired", true));
+                    return;
+                }
+                sessions.record(session.getId(), u.getUsername(), u.companyId(),
+                        SessionDirectory.deviceOf(request.getHeader("User-Agent")), clientIp(request));
                 TenantContext.run(u.companyId(), () -> {
                     users.recordLastLoginMethod(u.getUsername(), PhoneLoginService.METHOD_PASSWORD);
                     audit.recordLogin(u.getUsername(), u.loginName(), PhoneLoginService.METHOD_PASSWORD, true, null);
@@ -127,10 +179,22 @@ public class SecurityConfig {
         };
     }
 
-    private AuthenticationFailureHandler failureHandler() {
-        return (request, response, exception) ->
-                writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("code", "unauthorized",
-                        "message", "组织、用户名或密码错误，或账号未授权"));
+    /** Counts the failure (five lock the account for a quarter of an hour) and audits it; the client learns nothing. */
+    private AuthenticationFailureHandler failureHandler(LoginAttempts attempts,
+                                                         com.superagent.platform.settings.AuditService audit) {
+        return (request, response, exception) -> {
+            String key = request.getParameter("username");
+            int at = key == null ? -1 : key.indexOf(AppUserDetailsService.KEY_SEPARATOR);
+            String org = at > 0 ? key.substring(0, at).strip() : "";
+            String user = at > 0 ? key.substring(at + 1).strip() : (key == null ? "" : key.strip());
+            if (at > 0) {
+                attempts.failed(org, user);
+                audit.recordLogin(user, user, PhoneLoginService.METHOD_PASSWORD, false,
+                        "reason=" + exception.getClass().getSimpleName());
+            }
+            writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("code", "unauthorized",
+                    "message", "组织、用户名或密码错误，或账号未授权"));
+        };
     }
 
     /** API calls get 401; page loads are redirected to the login page. */
@@ -143,6 +207,16 @@ public class SecurityConfig {
                 response.sendRedirect("/login");
             }
         };
+    }
+
+    private static String clientIp(jakarta.servlet.http.HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            int comma = xff.indexOf(',');
+            return (comma > 0 ? xff.substring(0, comma) : xff).strip();
+        }
+        String remote = request.getRemoteAddr();
+        return remote == null || remote.isBlank() ? "unknown" : remote;
     }
 
     private static java.util.List<String> roles(Authentication auth) {

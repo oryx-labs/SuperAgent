@@ -7,7 +7,11 @@ import com.superagent.api.audit.AuditPageDto;
 import com.superagent.core.audit.AuditEvent;
 import com.superagent.core.audit.AuditEventStore;
 import com.superagent.platform.settings.AuditService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +31,8 @@ import java.util.List;
 public class AuditController {
 
     private static final String LOGIN_ACTION = "auth.login";
+    private static final int MAX_EXPORT = 10_000;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final AuditService audit;
 
@@ -59,6 +65,63 @@ public class AuditController {
                 instant(from), instant(to), page, size);
         return ApiResponse.ok(new AuditPageDto(result.items().stream().map(AuditController::dto).toList(),
                 result.total(), result.page(), result.size()));
+    }
+
+    /** The same list as a download: CSV by default, JSON with {@code format=json}; same narrowing for members. */
+    @GetMapping(ApiPaths.AUDIT + "/export")
+    public ResponseEntity<String> export(
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String actor,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(defaultValue = "csv") String format,
+            @RequestParam(defaultValue = "1000") int limit,
+            Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to view audit records");
+        }
+        boolean admin = isAdmin(authentication);
+        String me = authentication.getName();
+        List<String> actions = action == null || action.isBlank() ? List.of()
+                : Arrays.stream(action.split(",")).map(String::strip).filter(a -> !a.isEmpty()).toList();
+        if (!admin) {
+            actions = List.of(LOGIN_ACTION);
+        }
+        List<AuditEvent> events = audit.export(actions, admin ? blankToNull(actor) : me,
+                instant(from), instant(to), Math.min(Math.max(1, limit), MAX_EXPORT));
+        boolean json = "json".equalsIgnoreCase(format);
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"audit." + (json ? "json" : "csv") + "\"")
+                .contentType(MediaType.parseMediaType((json ? "application/json" : "text/csv") + "; charset=UTF-8"))
+                .body(json ? json(events) : csv(events));
+    }
+
+    private static String json(List<AuditEvent> events) {
+        try {
+            return JSON.writeValueAsString(events.stream().map(AuditController::dto).toList());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not write the audit export", e);
+        }
+    }
+
+    private static String csv(List<AuditEvent> events) {
+        StringBuilder sb = new StringBuilder("time,actor,actor_name,action,target_type,target_id,target_name,"
+                + "result,ip,detail\n");
+        for (AuditEvent e : events) {
+            sb.append(cell(e.createdAt())).append(',').append(cell(e.actor())).append(',')
+                    .append(cell(e.actorName())).append(',').append(cell(e.action())).append(',')
+                    .append(cell(e.targetType())).append(',').append(cell(e.targetId())).append(',')
+                    .append(cell(e.targetName())).append(',').append(cell(e.result())).append(',')
+                    .append(cell(e.ip())).append(',').append(cell(e.detail())).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** One CSV cell: always quoted, inner quotes doubled. */
+    private static String cell(Object value) {
+        String s = value == null ? "" : String.valueOf(value);
+        return "\"" + s.replace("\"", "\"\"") + "\"";
     }
 
     private static AuditEventDto dto(AuditEvent e) {

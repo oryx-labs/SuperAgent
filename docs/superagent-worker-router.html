@@ -319,14 +319,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.4 · 2026-12-03</div>
+    <div class="eyebrow">技术方案 · v0.5 · 2026-12-03</div>
     <h1>Worker 与路由</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 未开发</dd></div>
+      <div><dt>状态</dt><dd>方案待评审 · 大部分已实现（注册、心跳、路由、内置与个人 Worker、文件 MCP）；Rust 版 Worker、安装包与更强隔离还是规划</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>执行从控制面拆到 Worker：公共 Worker 与个人 Worker、注册、路由、执行协议、文件只经 MCP</dd></div>
       <div><dt>前提</dt><dd>按新系统设计，不兼容现有的工作区目录和数据</dd></div>
-      <div><dt>v0.4 变更</dt><dd>Worker 改用 Rust 实现，单文件原生程序，覆盖 Linux / macOS / Windows（见第 2 节「Worker 用 Rust 实现」）；协议改为与语言无关的定义加共享样例；单机部署的内置 Worker 改为控制面带起的子进程</dd></div>
+      <div><dt>v0.4 变更</dt><dd>Worker 改用 Rust 实现，单文件原生程序，覆盖 Linux / macOS / Windows（见第 3 节「Worker 用 Rust 实现」）；协议改为与语言无关的定义加共享样例；单机部署的内置 Worker 改为控制面带起的子进程</dd></div>
+      <div><dt>v0.5 变更</dt><dd>新增第 2 节「功能说明与验证」：按代码现状写明哪些已实现、哪些还是规划，后面各节仍是目标形态</dd></div>
     </dl>
   </header>
 
@@ -334,19 +335,20 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与原则</a></li>
-      <li><a href="#s2">总体设计</a>（含 <a href="#s2-rust">Worker 用 Rust 实现</a>）</li>
-      <li><a href="#s3">文件与上下文</a></li>
-      <li><a href="#s4">Worker 注册与心跳</a></li>
-      <li><a href="#s5">路由</a></li>
-      <li><a href="#s6">执行协议</a></li>
-      <li><a href="#s7">个人 Worker</a></li>
-      <li><a href="#s8">编码任务</a></li>
-      <li><a href="#s9">安全与凭证</a></li>
-      <li><a href="#s10">数据表与配置</a></li>
-      <li><a href="#s11">故障处理</a></li>
-      <li><a href="#s12">执行步骤</a></li>
-      <li><a href="#s13">测试与验收</a></li>
-      <li><a href="#s14">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">总体设计</a>（含 <a href="#s3-rust">Worker 用 Rust 实现</a>）</li>
+      <li><a href="#s4">文件与上下文</a></li>
+      <li><a href="#s5">Worker 注册与心跳</a></li>
+      <li><a href="#s6">路由</a></li>
+      <li><a href="#s7">执行协议</a></li>
+      <li><a href="#s8">个人 Worker</a></li>
+      <li><a href="#s9">编码任务</a></li>
+      <li><a href="#s10">安全与凭证</a></li>
+      <li><a href="#s11">数据表与配置</a></li>
+      <li><a href="#s12">故障处理</a></li>
+      <li><a href="#s13">执行步骤</a></li>
+      <li><a href="#s14">测试与验收</a></li>
+      <li><a href="#s15">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -367,7 +369,51 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>总体设计</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从管理员和员工的角度说明执行机器现在是什么样子，以及照着就能做的验证；后文（尤其总体设计里的 Rust 版）讲的是目标形态，和代码对不上的地方在这里按「已实现 / 规划」标明。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>注册一台 Worker（已实现）。</b>管理员在「设置 → 执行机器 → Token 列表」新建注册令牌，明文只显示这一次，库里只留哈希；页面同时给出启动命令。在另一台机器上用环境变量 <code>SUPERAGENT_WORKER_TOKEN=lwr_…</code>（不进命令行：同一台机器上谁都能看见命令行）和控制面地址启动 Worker，它主动连 <code>/api/v1/worker/connect</code>，第一条消息 <code>register</code> 报名称、系统、版本、已装的 CLI、容量和隔离方式；协议大版本必须一致（当前 1.x）。控制面校验后发给它一份自己的凭证（<code>lwk_…</code>），Worker 存在 <code>&lt;data-dir&gt;/credential</code>，以后只用它。同一个令牌可以注册多台；停用或删除令牌不影响已经注册的机器。</p>
+      <p><b>内置 Worker（已实现）。</b>单机部署时控制面启动后自己带起一个本机 Worker 子进程（<code>superagent.worker.binary</code>，只连回环地址，凭证每次启动现发，并带 <code>--exit-with</code> 控制面进程号）。它意外退出时 2、4…最长 30 秒退避重起；运营方吊销（代码路径，如员工停用个人 Worker）后不再拉起；内置 Worker 在「执行机器」页只能禁用（不再派新活）或删除，删除后下次启动会重新建记录并拉起；控制面关闭时先把它停下来。控制面自己不起运行用的进程，它是唯一的例外。</p>
+      <p><b>在线与失联（已实现）。</b>Worker 每 10 秒一次心跳，带在跑的运行数、CPU、内存、磁盘，个人电脑还带是否空闲；页面上能看到负载和最后在线。30 秒没有心跳算掉线，状态变 LOST，不再派新活。掉线时它上面的运行不会立刻判失败：控制面留 300 秒等它连回，连回就接着传输出（<code>resume</code> / <code>proc.replay</code>）；超过 5 分钟按失败处理，下一次换一台机器。重连按 1、2、4…60 秒退避。被吊销则是立刻断开，不给这段等待。</p>
+      <p><b>任务怎么落到机器上（已实现）。</b>控制面自己不起进程、也不读写工作区；每个工作区（一次对话、一个任务、一个编码任务）在创建时挑一台 Worker，路径记成 <code>&lt;Worker 的 workspaces&gt;/&lt;公司&gt;/&lt;员工&gt;/&lt;领域&gt;/&lt;id&gt;</code>。可选的是：连着、没被禁用、上报了 workspaces 目录、装着这次要用的 CLI；在里面先避开正在给别家公司跑的机器（一台共享 Worker 同时只服务一家公司，除非隔离足够强——代码只认 <code>gvisor</code>，还没落地），再优先这名员工上次用的那台（会话缓存还在），否则挑空位最多的，并记成新的首选。都满了就排队：对话这一轮最多等 60 秒，超时返回 409「运行环境忙」；任务由调度器排，机器一上线就接着跑。</p>
+      <p><b>没有机器的时候（已实现）。</b>关掉「在本服务器自带的 Worker 上执行」、又没有别的 Worker 在线时，新工作直接报错（409「没有在线的执行机器能跑…」），不会退回在本机执行。</p>
+      <p><b>员工自己的电脑（已实现）。</b>公司开关打开后，员工在「我的电脑」生成绑定码（<code>lwb_…</code>，15 分钟内有效、只能用一次），在自己电脑上以它为令牌启动同一个 Worker 程序，这台机器就成为他的个人 Worker：只接本人、本公司在 Agent 上选了「在我的电脑上跑」的活，并且用这台电脑上 CLI 登录的账号跑，不带公司的模型 Key。可以设「只在空闲时接活」（一段时间无键鼠输入且接着电源）和同时最多跑几个（1–64）。电脑离线时：对话直接提示「你的电脑不在线，打开 Worker 或改到云端」；任务留在队列里等，超过「离线等待」分钟数（公司默认，员工可改，0 = 一直等）自动改到云端——除非这个任务用的是那台电脑上的仓库，那就只能继续等并提醒本人。</p>
+      <p><b>规划中的（代码里还没有）。</b>Rust 写的单文件 Worker：现在发的是要 Java 21 才能跑的 <code>superagent-worker.jar</code>，「我的电脑」页也是按这个引导安装的；macOS 的 <code>.pkg</code>、Windows 的 <code>.msi</code>，以及 macOS 的开机自启（Windows 上已有：<code>--autostart on</code> 写进当前用户的登录项，不开窗口）；gVisor / microVM 隔离与按公司最低隔离级别选机器；以及后文用的 <code>superagent-router</code> 这个模块名——现在由 <code>superagent-worker-hub</code>（控制面侧：名单、路由、容量、文件接口）和 <code>superagent-worker-remote</code>（<code>ProcessLauncher</code> / <code>WorkspaceFiles</code> 的远程实现）承担。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；页面按中文界面写（英文界面同一位置）。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>首次注册</td><td>设置 → 执行机器 → Token 列表：新建令牌，按页面给出的命令在另一台机器上启动 Worker</td><td>令牌明文只出现这一次；几秒内「Worker 列表」出现这台机器、状态 online；令牌的「最近使用」有值；<code>&lt;data-dir&gt;/credential</code> 里存下 <code>lwk_…</code></td></tr>
+        <tr><td>令牌的作用范围</td><td>用同一个令牌在第二台机器启动；再把这枚令牌停用，启动第三台</td><td>第二台正常注册（各有自己的凭证）；停用后第三台握手 401；前两台照常在线</td></tr>
+        <tr><td>心跳与失联</td><td>直接结束一台 Worker 进程</td><td>30 秒内状态变 LOST，「最后在线」停住；之后的运行不再派给它</td></tr>
+        <tr><td>断线接回</td><td>一轮对话正在跑时停掉 Worker，1 分钟内再启动</td><td>运行接着跑、输出补齐，这一轮不算失败；停超过 5 分钟则这一轮报失败，重试时换一台</td></tr>
+        <tr><td>禁用与删除</td><td>列表里禁用一台；另一台正在跑任务时点删除</td><td>禁用后状态 draining、不接新活，在跑的照常跑完；删除返回 409，提示还有 N 个任务在跑</td></tr>
+        <tr><td>没有机器</td><td>关掉基本设置里的「在本服务器自带的 Worker 上执行」，停掉其它 Worker，再发一条消息</td><td>409，提示没有在线的执行机器；不会在本机执行</td></tr>
+        <tr><td>个人电脑</td><td>我的电脑 → 连接一台电脑 → 生成绑定码，在电脑上运行；再用同一个绑定码连第二台</td><td>第一台出现在列表并 online，只接本人的活；同一个码第二次被拒，提示重新生成</td></tr>
+        <tr><td>个人电脑离线</td><td>关掉那台电脑上的 Worker；发一条执行位置为「我的电脑」的对话和一条任务（等待设 5 分钟）</td><td>对话 409，错误码 <code>my_computer_offline</code>；任务先排队，5 分钟后改到云端并回一条说明</td></tr>
+        <tr><td>权限边界</td><td>普通成员请求 <code>GET /api/v1/workers</code>；非平台运营方公司的管理员请求 <code>POST /api/v1/workers/registration-tokens</code>，再调 <code>GET /api/v1/workers/access</code></td><td>普通成员 403（只有管理员能看）；非运营方公司的管理员看得到过滤后的列表（共享机器加本公司员工的电脑），但新建令牌 403，<code>access</code> 返回 <code>manageable: false</code></td></tr>
+        <tr><td>版本门槛</td><td>把 <code>superagent.worker.min-version</code> 设得高于一台 Worker 的版本，让它连</td><td>拒绝注册（<code>unsupported_version</code>）；列表里这台机器标出要升级</td></tr>
+        <tr><td>内置 Worker 重起</td><td>单机部署里杀掉内置 Worker 进程；再到「执行机器」页禁用这一台</td><td>2 秒后自动重起、列表回到 online；禁用后状态 draining，不再接新活，进程和它上面在跑的运行都不受影响</td></tr>
+        <tr><td>附件与产出</td><td>发一个附件并让 Agent 读它，再把结果写成一个文件交回</td><td>附件经 Worker 的文件接口取到草稿区；产出进「文件」并挂在这条对话下，别的机器上再跑也取得到同一批文件</td></tr>
+        <tr><td>个人电脑的选项</td><td>把「同时最多跑几个」设成 1、打开「只在空闲时接活」，连发两个活；再把并发填成 0 或 65</td><td>第二个等第一个跑完；电脑有键鼠输入或没接电源时不接新活，提示改成云端；并发超出 1–64 被拒（400）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-worker-hub test -Dtest=WorkerHubTest</code> 覆盖：令牌注册、只认启用的令牌、删令牌不影响已注册的机器、禁用不打断在跑的运行、在跑的机器不能删、低版本被拒、先注册再心跳；<code>mvn -pl superagent-worker-tck test</code> 是同一套 <code>ProcessLauncher</code> / <code>WorkspaceFiles</code> 契约，本地直跑与走协议远程各一遍（含 kill 带走它起的进程、工作区之外经链接也到不了、断线后取回）。</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>总体设计</h2>
     <figure>
       <div class="canvas">
         <svg class="flow" viewBox="0 0 1060 400" role="img" aria-label="控制面中的路由通过 Worker 主动建立的长连接下发执行，Worker 在员工的运行环境里启动命令行工具">
@@ -455,7 +501,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
 
-    <h3 id="s2-rust">Worker 用 Rust 实现</h3>
+    <h3 id="s3-rust">Worker 用 Rust 实现</h3>
     <p><b>结论</b>：控制面仍然是 Java；Worker 用 Rust 写，编成单文件原生程序。同一份代码覆盖云端的 Linux 机器，以及员工自己的 Mac 和 Windows 电脑。</p>
 
     <h3>为什么不能用 Java</h3>
@@ -523,12 +569,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <ul>
       <li><b>Worker 自己的凭证</b>：存在系统的凭据库里（macOS 钥匙串、Windows 凭据管理器）；Linux 上存为只有本用户可读的文件。不放在明文配置里。</li>
-      <li><b>自动升级</b>：注册时控制面告诉 Worker 当前版本和最低版本。低于当前版本时，Worker 从控制面下载新程序，校验签名（ed25519，公钥编在程序里）后替换自己，在没有运行中的任务时重启。低于最低版本时拒绝注册（第 4 节）。</li>
+      <li><b>自动升级</b>：注册时控制面告诉 Worker 当前版本和最低版本。低于当前版本时，Worker 从控制面下载新程序，校验签名（ed25519，公钥编在程序里）后替换自己，在没有运行中的任务时重启。低于最低版本时拒绝注册（第 5 节）。</li>
     </ul>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>文件与上下文</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>文件与上下文</h2>
     <div class="stack-text prose">
       <p>文件只有一个正本：「文件」（控制面的文件存储）。Worker 上的草稿区只是这次运行的工作台，运行结束可以随时清掉。东西进出 Agent 只有三条路：</p>
     </div>
@@ -571,8 +617,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>Worker 注册与心跳</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>Worker 注册与心跳</h2>
     <ol class="steps">
       <li><b>令牌</b>：公共 Worker 用管理员在「执行机器」页生成的<b>注册令牌</b>；个人 Worker 用员工在「我的电脑」页生成的<b>一次性绑定码</b>。部署时还要给控制面地址 <code>SUPERAGENT_CONTROL_URL</code>。</li>
       <li><b>连接</b>：Worker 启动后用 WebSocket 连 <code>wss://控制面/api/v1/worker/connect</code>，第一条 <code>register</code>：名称、类型（公共 / 个人）、机器信息、版本、已装的 CLI 及版本、隔离方式、容量。</li>
@@ -584,8 +630,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </ol>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>路由</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>路由</h2>
     <div class="stack-text prose">
       <p>因为 Worker 无状态，路由给每次运行挑 Worker 时，「同一台」只是为了用上会话缓存，不是必须。一个员工按执行位置（云端 / 我的电脑）各记一个<b>首选 Worker</b>。</p>
     </div>
@@ -593,9 +639,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>情况</th><th>路由怎么做</th></tr></thead>
       <tbody>
         <tr><td>执行位置是云端</td><td>首选 Worker 健康且有余量就用它（会话缓存还在）；否则在公共 Worker 里挑：隔离方式满足要求（Docker 只放同一家公司）→ 剩余容量最多，并把它记为新的首选</td></tr>
-        <tr><td>执行位置是「我的电脑」</td><td>只发给这个员工自己的个人 Worker；离线时见第 7 节</td></tr>
+        <tr><td>执行位置是「我的电脑」</td><td>只发给这个员工自己的个人 Worker；离线时见第 8 节</td></tr>
         <tr><td>都满了</td><td>排队；对话最多等 60 秒，超时报「运行环境忙」；任务本来就排队</td></tr>
-        <tr><td>Worker 失联</td><td>它上面正在跑的运行按失败处理（第 11 节）；之后的运行直接换一台，不用迁移任何数据</td></tr>
+        <tr><td>Worker 失联</td><td>它上面正在跑的运行按失败处理（第 12 节）；之后的运行直接换一台，不用迁移任何数据</td></tr>
         <tr><td>Worker 排空</td><td>不再派新活，在跑的跑完后可以关机</td></tr>
         <tr><td>系统自己的调用</td><td>模型检测、模型列表、记忆整理、打标签：按公司挑一台公共 Worker，不进个人 Worker</td></tr>
         <tr><td>协作 Agent</td><td>其他成员发起的回合始终在云端跑，不会跑到所有者的个人电脑上</td></tr>
@@ -603,15 +649,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>执行协议</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>执行协议</h2>
     <div class="stack-text prose">
       <p>一条 WebSocket 连接上多路复用，JSON 消息带 <code>type</code> 和运行 id；大块输出用二进制帧。第一期用 WebSocket，以后要更高吞吐可换 gRPC 双向流，消息结构不变。</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>消息</th><th>方向</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td><code>register</code> / <code>registered</code></td><td>W → C / C → W</td><td>见第 4 节</td></tr>
+        <tr><td><code>register</code> / <code>registered</code></td><td>W → C / C → W</td><td>见第 5 节</td></tr>
         <tr><td><code>heartbeat</code></td><td>W → C</td><td>负载、运行中的运行、是否空闲</td></tr>
         <tr><td><code>run.start</code></td><td>C → W</td><td>运行 id、为谁跑（公司、员工）、CLI 和命令行参数、系统提示、本轮输入、MCP 配置（控制面的 MCP 地址与单次令牌，加上 Worker 内置文件 MCP）、环境变量（模型 Key、连接令牌）、草稿区子目录、要续的会话 id、超时、是否常驻</td></tr>
         <tr><td><code>run.input</code></td><td>C → W</td><td>给常驻进程的下一轮输入</td></tr>
@@ -624,8 +670,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <p class="note">CLI 输出的解析、token 计量、存消息都留在控制面，各家 CLI 的格式适配只有一份；Worker 不需要随 CLI 输出格式升级。</p>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>个人 Worker</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>个人 Worker</h2>
     <div class="stack-text prose">
       <p>员工自己的 Mac / PC 装上 Worker，就能接<b>自己的</b>活：Agent 用本机的代码仓库、已登录的 git 和 VPN、内网包源、本机文件；以后还能操作本机浏览器和桌面应用。员工下班、电脑闲着时，挂在电脑上的任务也能继续跑。</p>
     </div>
@@ -658,8 +704,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </ul>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>编码任务</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>编码任务</h2>
     <div class="stack-text prose">
       <p>代码的正本在代码仓库，不在任何 Worker 上。不再支持「合并回控制面本机分支」。</p>
     </div>
@@ -676,13 +722,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <p class="note">每完成一块就把分支推到远程（不开 PR），这样 Worker 坏了也不丢已经写好的代码。</p>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>安全与凭证</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>安全与凭证</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>东西</th><th>在哪</th><th>说明</th></tr></thead>
       <tbody>
         <tr><td>数据库凭证</td><td><span class="pill pill--hi">只在控制面</span></td><td>Worker 不连数据库</td></tr>
-        <tr><td>注册令牌 / 绑定码</td><td><span class="pill pill--mid">部署方 / 员工</span></td><td>只用于首次注册；绑定码一次性、10 分钟有效</td></tr>
+        <tr><td>注册令牌 / 绑定码</td><td><span class="pill pill--mid">部署方 / 员工</span></td><td>只用于首次注册；绑定码一次性、15 分钟有效</td></tr>
         <tr><td>Worker 凭证</td><td><span class="pill pill--mid">Worker 本地</span></td><td>每台一份，可吊销；吊销后立即断开</td></tr>
         <tr><td>模型 Key、连接令牌、git 令牌</td><td><span class="pill pill--low">随执行下发</span></td><td>只在这次进程的环境变量里，不落盘、不记日志；个人 Worker 第一期不下发公司模型 Key</td></tr>
         <tr><td>单次运行令牌</td><td><span class="pill pill--low">随执行下发</span></td><td>调控制面 MCP 和 Worker 文件接口都用它；只对这次运行、这个员工能看到的文件有效，运行结束即失效</td></tr>
@@ -692,8 +738,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>数据表与配置</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>数据表与配置</h2>
     <pre class="code"><code>CREATE TABLE worker (                       -- 公共 Worker 是平台资源，不带公司；个人 Worker 带
   id            VARCHAR(64)  PRIMARY KEY,
   kind          VARCHAR(16)  NOT NULL,      -- shared / personal
@@ -727,7 +773,7 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
         <tr><td><code>superagent.worker.embedded</code></td><td>开</td><td>控制面启动时带起一个本机 Worker 子进程，作为公共 Worker（单机部署就靠它）；走同样的协议，只连本机回环地址</td></tr>
         <tr><td><code>superagent.worker.binary</code></td><td>release 包里的 Worker 程序</td><td>内置 Worker 用哪个程序；本地开发指向 <code>superagent-worker/target/release/</code></td></tr>
         <tr><td><code>superagent.worker.heartbeat-timeout</code></td><td>30 秒</td><td>超过即失联</td></tr>
-        <tr><td>公司设置：允许个人 Worker</td><td>关</td><td>可限定用于对话 / 任务 / 编码任务</td></tr>
+        <tr><td>公司设置：允许个人 Worker</td><td>开</td><td>管理员可关；另有默认执行位置、离线等待分钟数、本机账号是否由公司付费</td></tr>
         <tr><td>公司设置：离线任务改到云端</td><td>2 小时</td><td>员工可在自己的设置里改；0 = 一直等</td></tr>
         <tr><td>Worker 端：<code>SUPERAGENT_CONTROL_URL</code>、令牌</td><td>—</td><td>控制面地址；注册令牌或绑定码</td></tr>
         <tr><td>Worker 端：容量、草稿区目录、清理时间</td><td>按内存算；员工目录 14 天，平台 scratch 24 小时</td><td>容量默认（总内存 − 4 GB）÷ 2 GB</td></tr>
@@ -735,8 +781,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     </table></div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>故障处理</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>故障处理</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>情况</th><th>处理</th></tr></thead>
       <tbody>
@@ -748,14 +794,14 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     </table></div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>执行步骤</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>执行步骤</h2>
     <p class="lede">按新系统写，不保留旧的工作区目录和旧数据。每一步可以单独合并，W3 之后新系统可以整体替换上线。</p>
     <ol class="phases">
       <li><span class="ph">W1</span><div><b>协议与 Worker 服务</b><span><code>superagent-worker-protocol</code>（JSON Schema + 契约样例 + Java record）；Rust 工程 <code>superagent-worker</code>：连接、注册、心跳、<code>run.*</code>、草稿区与清理、会话缓存、常驻 CLI、内置文件 MCP（<code>file_pull</code> / <code>file_read</code> / <code>file_push</code>）、Linux 上 bubblewrap；把 git 加固、子进程环境白名单、沙箱拼装连同原有测试用例搬到 Rust；三个系统的 CI 出包。验收：Linux、macOS、Windows 上各起一个 Worker 连上测试端点，能跑一个 CLI、流回输出、取消（不留孤儿进程）、取文件和交文件；Java 和 Rust 两边的契约测试都覆盖每种消息。</span></div></li>
-      <li><span class="ph">W2</span><div><b>控制面改为只拼运行、不起进程</b><span><code>superagent-runtime</code> 的各家 CLI 运行器拆成「拼 <code>RunSpec</code>」和「解析输出」两半；所有起进程的地方（对话、任务、记忆整理、打标签、模型检测与列表、连接能力列表、ffmpeg）改为交给 <code>RunExecutor</code>；控制面里删掉所有直接读写工作区的代码，换成第 3 节的三条路。验收：控制面代码里除了带起内置 Worker 子进程的那一处，没有别的 <code>ProcessBuilder</code>；没有对工作区目录的读写（测试检查）。</span></div></li>
+      <li><span class="ph">W2</span><div><b>控制面改为只拼运行、不起进程</b><span><code>superagent-runtime</code> 的各家 CLI 运行器拆成「拼 <code>RunSpec</code>」和「解析输出」两半；所有起进程的地方（对话、任务、记忆整理、打标签、模型检测与列表、连接能力列表、ffmpeg）改为交给 <code>RunExecutor</code>；控制面里删掉所有直接读写工作区的代码，换成第 4 节的三条路。验收：控制面代码里除了带起内置 Worker 子进程的那一处，没有别的 <code>ProcessBuilder</code>；没有对工作区目录的读写（测试检查）。</span></div></li>
       <li><span class="ph">W3</span><div><b>路由与文件接口</b><span>新模块 <code>superagent-router</code>：接入端点、令牌与凭证、名单与心跳超时、<code>worker</code> / <code>worker_preference</code> 表、选机器、远程 <code>RunExecutor</code>、Worker 文件接口；内置 Worker 走同一套。验收：两台 Worker 下，对话、续聊（同一台用缓存、换台开新会话）、普通任务、复杂任务、附件、交付文件、技能都正常；单机只用内置 Worker 也正常。</span></div></li>
-      <li><span class="ph">W4</span><div><b>编码任务改造</b><span>按第 8 节：远程仓库 clone 到草稿区、推分支开 PR；本机仓库（个人 Worker）用 worktree；<code>spec_submit</code> / <code>delivery_submit</code>；验证作为独立运行；审查和验收拿 diff。验收：一个编码任务在云端 Worker 完成并开出 PR；中途换 Worker 后能接着做。</span></div></li>
+      <li><span class="ph">W4</span><div><b>编码任务改造</b><span>按第 9 节：远程仓库 clone 到草稿区、推分支开 PR；本机仓库（个人 Worker）用 worktree；<code>spec_submit</code> / <code>delivery_submit</code>；验证作为独立运行；审查和验收拿 diff。验收：一个编码任务在云端 Worker 完成并开出 PR；中途换 Worker 后能接着做。</span></div></li>
       <li><span class="ph">W5</span><div><b>管理后台「执行机器」</b><span>Worker 列表（类型、状态、版本、隔离、容量与负载、最后心跳）；注册令牌的生成与轮换；吊销；排空。验收：在页面上完成一台公共 Worker 的接入、排空、吊销。</span></div></li>
       <li><span class="ph">W6</span><div><b>个人 Worker</b><span>「我的电脑」页与绑定码；只跑注册人的活；执行位置；离线提示、排队与改到云端；只在空闲时接活；允许的目录；公司开关；本机账号用量标记；macOS <code>.pkg</code>（签名、公证）和 Windows <code>.msi</code>（签名）、开机自启、托盘或菜单栏状态、自动升级。验收：员工在自己的 Mac 上接入，选「在我的电脑上跑」的对话和任务在本机执行、产出进「文件」；合盖后按设置等待或改到云端；别人的活不会分到这台电脑。</span></div></li>
       <li><span class="ph">W7</span><div><b>上 117</b><span>117 上控制面 + 一个独立的公共 Worker 进程；再接一台 Mac 作为个人 Worker；先只开给自己的组织，跑一周看稳定性和每轮多出来的耗时。</span></div></li>
@@ -763,8 +809,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     </ol>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>测试与验收</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>测试与验收</h2>
     <ul class="tight">
       <li><b>契约测试</b>：内置 Worker 和远程 Worker 跑同一套（起运行、输入输出、取消、超时、常驻进程多轮、取文件、交文件、权限外的文件被拒）。远程测试在进程内起 Worker，端口用 0。</li>
       <li><b>无状态</b>：清掉某台 Worker 的草稿区和缓存后，同一个员工的下一轮照常完成（开新会话）；Worker 下线后任务在别处继续。</li>
@@ -775,8 +821,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     </ul>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>风险与待定</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>风险与待定</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>事项</th><th>说明</th></tr></thead>
       <tbody>
@@ -793,5 +839,6 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
     </table></div>
   </section>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

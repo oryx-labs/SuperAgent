@@ -52,7 +52,26 @@ class InboxServiceTest {
                     .sorted(Comparator.comparing(InboxEvent::receivedAt)).limit(limit).toList();
         }
         @Override public List<InboxEvent> recent(String owner, int limit) { return List.copyOf(rows.values()); }
+        @Override public List<InboxEvent> deliverable(String owner, Instant after, String afterId, int limit) {
+            return rows.values().stream()
+                    .filter(e -> e.owner().equals(owner))
+                    .filter(e -> e.receivedAt().isAfter(after)
+                            || (e.receivedAt().equals(after) && e.id().compareTo(afterId) > 0))
+                    .sorted(Comparator.comparing(InboxEvent::receivedAt).thenComparing(InboxEvent::id))
+                    .limit(limit).toList();
+        }
+        @Override public List<InboxEvent> deliverableProject(String projectId, Instant after, String afterId, int limit) {
+            return List.of();
+        }
+        @Override public List<InboxEvent> export(Instant from, Instant to, String owner, int limit) {
+            return List.of();
+        }
         @Override public Optional<InboxEvent> findEvent(String id) { return Optional.ofNullable(rows.get(id)); }
+        @Override public List<InboxEvent> findByExternal(String source, String externalId) {
+            return rows.values().stream()
+                    .filter(e -> e.source().equals(source) && e.externalId().equals(externalId))
+                    .toList();
+        }
         @Override public int deleteBefore(Instant cutoff) { return 0; }
     }
 
@@ -120,6 +139,23 @@ class InboxServiceTest {
     }
 
     @Test
+    void aRecallMarksEveryStoredCopyInPlace() {
+        Events events = new Events();
+        InboxService inbox = new InboxService(null, events, new Sources(), new Recorder(), new Org(), new Users(), 30);
+        Instant now = Instant.now();
+        events.rows.put("m1", msg("m1", "group", false, "同事", "旧消息"));
+        events.rows.put("m1-2", new InboxEvent("m1-2", "ada", "feishu", "m1", "c", "群", "group", null,
+                "ou_同事", "同事", "旧消息", false, null, EventPriority.P2, null, false, null, now, now, now));
+        events.rows.put("m2", msg("m2", "group", false, "同事", "另一条"));
+
+        assertThat(inbox.markRecalled("feishu", "m1", now)).isEqualTo(2);
+        assertThat(events.rows.get("m1").recalledAt()).isEqualTo(now);
+        assertThat(events.rows.get("m1-2").recalledAt()).isEqualTo(now);
+        assertThat(events.rows.get("m2").recalledAt()).isNull();
+        assertThat(inbox.markRecalled("feishu", "m1", now.plusSeconds(1))).isZero(); // already marked
+    }
+
+    @Test
     void urgentRunsAtOnceAndQuietConversationsAreHandledTogether() {
         Events events = new Events();
         Sources sources = new Sources();
@@ -161,6 +197,9 @@ class InboxServiceTest {
         List<com.superagent.core.notify.NotificationLog> kept = new ArrayList<>();
         inbox.setNotificationLog(new com.superagent.core.notify.NotificationLogStore() {
             @Override public void save(com.superagent.core.notify.NotificationLog n) { kept.add(n); }
+            @Override public java.util.Optional<com.superagent.core.notify.NotificationLog> find(String id) {
+                return kept.stream().filter(n -> n.id().equals(id)).findFirst();
+            }
             @Override public List<com.superagent.core.notify.NotificationLog> recent(String owner, int limit) { return kept; }
         });
         inbox.onNotify(new InboxNotifyRequested("ada", "老板在等你回复"));

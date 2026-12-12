@@ -19,8 +19,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
-/** The platform's Workers, for the platform operator's admins (the service checks). */
+/** The platform's Workers: the operator manages them; a company's admins see the machines its runs may use. */
 @RestController
 public class WorkerController {
 
@@ -35,20 +36,32 @@ public class WorkerController {
     }
 
     @GetMapping(ApiPaths.WORKERS)
-    public ApiResponse<List<WorkerDto>> list() {
+    public ApiResponse<List<WorkerDto>> list(Authentication auth) {
+        requireAdmin(auth);
+        boolean operator = operator();
         List<String> online = registry.online();
-        return ApiResponse.ok(workers.list().stream().map(w -> dto(w, online.contains(w.id()))).toList());
+        return ApiResponse.ok(workers.listFor(operator).stream()
+                .map(w -> dto(w, online.contains(w.id()), operator)).toList());
+    }
+
+    /** Whether this caller may change Workers: only the platform operator. */
+    @GetMapping(ApiPaths.WORKERS + "/access")
+    public ApiResponse<Map<String, Boolean>> access(Authentication auth) {
+        requireAdmin(auth);
+        return ApiResponse.ok(Map.of("manageable", operator()));
     }
 
     /** The registration tokens Workers may register with (never the tokens themselves). */
     @GetMapping(ApiPaths.WORKER_TOKENS)
-    public ApiResponse<List<RegistrationTokenDto>> tokens() {
+    public ApiResponse<List<RegistrationTokenDto>> tokens(Authentication auth) {
+        requireAdmin(auth);
         return ApiResponse.ok(workers.tokens().stream().map(WorkerController::token).toList());
     }
 
     /** Another registration token: its plaintext is returned this once. */
     @PostMapping(ApiPaths.WORKER_TOKENS)
     public ApiResponse<NewRegistrationTokenDto> newToken(@RequestBody RegistrationTokenRequest request, Authentication auth) {
+        requireAdmin(auth);
         WorkerService.NewToken made = workers.newToken(request.name(), auth.getName());
         return ApiResponse.ok(new NewRegistrationTokenDto(made.token().id(), made.token().name(), made.secret()));
     }
@@ -56,34 +69,39 @@ public class WorkerController {
     /** Its name, and whether it's enabled: the token itself can't change (make another one instead). */
     @PutMapping(ApiPaths.WORKER_TOKENS + "/{id}")
     public ApiResponse<RegistrationTokenDto> updateToken(@PathVariable String id,
-            @RequestBody RegistrationTokenRequest request) {
-        return ApiResponse.ok(token(workers.updateToken(id, request.name(), request.disabled())));
+            @RequestBody RegistrationTokenRequest request, Authentication auth) {
+        requireAdmin(auth);
+        return ApiResponse.ok(token(workers.updateToken(id, request.name(), request.disabled(), auth.getName())));
     }
 
     /** Gone: Workers already registered with it keep their credentials. */
     @DeleteMapping(ApiPaths.WORKER_TOKENS + "/{id}")
-    public ApiResponse<Void> deleteToken(@PathVariable String id) {
-        workers.deleteToken(id);
+    public ApiResponse<Void> deleteToken(@PathVariable String id, Authentication auth) {
+        requireAdmin(auth);
+        workers.deleteToken(id, auth.getName());
         return ApiResponse.ok(null);
     }
 
     /** Takes no new work; what it runs goes on. */
     @PostMapping(ApiPaths.WORKERS + "/{id}/disable")
-    public ApiResponse<Void> disable(@PathVariable String id) {
+    public ApiResponse<Void> disable(@PathVariable String id, Authentication auth) {
+        requireAdmin(auth);
         workers.disable(id);
         return ApiResponse.ok(null);
     }
 
     /** Takes work again. */
     @PostMapping(ApiPaths.WORKERS + "/{id}/enable")
-    public ApiResponse<Void> enable(@PathVariable String id) {
+    public ApiResponse<Void> enable(@PathVariable String id, Authentication auth) {
+        requireAdmin(auth);
         workers.enable(id);
         return ApiResponse.ok(null);
     }
 
     /** Off the list; refused while it still runs anything. */
     @DeleteMapping(ApiPaths.WORKERS + "/{id}")
-    public ApiResponse<Void> delete(@PathVariable String id) {
+    public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
+        requireAdmin(auth);
         workers.delete(id);
         return ApiResponse.ok(null);
     }
@@ -102,11 +120,25 @@ public class WorkerController {
                 .orElse(w.ownerId()));
     }
 
-    WorkerDto dto(Worker w, boolean online) {
+    WorkerDto dto(Worker w, boolean online, boolean manageable) {
         return new WorkerDto(w.id(), w.kind().name(), w.name(), w.state().name(), online, w.isolation(), w.capacity(),
                 registry.running(w.id()), w.version(), w.info(), w.lastSeenAt(), w.createdAt(),
                 registry.lastBeat(w.id()).filter(h -> h.memoryTotal() != null || h.cpu() != null || h.diskTotal() != null)
                         .map(h -> new WorkerDto.Load(h.cpu(), h.memoryFree(), h.memoryTotal(), h.diskFree(), h.diskTotal(), h.idle()))
-                        .orElse(null), w.companyId(), owner(w));
+                        .orElse(null), w.companyId(), owner(w), manageable);
+    }
+
+    private static boolean operator() {
+        return com.superagent.core.tenant.Company.DEFAULT_ID.equals(
+                com.superagent.core.tenant.TenantContext.require());
+    }
+
+    private static void requireAdmin(Authentication auth) {
+        boolean admin = auth != null && auth.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .anyMatch("ROLE_ADMIN"::equals);
+        if (!admin) {
+            throw new com.superagent.core.error.ForbiddenException("只有管理员可以查看 Worker 列表");
+        }
     }
 }

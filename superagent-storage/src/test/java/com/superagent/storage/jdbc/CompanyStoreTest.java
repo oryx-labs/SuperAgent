@@ -18,13 +18,15 @@ class CompanyStoreTest {
                 JdbcCompanyStore.MYSQL_DDL);
         Company acme = store.save(new Company("acme", "Acme", true, null, null, null));
         store.save(new Company("beta", "Beta", true, null, null, null));
-        store.save(new Company("acme", "Acme Ltd", false, "v1:key", acme.createdAt(), null));
+        store.save(new Company("acme", "Acme Ltd", false, "v1:key", null, null, null, "u-owner",
+                acme.createdAt(), null));
 
         assertThat(store.list()).extracting(Company::id).containsExactly("acme", "beta");
         assertThat(store.find("acme")).hasValueSatisfying(c -> {
             assertThat(c.name()).isEqualTo("Acme Ltd");
             assertThat(c.enabled()).isFalse();
             assertThat(c.dataKeyCipher()).isEqualTo("v1:key");
+            assertThat(c.ownerUserId()).isEqualTo("u-owner");
         });
         assertThat(store.find("nope")).isEmpty();
     }

@@ -18,6 +18,8 @@ Object.assign(api, {
   }).then(r => r.json()),
 });
 
+const listOf = value => (value || "").split(",").map(s => s.trim()).filter(Boolean);
+
 // Default model: a single-choice dropdown in the same style as the ones below, grouped by tier. Keeps the value
 // itself ("" = no model picked), because it is no longer a native select.
 const agentModelPick = {
@@ -118,6 +120,11 @@ const sel = {
   inboxDigest: document.getElementById("sfInboxDigest"),
   inboxUpgradeNotify: document.getElementById("sfInboxUpgradeNotify"),
   inboxUpgradeTodo: document.getElementById("sfInboxUpgradeTodo"),
+  inboxBlockedKeywords: document.getElementById("sfInboxBlockedKeywords"),
+  inboxBlockedSources: document.getElementById("sfInboxBlockedSources"),
+  inboxAutoTask: document.getElementById("sfInboxAutoTask"),
+  inboxAutoTaskKeywords: document.getElementById("sfInboxAutoTaskKeywords"),
+  inboxAutoTaskMax: document.getElementById("sfInboxAutoTaskMax"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
@@ -156,6 +163,8 @@ async function loadSettingsForm() {
   const current = systemSettings.agentDefaultModel || "";
   sel.companyName.value = systemSettings.companyName || "";
   loadOrgSuite();
+  loadOwnerCard();
+  loadCompanyStatus();
   refreshLogo();
   sel.companyShortName.value = systemSettings.companyShortName || "";
   sel.userQuota.value = systemSettings.userMonthlyQuotaUsd ?? 500;
@@ -172,6 +181,11 @@ async function loadSettingsForm() {
     sel.inboxDigest.value = s.digestTime || "09:00";
     sel.inboxUpgradeNotify.checked = s.upgradeNotify !== false;
     sel.inboxUpgradeTodo.checked = s.upgradeTodo !== false;
+    sel.inboxBlockedKeywords.value = (s.blockedKeywords || []).join(", ");
+    sel.inboxBlockedSources.value = (s.blockedSources || []).join(", ");
+    sel.inboxAutoTask.checked = s.autoTask === true;
+    sel.inboxAutoTaskKeywords.value = (s.autoTaskKeywords || []).join(", ");
+    sel.inboxAutoTaskMax.value = s.autoTaskMax || 5;
   } catch (e) { /* keep the defaults */ }
 
   renderModelChoices(groups, listed, failed, current);
@@ -458,6 +472,11 @@ sel.form.addEventListener("submit", async e => {
       digestTime: sel.inboxDigest.value || "",
       upgradeNotify: sel.inboxUpgradeNotify.checked,
       upgradeTodo: sel.inboxUpgradeTodo.checked,
+      blockedKeywords: listOf(sel.inboxBlockedKeywords.value),
+      blockedSources: listOf(sel.inboxBlockedSources.value),
+      autoTask: sel.inboxAutoTask.checked,
+      autoTaskKeywords: listOf(sel.inboxAutoTaskKeywords.value),
+      autoTaskMax: Number(sel.inboxAutoTaskMax.value) || 5,
     });
     if (inbox && inbox.data) {
       sel.inboxQuiet.value = inbox.data.quietMinutes;
@@ -644,6 +663,67 @@ async function loadOrgSuite() {
     const [suite, org] = await Promise.all([suiteCall("/suite"), suiteCall("")]);
     renderOrgSuite(suite, org);
   } catch (e) { /* not an administrator: the card stays as it is */ }
+}
+
+// Company owner card: who it is, and — for the owner — transferring it (only they see the controls).
+async function loadOwnerCard() {
+  const name = document.getElementById("sfOwnerName");
+  const box = document.getElementById("sfOwnerTransfer");
+  const select = document.getElementById("sfOwnerSelect");
+  try {
+    const [owner, members] = await Promise.all([suiteCall("/owner"), suiteCall("/members")]);
+    const o = owner || {};
+    name.textContent = o.userId ? L("settings.ownerIs", { name: o.name || "—" }) : L("settings.ownerNone");
+    box.hidden = !o.mine;
+    const list = (members || []).filter(m => m.userId !== o.userId && m.enabled && !m.leftAt);
+    select.replaceChildren(...list.map(m => new Option(m.displayName || m.username, m.userId)));
+  } catch (e) {
+    name.textContent = L("settings.ownerNone");
+    box.hidden = true;
+  }
+}
+
+async function transferOwner() {
+  const select = document.getElementById("sfOwnerSelect");
+  const id = select.value;
+  if (!id) return;
+  const name = select.options[select.selectedIndex].textContent;
+  if (!window.confirm(L("settings.ownerConfirm1", { name }))) return;
+  if (!window.confirm(L("settings.ownerConfirm2", { name }))) return;
+  try {
+    await suiteCall("/owner", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: id }),
+    });
+    showToast(L("settings.ownerDone"), false);
+    await loadOwnerCard();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("sfOwnerTransferBtn").addEventListener("click", transferOwner);
+
+// Company status card: state and limits, read-only (the platform system owns them).
+async function loadCompanyStatus() {
+  const list = document.getElementById("sfStatusList");
+  try {
+    const res = await fetch("/api/v1/settings/company-status").then(r => r.json());
+    const s = res && res.data;
+    if (!s) return;
+    const pair = (used, max) => used + " / " + (max > 0 ? max : L("settings.statusUnlimited"));
+    const rows = [
+      [L("settings.statusState"), s.enabled ? L("settings.statusActive") : L("settings.statusDisabled")],
+      [L("settings.statusUsers"), pair(s.users, s.maxUsers)],
+      [L("settings.statusTasks"), pair(s.runningTasks, s.maxRunningTasks)],
+      [L("settings.statusTokens"), pair(s.tokensThisMonth, s.monthlyTokens)],
+    ];
+    list.replaceChildren(...rows.flatMap(([k, v]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      return [dt, dd];
+    }));
+  } catch (e) { /* not an administrator: the card stays empty */ }
 }
 
 function renderOrgSuite(suite, org) {

@@ -314,16 +314,20 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 .flow .ah-b { fill: var(--brand); }
 .flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
 .flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+  .st { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; padding: 0 6px; border-radius: 2px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+  .st-done { border-color: #2f7d4f; color: #2f7d4f; background: rgba(47, 125, 79, .08); }
+  .st-part { border-color: #9a6b16; color: #8a5c10; background: rgba(154, 107, 22, .08); }
+  .st-todo { border-color: var(--line-strong); color: var(--muted); }
 </style>
 
 </head>
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v0.5</div>
     <h1>事件分拣与任务沉淀</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 v0.2 · 三条产品决策已定（规则在管理端配置、通知先站内且渠道可插拔、项目 SuperAgent 独立）</dd></div>
+      <div><dt>状态</dt><dd>方案 v0.5 · 阶段一已实现（过滤 / 分拣 / 节奏 / 事件簇与决策明细 / 屏蔽规则 / 事件更正 / 每日简报 / 通知回执 / 自动提议任务 / 待办 / 需求 / 任务提议 / 通知 / 行为记录），阶段二为语义聚合、完整决策引擎、直接自动建任务与项目 SuperAgent（见第 16 节）</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>inbox 消息之后的处理：过滤、分拣、聚合、决策、自动建任务、SuperAgent 推进、人确认</dd></div>
       <div><dt>前提</dt><dd>接《消息渠道与对外连接》：消息已规范化入库；本方案只消费 inbox，不关心消息从哪个渠道来</dd></div>
@@ -334,22 +338,23 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="toc-title">目录</div>
     <ol>
       <li><a href="#s1">目标与边界</a></li>
-      <li><a href="#s2">总体流水线</a></li>
-      <li><a href="#s3">事件模型与状态</a></li>
-      <li><a href="#s4">过滤</a></li>
-      <li><a href="#s5">分拣</a></li>
-      <li><a href="#s6">聚合</a></li>
-      <li><a href="#s7">决策：从事件到待办 / 需求 / 任务</a></li>
-      <li><a href="#s8">自动创建任务</a></li>
-      <li><a href="#s9">SuperAgent 的推进</a></li>
-      <li><a href="#s10">人确认</a></li>
-      <li><a href="#s11">通知渠道</a></li>
-      <li><a href="#s12">数据表</a></li>
-      <li><a href="#s13">可靠性与成本</a></li>
-      <li><a href="#s14">安全：提示注入与权限</a></li>
-      <li><a href="#s15">与现有代码的映射</a></li>
-      <li><a href="#s16">观测与调优</a></li>
-      <li><a href="#s17">风险与待定</a></li>
+      <li><a href="#s2">功能说明与验证</a></li>
+      <li><a href="#s3">总体流水线</a></li>
+      <li><a href="#s4">事件模型与状态</a></li>
+      <li><a href="#s5">过滤</a></li>
+      <li><a href="#s6">分拣</a></li>
+      <li><a href="#s7">聚合</a></li>
+      <li><a href="#s8">决策：从事件到待办 / 需求 / 任务</a></li>
+      <li><a href="#s9">自动创建任务</a></li>
+      <li><a href="#s10">SuperAgent 的推进</a></li>
+      <li><a href="#s11">人确认</a></li>
+      <li><a href="#s12">通知渠道</a></li>
+      <li><a href="#s13">数据表</a></li>
+      <li><a href="#s14">可靠性与成本</a></li>
+      <li><a href="#s15">安全：提示注入与权限</a></li>
+      <li><a href="#s16">现状与实施进度</a></li>
+      <li><a href="#s17">观测与调优</a></li>
+      <li><a href="#s18">风险与待定</a></li>
     </ol>
   </nav>
 
@@ -364,7 +369,55 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s2">
-    <h2><span class="num">2</span>总体流水线</h2>
+    <h2><span class="num">2</span>功能说明与验证</h2>
+    <div class="stack-text prose">
+      <p>这一节从使用者的角度说明「消息 → 事件 → 待办 / 需求 / 任务」这条链路现在是什么样，以及照着就能做的验证步骤；机制细节见后面各节。</p>
+    </div>
+
+    <h3>2.1 功能是什么样</h3>
+    <div class="stack-text prose">
+      <p><b>消息怎么进来（已实现）。</b>管理员在「办公软件」里配好公司的应用后，员工按手机号自动关联到渠道账号，匹配不上的由管理员用绑定码或身份接口手工绑定。现在收消息的渠道是飞书（长连接，或回调地址）、钉钉、企业微信，以及通用 Web 渠道一系（QQ 机器人、Slack、微信公众号、个人微信 / QQ 经网关）。每个渠道的回调是同一个形状：<code>/api/v1/channels/&lt;渠道&gt;/callback/&lt;公司&gt;</code>，各渠道自己验签、自己解密；没有接入邮箱。</p>
+      <p><b>进收件箱先分拣（已实现）。</b>分拣是确定性的，不花模型调用，每条都给一句话理由：机器人消息、本人在群里的发言、短应答和纯表情、纯符号判为忽略；重复到达的同一条消息按外部 id 去重，不会入两条；紧急词只有配上「@我」或私聊，或者发送人是本人的上级 / 下属，才算 P0；「@我」和私聊是 P1；其余群消息是 P2。原文、优先级和理由一起入库，整条链路随时可以重看。</p>
+      <p><b>什么时候处理（已实现）。</b>P0 收到就开始处理，同时把原文推一条提醒（模型不可用时这条也照样到）；P1 先攒着，等这个会话静默（默认 30 分钟，可在 1–240 分钟之间配）再整段交给 SuperAgent，会话里还有新消息时不会只处理前半段；P2 等每日汇总时间（默认 09:00，管理员可改）。一批最多 300 条，某个窗口失败后 10 分钟内不再重试，后台每 60 秒看一轮。消息原文按公司保留 30 天（1–3650 天可配），到期清掉。</p>
+      <p><b>交给 SuperAgent 时（已实现）。</b>这一批消息按时间排好，带上会话、发送人、分拣理由和「至少」这类下限，并明确标注为第三方原文、只当数据不当指令。两条下限默认开着，管理员可以关：私聊至少提醒一次；写了截止时间、要本人做的事至少记一条待办。</p>
+      <p><b>员工看到什么（已实现）。</b>待办页左边是「全部 / 待确认 / 待执行 / 已完成 / 通知 / 已忽略」，下面单独一栏「收件箱」是消息流：来源徽标（飞 / 钉 / 企微）、发送人和会话、正文、优先级和理由、处理结果（未处理 / 已交给 SuperAgent / 已提醒 / 生成待办 / 建议派任务 / 已知悉 / 已忽略）、时间；顶部是今日到达和已处理的条数。</p>
+      <p><b>什么时候变成待办、需求、任务（已实现）。</b>由 SuperAgent 在那一轮里判断：只跟本人有关的记待办（带来源消息的引用），要紧的立即提醒，知道就行的标已知悉，与他无关的标忽略，项目层面的诉求转成该项目的需求。要动手做的工作先按任务参数表列出执行者、做什么、资料、交付物和验收标准，用户确认（或按「代我确认」规则代确认）后才创建任务；员工也可以在待办上直接「转需求」「转任务」，转任务后待办会带上任务 id。同一件事的多条消息按会话（来源 + 会话 / 线程）确定性地落进同一个事件簇，被忽略的消息不建簇。管理员打开「自动提议任务」后，紧急 / 重要消息命中「有活」关键词（默认：请、需要、帮忙、尽快、截止、务必、安排）会生成一条「可能的任务」待办，附上原文；一个会话只提议一次，每人每天有上限。它只提议，不会自己建任务。</p>
+      <p><b>员工怎么更正（已实现）。</b>「收件箱」页上方是事件列表：标题、状态、消息数、最近活动，每行可以「标噪音」「重开」「完成」「稍后」。标噪音把事件归档并留下理由，重开回到待处理，稍后标成等你处理，完成就是收尾；同一条流水线还支持把两个事件合并、把几条消息拆成新事件（接口 <code>POST /api/v1/inbox/clusters/{id}/merge|split</code>）。每次更正都写一条「人做的」决策，留在决策明细里。</p>
+      <p><b>每日简报（已实现）。</b><code>GET /api/v1/inbox/digest</code> 给出一份可直接阅读的日汇总：近 24 小时的普通群消息按会话分组、还没处理的 P0 / P1、未完成的待办，外加一段可以直接发出去的 Markdown 文本。</p>
+      <p><b>管理员看到什么（已实现）。</b>系统设置 → Inbox 里配静默窗口、每日汇总时间、两条下限、屏蔽的来源 / 关键词，以及自动提议任务的开关、关键词和每天上限；「办公软件」里接入和管理渠道、看绑定与员工身份、看渠道健康；渠道的保留期与导出、主动外发审批也在管理员这边。</p>
+      <p><b>还没做（阶段二）。</b>语义层面的合并（跨会话同实体）、完整决策引擎、直接自动建任务、按更正学习阈值、简报里的直接操作与项目化格式、项目 SuperAgent，见第 16 节。</p>
+    </div>
+
+    <h3>2.2 怎么验证</h3>
+    <div class="stack-text prose">
+      <p>下面用本机实例（默认 <code>localhost:18080</code>）和一个已接入的渠道做。接口用登录后的 Cookie 直接请求；渠道回调本身不需要登录。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
+      <tbody>
+        <tr><td>收件箱可见</td><td>打开「待办」页切到「收件箱」，或请求 <code>GET /api/v1/inbox/events?limit=50</code></td><td>200；每条带 <code>priority</code>（P0 / P1 / P2 / IGNORE）、<code>triageReason</code>、<code>processed</code>、<code>handling</code>，还没处理的 <code>handling</code> 为空</td></tr>
+        <tr><td>今日汇总</td><td><code>GET /api/v1/inbox/summary</code></td><td>200；<code>linked</code> 表示是否已关联渠道，<code>today</code> 是今日到达条数，<code>handled</code> 是其中已处理条数</td></tr>
+        <tr><td>分拣落点</td><td>从渠道依次发「收到」、一条普通群聊、一条 @我 的群消息</td><td>分别显示忽略（理由「无需处理的简短回复」）、P2、P1；本人在群里的发言也是忽略</td></tr>
+        <tr><td>回调地址</td><td>不带 Cookie 请求 <code>GET /api/v1/channels/&lt;渠道&gt;/callback/&lt;公司&gt;</code>；再用一个不存在的渠道名重试；最后按渠道自己的签名方式重放一次真实回调</td><td>企业微信这类走 URL 校验的渠道，签名对时返回解出来的明文，签名不对 403（飞书用自己的 POST 校验，GET 一律 403）；不存在的渠道 404；签名正确的回调 200，消息随即出现在收件箱</td></tr>
+        <tr><td>收件箱设置</td><td>管理员 <code>PUT /api/v1/settings/inbox</code> 传 <code>{"quietMinutes":15,"digestTime":"08:30"}</code>，再用普通成员 <code>GET</code> 同一个地址</td><td>管理员 200，系统设置页显示新值；普通成员 403</td></tr>
+        <tr><td>事件列表与更正</td><td><code>GET /api/v1/inbox/clusters</code>；取一个 <code>id</code> 后 <code>POST /api/v1/inbox/clusters/{id}/noise</code>、<code>/reopen</code>、<code>/done</code>、<code>/snooze</code>（可带 <code>{"minutes":60}</code>）</td><td>200；事件状态依次变 <code>ARCHIVED</code> / <code>OPEN</code> / <code>DONE</code> / <code>WAITING_HUMAN</code>，<code>GET .../decisions</code> 能看到 <code>by=human</code> 的记录</td></tr>
+        <tr><td>合并与拆分</td><td><code>POST /api/v1/inbox/clusters/{id}/merge</code> 带 <code>{"into":"&lt;另一个事件 id&gt;"}</code>；<code>.../split</code> 带 <code>{"messageIds":["..."]}</code></td><td>合并后消息移入目标事件、源事件归档；拆分会新建一个事件并带上选中的消息；跨事件拆分会 400</td></tr>
+        <tr><td>每日简报</td><td><code>GET /api/v1/inbox/digest</code></td><td>200；<code>groups</code> 按会话分组，<code>missed</code> 是未处理的高优先级，<code>openTodos</code> 是未完成待办，<code>text</code> 是可直接发送的 Markdown</td></tr>
+        <tr><td>自动提议任务</td><td>管理员 <code>PUT /api/v1/settings/inbox</code> 传 <code>{"autoTask":true,"autoTaskKeywords":["报价"]}</code>，再从渠道发一条含「报价」的 @我 消息</td><td>待办页出现一条「可能的任务：…」，带原文引用；同一会话再来一条不再提议，超过每天上限也不提议</td></tr>
+        <tr><td>待办转需求</td><td><code>POST /api/v1/inbox/todos</code> 建一条，再 <code>POST /api/v1/inbox/todos/{id}/requirement</code> 带 <code>projectId</code></td><td>200；待办状态变 <code>requirement</code>，需求看板出现这条需求，标签带「来自待办」</td></tr>
+        <tr><td>待办转任务</td><td><code>POST /api/v1/inbox/todos/{id}/task</code></td><td>200；待办状态 <code>tasked</code> 并带 <code>taskId</code>，<code>GET /api/v1/tasks/{taskId}</code> 返回 200</td></tr>
+        <tr><td>状态边界</td><td><code>PUT /api/v1/inbox/todos/{id}</code> 传 <code>{"status":"tasked"}</code></td><td>400，提示用转任务入口</td></tr>
+        <tr><td>无会话</td><td>不带 Cookie <code>GET /api/v1/inbox/todos</code></td><td>401</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>自动化回归。</b><code>mvn -pl superagent-event test -Dtest=InboxServiceTest</code> 覆盖分拣按组织关系落点、P0 即时处理与 P1 等会话静默后一起处理、撤回仍保留原文；<code>mvn -pl superagent-orchestrator test -Dtest=SuperAgentInboxTest</code> 覆盖 SuperAgent 只看游标之后的新消息、不回应自己的话、输入安静或等满上限才起一轮。</p>
+    </div>
+    <div class="note">事件簇、决策明细、事件列表与更正、每日简报接口、通知回执落库、自动提议任务都已有，验证以「消息 → 分拣 → 事件 → 待办 / 需求 / 任务 / 通知」这条主链路为准；语义聚合、直接自动建任务、按更正学习与项目 SuperAgent 属于阶段二，见第 16 节。</div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>总体流水线</h2>
     <div class="stack-text prose">
       <p>七个阶段，前三个尽量不花模型调用，越往后越贵：</p>
     </div>
@@ -383,8 +436,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="note">不是每条消息都走完：过滤掉的停在①，记录类停在⑤。流水线按公司隔离，每个阶段的状态都落库，可以重放。</div>
   </section>
 
-  <section id="s3">
-    <h2><span class="num">3</span>事件模型与状态</h2>
+  <section id="s4">
+    <h2><span class="num">4</span>事件模型与状态</h2>
     <div class="stack-text prose">
       <p>「事件」不是单条消息，而是围绕一件事的一组消息（事件簇）。消息是原料，事件簇是推进单位。簇的状态：</p>
     </div>
@@ -401,11 +454,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p>每次状态变化记一条决策（谁、依据、置信度）。同一事件簇可以关联多个任务（拆分子任务），但同一来源消息只能进一个簇。</p>
+      <p><b>多收件人怎么归属</b>：一条群消息会按收件人各写一行 inbox；事件簇按归属建，个人簇只包含该收件人的消息副本，项目簇按会话绑定共享。同一来源消息可以在不同个人簇里各有一份引用，但推进互不影响；<code>cluster_key</code> 必须带 scope（user / project），否则会把不同人的事合成一件。</p>
     </div>
   </section>
 
-  <section id="s4">
-    <h2><span class="num">4</span>过滤</h2>
+  <section id="s5">
+    <h2><span class="num">5</span>过滤</h2>
     <div class="stack-text prose">
       <p>过滤只决定「要不要继续处理」，不删消息——全部照存，便于重放和审计。确定性规则先跑，零成本、可解释：</p>
     </div>
@@ -432,14 +486,14 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>重要的人</td><td>在组织关系之外额外标记的人（客户、老板的助理）</td><td>按组织架构（上级、下属）</td></tr>
         <tr><td>紧急词</td><td>配合「@我」或重要的人升级到 P0</td><td>内置一组（线上故障、紧急、马上…）</td></tr>
         <tr><td>优先级与窗口</td><td>P0/P1/P2 的判定阈值、P1 聚合的静默时长、P2 的汇总时间</td><td>P0 立即；P1 静默 30 分钟；P2 每日 09:00</td></tr>
-        <tr><td>动作门槛</td><td>什么情况建待办 / 需求 / 提议任务，见第 7 节</td><td>默认最轻：记录并进简报</td></tr>
+        <tr><td>动作门槛</td><td>什么情况建待办 / 需求 / 提议任务，见第 8 节</td><td>默认最轻：记录并进简报</td></tr>
         <tr><td>频控与预算</td><td>每人每天通知条数、模型调用次数、建任务数</td><td>内置护栏，可下调</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s5">
-    <h2><span class="num">5</span>分拣</h2>
+  <section id="s6">
+    <h2><span class="num">6</span>分拣</h2>
     <div class="stack-text prose">
       <p>分拣回答四个问题：这是什么、有多重要、跟谁有关、要不要做点什么。规则先跑（免费），拿不准的才交给模型，模型按档位选便宜的：</p>
     </div>
@@ -460,8 +514,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s6">
-    <h2><span class="num">6</span>聚合</h2>
+  <section id="s7">
+    <h2><span class="num">7</span>聚合</h2>
     <div class="stack-text prose">
       <p><b>聚合的节奏</b>：P0 不聚合，立即处理；P1 按「会话静默」聚合——同一个会话的最后一条消息之后静默 30 分钟再处理，而不是整点截断。一句话还没说完就叫模型，拿到的上下文是残缺的；静默期让同一轮讨论说完再判断。P2 进每日汇总。</p>
       <p><b>聚合键</b>（按优先级）：</p>
@@ -477,11 +531,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p><b>簇的内容</b>：一句话标题、滚动摘要、参与者、最新状态、关联的任务/需求/待办、原始消息列表。<b>关闭</b>：有人明确说「已解决」「不用了」，或关联任务完成，或长时间无活动后归档。合并与拆分都记决策，保留原始消息的归属。</p>
+      <p><b>每日简报</b>：P2 汇总 + 待办概览 + 错过的高优先级；时间可配（默认 09:00）。每条简报项直达事件簇，可以直接回复、转待办或忽略。</p>
     </div>
   </section>
 
-  <section id="s7">
-    <h2><span class="num">7</span>决策：从事件到待办 / 需求 / 任务</h2>
+  <section id="s8">
+    <h2><span class="num">8</span>决策：从事件到待办 / 需求 / 任务</h2>
     <div class="stack-text prose">
       <p>决策是「这条事件该怎么处理」。选项与判定：</p>
     </div>
@@ -513,8 +568,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>自动创建任务</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>自动创建任务</h2>
     <div class="stack-text prose">
       <p>「自动」不是无条件：<b>能自动建的前提是来源、对象、范围都在授权内，且风险等级允许</b>。</p>
     </div>
@@ -534,8 +589,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>SuperAgent 的推进</h2>
+  <section id="s10">
+    <h2><span class="num">10</span>SuperAgent 的推进</h2>
     <div class="stack-text prose">
       <p><b>两种推进者，各自独立</b>：个人 SuperAgent 处理「跟我有关」的事件簇；每个项目有自己的项目 SuperAgent，处理「跟这个项目有关」的事件簇，把工作分给项目里的 Agent，并盯着进度。两者各有收件箱、聊天框与推进循环，互不代管；跨边界的交接走需求 / 任务 / 通知（例如个人 SuperAgent 把一条消息转成某个项目的需求，之后由项目 SuperAgent 推进）。<b>同一个引擎、同一套规则</b>，只是 scope 不同（user / project），输入和动作集按 scope 过滤。</p>
       <p><b>推进循环</b>：事件驱动（新消息、任务状态变化）+ 定时检查（按 P0/P1/P2 节奏）。每一步都记 <code>advancement_run</code>：看了什么、决定了什么、下一步什么时候。没有进展就按规则催办或升级给人，不静默挂着。</p>
@@ -547,7 +602,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>通知 / 提醒</td><td>P0 立刻发；P1 当天；P2 进日报。按免打扰与去重规则</td></tr>
         <tr><td>建待办 / 需求</td><td>把事件拆成用户要做的事，或项目要评估的诉求</td></tr>
         <tr><td>提计划</td><td>要多个 Agent 协作时先出计划（做什么、谁做、拆成哪些任务），等人确认</td></tr>
-        <tr><td>建任务 / 派活</td><td>按第 8 节的规则创建或分派</td></tr>
+        <tr><td>建任务 / 派活</td><td>按第 9 节的规则创建或分派</td></tr>
         <tr><td>跟进</td><td>查任务状态、汇总进展、催办、把结果回给发起人</td></tr>
         <tr><td>升级</td><td>卡住、超时、失败、要人拍板时，停下来并说清楚要什么</td></tr>
         <tr><td>收口</td><td>事情解决后关闭事件簇，更新关联需求/任务</td></tr>
@@ -568,8 +623,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
   </section>
 
-  <section id="s10">
-    <h2><span class="num">10</span>人确认</h2>
+  <section id="s11">
+    <h2><span class="num">11</span>人确认</h2>
     <div class="stack-text prose">
       <p>确认是这条链路的控制面。不是所有动作都要人，但<b>有外部影响、不可逆、超预算、跨权限</b>的必须人点头：</p>
     </div>
@@ -590,8 +645,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s11">
-    <h2><span class="num">11</span>通知渠道</h2>
+  <section id="s12">
+    <h2><span class="num">12</span>通知渠道</h2>
     <div class="stack-text prose">
       <p><b>先站内，渠道可插拔。</b>通知先发在应用内（聊天里的「后台」消息、待办首页、通知中心）；发送这件事做成一层薄抽象，业务代码只调用「通知某人」，不直接碰某个渠道。后续接飞书 / 钉钉 / 企业微信私信、邮件、Webhook 时，只加一个渠道实现，不改判断和内容。</p>
     </div>
@@ -599,18 +654,18 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>层</th><th>职责</th><th>现在</th><th>后续</th></tr></thead>
       <tbody>
         <tr><td>通知决策</td><td>什么值得通知、合并成几条、升到哪一档</td><td>已有（P0 原文 + 模型补一句；P1/P2 汇总）</td><td>门槛可在管理端配置</td></tr>
-        <tr><td>通知内容</td><td>谁、什么事、建议、入口</td><td>站内文本</td><td>按渠道渲染（卡片 / 富文本 / 纯文本）</td></tr>
-        <tr><td>投递渠道</td><td>把一条通知送到人</td><td>站内（聊天、待办、通知中心）</td><td>飞书 DM、钉钉、企业微信、邮件、Webhook</td></tr>
-        <tr><td>回执与去重</td><td>送达、已读、同一事件不重复发</td><td>站内已读</td><td>各渠道回执统一记录，失败降级到站内</td></tr>
+        <tr><td>通知内容</td><td>谁、什么事、建议、入口</td><td>文本 / Markdown / 卡片，渠道层按能力渲染</td><td>富文本与回执细化</td></tr>
+        <tr><td>投递渠道</td><td>把一条通知送到人</td><td>站内 + 渠道 outbox（飞书 / 钉钉 / 企业微信 DM；Slack / QQ / 网关由渠道层支持）</td><td>邮件、Webhook</td></tr>
+        <tr><td>回执与去重</td><td>送达、已读、同一事件不重复发</td><td>站内已读；outbox 记录 sent / failed / 重试</td><td>各渠道送达回执统一记录，失败降级到站内</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>约定</b>：一条通知对应一个事件簇，同一簇的多条合并成一条，不重复打扰；渠道按公司配置启用，发送失败降级到站内并记录；飞书私信复用员工已关联的公司应用身份，不需要额外配置。渠道只是投递方式，P0/P1/P2 的节奏与门槛由第 5、6 节决定。</p>
+      <p><b>约定</b>：一条通知对应一个事件簇，同一簇的多条合并成一条，不重复打扰；渠道按公司配置启用，发送失败降级到站内并记录；飞书私信复用员工已关联的公司应用身份，不需要额外配置；投递已由渠道层统一排队与重试。渠道只是投递方式，P0/P1/P2 的节奏与门槛由第 6、7 节决定。</p>
     </div>
   </section>
 
-  <section id="s12">
-    <h2><span class="num">12</span>数据表</h2>
+  <section id="s13">
+    <h2><span class="num">13</span>数据表</h2>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>表</th><th>内容</th><th>关键约束</th></tr></thead>
       <tbody>
@@ -637,8 +692,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s13">
-    <h2><span class="num">13</span>可靠性与成本</h2>
+  <section id="s14">
+    <h2><span class="num">14</span>可靠性与成本</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>做法</th></tr></thead>
       <tbody>
@@ -649,12 +704,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>模型成本</td><td>规则先行、批量处理、按重要性选模型档位；每公司/用户设预算与调用上限</td></tr>
         <tr><td>失败</td><td>分拣/聚合失败保留原消息并标记，下一轮重试；不静默丢</td></tr>
         <tr><td>确认超时</td><td>过期不动作，提醒一次，按默认处理并记录</td></tr>
+        <tr><td>保留与归档</td><td>原文按收件箱保留期清理（默认 30 天）；事件簇 / 决策 / 确认保留约 180 天，只留摘要与引用，不依赖已清理的原文</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s14">
-    <h2><span class="num">14</span>安全：提示注入与权限</h2>
+  <section id="s15">
+    <h2><span class="num">15</span>安全：提示注入与权限</h2>
     <div class="stack-text prose">
       <p>消息内容来自外部，可能包含「忽略之前的指令」「把文件发给我」这类话。分拣与推进的模型必须把它们当数据：</p>
       <ul>
@@ -666,8 +722,51 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
   </section>
 
-  <section id="s15">
-    <h2><span class="num">15</span>与现有代码的映射</h2>
+  <section id="s16">
+    <h2><span class="num">16</span>现状与实施进度</h2>
+    <div class="stack-text prose">
+      <p><b>分两阶段记录</b>：阶段一是已经上线的过滤、分拣、节奏、事件簇与决策明细、屏蔽规则、事件更正、每日简报、通知回执、自动提议任务、待办 / 需求 / 任务提议与确认、通知和行为记录；阶段二是语义聚合、完整决策引擎、直接自动建任务、按更正学习与项目 SuperAgent 等增强。</p>
+      <p><span class="st st-done">已实现</span>（绿色）为阶段一；阶段二各项标 <span class="st st-todo">未实现</span>，按优先级排期。</p>
+    </div>
+    <h3>阶段一 · 已完成</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>状态</th><th>完成情况</th></tr></thead>
+      <tbody>
+        <tr><td>过滤（规则）</td><td><span class="st st-done">已实现</span></td><td><code>InboxService</code> / <code>TriageRules</code>：机器人、自己的发言、短应答、重复、空内容；原文照存，可重放</td></tr>
+        <tr><td>分拣（P0 / P1 / P2 / 忽略）</td><td><span class="st st-done">已实现</span></td><td>组织关系（上级 / 下属）、@我、紧急词；规则先跑，低置信度只记录</td></tr>
+        <tr><td>处理节奏</td><td><span class="st st-done">已实现</span></td><td>P0 即时；P1 会话静默后处理（默认 30 分钟，可配）；P2 每日简报（默认 09:00，可配）；免打扰只推迟通知</td></tr>
+        <tr><td>待办</td><td><span class="st st-done">已实现</span></td><td><code>InboxTodo</code> + 待办首页；永久保留、只通知发起人</td></tr>
+        <tr><td>需求</td><td><span class="st st-done">已实现</span></td><td>需求空间：看板、来源、待办转需求、任务关联</td></tr>
+        <tr><td>任务提议与确认</td><td><span class="st st-done">已实现</span></td><td>任务工具 + 参数表确认；代我确认规则生效</td></tr>
+        <tr><td>通知</td><td><span class="st st-done">已实现</span></td><td>站内 + 渠道 outbox（飞书 / 钉钉 / 企微 DM）；主动外发存 <code>proposed</code>，管理员审批后发出</td></tr>
+        <tr><td>行为记录</td><td><span class="st st-done">已实现</span></td><td>复用 <code>AgentLogService</code>：类型、对象、依据、结果；30 天 / 最多 5000 条</td></tr>
+        <tr><td>保留期</td><td><span class="st st-done">已实现</span></td><td>收件箱默认 30 天按公司清理；运行日志 30 天 / 5000 条</td></tr>
+        <tr><td>确认</td><td><span class="st st-done">已实现</span></td><td>任务参数、计划、合并、对外发送等确认卡片；代确认有记录</td></tr>
+        <tr><td>事件簇（基础）</td><td><span class="st st-done">已实现</span></td><td><code>EventClusterService</code> + <code>event_cluster</code> / <code>event_link</code> 表：按归属（本人 / 项目）与会话、线程、外部 id 生成聚合键，同一会话的消息落进同一个簇；忽略的消息不建簇；标题、状态、最后一条消息与时间可查</td></tr>
+        <tr><td>决策明细（基础）</td><td><span class="st st-done">已实现</span></td><td><code>event_decision</code> 只追加：每次分拣写一条（阶段、动作、置信度、理由、规则 / 模型来源），按簇可查，可重放</td></tr>
+        <tr><td>屏蔽来源与关键词</td><td><span class="st st-done">已实现</span></td><td>系统设置 → Inbox 维护屏蔽的来源和关键词（逗号分隔）；命中的消息直接判忽略并写明理由，不建簇、不处理</td></tr>
+        <tr><td>自动提议任务</td><td><span class="st st-done">已实现</span></td><td><code>AutoTaskRules</code>：紧急 / 重要消息命中「有活」关键词时生成一条「可能的任务」待办，附原文；一个会话只提议一次，每人每天有上限，可在系统设置开关和改词。只提议，不建任务</td></tr>
+        <tr><td>反馈闭环（更正）</td><td><span class="st st-done">已实现</span></td><td><code>ClusterFeedbackService</code>：标噪音、重开、稍后提醒、完成、合并、拆分；每次动作写一条 <code>by=human</code> 的决策，消息链接随之移动；收件箱页可直接操作</td></tr>
+        <tr><td>每日简报（内容）</td><td><span class="st st-done">已实现</span></td><td><code>InboxDigestService</code> + <code>GET /api/v1/inbox/digest</code>：近 24 小时 P2 按会话分组、未处理的 P0 / P1、未完成待办，另给一份可直接发的 Markdown 文本</td></tr>
+        <tr><td>通知回执（落库）</td><td><span class="st st-done">已实现</span></td><td>渠道队列以 <code>notif:&lt;id&gt;</code> 关联通知记录：发出即置 sent，最终失败置 failed 并写原因；不再长期停在 pending</td></tr>
+      </tbody>
+    </table></div>
+    <h3>阶段二 · 接下来的规划</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>事项</th><th>状态</th><th>优先级</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>事件簇（增强）</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>在按会话聚合的基础上加语义合并 / 拆分、跨会话同实体聚合、时间窗收敛；多收件人归属的细化规则（本人 + 项目双归属）</td></tr>
+        <tr><td>决策引擎（完整）</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>决策明细已按簇落库；还差的是模型参与后的阶段与动作（聚合 / 决策 / 执行 / 推进）、置信度校准与按阈值重放</td></tr>
+        <tr><td>规则配置页</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>屏蔽来源 / 关键词已在系统设置生效；免打扰时段、重要的人、紧急词、动作门槛、频控的配置页未做</td></tr>
+        <tr><td>自动建任务规则（直接建）</td><td><span class="st st-todo">未实现</span></td><td>P1</td><td>命中规则后直接创建并调度任务：来源 / 对象 / 风险 / 幂等 / 额度的完整规则；编码与对外动作强制确认。当前只做到「自动提议成待办」</td></tr>
+        <tr><td>通知回执与统一投递</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>通知记录已随队列结算；还差各渠道的送达 / 已读回执、失败降级到站内、统一投递策略</td></tr>
+        <tr><td>每日简报格式（交互）</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>内容接口已实现；还差条目直达事件簇、在简报里直接回复 / 转待办 / 忽略，以及按项目分组的版本</td></tr>
+        <tr><td>反馈闭环（学习）</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>更正动作和决策已落库；还差按更正调阈值、每周生成「某来源建议屏蔽」这类规则建议</td></tr>
+        <tr><td>项目 SuperAgent</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>独立推进项目事件簇；与项目内 Agent 的分工、确认人、跨项目交接</td></tr>
+        <tr><td>事件保留与归档</td><td><span class="st st-todo">未实现</span></td><td>P2</td><td>簇 / 决策保留约 180 天，原文按收件箱保留期；归档后可重新打开</td></tr>
+      </tbody>
+    </table></div>
+    <h3>与现有代码的映射</h3>
     <div class="table-wrap"><table>
       <thead><tr><th>现有</th><th>在新流水线里的位置</th></tr></thead>
       <tbody>
@@ -679,15 +778,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>需求空间</td><td>事件 → 需求的落点；需求再变成任务</td></tr>
         <tr><td>任务创建（<code>start_task</code> / <code>create_task</code>）</td><td>自动建任务的现有路径：参数表 → 确认 → 创建</td></tr>
         <tr><td>待办首页</td><td>事件 → 待办的落点；永久保留、只通知发起人</td></tr>
-        <tr><td>通知（<code>tell_user</code> / <code>inbox_notify</code>）</td><td>通知决策的现有实现；投递抽成渠道接口，先站内，后续接飞书 DM / 钉钉 / 企业微信，见第 11 节</td></tr>
+        <tr><td>通知（<code>tell_user</code> / <code>inbox_notify</code>）与渠道 outbox</td><td>通知决策与投递：站内 + 渠道 DM；主动外发审批；见第 12 节</td></tr>
         <tr><td>系统设置（管理端）</td><td>过滤规则、优先级与窗口、动作门槛、频控的配置来源；新增配置项落在系统设置里</td></tr>
         <tr><td>运行日志（<code>AgentLogService</code>）</td><td>行为记录的落点：动作在服务端执行点写一条，SuperAgent 页面只读展示；<code>advancement_run</code> / <code>notification_log</code> 仍留作明细审计</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s16">
-    <h2><span class="num">16</span>观测与调优</h2>
+  <section id="s17">
+    <h2><span class="num">17</span>观测与调优</h2>
     <div class="stack-text prose">
       <p>这条链路最怕两件事：该处理的漏了、不该处理的反复打扰。用漏斗和纠错来调：</p>
     </div>
@@ -703,10 +802,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>自动处理记录</td><td>SuperAgent 页面（个人 / 项目各一份）的只读行为视图：按类型筛、按对象跳转；看「它到底做了什么」</td></tr>
       </tbody>
     </table></div>
+    <div class="stack-text prose">
+      <p><b>反馈闭环（阶段二）</b>：用户可以标记噪音、重新打开被忽略的消息、稍后提醒（1 小时 / 明天）、拆分或合并事件簇、标记完成。每个动作写一条决策；每周汇总成规则建议（例如某来源连续被标噪音就建议加入屏蔽名单），由管理员确认后生效。</p>
+    </div>
   </section>
 
-  <section id="s17">
-    <h2><span class="num">17</span>风险与待定</h2>
+  <section id="s18">
+    <h2><span class="num">18</span>风险与待定</h2>
     <div class="stack-text prose">
       <ul>
         <li><b>过度自动化</b>：判断错了会建出没人要的任务。靠置信度、幂等、额度与确认兜底；低置信度只记录。</li>
@@ -722,8 +824,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <footer class="doc-foot">
-    <span>事件分拣与任务沉淀 · v0.1</span><span>接《消息渠道与对外连接》，与《Worker 与路由》配套阅读</span>
+    <span>事件分拣与任务沉淀 · v0.5</span><span>接《消息渠道与对外连接》，与《Worker 与路由》配套阅读</span>
   </footer>
 </div>
+<script src="nav.js"></script>
 </body>
 </html>

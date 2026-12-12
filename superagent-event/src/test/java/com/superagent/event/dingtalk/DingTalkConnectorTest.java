@@ -47,8 +47,15 @@ class DingTalkConnectorTest {
 
     private DingTalkConnector connector() {
         return new DingTalkConnector(mock(com.superagent.platform.integration.IntegrationService.class),
-                mock(com.superagent.core.inbox.EventSourceStore.class), mock(com.superagent.core.user.UserStore.class),
-                mock(com.superagent.event.InboxService.class), "http://127.0.0.1:1", "http://127.0.0.1:1");
+                new com.superagent.platform.integration.ChannelModeService(
+                        mock(com.superagent.core.settings.SystemSettingStore.class), event -> { }),
+                mock(com.superagent.core.inbox.EventSourceStore.class),
+                new com.superagent.event.channel.ChannelIdentityService(mock(com.superagent.core.inbox.EventSourceStore.class)),
+                mock(com.superagent.core.user.UserStore.class),
+                mock(com.superagent.event.InboxService.class),
+                mock(com.superagent.event.channel.ChannelMediaService.class),
+                mock(com.superagent.event.channel.ChannelChatBindingService.class),
+                "http://127.0.0.1:1", "http://127.0.0.1:1");
     }
 
     @Test
@@ -81,8 +88,14 @@ class DingTalkConnectorTest {
         List<String> reported = new CopyOnWriteArrayList<>();
         doAnswer(i -> reported.add(TenantContext.require() + ":" + i.getArgument(1)))
                 .when(integrations).setStatus(eq(IntegrationService.DINGTALK), anyString(), any());
-        DingTalkConnector c = new DingTalkConnector(integrations, mock(com.superagent.core.inbox.EventSourceStore.class),
+        DingTalkConnector c = new DingTalkConnector(integrations,
+                new com.superagent.platform.integration.ChannelModeService(
+                        mock(com.superagent.core.settings.SystemSettingStore.class), event -> { }),
+                mock(com.superagent.core.inbox.EventSourceStore.class),
+                new com.superagent.event.channel.ChannelIdentityService(mock(com.superagent.core.inbox.EventSourceStore.class)),
                 mock(com.superagent.core.user.UserStore.class), mock(com.superagent.event.InboxService.class),
+                mock(com.superagent.event.channel.ChannelMediaService.class),
+                mock(com.superagent.event.channel.ChannelChatBindingService.class),
                 "http://127.0.0.1:1", "http://127.0.0.1:1");
 
         TenantContext.run("acme", c::reconnect);

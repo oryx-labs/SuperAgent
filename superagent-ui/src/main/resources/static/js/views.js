@@ -16,6 +16,7 @@ const reqSourcePane = document.querySelector('[data-pane="req-source"]');
 const settingsPane = document.querySelector('[data-pane="settings"]');
 const loginConfigPane = document.querySelector('[data-pane="login-config"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
+const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
 const placeholderPane = document.querySelector('[data-pane="placeholder"]');
 const automationPane = document.querySelector('[data-pane="automation"]');
@@ -33,11 +34,11 @@ let modelDetailId = null;
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "org", "settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics", "usage",
+  "users", "org", "settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "analytics", "usage",
   "company-usage", "audit", "computers", "model-prices", "api-keys", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "integrations", "file-storage", "workers", "analytics",
+const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "analytics",
   "company-usage", "audit", "models", "model-prices", "users", "org", "api-keys"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
@@ -123,6 +124,7 @@ function setView(view) {
   const isSettings = view === "settings";
   const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
+  const isOfficeSuites = view === "office-suites";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
   const isWorkers = view === "workers";
@@ -165,6 +167,7 @@ function setView(view) {
   settingsPane.hidden = !isSettings;
   if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
+  if (officeSuitesPane) officeSuitesPane.hidden = !isOfficeSuites;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
   document.querySelector('[data-pane="workers"]').hidden = !isWorkers;
@@ -173,7 +176,7 @@ function setView(view) {
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
-    || isSettings || isReqSource || isLoginConfig || isIntegrations || isFileStorage || isRequirements || isAutomation
+    || isSettings || isReqSource || isLoginConfig || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
     || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isAudit || isWorkers || isComputers || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
@@ -199,6 +202,7 @@ function setView(view) {
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
   if (isIntegrations) loadIntegrations();
+  if (isOfficeSuites && typeof loadOfficeSuites === "function") loadOfficeSuites();
   if (isFileStorage) loadFileStorage();
   if (isWorkers) loadWorkers();
   if (isComputers) loadMyComputers();

@@ -35,6 +35,9 @@ public class ApiKeyService {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, List<ApiKeyDto.Discovered>> checkedCatalog = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<String> checkingKeys = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** How far a key's model check has got: the models it will probe, and how many already answered. */
+    public record CheckProgress(boolean checking, int total, int done) { }
+    private final java.util.concurrent.ConcurrentMap<String, CheckProgress> progress = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, Long> generations = new java.util.concurrent.ConcurrentHashMap<>();
     private org.springframework.context.ApplicationEventPublisher events;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -103,6 +106,13 @@ public class ApiKeyService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setMachine(com.superagent.platform.provider.MachineCredentials machine) {
         this.machine = machine;
+    }
+
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
     }
 
     public ApiKeyService(ApiKeyStore store, SecretCipher cipher) {
@@ -248,6 +258,11 @@ public class ApiKeyService {
     }
 
     public ApiKeyDto create(ApiKeyDto.Save req) {
+        return create(req, null);
+    }
+
+    /** {@code actor}: who added it; the key itself is recorded masked. */
+    public ApiKeyDto create(ApiKeyDto.Save req, String actor) {
         String key = req.apiKey() == null ? "" : req.apiKey().strip();
         if (key.isEmpty()) {
             throw new IllegalArgumentException("API Key 不能为空");
@@ -259,10 +274,16 @@ public class ApiKeyService {
                 req.enabled() == null || req.enabled(), next, ApiKey.UNKNOWN, null, null, now, now));
         modelsMayHaveChanged(); // a new key: the CLIs' model lists are re-read
         if (saved.enabled() && com.superagent.core.tenant.TenantContext.current().isPresent()) refreshModelsNow(saved.id());
+        recordKey(actor, "provider.key.create", saved, "key " + mask(key));
         return toDto(saved);
     }
 
     public synchronized ApiKeyDto update(String id, ApiKeyDto.Save req) {
+        return update(id, req, null);
+    }
+
+    /** {@code actor}: who changed it; a replaced key is recorded masked. */
+    public synchronized ApiKeyDto update(String id, ApiKeyDto.Save req, String actor) {
         ApiKey current = require(id);
         if (com.superagent.core.tenant.TenantContext.current().isPresent()) invalidate(id);
         String keyCipher = current.keyCipher();
@@ -284,23 +305,36 @@ public class ApiKeyService {
             modelsMayHaveChanged(); // another key or endpoint: the CLIs' model lists are re-read
         }
         if (saved.enabled() && com.superagent.core.tenant.TenantContext.current().isPresent()) refreshModelsNow(id);
+        recordKey(actor, "provider.key.update", saved, newKey ? "key " + mask(req.apiKey()) : "settings updated");
         return toDto(saved);
     }
 
     public synchronized void delete(String id) {
-        require(id);
+        delete(id, null);
+    }
+
+    /** {@code actor}: who removed it. */
+    public synchronized void delete(String id, String actor) {
+        ApiKey key = require(id);
         store.delete(id);
         invalidate(id);
         modelsMayHaveChanged(); // the models this key reached are gone from the CLIs' lists
+        recordKey(actor, "provider.key.delete", key, "deleted");
     }
 
     public synchronized ApiKeyDto setEnabled(String id, boolean enabled) {
+        return setEnabled(id, enabled, null);
+    }
+
+    /** {@code actor}: who enabled or disabled it. */
+    public synchronized ApiKeyDto setEnabled(String id, boolean enabled, String actor) {
         ApiKey current = require(id);
         ApiKey saved = store.save(current.withEnabled(enabled));
         if (current.enabled() != enabled) {
             if (!enabled) invalidate(id);
             else refreshModelsNow(id);
             modelsMayHaveChanged();
+            recordKey(actor, enabled ? "provider.key.enable" : "provider.key.disable", saved, "enabled=" + enabled);
         }
         return toDto(saved);
     }
@@ -617,11 +651,15 @@ public class ApiKeyService {
                 try {
                     ApiKey checked = checkOne(key);
                     List<ApiKeyDto.Discovered> listed = fetchKeyModels(key);
+                    int total = listed.size();
+                    int done = 0;
+                    progress.put(scope, new CheckProgress(true, total, 0));
                     List<ApiKeyDto.Discovered> results = new java.util.ArrayList<>();
                     for (ApiKeyDto.Discovered m : listed) {
                         String error = null;
                         try { probeModel(key, m); } catch (Exception e) { error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
                         results.add(new ApiKeyDto.Discovered(m.id(), m.cli(), m.source(), error == null ? ApiKey.OK : ApiKey.ERROR, key.name(), error));
+                        progress.put(scope, new CheckProgress(true, total, ++done));
                     }
                     // A disabled, deleted or edited Key must never regain results from an older in-flight check.
                     synchronized (this) { store.find(id).filter(ApiKey::enabled)
@@ -635,6 +673,7 @@ public class ApiKeyService {
                                 if (events != null) events.publishEvent(new ModelsChanged(java.util.Set.of())); }); }
                 } finally {
                     checkingKeys.remove(scope);
+                    progress.remove(scope);
                     if (generations.getOrDefault(scope, 0L) != generation) {
                         store.find(id).filter(ApiKey::enabled).ifPresent(current -> refreshModelsNow(id));
                     }
@@ -647,6 +686,12 @@ public class ApiKeyService {
     public boolean modelsChecking(String id) {
         require(id);
         return checkingKeys.contains(cacheKey(id));
+    }
+
+    /** How far the key's model check has got (checking=false once it is done, or if none is running). */
+    public CheckProgress progress(String id) {
+        require(id);
+        return progress.getOrDefault(cacheKey(id), new CheckProgress(false, 0, 0));
     }
 
     private void probeModel(ApiKey key, ApiKeyDto.Discovered model) throws Exception {
@@ -716,6 +761,19 @@ public class ApiKeyService {
 
     private ApiKey require(String id) {
         return store.find(id).orElseThrow(() -> new NotFoundException("API Key 不存在：" + id));
+    }
+
+    /** The key itself is never recorded: only its last four characters. */
+    private void recordKey(String actor, String action, ApiKey key, String detail) {
+        if (audit == null || actor == null || key == null) {
+            return;
+        }
+        audit.record(actor, action, "provider_key", key.id(), key.name(), detail);
+    }
+
+    private static String mask(String key) {
+        String k = key == null ? "" : key.strip();
+        return k.length() <= 4 ? "****" : "****" + k.substring(k.length() - 4);
     }
 
     private static String name(String raw) {

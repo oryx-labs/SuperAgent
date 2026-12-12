@@ -120,6 +120,47 @@ class LoginSettingsServiceTest {
                 assertThat(e.actor()).isEqualTo("alice");
                 assertThat(e.detail()).contains("false → true");
             });
+
+            assertThat(def.ssoForced()).isFalse();
+            // Fail closed: without the SSO service the switch cannot be turned on at all.
+            assertThatThrownBy(() -> service.update(new LoginSettingsDto(
+                    true, true, null, null, null, null, null, null, null, null, null, true), "alice"))
+                    .isInstanceOf(IllegalStateException.class);
+            // Turning it on needs a usable SSO provider; with none configured the save is refused.
+            service.setSso(new com.superagent.platform.sso.SsoService(null, null, null, null) {
+                @Override public List<com.superagent.api.sso.SsoProviderDto> providers(String companyId) {
+                    return List.of();
+                }
+            });
+            assertThatThrownBy(() -> service.update(new LoginSettingsDto(
+                    true, true, null, null, null, null, null, null, null, null, null, true), "alice"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("SSO");
+
+            // With one configured, password and phone may both be off: only SSO gets in.
+            service.setSso(new com.superagent.platform.sso.SsoService(null, null, null, null) {
+                @Override public List<com.superagent.api.sso.SsoProviderDto> providers(String companyId) {
+                    return List.of(new com.superagent.api.sso.SsoProviderDto("oidc", "SSO"));
+                }
+            });
+            LoginSettingsDto forced = service.update(new LoginSettingsDto(
+                    false, false, null, null, null, null, null, null, null, null, null, true), "alice");
+            assertThat(forced.ssoForced()).isTrue();
+            assertThat(service.options().passwordEnabled()).isFalse();
+            assertThat(service.options().phoneEnabled()).isFalse();
+            assertThat(service.passwordEnabled()).isFalse();
+            assertThat(service.phoneEnabled()).isFalse();
+
+            // Company-wide second factor: nobody is refused a sign-in for lacking one; they set it up then.
+            assertThat(def.mfaForced()).isFalse();
+            LoginSettingsDto withMfa = service.update(new LoginSettingsDto(
+                    null, null, null, null, null, null, null, null, null, null, null, null, true), "alice");
+            assertThat(withMfa.mfaForced()).isTrue();
+            assertThat(auditByCompany.get("acme")).anySatisfy(e -> {
+                assertThat(e.action()).isEqualTo("login.update");
+                assertThat(e.targetId()).isEqualTo("mfaForced");
+                assertThat(e.actor()).isEqualTo("alice");
+            });
         });
 
         TenantContext.run("other", () -> {

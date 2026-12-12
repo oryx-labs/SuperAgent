@@ -41,4 +41,23 @@ public class OrgSyncScheduler {
             }
         }
     }
+
+    /** A failed automatic sync is retried after its backoff (a minute, five, then fifteen), then left to the hour. */
+    @Scheduled(fixedDelay = 60_000)
+    public void retryFailed() {
+        for (Company c : companies.list()) {
+            if (!c.enabled()) {
+                continue;
+            }
+            try {
+                TenantContext.run(c.id(), () -> {
+                    if (sync.retryDue()) {
+                        sync.sync();
+                    }
+                });
+            } catch (RuntimeException e) {
+                log.warn("retrying the directory sync failed for {}: {}", c.id(), e.toString());
+            }
+        }
+    }
 }

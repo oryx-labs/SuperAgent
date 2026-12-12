@@ -14,5 +14,24 @@ public record LoginSettingsDto(
         Boolean smsCredentialsSet,
         Integer codeTtlMinutes,
         Integer resendIntervalSeconds,
-        Integer dailyLimit) {
+        Integer dailyLimit,
+        Boolean ssoForced,
+        Boolean mfaForced) {
+
+    /** Older callers that did not carry the forced-SSO switch. */
+    public LoginSettingsDto(Boolean passwordEnabled, Boolean phoneEnabled, String smsProvider, String signName,
+                            String loginTemplateCode, String accessKeyId, String accessKeySecret,
+                            Boolean smsCredentialsSet, Integer codeTtlMinutes, Integer resendIntervalSeconds,
+                            Integer dailyLimit) {
+        this(passwordEnabled, phoneEnabled, smsProvider, signName, loginTemplateCode, accessKeyId, accessKeySecret,
+                smsCredentialsSet, codeTtlMinutes, resendIntervalSeconds, dailyLimit, null, null);
+    }
+
+    public LoginSettingsDto(Boolean passwordEnabled, Boolean phoneEnabled, String smsProvider, String signName,
+                            String loginTemplateCode, String accessKeyId, String accessKeySecret,
+                            Boolean smsCredentialsSet, Integer codeTtlMinutes, Integer resendIntervalSeconds,
+                            Integer dailyLimit, Boolean ssoForced) {
+        this(passwordEnabled, phoneEnabled, smsProvider, signName, loginTemplateCode, accessKeyId, accessKeySecret,
+                smsCredentialsSet, codeTtlMinutes, resendIntervalSeconds, dailyLimit, ssoForced, null);
+    }
 }

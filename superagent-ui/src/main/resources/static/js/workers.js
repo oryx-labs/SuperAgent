@@ -8,6 +8,7 @@
 // is shown as text (textContent), never as markup.
 Object.assign(api, {
   wkList: () => fetch("/api/v1/workers"),
+  wkAccess: () => fetch("/api/v1/workers/access"),
   wkDisable: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/disable", {}),
   wkEnable: id => kbPost("/api/v1/workers/" + encodeURIComponent(id) + "/enable", {}),
   wkDeleteWorker: id => fetch("/api/v1/workers/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
@@ -99,19 +100,23 @@ wkEl.tabs.addEventListener("click", e => {
 // ---------- loading: the basic configuration, then (the operator's) Workers and tokens ----------
 
 async function loadWorkers() {
-  wkShowTab(wkTab);
-  // The basic configuration is any company admin's; the list of machines only the platform operator's (v0.4 §7).
+  // The basic configuration is any company admin's; the machine list is read for company admins, managed by the
+  // platform operator only (it registers and changes Workers).
   try { await loadWkBasic(); } catch (e) { showToast(e.message, true); }
   try {
-    const res = await api.wkList();
-    const manages = res.status !== 403; // the service refuses every other company's admins
-    wkEl.manage.hidden = !manages;
-    wkEl.tokensManage.hidden = !manages;
-    wkEl.operatorOnly.hidden = manages;
-    wkEl.tokenOnly.hidden = manages;
+    const access = await kbJson(await api.wkAccess());
+    const manages = !!(access && access.manageable);
+    if (!manages && wkTab === "tokens") wkTab = "workers";
+    wkShowTab(wkTab);
+    wkEl.manage.hidden = false;
     wkEl.add.hidden = !manages;
+    wkEl.operatorOnly.hidden = manages;
+    wkEl.tokensManage.hidden = !manages;
+    wkEl.tokenOnly.hidden = manages;
+    const tokensTab = wkEl.tabs.querySelector('[data-wk-tab="tokens"]');
+    if (tokensTab) tokensTab.hidden = !manages;
+    renderWorkers(await kbJson(await api.wkList()), manages);
     if (manages) {
-      renderWorkers(await kbJson(res));
       renderTokens(await kbJson(await api.wkTokens()));
     }
   } catch (e) {
@@ -121,12 +126,12 @@ async function loadWorkers() {
 
 // ---------- the Workers ----------
 
-function renderWorkers(workers) {
+function renderWorkers(workers, manageable) {
   wkEl.empty.hidden = workers.length > 0;
-  wkEl.rows.replaceChildren(...workers.map(wkRow));
+  wkEl.rows.replaceChildren(...workers.map(w => wkRow(w, manageable)));
 }
 
-function wkRow(w) {
+function wkRow(w, manageable) {
   const tr = document.createElement("tr");
   const name = document.createElement("td");
   const b = document.createElement("b");
@@ -177,12 +182,16 @@ function wkRow(w) {
   actions.className = "ctable__actions-col";
   const acts = document.createElement("div");
   acts.className = "cell-actions";
-  if (w.state === "DRAINING") {
-    acts.appendChild(wkButton("wk.enable", () => wkChange(() => api.wkEnable(w.id))));
+  if (manageable) {
+    if (w.state === "DRAINING") {
+      acts.appendChild(wkButton("wk.enable", () => wkChange(() => api.wkEnable(w.id))));
+    } else {
+      acts.appendChild(wkButton("wk.disable", () => wkDisable(w)));
+    }
+    acts.appendChild(wkButton("wk.delete", () => wkDeleteWorker(w), true));
   } else {
-    acts.appendChild(wkButton("wk.disable", () => wkDisable(w)));
+    acts.textContent = "—";
   }
-  acts.appendChild(wkButton("wk.delete", () => wkDeleteWorker(w), true));
   actions.appendChild(acts);
   tr.append(name, status, machine, seen, actions);
   return tr;

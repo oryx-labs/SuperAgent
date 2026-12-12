@@ -25,7 +25,7 @@ import java.util.Base64;
 public class BrandingService {
 
     public static final int LOGO_MAX_BYTES = 1024 * 1024;
-    private static final String DEFAULT_LOGO = "static/superagent-logo.png";
+    private static final String DEFAULT_LOGO = "static/oryxwork-logo.png";
 
     private final Path root;
 
@@ -94,6 +94,7 @@ public class BrandingService {
     }
 
     private Path logoFile() {
-        return TenantPaths.of(root).resolve("logo");
+        // The sign-in page asks before anyone is signed in: with no company in context, the default company's.
+        return TenantPaths.of(root, TenantContext.current().orElse(Company.DEFAULT_ID)).resolve("logo");
     }
 }
