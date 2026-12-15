@@ -84,6 +84,13 @@ abstract class AbstractJdbcInboxStore implements InboxEventStore, InboxTodoStore
     }
 
     @Override
+    public List<InboxEvent> recentForProject(String projectId, int limit) {
+        return jdbc.query("SELECT * FROM inbox_event" + readFinal()
+                        + " WHERE company_id = ? AND project_id = ? ORDER BY received_at DESC LIMIT ?",
+                eventMapper, TenantSchema.company(), projectId, limit);
+    }
+
+    @Override
     public List<InboxEvent> deliverable(String owner, Instant after, String afterId, int limit) {
         return jdbc.query("SELECT * FROM inbox_event" + readFinal()
                         + " WHERE company_id = ? AND owner = ? AND project_id IS NULL"
@@ -163,6 +170,13 @@ abstract class AbstractJdbcInboxStore implements InboxEventStore, InboxTodoStore
     public List<InboxTodo> list(String owner) {
         return jdbc.query("SELECT * FROM inbox_todo" + readFinal() + " WHERE company_id = ? AND owner = ? ORDER BY created_at DESC",
                 todoMapper, TenantSchema.company(), owner);
+    }
+
+    @Override
+    public List<InboxTodo> openBefore(Instant cutoff, int limit) {
+        return jdbc.query("SELECT * FROM inbox_todo" + readFinal()
+                        + " WHERE company_id = ? AND status = 'OPEN' AND updated_at < ? ORDER BY updated_at LIMIT ?",
+                todoMapper, TenantSchema.company(), utc(cutoff), limit);
     }
 
     // --- sources ---

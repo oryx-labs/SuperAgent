@@ -9,6 +9,7 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
   getInboxSettings: () => fetch("/api/v1/settings/inbox").then(r => r.json()),
+  getInboxSuggestions: () => fetch("/api/v1/inbox/rule-suggestions").then(r => r.json()),
   getPersonalWorkers: () => fetch("/api/v1/settings/personal-workers").then(r => r.json()),
   putPersonalWorkers: body => fetch("/api/v1/settings/personal-workers", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -19,6 +20,38 @@ Object.assign(api, {
 });
 
 const listOf = value => (value || "").split(",").map(s => s.trim()).filter(Boolean);
+
+/** What people's own corrections suggest: adding a source to the blocked list is a click, then Save. */
+async function renderInboxSuggestions() {
+  if (!sel.inboxSuggestions) return;
+  let list = [];
+  try {
+    const res = await api.getInboxSuggestions();
+    list = (res && res.data) || [];
+  } catch (e) {
+    list = [];
+  }
+  sel.inboxSuggestionList.innerHTML = "";
+  sel.inboxSuggestions.hidden = list.length === 0;
+  list.forEach(s => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = s.suggestion;
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "link-btn";
+    apply.textContent = L("settings.inboxSuggestionApply");
+    apply.addEventListener("click", () => {
+      const values = listOf(sel.inboxBlockedSources.value);
+      if (!values.includes(s.value)) values.push(s.value);
+      sel.inboxBlockedSources.value = values.join(", ");
+      apply.disabled = true;
+      apply.textContent = L("settings.inboxSuggestionApplied");
+    });
+    li.append(text, apply);
+    sel.inboxSuggestionList.appendChild(li);
+  });
+}
 
 // Default model: a single-choice dropdown in the same style as the ones below, grouped by tier. Keeps the value
 // itself ("" = no model picked), because it is no longer a native select.
@@ -124,8 +157,11 @@ const sel = {
   inboxBlockedKeywords: document.getElementById("sfInboxBlockedKeywords"),
   inboxBlockedSources: document.getElementById("sfInboxBlockedSources"),
   inboxAutoTask: document.getElementById("sfInboxAutoTask"),
+  inboxAutoTaskCreate: document.getElementById("sfInboxAutoTaskCreate"),
   inboxAutoTaskKeywords: document.getElementById("sfInboxAutoTaskKeywords"),
   inboxAutoTaskMax: document.getElementById("sfInboxAutoTaskMax"),
+  inboxSuggestions: document.getElementById("sfInboxSuggestions"),
+  inboxSuggestionList: document.getElementById("sfInboxSuggestionList"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   missing: document.getElementById("sfAgentModelMissing"),
@@ -146,7 +182,8 @@ function showSettingsTab(tab) {
     b.setAttribute("aria-selected", String(on));
   });
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
-  document.getElementById("settingsActions").hidden = false;
+  document.getElementById("settingsActions").hidden = tab === "notify";
+  if (tab === "notify" && typeof nfLoad === "function") nfLoad();
 }
 settingsTabs.addEventListener("click", e => {
   const b = e.target.closest("[data-settings-tab]");
@@ -185,8 +222,10 @@ async function loadSettingsForm() {
     sel.inboxBlockedKeywords.value = (s.blockedKeywords || []).join(", ");
     sel.inboxBlockedSources.value = (s.blockedSources || []).join(", ");
     sel.inboxAutoTask.checked = s.autoTask === true;
+    sel.inboxAutoTaskCreate.checked = s.autoTaskCreate === true;
     sel.inboxAutoTaskKeywords.value = (s.autoTaskKeywords || []).join(", ");
     sel.inboxAutoTaskMax.value = s.autoTaskMax || 5;
+    renderInboxSuggestions();
   } catch (e) { /* keep the defaults */ }
 
   renderModelChoices(groups, listed, failed, current);
@@ -483,6 +522,7 @@ sel.form.addEventListener("submit", async e => {
       blockedKeywords: listOf(sel.inboxBlockedKeywords.value),
       blockedSources: listOf(sel.inboxBlockedSources.value),
       autoTask: sel.inboxAutoTask.checked,
+      autoTaskCreate: sel.inboxAutoTaskCreate.checked,
       autoTaskKeywords: listOf(sel.inboxAutoTaskKeywords.value),
       autoTaskMax: Number(sel.inboxAutoTaskMax.value) || 5,
     });

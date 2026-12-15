@@ -24,11 +24,18 @@ public class EventClusterService {
     private final EventClusterStore clusters;
     private final EventDecisionStore decisions;
     private final EventLinkStore links;
+    /** What to do about the cluster; null in tests, where only the triage row is written. */
+    private DecisionEngine engine;
 
     public EventClusterService(EventClusterStore clusters, EventDecisionStore decisions, EventLinkStore links) {
         this.clusters = clusters;
         this.decisions = decisions;
         this.links = links;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEngine(DecisionEngine engine) {
+        this.engine = engine;
     }
 
     /** The cluster a stored message belongs to; null when triage ignored the message. */
@@ -49,6 +56,10 @@ public class EventClusterService {
         links.link(next.id(), "message", e.id());
         decisions.add(EventDecision.of(next.id(), EventDecision.TRIAGE, action(e), 1.0,
                 e.triageReason(), EventDecision.BY_RULE, at));
+        if (engine != null) {
+            // What the cluster should become, decided in one place; the decision is kept even when it is the floor.
+            decisions.add(engine.decideWithoutRecording(next, e, at));
+        }
         return next;
     }
 

@@ -31,6 +31,14 @@ public class MysqlTaskStore extends AbstractJdbcTaskStore {
               started_at    DATETIME(3),
               finished_at   DATETIME(3),
               updated_at    DATETIME(3)   NOT NULL,
+              assignee_type VARCHAR(8)  NOT NULL DEFAULT 'AGENT',
+              assignee_user_id VARCHAR(64),
+              human_state   VARCHAR(16),
+              merge_state   VARCHAR(16) NOT NULL DEFAULT 'NONE',
+              merge_requested_at DATETIME(3),
+              merged_by     VARCHAR(64),
+              merged_at     DATETIME(3),
+              merge_note    TEXT,
               seq           BIGINT,
               PRIMARY KEY (company_id, id),
               KEY idx_task_created (company_id, created_at)
@@ -50,6 +58,46 @@ public class MysqlTaskStore extends AbstractJdbcTaskStore {
         ensureTier();
         ensureSpendPrecision();
         ensureNumbers();
+        ensureWorkflow();
+    }
+
+    /** Assignee and merge columns arrived with human tasks and the human merge gate. */
+    private void ensureWorkflow() {
+        String[] columns = {
+                "assignee_type VARCHAR(8) NOT NULL DEFAULT 'AGENT'",
+                "assignee_user_id VARCHAR(64)",
+                "human_state VARCHAR(16)",
+                "merge_state VARCHAR(16) NOT NULL DEFAULT 'NONE'",
+                "merge_requested_at DATETIME(3)",
+                "merged_by VARCHAR(64)",
+                "merged_at DATETIME(3)",
+                "merge_note TEXT"};
+        for (String column : columns) {
+            String name = column.substring(0, column.indexOf(' '));
+            if (!TenantSchema.hasColumn(jdbc, "task", name)) {
+                jdbc.execute("ALTER TABLE task ADD COLUMN " + column);
+            }
+        }
+        ensureIndex("idx_task_assignee", "(company_id, assignee_user_id, human_state)");
+        ensureIndex("idx_task_merge", "(company_id, status, merge_state)");
+    }
+
+    private void ensureIndex(String name, String columns) {
+        try {
+            Integer present = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = SCHEMA() "
+                    + "AND LOWER(table_name) = 'task' AND LOWER(index_name) = ?", Integer.class, name);
+            if (present != null && present > 0) {
+                return;
+            }
+        } catch (RuntimeException ignored) {
+            // H2 (tests) has no information_schema.statistics, and a restricted user may not read it: fall through and
+            // try to create the index; one that already exists just fails below, which is fine.
+        }
+        try {
+            jdbc.execute("CREATE INDEX " + name + " ON task " + columns);
+        } catch (RuntimeException ignored) {
+            // already there, or no rights to create it: an index is an optimisation, never a reason to fail startup
+        }
     }
 
     /** Older tables get the column, and tasks made before numbering get numbers in the order they were created. */
@@ -162,16 +210,13 @@ public class MysqlTaskStore extends AbstractJdbcTaskStore {
         return "";
     }
 
+    /** The whole row is always written, so a replace by primary key is the upsert; the placeholders follow the columns. */
+    private static final String SAVE_TASK = "REPLACE INTO task " + COLUMNS + " VALUES ("
+            + String.join(", ", java.util.Collections.nCopies(COLUMNS.split(",").length, "?")) + ")";
+
     @Override
     public Task save(Task t) {
-        jdbc.update("INSERT INTO task " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                        + "ON DUPLICATE KEY UPDATE title=VALUES(title), brief=VALUES(brief), source=VALUES(source), "
-                        + "repo=VALUES(repo), branch=VALUES(branch), flow=VALUES(flow), status=VALUES(status), "
-                        + "progress=VALUES(progress), spend=VALUES(spend), model=VALUES(model), "
-                        + "agent_type=VALUES(agent_type), workspace_dir=VALUES(workspace_dir), "
-                        + "created_by=VALUES(created_by), error=VALUES(error), started_at=VALUES(started_at), "
-                        + "finished_at=VALUES(finished_at), updated_at=VALUES(updated_at), tier=VALUES(tier)",
-                params(t));
+        jdbc.update(SAVE_TASK, params(t));
         return t;
     }
 

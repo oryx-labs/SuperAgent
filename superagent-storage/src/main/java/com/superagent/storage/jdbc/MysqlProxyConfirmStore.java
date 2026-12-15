@@ -69,6 +69,12 @@ public class MysqlProxyConfirmStore implements ProxyConfirmStore {
     }
 
     @Override
+    public List<ProxyConfirmRule> rules(String owner) {
+        return jdbc.query("SELECT * FROM proxy_confirm_rule WHERE company_id = ? AND owner = ?", ruleMapper,
+                TenantSchema.company(), owner);
+    }
+
+    @Override
     public void saveRule(ProxyConfirmRule r) {
         jdbc.update("INSERT INTO proxy_confirm_rule (company_id, owner, project_id, enabled, types, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
                         + "ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), types=VALUES(types), updated_at=VALUES(updated_at)",

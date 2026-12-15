@@ -29,6 +29,10 @@ public interface HarnessHost {
         return null;
     }
 
+    /** A quality signal about the work (a check or review passing, a rework); hosts without recording ignore it. */
+    default void quality(Task task, com.superagent.core.observability.QualityType type, double value, String source) {
+    }
+
     /** One agent turn in {@code dir} on conversation {@code conversation} ({@code first}: start it), shown under {@code label}. */
     Turn turn(Task task, String prompt, String conversation, boolean first, String label, Cancellation cancellation);
 
@@ -247,6 +251,15 @@ public interface HarnessHost {
 
     /** Where the repositories registered in the task's project are; null when it was made in none. */
     default java.util.List<String> projectRepos(Task task) {
+        return null;
+    }
+
+    /**
+     * Who may merge the repository at {@code repo}: a project repository's {@code mergeRole} ({@code OWNER},
+     * {@code REVIEWER}, {@code OWNER_OR_REVIEWER}); null when it asks no one (not in a project, or no role set).
+     * The platform decides; a flow only stops delivery while it is set.
+     */
+    default String mergeRole(Task task, String repo) {
         return null;
     }
 

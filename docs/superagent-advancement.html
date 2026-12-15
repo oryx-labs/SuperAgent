@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.3</div>
     <h1>自主推进</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>任务自动推进已实现（第 0 节）· 需求、待办、事件簇、项目 SuperAgent 待做</dd></div>
+      <div><dt>状态</dt><dd>任务自动推进、其他工作项（待办 / 事件簇 / 需求，第一版只提醒）已实现（第 0 节）· 项目 SuperAgent 待做</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>分拣产出任务之后：个人 SuperAgent 与项目 SuperAgent 如何推进工作、何时自动、何时停下来让人确认</dd></div>
       <div><dt>前提</dt><dd>接《事件分拣与任务沉淀》：事件已成簇、已建任务/需求/待办；本方案只消费这些工作项</dd></div>
@@ -390,16 +390,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <li>core <code>com.superagent.core.advancement</code>：<code>WaitKind</code>、<code>WorkItemType</code>、<code>AdvanceAction</code>、<code>WorkItem</code>、<code>AdvancementStore</code>；</li>
         <li>storage：<code>MysqlAdvancementStore</code>，表 <code>advancement_item</code> 和 <code>advancement_run</code>；</li>
         <li>plugin-api：<code>HarnessRun.waitFor(step, ask, kind, retryReply)</code>，插件在停下时标明原因；</li>
-        <li>task：<code>TaskService.waitingTasks / answerFor / retryStronger</code>；</li>
+        <li>task：<code>TaskService.waitingTasks / failedTasks / answerFor / retryStronger</code>；</li>
         <li>orchestrator <code>advance</code> 包：<code>TaskAdvancer</code>（决策）、<code>AdvancePrompts</code>（提示和解析）、<code>AdvancementLoop</code>（每家公司每 20 秒一轮）；</li>
         <li><code>ProxyConfirmService</code>：没有规则时按默认开启。</li>
       </ul>
+      <p><b>失败后的交回（已实现）。</b>任务的重试预算用完（<code>attemptCount</code> 到 5 次）后，<code>failedTasks()</code> 把它交给推进器，按 <code>FAILED</code> 处理：不再多跑一轮，也不换模型，把「模型、错误、重试次数」和建议写进任务待办（<code>SuperAgent 没有替你处理：……</code>），并在 <code>advancement_run</code> 里记一条 <code>ESCALATE</code>。同一条最终错误只交回一次，错误变了才会再解释一次；建议按错误类型给（权限、路径、分支 / 冲突、超时 / 限流、额度，其余给通用的一句）。</p>
+      <p><b>一键全停与推进记录（已实现）。</b>个人设置 →「代我确认」的面板底部有「一键全停」按钮，调用 <code>POST /api/v1/advancement/stop</code> 把本人的全局规则和项目里单独开的规则都关掉（规则里的勾选项保留；开关随即显示为关，全局规则可再打开，项目规则要到那个项目的设置里再开）；面板里还有「推进记录」，展开后按时间倒序列出最近 30 条（工作项类型、动作、原因），数据来自 <code>GET /api/v1/advancement/runs</code>，<code>FAILED</code> 交回也会出现在这里。</p>
+      <p><b>其他工作项（已实现，第一版）。</b>待办、个人事件簇、需求也进了同一个推进循环，但这一版只做低风险的「提醒」：待办一天多没动、个人事件簇在「等你」状态几个小时没动静、需求在等你批准 / 确认做完 / 决定卡住怎么办，各提醒一次；同一个等待一天只提醒一次，换一天才再提醒。提醒写到本人待办页对应的条目上，<code>advancement_run</code> 记一条 <code>REMIND</code>。不自动完成待办、不替人建任务、不改需求状态——这些改变本人拥有的东西，留给本人。</p>
       <p><b>还没做</b>：</p>
       <ul>
-        <li>失败（<code>ERROR</code>）后的自动处理：现在只有原有的失败升档；</li>
-        <li>一键全停：目前只能在个人设置里关闭代我确认；</li>
-        <li>推进记录的单独页面：现在在代我确认记录和运行日志里看；</li>
-        <li>需求、待办、事件簇作为工作项；</li>
         <li>项目 SuperAgent。</li>
       </ul>
     </div>
@@ -428,7 +427,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>其余交给本人。</b>权限、仓库路径、分支、环境、合并冲突这类只有本人能解的，任务失败，没开对应的代确认类型，已经代答过一次却还停在同一个问题，这个任务代处理满 6 次或本人当天满 50 次，没有更强的模型可换（模型是指定的、已经最强，或没开按难度选模型），模型说拿不准或输出读不懂，推进本身出错——都停下来等人。第 3 档（开 PR、删除、超预算、密钥、协作者）永远不代。</p>
       <p><b>在任务详情里怎么体现。</b>任务记录里多一条系统行，说明替你做了什么、依据是什么；换模型的那次任务会重新排队，并从停下的那一步续跑。对应到待办页，这个任务的那条通知正文是「等待你确认后继续」，被交回本人的会再跟一行「SuperAgent 没有替你处理：……」，等满 4 小时追加一次提醒。每次代处理同时写进代我确认记录和 SuperAgent 运行日志，推进明细落在 <code>advancement_run</code>。</p>
       <p><b>节奏与上限。</b>每家公司每 20 秒看一轮（<code>superagent.advancement.tick-seconds</code>），每轮最多处理 5 个任务；同一任务同一时间只有一个推进者（5 分钟租约）；每个任务最多代处理 6 次，每人每天最多 50 次；整个机制可以关掉（<code>superagent.advancement.enabled</code>）。</p>
-      <p><b>还没做。</b>需求、待办、事件簇作为推进对象，失败后的自动处理，一键全停，以及独立的推进记录页，见第 0 节。</p>
+      <p><b>一键全停与推进记录（已实现）。</b>个人设置 →「代我确认」面板的底部是「一键全停」：点一下把本人的全局规则和项目里单独开的规则都关掉（规则里的勾选项保留，上面的开关随即显示为关），不影响正在跑的任务；全局规则可在上面的开关重新打开，项目规则要到那个项目的设置里再开。同一处的「推进记录」展开后按时间倒序列出最近 30 条——工作项类型、动作（代答 / 代确认 / 换更强模型 / 提醒 / 交回本人）、原因和时间，数据来自 <code>GET /api/v1/advancement/runs</code>。两者都放在个人设置里，因为都是本人对自己分身的控制和查看，不涉及公司其他成员。</p>
+      <p><b>还没做。</b>项目 SuperAgent；其他工作项目前只提醒，不含自动完成待办、替人建任务或改需求状态。</p>
     </div>
 
     <h3>2.2 怎么验证</h3>
@@ -443,13 +443,15 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>项目规则</td><td>用自己所属的项目：先 <code>GET /api/v1/proxy-confirm/rule?projectId=&lt;项目 id&gt;</code>，再 <code>PUT</code> 同一个地址传 <code>{"enabled":false}</code>，最后 <code>DELETE</code> 同一个地址</td><td>第一次 200 且 <code>inherited</code> 为 <code>true</code>（显示本人的全局规则）；PUT 后 <code>inherited</code> 为 <code>false</code>，以项目这套为准；DELETE 后回到沿用全局规则</td></tr>
         <tr><td>代答留痕</td><td>让一个普通任务停在提问，等一轮后 <code>GET /api/v1/tasks/{id}/events</code></td><td>出现系统行「SuperAgent 按你的『代我确认』规则替你回答了：……（依据：……）」；任务离开等待、继续执行</td></tr>
         <tr><td>交本人</td><td>让任务停在要权限 / 路径的问题</td><td>任务仍在等待；<code>GET /api/v1/notices</code> 里这个任务的通知正文以「等待你确认后继续」和「SuperAgent 没有替你处理：……」出现，4 小时后多一行提醒</td></tr>
+        <tr><td>失败交回</td><td>让一个任务把重试用完（或把执行次数到 5 的任务置成 <code>ERROR</code>），等一轮</td><td>任务待办正文是「执行失败：……」再加「SuperAgent 没有替你处理：任务失败了（模型 …）：……。建议：……」；<code>advancement_run</code> 里有一条 <code>ESCALATE</code>，不再新起模型调用；同一条错误不会再交一次</td></tr>
+        <tr><td>待办 / 事件簇 / 需求提醒</td><td>放一条待办一天不动、让一个个人事件簇停在「等你」几小时、让一条需求处于需要你批准；各等一轮</td><td>本人待办页对应条目上多一行「SuperAgent：……」；<code>advancement_run</code> 里有 <code>REMIND</code>；同一天再跑不会重复提醒，第二天才会再提醒</td></tr>
         <tr><td>记录</td><td><code>GET /api/v1/proxy-confirm/records</code></td><td>200；每条带类型、对象、理由、时间；不同账号只看到自己的记录</td></tr>
         <tr><td>撤回</td><td>对上一条里 <code>TASK_ANSWER</code> 的记录 <code>POST /api/v1/proxy-confirm/records/{id}/revoke</code></td><td>409：这类记录不可撤回（只有能撤回的类型、且任务还没开始时才回到待你确认）</td></tr>
         <tr><td>无会话</td><td>不带 Cookie <code>GET /api/v1/proxy-confirm/rule</code></td><td>401</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>自动化回归。</b><code>mvn -pl superagent-orchestrator test -Dtest=TaskAdvancerTest</code> 覆盖从资料代答一次、同一问题再来交本人、只做本人允许的类型并守住每日上限、换强模型只做一轮、读不懂的决策不执行；<code>mvn -pl superagent-storage test -Dtest=AdvancementStoreTest</code> 覆盖租约只被一个推进者拿到、推进记录按公司隔离。</p>
+      <p><b>自动化回归。</b><code>mvn -pl superagent-orchestrator test -Dtest=TaskAdvancerTest</code> 覆盖从资料代答一次、同一问题再来交本人、只做本人允许的类型并守住每日上限、换强模型只做一轮、读不懂的决策不执行、失败任务解释原因后交回本人（不再多跑一轮）；<code>mvn -pl superagent-orchestrator test -Dtest=UserItemAdvancerTest</code> 覆盖其他工作项同一个等待只提醒一次、没有可提醒的就保持原状；<code>mvn -pl superagent-event test -Dtest='InboxTodoAdvancerTest,EventClusterAdvancerTest'</code> 和 <code>mvn -pl superagent-requirement test -Dtest=RequirementAdvancerTest</code> 覆盖三类工作项的候选筛选和提醒落到哪条通知上；<code>mvn -pl superagent-storage test -Dtest=AdvancementStoreTest</code> 覆盖租约只被一个推进者拿到、推进记录按公司隔离。</p>
     </div>
   </section>
 

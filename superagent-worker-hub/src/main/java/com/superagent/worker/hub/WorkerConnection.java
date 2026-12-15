@@ -61,6 +61,10 @@ public final class WorkerConnection implements Channel.Receiver {
         return w == null ? "(registering)" : w.id();
     }
 
+    Worker worker() {
+        return worker;
+    }
+
     WorkerLink link() {
         return link;
     }

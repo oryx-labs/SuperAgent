@@ -2,6 +2,9 @@ package com.superagent.cost.routing;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.observability.ObsExperimentAssignment;
+import com.superagent.core.observability.ObsExperimentConfig;
+import com.superagent.core.observability.ObsExperimentStore;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskModelSelector;
@@ -19,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -64,6 +68,13 @@ public class TaskModelRouter implements TaskModelSelector {
         this.hints = out;
     }
 
+    private ObsExperimentStore experiments; // null in tests / when experiments are off
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExperiments(ObsExperimentStore experiments) {
+        this.experiments = experiments;
+    }
+
     public TaskModelRouter(ModelPriceService prices, SettingsService settings, ModelCall call) {
         this.prices = prices;
         this.settings = settings;
@@ -93,6 +104,10 @@ public class TaskModelRouter implements TaskModelSelector {
         if (forTasks.isEmpty()) {
             return Optional.empty();
         }
+        Optional<TaskModelChoice> experiment = experiment(task, forTasks);
+        if (experiment.isPresent()) {
+            return experiment;
+        }
         String listed = describe(forTasks);
         Candidate fallback = defaultFor(forTasks);
         List<String> problems = new ArrayList<>();
@@ -112,8 +127,49 @@ public class TaskModelRouter implements TaskModelSelector {
                 + "），用" + (fallback.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + fallback.id() + "。", Instant.now()));
     }
 
+    /** A running A/B experiment picks the model; fixed models above still win, and a missing model falls back. */
+    private Optional<TaskModelChoice> experiment(Task task, List<Candidate> forTasks) {
+        if (experiments == null) {
+            return Optional.empty();
+        }
+        ObsExperimentConfig config = experiments.config().orElse(null);
+        if (config == null || !config.runnable()) {
+            return Optional.empty();
+        }
+        Candidate a = forTasks.stream().filter(c -> c.id().equals(config.modelA())).findFirst().orElse(null);
+        Candidate b = forTasks.stream().filter(c -> c.id().equals(config.modelB())).findFirst().orElse(null);
+        if (a == null || b == null) {
+            log.warn("experiment {} names a model tasks cannot run ({} / {}); routing normally",
+                    config.key(), config.modelA(), config.modelB());
+            return Optional.empty();
+        }
+        int hash = Objects.hash(config.key(), task.id());
+        hash ^= hash >>> 16;
+        boolean useB = Math.floorMod(hash, 10_000) < Math.round(config.shareB() * 10_000);
+        Candidate pick = useB ? b : a;
+        String variant = useB ? "b" : "a";
+        try {
+            experiments.saveAssignment(new ObsExperimentAssignment(task.id(), config.key(), variant, pick.id(),
+                    Instant.now()));
+        } catch (RuntimeException e) {
+            log.warn("could not keep experiment assignment for task {}: {}", task.id(), e.getMessage());
+        }
+        return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_EXPERIMENT, null, pick.tier(),
+                pick.id(), pick.cli(), null, describe(forTasks), "对照实验 " + config.key() + "：按任务 id 确定性分到变体 "
+                + variant.toUpperCase(Locale.ROOT) + "，用 " + pick.id() + "（" + tierName(pick) + "）。", Instant.now()));
+    }
+
     @Override
     public Optional<TaskModelChoice> escalate(Task task, String failure) {
+        if (experiments != null) {
+            try {
+                if (experiments.assignment(task.id()).isPresent()) {
+                    return Optional.empty(); // stay on the experiment variant; a switch would mix the comparison
+                }
+            } catch (RuntimeException e) {
+                log.warn("could not read experiment assignment for task {}: {}", task.id(), e.getMessage());
+            }
+        }
         List<String> fixed = settings.taskFixedModels();
         if (!fixed.isEmpty()) {
             return Optional.of(fixedNext(task, fixed, failure));
@@ -147,6 +203,10 @@ public class TaskModelRouter implements TaskModelSelector {
             return Optional.of(fixedStart(task, fixed, "拆子任务的任务也不另选更强的模型，"));
         }
         List<Candidate> forTasks = prices.candidates().stream().filter(Candidate::forTasks).toList();
+        Optional<TaskModelChoice> experiment = experiment(task, forTasks);
+        if (experiment.isPresent()) {
+            return experiment;
+        }
         Candidate top = defaultFor(forTasks);
         if (top == null) {
             return Optional.empty();

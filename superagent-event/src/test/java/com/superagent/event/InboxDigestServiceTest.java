@@ -32,6 +32,9 @@ class InboxDigestServiceTest {
         @Override public List<InboxEvent> recent(String owner, int limit) {
             return events.stream().filter(e -> e.owner().equals(owner)).limit(limit).toList();
         }
+        @Override public List<InboxEvent> recentForProject(String projectId, int limit) {
+            return events.stream().filter(e -> projectId.equals(e.projectId())).limit(limit).toList();
+        }
         @Override public List<InboxEvent> deliverable(String owner, Instant after, String afterId, int limit) {
             return List.of();
         }
@@ -118,5 +121,83 @@ class InboxDigestServiceTest {
                 NOW.minusSeconds(90_000), NOW.minusSeconds(90_000), "text", null, "user", null, null, null, null, null));
 
         assertThat(digest.compose("ada").groups()).isEmpty();
+    }
+
+    @Test
+    void aProjectsDigestOnlyCarriesItsOwnMessagesAndNoPersonalTodos() {
+        events.add(new InboxEvent("p1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老王",
+                "项目里的进展", false, null, EventPriority.P2, "理由", false, null, NOW.minusSeconds(60),
+                NOW.minusSeconds(60), NOW.minusSeconds(60), "text", null, "user", null, null, null, null, "proj-1"));
+        events.add(event("2", EventPriority.P2, "别的群", "个人消息", null));
+        todos.add(new InboxTodo("t1", "ada", "交报价单", null, null, null, null, null,
+                InboxTodo.TodoStatus.OPEN, null, NOW, NOW));
+
+        InboxDigestDto d = digest.composeProject("proj-1");
+
+        assertThat(d.groups()).extracting(InboxDigestDto.Group::chat).containsExactly("项目群");
+        assertThat(d.openTodos()).isEmpty();
+    }
+
+    @Test
+    void aPersonalDigestKeepsProjectTrafficInItsOwnSection() {
+        events.add(new InboxEvent("p1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老王",
+                "项目里的进展", false, null, EventPriority.P2, "理由", false, null, NOW.minusSeconds(60),
+                NOW.minusSeconds(60), NOW.minusSeconds(60), "text", null, "user", null, null, null, null, "proj-1"));
+        events.add(event("2", EventPriority.P2, "私人会话", "个人消息", null));
+        digest.setProjects(projectStore("proj-1", "阿尔法"));
+
+        InboxDigestDto d = digest.compose("ada");
+
+        assertThat(d.groups()).extracting(InboxDigestDto.Group::chat).containsExactly("私人会话");
+        assertThat(d.projects()).extracting(InboxDigestDto.ProjectGroup::projectId).containsExactly("proj-1");
+    }
+
+    @Test
+    void withoutAProjectStoreProjectTrafficIsNotExposed() {
+        events.add(new InboxEvent("p1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老王",
+                "项目里的进展", false, null, EventPriority.P2, "理由", false, null, NOW.minusSeconds(60),
+                NOW.minusSeconds(60), NOW.minusSeconds(60), "text", null, "user", null, null, null, null, "proj-1"));
+
+        InboxDigestDto d = digest.compose("ada");
+
+        assertThat(d.projects()).isEmpty(); // membership can't be checked, so nothing is shown
+    }
+
+    @Test
+    void aProjectTheOwnerIsNoLongerInIsLeftOut() {
+        events.add(new InboxEvent("p1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老王",
+                "项目里的进展", false, null, EventPriority.P2, "理由", false, null, NOW.minusSeconds(60),
+                NOW.minusSeconds(60), NOW.minusSeconds(60), "text", null, "user", null, null, null, null, "proj-1"));
+        digest.setProjects(projectStore("other-project", "别的项目"));
+
+        assertThat(digest.compose("ada").projects()).isEmpty();
+    }
+
+    @Test
+    void projectTrafficIsGroupedUnderTheProjectName() {
+        events.add(new InboxEvent("p1", "ada", EventSource.FEISHU, "x1", "c1", "项目群", "group", null, "u1", "老王",
+                "项目里的进展", false, null, EventPriority.P2, "理由", false, null, NOW.minusSeconds(60),
+                NOW.minusSeconds(60), NOW.minusSeconds(60), "text", null, "user", null, null, null, null, "proj-1"));
+        digest.setProjects(projectStore("proj-1", "阿尔法"));
+
+        InboxDigestDto d = digest.compose("ada");
+
+        assertThat(d.projects()).extracting(InboxDigestDto.ProjectGroup::name).containsExactly("阿尔法");
+        assertThat(d.text()).contains("项目里的消息").contains("阿尔法");
+    }
+
+    private static com.superagent.core.project.ProjectStore projectStore(String id, String name) {
+        var project = new com.superagent.core.project.Project(id, name, null, "ada",
+                com.superagent.core.project.ProjectStatus.ACTIVE, NOW, NOW, null);
+        return new com.superagent.core.project.ProjectStore() {
+            @Override public void save(com.superagent.core.project.Project p) { }
+            @Override public Optional<com.superagent.core.project.Project> find(String pid) {
+                return id.equals(pid) ? Optional.of(project) : Optional.empty();
+            }
+            @Override public List<com.superagent.core.project.Project> list() { return List.of(project); }
+            @Override public void saveMember(com.superagent.core.project.ProjectMember m) { }
+            @Override public List<com.superagent.core.project.ProjectMember> members(String projectId) { return List.of(); }
+            @Override public List<String> projectsOf(String username) { return List.of(id); }
+        };
     }
 }

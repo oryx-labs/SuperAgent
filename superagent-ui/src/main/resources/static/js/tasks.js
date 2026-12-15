@@ -38,9 +38,18 @@ Object.assign(api, {
     body: JSON.stringify({ content, images: images || [], fileIds: fileIds || [], questionId: questionId || null }),
   }),
   stopTask: id => fetch("/api/v1/tasks/" + id + "/stop", { method: "POST" }),
+  taskFeedback: (id, accepted) => kbPost("/api/v1/tasks/" + id + "/feedback", { accepted }),
   resumeTask: id => fetch("/api/v1/tasks/" + id + "/resume", { method: "POST" }).then(kbJson),
   runTaskNow: id => fetch("/api/v1/tasks/" + id + "/run-now", { method: "POST" }).then(kbJson),
   deleteTask: id => fetch("/api/v1/tasks/" + id, { method: "DELETE" }).then(kbJson),
+  /** The person's own open tasks in every project (a user-assigned task, not one an agent runs). */
+  myProjectTasks: () => fetch("/api/v1/me/project-tasks").then(kbJson),
+  /** Coding deliveries of a project waiting for the owner or a reviewer to merge them. */
+  projectReviews: id => fetch("/api/v1/projects/" + encodeURIComponent(id) + "/reviews").then(kbJson),
+  /** accept / reject / block / complete, by the person the task is assigned to. */
+  humanTaskAction: (id, action, body) => kbPost("/api/v1/tasks/" + id + "/" + action, body || {}),
+  mergeTask: (id, note) => kbPost("/api/v1/tasks/" + id + "/merge", { note: note || null }),
+  rejectTaskMerge: (id, reason) => kbPost("/api/v1/tasks/" + id + "/merge/reject", { reason }),
 });
 
 /** fetch with a deadline, so a slow endpoint shows an error instead of leaving the page blank. */
@@ -103,6 +112,8 @@ const tel = {
   tags: document.getElementById("taskTags"),
   followBtn: document.getElementById("taskFollowBtn"),
   resumeBtn: document.getElementById("taskResumeBtn"),
+  acceptBtn: document.getElementById("taskAcceptBtn"),
+  editBtn: document.getElementById("taskEditBtn"),
   followList: document.getElementById("taskFollowList"),
   followUps: document.getElementById("taskFollowUps"),
 };
@@ -547,6 +558,206 @@ function renderWait(t) {
   box.replaceChildren(...parts);
 }
 
+// ---------- the person's part in a task ----------
+// Two things await a person: a task assigned to them (accept, decline, block, finish), and a coding task's delivery
+// (merge it, or send it back). Both sit under the title, above the run log.
+
+const humanStateLabel = s => L("tasks.human.state." + (s || "assigned"));
+
+/** What a person can answer in {@code t.humanState}: only the move the server takes next. */
+function humanTaskButtons(t, className, after) {
+  if (t.assigneeType !== "user") return [];
+  const add = (action, labelKey, primary) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = (className || "btn btn--sm") + (primary ? " btn--primary" : "");
+    b.textContent = L(labelKey);
+    b.addEventListener("click", e => { e.stopPropagation(); runHumanTask(t, action, after); });
+    return b;
+  };
+  if (t.humanState === "assigned") {
+    return [add("accept", "tasks.human.accept", true), add("reject", "tasks.human.reject")];
+  }
+  if (t.humanState === "accepted") {
+    return [add("complete", "tasks.human.complete", true), add("block", "tasks.human.block")];
+  }
+  if (t.humanState === "blocked") return [add("complete", "tasks.human.complete", true)];
+  return []; // done or declined: nothing more to answer
+}
+
+/** Answers it: a refusal or a block asks for the reason first, a finished task may carry a note. */
+async function runHumanTask(t, action, after) {
+  const body = {};
+  if (action === "reject" || action === "block") {
+    const reason = await uiAskNote({
+      tone: "warn",
+      title: L(action === "reject" ? "tasks.human.rejectTitle" : "tasks.human.blockTitle"),
+      name: t.title,
+      note: L(action === "reject" ? "tasks.human.rejectBody" : "tasks.human.blockBody"),
+      placeholder: L("tasks.human.reasonPh"),
+      required: true,
+      submitText: L("tasks.human." + action),
+    });
+    if (reason == null) return;
+    body.reason = reason;
+  } else if (action === "complete") {
+    const note = await uiAskNote({
+      title: L("tasks.human.completeTitle"),
+      name: t.title,
+      note: L("tasks.human.completeBody"),
+      placeholder: L("tasks.human.notePh"),
+      submitText: L("tasks.human.complete"),
+    });
+    if (note == null) return;
+    body.note = note || null;
+  }
+  try {
+    await api.humanTaskAction(t.id, action, body);
+  } catch (e) {
+    showToast(e.message, true);
+    return;
+  }
+  showToast(L("tasks.human.did." + action));
+  if (after) after();
+}
+
+/** The merge gate's two answers: merge the delivery (a note is optional), or send it back (a reason it needs). */
+async function runMerge(t, approve, after) {
+  let body;
+  if (approve) {
+    const note = await uiAskNote({
+      title: L("tasks.merge.approveTitle"), name: t.title, note: L("tasks.merge.approveBody"),
+      placeholder: L("tasks.human.notePh"), submitText: L("tasks.merge.approve"),
+    });
+    if (note == null) return;
+    body = note || null;
+  } else {
+    const reason = await uiAskNote({
+      tone: "warn", title: L("tasks.merge.rejectTitle"), name: t.title, note: L("tasks.merge.rejectBody"),
+      placeholder: L("tasks.human.reasonPh"), required: true, submitText: L("tasks.merge.reject"),
+    });
+    if (reason == null) return;
+    body = reason;
+  }
+  try {
+    await (approve ? api.mergeTask(t.id, body) : api.rejectTaskMerge(t.id, body));
+  } catch (e) {
+    showToast(e.message, true);
+    return;
+  }
+  showToast(L(approve ? "tasks.merge.mergedOk" : "tasks.merge.sentBack"));
+  if (after) after();
+}
+
+/** Merge and send-back, for the gate and for the project's review queue. */
+function mergeButtons(t, className, after) {
+  const add = (approve, labelKey, primary) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = (className || "btn btn--sm") + (primary ? " btn--primary" : "");
+    b.textContent = L(labelKey);
+    b.addEventListener("click", e => { e.stopPropagation(); runMerge(t, approve, after); });
+    return b;
+  };
+  return [add(true, "tasks.merge.approve", true), add(false, "tasks.merge.reject")];
+}
+
+/** Under the title: what the task still needs from a person, and the buttons that answer it. */
+function renderTaskGate(t) {
+  const human = t.assigneeType === "user";
+  const merge = !!t.mergeState && t.mergeState !== "none";
+  let box = document.getElementById("taskGate");
+  if (!human && !merge) {
+    if (box) { box.hidden = true; box.replaceChildren(); delete box.dataset.key; }
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "taskGate";
+    box.className = "task-gate";
+    const wait = document.getElementById("taskDetailWait");
+    (wait || tel.rel).after(box);
+  }
+  box.hidden = false;
+  // A poll that saw nothing new leaves the buttons (and the focus on one) alone.
+  const key = [t.id, t.assigneeType, t.humanState, t.mergeState, t.error, t.mergedBy, t.mergedAt, t.mergeNote].join("|");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const parts = [];
+  if (human) parts.push(taskHumanPart(t));
+  if (merge) parts.push(taskMergePart(t));
+  box.replaceChildren(...parts);
+}
+
+function taskHumanPart(t) {
+  const part = document.createElement("div");
+  part.className = "task-gate__part";
+  const head = document.createElement("div");
+  head.className = "task-gate__head";
+  const chip = document.createElement("span");
+  chip.className = "task-gate__chip is-human-" + (t.humanState || "assigned");
+  chip.textContent = humanStateLabel(t.humanState);
+  const who = document.createElement("span");
+  who.className = "task-gate__hint";
+  who.textContent = L("tasks.human.assignee") + (t.assigneeUserId ? " · " + personName(t.assigneeUserId) : "");
+  head.append(chip, who);
+  part.appendChild(head);
+  // A refusal or a block keeps its reason in the task's error; a finished one keeps its note there.
+  if (t.error) {
+    const why = document.createElement("p");
+    why.className = "task-gate__why";
+    why.textContent = t.humanState === "done" ? L("tasks.merge.note", { note: t.error })
+      : L("tasks.human.why", { reason: t.error });
+    part.appendChild(why);
+  }
+  const buttons = humanTaskButtons(t, "btn btn--sm", () => openTask(t.id));
+  if (buttons.length) {
+    const row = document.createElement("div");
+    row.className = "task-gate__actions";
+    row.append(...buttons);
+    part.appendChild(row);
+  }
+  return part;
+}
+
+function taskMergePart(t) {
+  const part = document.createElement("div");
+  part.className = "task-gate__part";
+  const head = document.createElement("div");
+  head.className = "task-gate__head";
+  const chip = document.createElement("span");
+  chip.className = "task-gate__chip is-merge-" + t.mergeState;
+  chip.textContent = L("tasks.merge." + t.mergeState);
+  head.appendChild(chip);
+  if (t.mergedBy) {
+    const who = document.createElement("span");
+    who.className = "task-gate__hint";
+    who.textContent = L("tasks.merge.by", { name: personName(t.mergedBy) })
+      + (t.mergedAt ? " · " + formatDateTime(t.mergedAt) : "");
+    head.appendChild(who);
+  }
+  part.appendChild(head);
+  if (t.mergeNote) {
+    const why = document.createElement("p");
+    why.className = "task-gate__why";
+    why.textContent = t.mergeState === "rejected"
+      ? L("tasks.human.why", { reason: t.mergeNote }) : L("tasks.merge.note", { note: t.mergeNote });
+    part.appendChild(why);
+  }
+  if (t.mergeState === "pending") {
+    const row = document.createElement("div");
+    row.className = "task-gate__actions";
+    row.append(...mergeButtons(t, "btn btn--sm", () => openTask(t.id)));
+    part.appendChild(row);
+    // The server refuses anyone else: say who it is for before they try.
+    const hint = document.createElement("p");
+    hint.className = "task-gate__hint";
+    hint.textContent = L("tasks.gateMergeHint");
+    part.appendChild(hint);
+  }
+  return part;
+}
+
 /** {@code opts.child}: a subtask drawn under its complex task ({@code opts.last}: the last of them). */
 function taskRow(t, opts = {}) {
   const tr = document.createElement("tr");
@@ -599,6 +810,8 @@ function taskRow(t, opts = {}) {
     tdTask.appendChild(w);
     if (t.blocked) tdTask.appendChild(runNowButton(t, "t-chip t-chip--run"));
   }
+  const gate = gateChip(t);
+  if (gate) tdTask.appendChild(gate);
 
   const tdKind = document.createElement("td");
   const kindPill = document.createElement("span");
@@ -685,6 +898,24 @@ function statusBadge(status) {
   b.className = "status-badge is-" + status;
   b.textContent = TASK_STATUS_LABEL[status] || status;
   return b;
+}
+
+/** A task that waits on a person, in a list: one of theirs, or a coding delivery waiting for a merge. */
+function gateChip(t) {
+  if (t.assigneeType === "user") {
+    const c = document.createElement("span");
+    c.className = "t-chip t-chip--human";
+    c.textContent = humanStateLabel(t.humanState);
+    c.title = L("tasks.chipHuman");
+    return c;
+  }
+  if (t.mergeState === "pending") {
+    const c = document.createElement("span");
+    c.className = "t-chip t-chip--merge";
+    c.textContent = L("tasks.chipMerge");
+    return c;
+  }
+  return null;
 }
 
 /** A complex task whose subtasks are all over and that is at work again: it is writing the summary. */
@@ -808,6 +1039,9 @@ function renderDetailError(id) {
   box.append(p, retry);
   tel.stream.appendChild(box);
   tel.dTitle.textContent = L("tasks.detailFailedShort");
+  // Nothing is known about this task any more: don't leave the previous one's answers under its title.
+  const gate = document.getElementById("taskGate");
+  if (gate) { gate.hidden = true; gate.replaceChildren(); delete gate.dataset.key; }
 }
 
 function renderDetail(d) {
@@ -851,6 +1085,7 @@ function renderDetail(d) {
   task.workplace = w && w.dir ? { taskId: t.id, dir: w.dir, machine: w.machine || null } : null;
   updateStatusUi(t);
   renderWait(t);
+  renderTaskGate(t);
   renderFacts(t);
   renderSessionInfo(t);
   renderTaskTags(t);
@@ -983,6 +1218,9 @@ function setTaskTab(tab) {
   tel.detailView.querySelectorAll("[data-pane-tab]").forEach(p => { p.hidden = p.dataset.paneTab !== tab; });
   if (tab === "run") scrollRunToEnd();
   if (tab === "usage" && task.id) loadTaskUsage(task.id); // a running task keeps adding up
+  if (tab === "xray" && task.id) {
+    obsShowTraceIn(document.getElementById("taskXray"), "/tasks/" + encodeURIComponent(task.id) + "/trace");
+  }
 }
 tel.tabs.addEventListener("click", e => {
   const b = e.target.closest(".model-tab");
@@ -1443,6 +1681,8 @@ function updateStatusUi(t) {
   // Carrying on: once it has come to something, and not for a subtask (its complex task carries on instead).
   // A failed or stopped task goes on as itself; "carry on" starts new work from a finished one.
   tel.resumeBtn.hidden = !!t.parentId || !["error", "stopped"].includes(t.status);
+  tel.acceptBtn.hidden = !!t.parentId || t.status !== "done";
+  tel.editBtn.hidden = !!t.parentId || t.status !== "done";
   tel.followBtn.hidden = !!t.parentId || t.status !== "done";
   renderConfirmBar(t);
 }
@@ -1696,6 +1936,7 @@ async function pollTask() {
     if (!t) return;
     updateStatusUi(t);
     renderWait(t);
+    renderTaskGate(t);
     renderFacts(t);
     renderSessionInfo(t);
     task.current = t;
@@ -1770,6 +2011,26 @@ function autoGrowSteer() {
   tel.steerInput.style.height = "auto";
   tel.steerInput.style.height = Math.min(tel.steerInput.scrollHeight, 160) + "px";
   syncConfirmBar();
+}
+
+tel.acceptBtn.addEventListener("click", () => sendTaskFeedback(true));
+tel.editBtn.addEventListener("click", () => {
+  sendTaskFeedback(false);
+  tel.steerInput.focus();
+});
+
+async function sendTaskFeedback(accepted) {
+  if (!task.id) return;
+  try {
+    const res = await api.taskFeedback(task.id, accepted);
+    if (res && res.error) throw new Error(res.error.message || res.error);
+    showToast(L(accepted ? "tasks.feedbackAccept" : "tasks.feedbackEdit"));
+    tel.acceptBtn.hidden = true;
+    tel.editBtn.hidden = true;
+    if (!accepted) tel.steerInput.placeholder = L("tasks.editHint");
+  } catch (e) {
+    showToast(L("tasks.feedbackFailed", { reason: e.message }), true);
+  }
 }
 
 tel.back.addEventListener("click", async () => {

@@ -25,6 +25,14 @@ public interface ModelRouter {
      */
     void reportFailure(String model, String error);
 
+    /**
+     * The CLI {@code model} runs under when it is on the company's list and can run now, by the same rule as the
+     * models offered in the composer; empty when it isn't offered.
+     */
+    default Optional<String> cliFor(String model) {
+        return Optional.empty();
+    }
+
     /** {@code model} runs on CLI {@code cli}. */
     record ModelChoice(String model, String cli) {
     }

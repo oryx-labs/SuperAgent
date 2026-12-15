@@ -106,6 +106,19 @@ public class FileService implements com.superagent.core.file.FileContents {
     private static final Set<String> MODEL_IMAGES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
 
     private final FileFolderStore folders;
+    private com.superagent.core.observability.SpanRecorder observability; // null in tests / when disabled
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setObservability(com.superagent.core.observability.SpanRecorder observability) {
+        this.observability = observability;
+    }
+
+    private com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex; // null in tests / without the knowledge module
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKnowledgeIndex(com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex) {
+        this.knowledgeIndex = knowledgeIndex;
+    }
 
     public FileService(WorkFileStore store, AgentStore agents, AgentMemberStore members, TaskStore tasks,
                        TaskAgentStore taskAgents, UserStore users, FileStorageService storage, FileFolderStore folders,
@@ -273,13 +286,53 @@ public class FileService implements com.superagent.core.file.FileContents {
     }
 
     private WorkFile store(Origin origin, String name, WorkFile existing, Writer writer) {
+        var span = fileSpan(origin, existing == null ? "file.write" : "file.revise", name);
+        try {
+            WorkFile saved = storeInternal(origin, name, existing, writer);
+            if (span != null) {
+                span.attribute("file.id", saved.id()).attribute("file.size", saved.size()).end(
+                        com.superagent.core.observability.ObsStatus.OK);
+            }
+            return saved;
+        } catch (RuntimeException e) {
+            if (span != null) {
+                span.error("FILE_WRITE");
+                span.end(com.superagent.core.observability.ObsStatus.ERROR);
+            }
+            throw e;
+        }
+    }
+
+    private com.superagent.core.observability.SpanHandle fileSpan(Origin origin, String name, String file) {
+        if (observability == null || origin == null) {
+            return null;
+        }
+        String trace = origin.taskId() != null && !origin.taskId().isBlank() ? "task:" + origin.taskId()
+                : origin.sessionId() != null ? "turn:" + origin.sessionId()
+                        + (origin.messageId() == null ? "" : ":" + origin.messageId())
+                : "file:" + (origin.owner() == null ? "unknown" : origin.owner());
+        java.util.Map<String, Object> attrs = new java.util.LinkedHashMap<>();
+        attrs.put("file.name", file == null ? "" : file);
+        if (origin.origin() != null) {
+            attrs.put("file.origin", origin.origin());
+        }
+        if (origin.agentId() != null) {
+            attrs.put("agent.id", origin.agentId());
+        }
+        return observability.startSpan(new com.superagent.core.observability.ObsSpan(UUID.randomUUID().toString(),
+                trace, null, com.superagent.core.observability.ObsKind.FILE, name, null, 1, Instant.now(), null,
+                com.superagent.core.observability.ObsStatus.RUNNING, null, null, null, null, null, null, null, null,
+                attrs, 1));
+    }
+
+    private WorkFile storeInternal(Origin origin, String name, WorkFile existing, Writer writer) {
         String id = existing != null ? existing.id() : UUID.randomUUID().toString();
         String type = storage.activeChannel();
         Path staging = TenantPaths.of(root).resolve(".staging");
         Path tmp = null;
         try {
             Files.createDirectories(staging);
-            tmp = Files.createTempFile(staging, "content-", ".tmp");
+            tmp = Files.createTempFile(staging, "content-", suffixOf(name));
             writer.write(tmp);
             long size = Files.size(tmp);
             storage.store(type).put(id, tmp, mimeOf(name));
@@ -292,6 +345,7 @@ public class FileService implements com.superagent.core.file.FileContents {
                     origin.owner(), origin.agentId(), origin.taskId(), origin.origin(), false, Instant.now(), Instant.now(),
                     List.of(), WorkFile.TAGS_PENDING);
             store.save(saved);
+            index(saved, tmp);
             if (existing == null && projects != null) {
                 projects.recordFile(id, origin.agentId(), origin.taskId());
             }
@@ -305,6 +359,35 @@ public class FileService implements com.superagent.core.file.FileContents {
             throw new UncheckedIOException("Cannot store file " + name, e);
         } finally {
             deleteQuietly(tmp);
+        }
+    }
+
+    /** The original extension, so text extraction can tell a PDF from a deck while the content is in staging. */
+    private static String suffixOf(String name) {
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        return dot < 0 || dot == name.length() - 1 ? ".tmp" : name.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    /** The file's text goes into the built-in knowledge base; indexing never breaks the save. */
+    private void index(WorkFile file, Path content) {
+        if (knowledgeIndex == null) {
+            return;
+        }
+        try {
+            String text = file.name();
+            if (content != null && DocumentText.readable(content)) {
+                StringBuilder sb = new StringBuilder();
+                for (DocumentText.Page page : DocumentText.pages(content)) {
+                    sb.append(page.text()).append('\n');
+                }
+                if (!sb.toString().isBlank()) {
+                    text = sb.toString();
+                }
+            }
+            knowledgeIndex.changed("file", file.id(), file.name(), text, file.owner(), file.agentId(), null,
+                    file.updatedAt());
+        } catch (IOException | RuntimeException e) {
+            log.warn("cannot index file {} ({}): {}", file.id(), file.name(), e.getMessage());
         }
     }
 
@@ -727,6 +810,9 @@ public class FileService implements com.superagent.core.file.FileContents {
             }
         }
         store.save(f.markDeleted());
+        if (knowledgeIndex != null) {
+            knowledgeIndex.removed("file", id);
+        }
     }
 
     /** Content kept in a remote store, served through us: each read opens a fresh stream. */

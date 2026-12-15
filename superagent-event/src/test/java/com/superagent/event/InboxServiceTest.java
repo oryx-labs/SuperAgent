@@ -7,6 +7,9 @@ import com.superagent.core.inbox.InboxEvent;
 import com.superagent.core.inbox.InboxEventStore;
 import com.superagent.core.inbox.InboxNotifyRequested;
 import com.superagent.core.inbox.InboxProcessor;
+import com.superagent.core.inbox.InboxTodo;
+import com.superagent.core.inbox.InboxTodoStore;
+import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.org.OrgDirectory;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
@@ -111,6 +114,12 @@ class InboxServiceTest {
         }
     }
 
+    private static final class Todos implements InboxTodoStore {
+        @Override public void save(InboxTodo t) { }
+        @Override public Optional<InboxTodo> find(String id) { return Optional.empty(); }
+        @Override public List<InboxTodo> list(String owner) { return List.of(); }
+    }
+
     private static EventSource source() {
         Instant now = Instant.now();
         return new EventSource("ada", EventSource.FEISHU, "cli", true, "ou_ada", null,
@@ -209,5 +218,61 @@ class InboxServiceTest {
         assertThat(kept).extracting(com.superagent.core.notify.NotificationLog::channel).contains("feishu");
         assertThat(events.rows.values()).filteredOn(InboxEvent::processed).extracting(InboxEvent::handling)
                 .containsOnly("delivered");
+    }
+
+    private static SystemSettingStore settings(Map<String, String> values) {
+        return new SystemSettingStore() {
+            @Override public Map<String, String> all() { return values; }
+            @Override public void put(String key, String value) { values.put(key, value); }
+        };
+    }
+
+    private static InboxService inboxWithDigest(Events events, Sources sources, Map<String, String> values,
+                                                Instant at) {
+        InboxService inbox = new InboxService(null, events, sources, new Recorder(), new Org(), new Users(), 30);
+        inbox.setSettings(settings(values));
+        inbox.useClock(() -> at);
+        inbox.setDigest(new InboxDigestService(events, new Todos(), () -> at));
+        return inbox;
+    }
+
+    @Test
+    void theDigestIsNotPushedByDefault() {
+        Events events = new Events();
+        Sources sources = new Sources();
+        sources.save(source());
+        Map<String, String> values = new HashMap<>();
+        InboxService inbox = inboxWithDigest(events, sources, values, Instant.now());
+        List<String> pushed = new ArrayList<>();
+        inbox.registerNotifier(EventSource.FEISHU, (s, text) -> pushed.add(text));
+
+        Instant eight = ZonedDateTime.of(2026, 11, 5, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        inbox.useClock(() -> eight);
+        inbox.ingest(sources.rows.get("ada"), msg("c", "group", false, "同事", "周五团建"), false, false);
+        inbox.tick(eight.plusSeconds(3600 + 60)); // 09:01, digest time
+
+        assertThat(pushed).isEmpty();
+    }
+
+    @Test
+    void theDigestIsPushedOnceWhenEnabled() {
+        Events events = new Events();
+        Sources sources = new Sources();
+        sources.save(source());
+        Map<String, String> values = new HashMap<>();
+        values.put(com.superagent.core.inbox.InboxSettings.DIGEST_PUSH, "true");
+        Instant eight = ZonedDateTime.of(2026, 11, 5, 8, 0, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        InboxService inbox = inboxWithDigest(events, sources, values, eight);
+        List<String> pushed = new ArrayList<>();
+        inbox.registerNotifier(EventSource.FEISHU, (s, text) -> pushed.add(text));
+
+        inbox.ingest(sources.rows.get("ada"), msg("c", "group", false, "同事", "周五团建"), false, false);
+        inbox.tick(eight.plusSeconds(3600 + 60));
+
+        assertThat(pushed).hasSize(1);
+        assertThat(pushed.get(0)).contains("今日简报").contains("周五团建");
+
+        inbox.tick(eight.plusSeconds(3600 + 120));
+        assertThat(pushed).hasSize(1); // once a day
     }
 }

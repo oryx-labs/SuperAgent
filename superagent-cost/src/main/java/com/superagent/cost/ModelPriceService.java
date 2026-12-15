@@ -347,6 +347,15 @@ public class ModelPriceService implements ModelRouter {
                 .map(c -> new ModelChoice(c.id(), c.cli()));
     }
 
+    @Override
+    public Optional<String> cliFor(String model) {
+        if (model == null) {
+            return Optional.empty();
+        }
+        return candidates().stream().filter(c -> c.id().equals(model) && c.cli() != null).map(Candidate::cli)
+                .findFirst();
+    }
+
     // --- conversations: the default model, or a stand-in nobody has to notice ---
 
     @Override

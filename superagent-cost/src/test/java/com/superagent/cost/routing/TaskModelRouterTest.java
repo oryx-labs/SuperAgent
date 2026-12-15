@@ -1,6 +1,8 @@
 package com.superagent.cost.routing;
 
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.observability.ObsExperimentConfig;
+import com.superagent.core.observability.ObsExperimentStore;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskModelSelector.ReviewPurpose;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -98,6 +102,22 @@ class TaskModelRouterTest {
         TaskModelChoice none = router.choose(task("x", "opus")).orElseThrow();
         assertThat(none.refused()).isTrue();
         assertThat(none.reasoning()).contains("都用不了");
+    }
+
+    @Test
+    void anExperimentPicksTheVariantModelByTaskId() {
+        ObsExperimentStore experiments = mock(ObsExperimentStore.class);
+        when(settings.taskFixedModels()).thenReturn(List.of());
+        when(experiments.config()).thenReturn(Optional.of(
+                new ObsExperimentConfig("routing", true, "haiku", "sonnet", 1.0)));
+        router.setExperiments(experiments);
+
+        TaskModelChoice c = router.choose(task("写周报", "opus")).orElseThrow();
+
+        assertThat(c.by()).isEqualTo(TaskModelChoice.BY_EXPERIMENT);
+        assertThat(c.model()).isEqualTo("sonnet");
+        assertThat(c.reasoning()).contains("对照实验 routing", "变体 B");
+        verify(experiments).saveAssignment(any());
     }
 
     @Test

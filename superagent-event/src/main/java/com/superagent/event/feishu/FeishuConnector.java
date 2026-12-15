@@ -28,7 +28,11 @@ import com.lark.oapi.service.im.v1.model.GetChatReq;
 import com.lark.oapi.service.im.v1.model.GetChatResp;
 import com.lark.oapi.service.im.v1.model.MentionEvent;
 import com.lark.oapi.service.im.v1.model.P2MessageRecalledV1;
+import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
+import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
+import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
+import com.lark.oapi.service.im.v1.model.ReplyMessageResp;
 import com.superagent.core.inbox.EventPriority;
 import com.superagent.core.integration.IntegrationChanged;
 import com.superagent.core.inbox.EventSource;
@@ -125,6 +129,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
     private CompanyService companies; // for the lease retry pass; null in tests
     private EmployeeIdentityService employeeIdentities; // null in tests
     private FileService files; // null in tests: no outbound attachments
+    private com.superagent.event.channel.ChannelReceiptService receipts; // null in tests: reads aren't recorded
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(10)).build();
     private final ScheduledExecutorService leaseTicker = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "feishu-lease");
@@ -201,6 +206,11 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLease(ChannelLeaseService lease) {
         this.lease = lease;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReceipts(com.superagent.event.channel.ChannelReceiptService receipts) {
+        this.receipts = receipts;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -555,13 +565,19 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
         sendNow(conn, openId, text, ChannelOutboxMessage.TEXT);
     }
 
-    private void sendNow(Connection conn, String openId, String text, String format) throws Exception {
+    private String sendNow(Connection conn, String openId, String text, String format) throws Exception {
+        return sendNow(conn, openId, text, format, null);
+    }
+
+    /** With a destination (the message being answered), the reply lands under it; otherwise it is a new message. */
+    private String sendNow(Connection conn, String openId, String text, String format, String destination)
+            throws Exception {
         if (ChannelOutboxMessage.MARKDOWN.equalsIgnoreCase(format)
                 || ChannelOutboxMessage.CARD.equalsIgnoreCase(format)) {
-            sendContent(conn, openId, "interactive", card(text, ChannelOutboxMessage.CARD.equalsIgnoreCase(format)));
-        } else {
-            sendContent(conn, openId, "text", JSON.createObjectNode().put("text", text).toString());
+            return sendContent(conn, openId, "interactive",
+                    card(text, ChannelOutboxMessage.CARD.equalsIgnoreCase(format)), destination);
         }
+        return sendContent(conn, openId, "text", JSON.createObjectNode().put("text", text).toString(), destination);
     }
 
     /** A card: the first line is the title, the body renders as lark_md. */
@@ -584,7 +600,24 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
         return line.isBlank() ? "SuperAgent" : line.strip();
     }
 
-    private void sendContent(Connection conn, String openId, String msgType, String content) throws Exception {
+    private String sendContent(Connection conn, String openId, String msgType, String content) throws Exception {
+        return sendContent(conn, openId, msgType, content, null);
+    }
+
+    /** Answering a message (destination = its message id) replies under it; no destination sends a new message. */
+    private String sendContent(Connection conn, String openId, String msgType, String content, String destination)
+            throws Exception {
+        if (destination != null && !destination.isBlank()) {
+            ReplyMessageResp resp = conn.api.im().message().reply(ReplyMessageReq.newBuilder()
+                    .messageId(destination)
+                    .replyMessageReqBody(ReplyMessageReqBody.newBuilder()
+                            .msgType(msgType).content(content).build())
+                    .build());
+            if (!resp.success()) {
+                throw new IllegalStateException("飞书回复失败：" + resp.getCode() + " " + resp.getMsg());
+            }
+            return resp.getData() == null ? null : resp.getData().getMessageId();
+        }
         CreateMessageResp resp = conn.api.im().message().create(CreateMessageReq.newBuilder()
                 .receiveIdType("open_id")
                 .createMessageReqBody(CreateMessageReqBody.newBuilder()
@@ -593,6 +626,7 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
         if (!resp.success()) {
             throw new IllegalStateException("飞书发送失败：" + resp.getCode() + " " + resp.getMsg());
         }
+        return resp.getData() == null ? null : resp.getData().getMessageId();
     }
 
     /** One Files file: images go as an image message, everything else as a file message. */
@@ -637,12 +671,18 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
 
     @Override
     public void send(ChannelOutboxMessage message) throws ChannelSendException {
+        sendForId(message);
+    }
+
+    /** Sends and returns the id Feishu gave the posted body message, so a later read event can be traced to it. */
+    @Override
+    public String sendForId(ChannelOutboxMessage message) throws ChannelSendException {
         if (ChannelOutboxMessage.EMPLOYEE.equals(message.senderIdentity())) {
             if (!message.attachmentIds().isEmpty()) {
                 throw new ChannelSendException("员工身份暂不支持附件", false);
             }
             sendAsEmployee(message);
-            return;
+            return null;
         }
         Connection conn = connections.get(TenantContext.require());
         if (conn == null) {
@@ -659,12 +699,15 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
             throw new ChannelSendException("该员工还没有关联飞书", false);
         }
         try {
+            String messageId = null;
             if (!message.body().isBlank()) {
-                sendNow(conn, source.ownerExternalId(), message.body(), message.format());
+                messageId = sendNow(conn, source.ownerExternalId(), message.body(), message.format(),
+                        message.destination());
             }
             for (String fileId : message.attachmentIds()) {
                 sendAttachment(conn, message.owner(), source.ownerExternalId(), fileId);
             }
+            return messageId;
         } catch (Exception e) {
             throw new ChannelSendException(e.getMessage(), true);
         }
@@ -683,6 +726,21 @@ public class FeishuConnector implements SmartLifecycle, ChannelConnector, Channe
                     @Override
                     public void handle(P2MessageRecalledV1 event) {
                         work.execute(() -> TenantContext.run(conn.companyId, () -> recalled(event)));
+                    }
+                })
+                .onP2MessageReadV1(new ImService.P2MessageReadV1Handler() {
+                    @Override
+                    public void handle(P2MessageReadV1 event) {
+                        if (receipts == null || event.getEvent() == null) {
+                            return;
+                        }
+                        String[] ids = event.getEvent().getMessageIdList();
+                        if (ids == null || ids.length == 0) {
+                            return;
+                        }
+                        java.util.List<String> read = java.util.Arrays.asList(ids);
+                        work.execute(() -> TenantContext.run(conn.companyId,
+                                () -> receipts.read(EventSource.FEISHU, read)));
                     }
                 })
                 .build();

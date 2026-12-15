@@ -46,6 +46,24 @@ public final class NoticeEvents {
     public record TaskNote(String taskId, String owner, String title, String text) {
     }
 
+    /**
+     * A project task handed to a person moved on: {@code state} is assigned / accepted / blocked / done / rejected
+     * (the task's {@code humanState}, lower case), {@code reason} what they said when they blocked it or turned it
+     * down. {@code owner} is who the work was asked for (the task's creator, the one who dispatched it);
+     * {@code assigneeId} the person on it. A task assigned to someone waits on them; a refusal or a block comes back
+     * to whoever asked.
+     */
+    public record HumanTaskChanged(String taskId, String owner, String title, String assigneeId, String state,
+                                   String reason) {
+    }
+
+    /**
+     * A coding task's delivery stopped for a person to merge it: {@code where} is the branch (or repository) it waits
+     * in. Goes to the person the work was asked for.
+     */
+    public record TaskMergeWaiting(String taskId, String owner, String title, String where) {
+    }
+
     /** The user's SuperAgent proposed a plan ({@code open}) or the plan was approved / replaced. */
     public record PlanChanged(String owner, String planId, String summary, boolean open) {
     }

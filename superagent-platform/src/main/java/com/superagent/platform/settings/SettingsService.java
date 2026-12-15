@@ -284,13 +284,19 @@ public class SettingsService {
         return new com.superagent.api.settings.InboxSettingsDto(
                 com.superagent.core.inbox.InboxSettings.quietMinutes(all),
                 com.superagent.core.inbox.InboxSettings.digestTime(all).toString(),
+                com.superagent.core.inbox.InboxSettings.digestPush(all),
                 com.superagent.core.inbox.InboxSettings.upgradeNotify(all),
                 com.superagent.core.inbox.InboxSettings.upgradeTodo(all),
                 csvList(all, com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS),
                 csvList(all, com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES),
                 com.superagent.core.inbox.InboxSettings.autoTaskMode(all) != null,
+                "create".equals(com.superagent.core.inbox.InboxSettings.autoTaskMode(all)),
                 com.superagent.core.inbox.InboxSettings.autoTaskKeywords(all),
-                com.superagent.core.inbox.InboxSettings.autoTaskMax(all));
+                com.superagent.core.inbox.InboxSettings.autoTaskMax(all),
+                com.superagent.core.inbox.InboxSettings.clusterRetentionDays(all,
+                        com.superagent.core.inbox.InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS),
+                com.superagent.core.inbox.InboxSettings.notificationRetentionDays(all,
+                        com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS));
     }
 
     /**
@@ -310,6 +316,9 @@ public class SettingsService {
             store.put(com.superagent.core.inbox.InboxSettings.DIGEST_TIME,
                     com.superagent.core.inbox.InboxSettings.checkDigestTime(request.digestTime()));
         }
+        if (request.digestPush() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.DIGEST_PUSH, String.valueOf(request.digestPush()));
+        }
         if (request.upgradeNotify() != null) {
             store.put(com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY, String.valueOf(request.upgradeNotify()));
         }
@@ -322,8 +331,11 @@ public class SettingsService {
         if (request.blockedSources() != null) {
             store.put(com.superagent.core.inbox.InboxSettings.BLOCKED_SOURCES, joined(request.blockedSources()));
         }
-        if (request.autoTask() != null) {
-            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK, request.autoTask() ? "propose" : "off");
+        if (request.autoTask() != null || request.autoTaskCreate() != null) {
+            boolean create = Boolean.TRUE.equals(request.autoTaskCreate());
+            boolean propose = request.autoTask() != null ? request.autoTask() : !create;
+            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK,
+                    create ? "create" : propose ? "propose" : "off");
         }
         if (request.autoTaskKeywords() != null) {
             store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_KEYWORDS, joined(request.autoTaskKeywords()));
@@ -334,6 +346,20 @@ public class SettingsService {
                 throw new IllegalArgumentException("每天最多提议数量要在 1 到 50 之间");
             }
             store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_MAX, String.valueOf(max));
+        }
+        if (request.clusterRetentionDays() != null) {
+            int days = request.clusterRetentionDays();
+            if (days < 0 || days > 3650) {
+                throw new IllegalArgumentException("事件保留天数要在 0 到 3650 之间（0 表示永久保留）");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.CLUSTER_RETENTION_DAYS, String.valueOf(days));
+        }
+        if (request.notificationRetentionDays() != null) {
+            int days = request.notificationRetentionDays();
+            if (days < 0 || days > 3650) {
+                throw new IllegalArgumentException("通知保留天数要在 0 到 3650 之间（0 表示永久保留）");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.NOTIFICATION_RETENTION_DAYS, String.valueOf(days));
         }
         diff(actor, "inbox", before, com.superagent.core.inbox.InboxSettings.QUIET_MINUTES,
                 com.superagent.core.inbox.InboxSettings.DIGEST_TIME, com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY,

@@ -134,6 +134,20 @@ async function attachTimings(agentId) {
     btn.addEventListener("click", () => {
       if (detail) { detail.remove(); detail = null; btn.setAttribute("aria-expanded", "false"); return; }
       detail = tmDetail(t);
+      if (t.sessionId && t.messageId) {
+        const xray = document.createElement("button");
+        xray.type = "button";
+        xray.className = "link-btn tm-xray";
+        xray.textContent = L("obs.xrayOpen");
+        const box = document.createElement("div");
+        box.className = "obs-xray";
+        xray.addEventListener("click", () => {
+          xray.remove();
+          detail.appendChild(box);
+          obsShowTraceIn(box, "/trace?id=" + encodeURIComponent("turn:" + t.sessionId + ":" + t.messageId));
+        });
+        detail.appendChild(xray);
+      }
       line.appendChild(detail);
       btn.setAttribute("aria-expanded", "true");
     });

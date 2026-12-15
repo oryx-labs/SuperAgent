@@ -2,6 +2,7 @@ package com.superagent.plugin.coding;
 
 import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.task.TaskSource;
@@ -292,6 +293,8 @@ class CodingHarnessTest {
         @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
         List<String> projectRepos; // null: the task is in no project
         @Override public List<String> projectRepos(Task task) { return projectRepos; }
+        String mergeRole; // the repository's merge policy (null: it asks no one)
+        @Override public String mergeRole(Task task, String repo) { return mergeRole; }
         String requirement; // what the linked requirement says, when the test gives one
         @Override public String requirement(Task task) { return requirement; }
         /** A machine holding the test's repositories (the shared Workers hold none; an employee's own computer will). */
@@ -522,6 +525,61 @@ class CodingHarnessTest {
         assertThat(Path.of(s.dir)).doesNotExist();
         assertThat(git(repo, "branch", "--list", s.branch)).isEmpty();
         assertThat(s.deliveryResult).isEqualTo(git(repo, "rev-parse", "HEAD"));
+    }
+
+    @Test
+    void aRepositoryThatAsksForAPersonStopsBeforeDeliveringUntilThePlatformSaysMerged() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0401-aaaa", repo, "加 hello.txt");
+        Host host = new Host("hello.txt");
+        host.mergeRole = "OWNER_OR_REVIEWER";
+        CodingState s = harness.start(task, new TaskParams(repo.toString(), null, null, null, null, true));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        // Work done, checked and reviewed: it stops for the person instead of merging by itself.
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name());
+        assertThat(host.asks.get(host.asks.size() - 1)).contains("评审队列", "不会合并");
+        assertThat(git(repo, "rev-list", "--count", "HEAD")).isEqualTo("1");
+        assertThat(repo.resolve("hello.txt")).doesNotExist();
+
+        // "继续" is not that person's yes: it stops on the same gate again, and nothing lands.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(git(repo, "rev-list", "--count", "HEAD")).isEqualTo("1");
+
+        // The platform records a reviewer's yes: the delivery goes through.
+        Task merged = task.withMergeState(MergeState.MERGED, Instant.now(), "owner", Instant.now(), "看过了")
+                .withWorkspaceDir(s.dir);
+        harness.drive(new HarnessRun(host, merged, s, "继续", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(Files.readString(repo.resolve("hello.txt"))).isEqualTo("hi\n");
+    }
+
+    @Test
+    void aRejectedDeliveryGoesToTheDeveloperAndThenWaitsForThePersonAgain() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0402-aaaa", repo, "加 hello.txt");
+        Host host = new Host("hello.txt");
+        CodingState s = harness.start(task, new TaskParams(repo.toString(), null, null, null, null, true));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+
+        Task rejected = task.withMergeState(MergeState.REJECTED, Instant.now(), "owner", Instant.now(), "缺测试")
+                .withWorkspaceDir(s.dir);
+        harness.drive(new HarnessRun(host, rejected, s, "缺测试", new Cancellation()));
+
+        // The developer had another round; the work is checked and reviewed again.
+        assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(2);
+        assertThat(s.rounds.get(s.rounds.size() - 1).passed()).isTrue();
+        // A rejection is not an approval: it waits for the person once more, still delivering nothing.
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name());
+        assertThat(git(repo, "rev-list", "--count", "HEAD")).isEqualTo("1");
     }
 
     @Test

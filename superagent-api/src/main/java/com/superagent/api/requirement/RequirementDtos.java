@@ -16,7 +16,16 @@ public final class RequirementDtos {
      */
     public record Card(String key, String label, String title, String status, String priority, List<String> tags,
                        String needsYou, String needsNote, String activity, int tasks, int tasksDone, String origin,
-                       Instant updatedAt, String projectId, String projectName, boolean writable, boolean hasPagePrd) {
+                       Instant updatedAt, String projectId, String projectName, boolean writable, boolean hasPagePrd,
+                       int sortOrder) {
+
+        /** Cards from before ordering existed sort by updatedAt after priority. */
+        public Card(String key, String label, String title, String status, String priority, List<String> tags,
+                    String needsYou, String needsNote, String activity, int tasks, int tasksDone, String origin,
+                    Instant updatedAt, String projectId, String projectName, boolean writable, boolean hasPagePrd) {
+            this(key, label, title, status, priority, tags, needsYou, needsNote, activity, tasks, tasksDone, origin,
+                    updatedAt, projectId, projectName, writable, hasPagePrd, 0);
+        }
     }
 
     /**
@@ -55,7 +64,12 @@ public final class RequirementDtos {
     }
 
     /** Only the fields given change; {@code tags} replaces the person-set tags. */
-    public record Update(String title, String description, String pagePrd, String priority, List<String> tags) {
+    public record Update(String title, String description, String pagePrd, String priority, List<String> tags,
+                         Integer sortOrder) {
+
+        public Update(String title, String description, String pagePrd, String priority, List<String> tags) {
+            this(title, description, pagePrd, priority, tags, null);
+        }
     }
 
     /** approve / reject / done / not-done / continue / reopen / park / resume, with an optional note. */

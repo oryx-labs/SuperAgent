@@ -42,12 +42,15 @@
     <module>superagent-skills</module>
     <module>superagent-worktypes</module>
     <module>superagent-files</module>
+    <module>superagent-knowledge</module>
     <module>superagent-project</module>
     <module>superagent-glossary</module>
     <module>superagent-cost</module>
     <module>superagent-gateway</module>
     <module>superagent-docs</module>
     <module>superagent-media</module>
+    <module>superagent-notify</module>
+    <module>superagent-observability</module>
     <module>superagent-requirement</module>
     <module>superagent-agent</module>
     <module>superagent-task</module>
@@ -163,6 +166,11 @@
       </dependency>
       <dependency>
         <groupId>com.superagent</groupId>
+        <artifactId>superagent-knowledge</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
         <artifactId>superagent-project</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -226,6 +234,16 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-event</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-notify</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-observability</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

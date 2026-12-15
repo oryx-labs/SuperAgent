@@ -441,16 +441,27 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s4">
     <h2><span class="num">4</span>总体架构</h2>
     <div class="stack-text prose">
-      <p>链路上永远只有一个形态：<b>Worker / Runtime → 平台网关 → 上游</b>。上游可以是厂商直连，也可以是公司自己的 LLM 网关；平台网关始终在最前面，负责身份、路由、配额、记账与审计。</p>
+      <p>网关有两种形态，由公司选择，对 Worker / Runtime / CLI 完全一样：<b>内置网关</b>（平台签发每个人的 key，Worker 调内置网关，内置网关注入公司的厂商 Key）或<b>公司自己的网关</b>（公司签发 key，Worker 直接调公司网关，平台不再持有厂商 Key）。</p>
+    </div>
+    <div class="stack-text prose">
+      <p><b>已定的方向</b>（按人固定 key，网关可选）：</p>
+      <ul>
+        <li><b>一人一把 key</b>：<code>company + user</code> 维度，默认长期不变；轮换由平台的一套策略处理，具体规则后续完善。用户视角只有一把 key，区别只在谁签发、走哪个通道。</li>
+        <li><b>网关可选</b>：公司有内部网关就配公司网关；没有就用内置网关。配置好就定下来，<b>不静默回退</b>，切换必须主动操作。</li>
+        <li><b>公司网关签发 key</b>：公司已有网关时，可以自己签发 key，也可以授权平台代发；调用直接走公司网关。</li>
+        <li><b>限流在网关</b>：请求频率、并发、公司侧的配额由网关自己完成，平台不参与；平台只保留内部能看到的用量信息。</li>
+        <li><b>模型列表</b>：走公司网关时，可用模型直接从公司网关获取，不再从平台 <code>models</code> 目录取；走内置网关时仍用平台目录。模型名映射、价格与档位如何对齐，交互待定（见第 17 节）。</li>
+      </ul>
     </div>
     <div class="table-wrap"><table class="comps">
       <thead><tr><th>组件</th><th>职责</th></tr></thead>
       <tbody>
-        <tr><td><b>Worker</b></td><td>启动 CLI 时拿到的只有网关地址和运行令牌；CLI 的 base URL 指向网关</td></tr>
-        <tr><td><b>Runtime</b></td><td>拼命令、注入环境变量；不持 Key。小调用（判难度、摘要、需求描述）直接打网关</td></tr>
-        <tr><td><b>平台网关</b></td><td>协议适配、令牌校验、路由、配额、记账、审计；独立部署、多实例、可扩缩</td></tr>
-        <tr><td><b>上游</b></td><td>厂商 API（Anthropic / OpenAI / DeepSeek / GLM / Kimi / Qwen / Gemini…），或公司的内部网关</td></tr>
-        <tr><td><b>管理面</b></td><td>Provider、Key、路由、配额、令牌、健康检查的配置与展示</td></tr>
+        <tr><td><b>Worker</b></td><td>启动 CLI 时拿到的只有网关地址和这个人的 key（内置网关下目前是运行令牌）；CLI 的 base URL 指向网关</td></tr>
+        <tr><td><b>Runtime</b></td><td>拼命令、注入环境变量；不持厂商 Key。小调用（判难度、摘要、需求描述）直接打网关</td></tr>
+        <tr><td><b>内置网关</b></td><td>协议适配、key 校验、路由、记账、审计；独立部署、多实例、可扩缩</td></tr>
+        <tr><td><b>公司网关</b></td><td>公司自己的模型出口：签发 key、管可用模型与限流；平台只保留身份与内部用量视图</td></tr>
+        <tr><td><b>上游</b></td><td>厂商 API（Anthropic / OpenAI / DeepSeek / GLM / Kimi / Qwen / Gemini…），内置网关下也可以是公司的内部网关</td></tr>
+        <tr><td><b>管理面</b></td><td>网关模式、地址、key 签发方式、模型来源、路由与展示的配置</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
@@ -503,6 +514,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>项</th><th>设计</th></tr></thead>
       <tbody>
         <tr><td>令牌形态</td><td>短期 bearer token，绑定（公司、用户、Agent、运行 id、可用模型、过期时间）</td></tr>
+        <tr><td>Key（已定方向）</td><td>每个人一把固定 key（<code>company + user</code>），由签发方决定：内置网关签发，或公司网关签发；默认不变，轮换策略后续完善。运行令牌是内置网关当前的实现形态，落地时与人员 key 叠加：key 认人，令牌认这次运行。</td></tr>
         <tr><td>签发</td><td>控制面在派发运行或启动 Worker 时签发；Worker 不自己生成</td></tr>
         <tr><td>校验</td><td>网关按令牌解析租户与范围，拒绝跨公司、跨模型、过期、已吊销的请求；不信任客户端传来的 company id</td></tr>
         <tr><td>吊销</td><td>运行结束、任务取消、Worker 下线即吊销；令牌表带状态</td></tr>
@@ -540,13 +552,16 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s9">
     <h2><span class="num">9</span>公司已有内部网关</h2>
     <div class="stack-text prose">
-      <p>公司已经有一个 LLM 网关时，<b>平台网关仍然在它前面</b>，公司网关作为一种上游类型接入。链路上多一跳，换来的是平台这一侧的身份、配额、记账、审计和路由不变，公司侧继续管它自己的模型准入与合规。</p>
+      <p>公司已有网关时有两种接法，由公司选择：<b>作为上游</b>（平台网关在前，保留平台的身份、配额与审计，见下表前半）；<b>作为出口</b>（已定方向：公司签发 key，Worker 直接调公司网关，平台只保留身份、可用模型与内部用量视图）。两种接法都<b>不静默回退</b>，配置好就固定，切换由管理员主动操作。</p>
       <p><b>接入要点</b>：</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>做法</th></tr></thead>
       <tbody>
-        <tr><td>地址与认证</td><td>上游配置里填公司网关的 base URL 与凭据（公司签发的 token 或 mTLS），密钥加密存在平台网关</td></tr>
+        <tr><td>地址与认证</td><td>入站模式填公司网关的 base URL 与凭据（公司签发的 token 或 mTLS），密钥加密存在平台网关；直连模式由公司签发每个人的 key，Worker 直接持有</td></tr>
+        <tr><td>模型列表</td><td>直连模式下可用模型直接从公司网关获取，不再从平台 <code>models</code> 目录取；平台按公司存一份同步清单，只用于展示与选型</td></tr>
+        <tr><td>限流</td><td>由公司网关自己完成，平台不参与</td></tr>
+        <tr><td>用量</td><td>平台只取内部能看到的用量信息，不重复记账；公司网关不回传的部分标注来源</td></tr>
         <tr><td>身份传递</td><td>转发时带上公司、用户、运行标识的头（公司网关支持就透传，不支持就只带公司令牌）；不把平台内部信息带出去</td></tr>
         <tr><td>模型映射</td><td>平台模型名与公司网关的模型名做映射；公司网关有而平台没有的模型，按公司策略放开</td></tr>
         <tr><td>协议差异</td><td>公司网关只支持 OpenAI 协议时，Anthropic 入口在平台网关里翻译；只支持非流式时，对 CLI 退化为非流式或分块模拟</td></tr>
@@ -685,7 +700,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <li><b>重复计量</b>：平台和公司网关各记一套，口径可能不一致；以一方为准并标注来源。</li>
         <li><b>协议漂移</b>：厂商接口会变，适配层要能单独升级；CLI 版本与网关版本要解耦。</li>
         <li><b>大请求与长连接</b>：长上下文、长时间流式对连接数和内存有要求，要限流与隔离。</li>
-        <li><b>待定</b>：令牌的粒度（运行级还是任务级）；公司网关是否强制、以及它与平台配额的优先级；语音转写的流式协议怎么统一。</li>
+        <li><b>待定</b>：key 轮换的具体策略；公司网关模式下的模型目录与定价交互（模型名以网关为准，价格 / 档位 / 能力如何补齐，缺价格时是否只记用量不算金额）；公司网关与平台配额同时存在时以谁为准。</li>
       </ul>
     </div>
   </section>

@@ -121,6 +121,21 @@ public class ProxyConfirmService implements ProxyConfirmGate {
         return rule(owner, pid);
     }
 
+    /**
+     * Turns every rule of this owner off, global and per project: one click stops all automated advancement. The
+     * per-project rules keep their ticks, so turning the global switch back on does not quietly re-enable the
+     * projects too — the person opens them again where they turned them on.
+     */
+    public ProxyConfirmDtos.RuleDto stopAll(String owner) {
+        ProxyConfirmDtos.RuleDto global = save(owner, null, new ProxyConfirmDtos.SaveRule(false, null));
+        for (ProxyConfirmRule r : store.rules(owner)) {
+            if (!ProxyConfirmRule.GLOBAL.equals(r.projectId()) && r.enabled()) {
+                store.saveRule(new ProxyConfirmRule(owner, r.projectId(), false, r.types(), Instant.now()));
+            }
+        }
+        return global;
+    }
+
     private String scope(String owner, String projectId) {
         if (projectId == null || projectId.isBlank()) {
             return ProxyConfirmRule.GLOBAL;

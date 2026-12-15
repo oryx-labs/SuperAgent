@@ -171,11 +171,11 @@ function mpRow(m, def) {
     keys.className = "mt-keys";
     keys.textContent = L("mp.keysCount", { n: m.keys.length });
     keys.title = m.keys.join("、");
-    keys.addEventListener("click", () => openModelDetail(m));
+    keys.addEventListener("click", () => openPriceDetail(m));
     name.appendChild(keys);
   }
   id.style.cursor = "pointer";
-  id.addEventListener("click", () => openModelDetail(m));
+  id.addEventListener("click", () => openPriceDetail(m));
   if (m.id === def) {
     const tag = document.createElement("span");
     tag.className = "mt-use";
@@ -273,7 +273,7 @@ function mpRow(m, def) {
   tr.classList.add("is-clickable");
   tr.addEventListener("click", e => {
     if (e.target.closest("button, select, input, a, label, .mt-select")) return;
-    openModelDetail(m);
+    openPriceDetail(m);
   });
   return tr;
 }
@@ -452,7 +452,7 @@ const mpd = {
 };
 let mpDetail = null;
 
-function openModelDetail(m) {
+function openPriceDetail(m) {
   if (currentView === "model-prices") setDetailHash("model-prices", m.id);
   mpDetail = m;
   mpd.drawer.hidden = false;
@@ -466,9 +466,9 @@ function closeModelDetail() {
 }
 
 /** Opens one by id after a refresh: the overview the page just read has it. */
-function openModelDetailById(id) {
+function openPriceDetailById(id) {
   const m = ((mpView && mpView.models) || []).find(x => x.id === id);
-  if (m) openModelDetail(m);
+  if (m) openPriceDetail(m);
 }
 function renderModelDetail() {
   const m = mpDetail;

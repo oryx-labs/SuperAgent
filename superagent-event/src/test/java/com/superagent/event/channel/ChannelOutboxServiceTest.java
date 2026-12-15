@@ -176,6 +176,18 @@ class ChannelOutboxServiceTest {
     }
 
     @Test
+    void aReplyKeepsItsDestinationThroughTheQueue() {
+        ChannelOutboxMessage m = service.enqueue("u1", "feishu", "已收到", ChannelSendOrigin.PASSIVE_REPLY, false,
+                null, ChannelOutboxMessage.TEXT, ChannelOutboxMessage.BOT, null, "1699999.000200");
+
+        service.tick(Instant.now());
+
+        assertThat(rows.get(m.id()).status()).isEqualTo(ChannelOutboxMessage.SENT);
+        assertThat(sender.sent.destination()).isEqualTo("1699999.000200");
+        assertThat(rows.get(m.id()).destination()).isEqualTo("1699999.000200");
+    }
+
+    @Test
     void aQueuedNotificationSettlesItsLogRow() {
         Map<String, com.superagent.core.notify.NotificationLog> log = new ConcurrentHashMap<>();
         com.superagent.core.notify.NotificationLog row =

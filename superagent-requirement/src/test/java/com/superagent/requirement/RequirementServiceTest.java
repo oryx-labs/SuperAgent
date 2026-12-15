@@ -86,6 +86,24 @@ class RequirementServiceTest {
     }
 
     @Test
+    void orderWithinAPriorityFollowsSortOrder() {
+        var projects = mock(ProjectAccess.class);
+        when(projects.member("p1", "ada")).thenReturn(true);
+        service.setProjects(projects);
+
+        write("p1", "一", false, List.of());
+        write("p1", "二", false, List.of());
+        service.update("p1", "#1", "ada", "ada", new RequirementDtos.Update(null, null, null, null, null, 1));
+        service.update("p1", "#2", "ada", "ada", new RequirementDtos.Update(null, null, null, null, null, 5));
+        assertThat(service.board("p1", "ada").cards()).extracting(RequirementDtos.Card::key)
+                .containsExactly("1", "2");
+
+        service.update("p1", "#2", "ada", "ada", new RequirementDtos.Update(null, null, null, null, null, 0));
+        assertThat(service.board("p1", "ada").cards()).extracting(RequirementDtos.Card::key)
+                .containsExactly("2", "1");
+    }
+
+    @Test
     void poolUsesItsOwnCompanyNumberingAndPermissions() {
         var projects = mock(ProjectAccess.class);
         when(projects.member("p1", "ada")).thenReturn(true);

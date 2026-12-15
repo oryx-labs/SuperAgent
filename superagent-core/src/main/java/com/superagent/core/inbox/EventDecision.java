@@ -21,6 +21,10 @@ public record EventDecision(
     public static final String IGNORE = "ignore";
     public static final String RECORD = "record";
     public static final String NOTIFY = "notify";
+    public static final String TODO = "todo";
+    public static final String REQUIREMENT = "requirement";
+    public static final String TASK = "task";
+    public static final String PROPOSE = "propose";
     public static final String BY_RULE = "rule";
     public static final String BY_MODEL = "model";
     public static final String BY_HUMAN = "human";

@@ -1,6 +1,9 @@
 package com.superagent.storage.jdbc;
 
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskSource;
 import com.superagent.core.task.TaskStatus;
@@ -57,7 +60,15 @@ abstract class AbstractJdbcTaskStore implements TaskStore {
             instant(rs, "started_at"),
             instant(rs, "finished_at"),
             instant(rs, "updated_at"),
-            emptyToNull(rs.getString("tier")));
+            emptyToNull(rs.getString("tier")),
+            AssigneeType.valueOf(rs.getString("assignee_type")),
+            emptyToNull(rs.getString("assignee_user_id")),
+            rs.getString("human_state") == null ? null : HumanTaskState.valueOf(rs.getString("human_state")),
+            MergeState.valueOf(rs.getString("merge_state")),
+            instant(rs, "merge_requested_at"),
+            emptyToNull(rs.getString("merged_by")),
+            instant(rs, "merged_at"),
+            emptyToNull(rs.getString("merge_note")));
 
     @Override
     public List<Task> listTasks() {
@@ -74,18 +85,21 @@ abstract class AbstractJdbcTaskStore implements TaskStore {
 
     protected static final String COLUMNS =
             "(company_id, id, title, brief, source, repo, branch, flow, status, progress, spend, model, agent_type, "
-                    + "workspace_dir, created_by, error, created_at, started_at, finished_at, updated_at, tier)";
+                    + "workspace_dir, created_by, error, created_at, started_at, finished_at, updated_at, tier, "
+                    + "assignee_type, assignee_user_id, human_state, merge_state, merge_requested_at, merged_by, merged_at, merge_note)";
 
     protected Object[] params(Task t) {
         return new Object[]{
                 TenantSchema.company(), t.id(), t.title(), nn(t.brief()), t.source().name(), nn(t.repo()), nn(t.branch()), nn(t.flow()),
                 t.status().name(), t.progress(), t.spend() == null ? BigDecimal.ZERO : t.spend(),
                 nn(t.model()), t.agentType().name(), nn(t.workspaceDir()), nn(t.createdBy()), nn(t.error()),
-                utc(t.createdAt()), utc(t.startedAt()), utc(t.finishedAt()), utc(t.updatedAt()), nn(t.tier())};
+                utc(t.createdAt()), utc(t.startedAt()), utc(t.finishedAt()), utc(t.updatedAt()), nn(t.tier()),
+                t.assigneeType().name(), t.assigneeUserId(), t.humanState() == null ? null : t.humanState().name(),
+                t.mergeState().name(), utc(t.mergeRequestedAt()), t.mergedBy(), utc(t.mergedAt()), t.mergeNote()};
     }
 
     protected void insert(Task t) {
-        jdbc.update("INSERT INTO task " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        jdbc.update("INSERT INTO task " + COLUMNS + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params(t));
     }
 

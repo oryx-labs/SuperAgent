@@ -1,5 +1,6 @@
 package com.superagent.plugin.coding;
 
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskModelChoice;
 import com.superagent.runtime.cli.CliPaths;
@@ -254,6 +255,7 @@ public class CodingHarness implements TaskHarness {
         s.repo = task.repo() == null ? null : task.repo().strip();
         s.mode = Workspace.isRemote(s.repo) ? "remote" : "local";
         s.delivery = delivery(params.delivery(), s.mode);
+        s.humanMerge = params.humanMerge();
         return s;
     }
 
@@ -869,6 +871,8 @@ public class CodingHarness implements TaskHarness {
         }
         s.findings = findings;
         HarnessState.ReviewRound round = record(s, REVIEW, look, r.verdict(), passed, findings, s.criteria, ruled);
+        run.host().quality(run.task(), com.superagent.core.observability.QualityType.REVIEW_PASS, passed ? 1 : 0,
+                "CODING_REVIEW");
         s.reviewedSha = passed ? null : ws.head(s);
         if (passed) {
             run.done(step, "第 " + s.loopRound + " 轮通过：" + s.criteria.stream().filter(HarnessState.Criterion::met).count()
@@ -1091,9 +1095,26 @@ public class CodingHarness implements TaskHarness {
     /**
      * Merges or pushes. A reply to a stop here is acted on: "继续" tries again (the user cleared what was in the way);
      * anything else is their word on the conflicts, for the resolver.
+     *
+     * <p>Where the repository asks a person to merge, nothing lands until the platform says they did
+     * ({@code mergeState} MERGED): a task sent back (REJECTED) goes to the developer first, and a reply alone never
+     * takes the place of that decision.
      */
     private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) throws IOException {
         CodingState s = st(run);
+        if (humanMerge(run)) {
+            MergeState decided = run.task().mergeState();
+            if (decided == MergeState.REJECTED && answer != null) {
+                redo(run, step, ws, blank(run.task().mergeNote()) == null ? answer : run.task().mergeNote());
+                return;
+            }
+            if (decided != MergeState.MERGED) {
+                // A reply here is not that person's yes; saying so again is news, so it is asked again.
+                run.waitFor(step, mergeAsk(s) + (answer == null ? "" : "\n\n你刚才的回复不算确认：要由评审人确认后才能交付。"),
+                        com.superagent.core.advancement.WaitKind.MERGE_APPROVAL, null);
+                return;
+            }
+        }
         if (answer != null) {
             // A terse, unambiguous confirmation doesn't need a model turn; anything else goes to the developer,
             // which answers in its own words and names the action. The platform still performs the merge.
@@ -1214,6 +1235,35 @@ public class CodingHarness implements TaskHarness {
         run.done(step, s.deliveryNote);
         run.note("✅ " + s.deliveryNote);
         run.finish(output(run.task(), s));
+    }
+
+    /**
+     * Whether delivery waits for a person: the repository asks for it now (the platform's word), or it did when the
+     * task was set up. Once on it stays on: a policy taken away mid-flight never makes a task deliver by itself.
+     */
+    private static boolean humanMerge(HarnessRun run) {
+        CodingState s = st(run);
+        s.humanMerge = s.humanMerge || run.host().mergeRole(run.task(), s.repo) != null;
+        return s.humanMerge;
+    }
+
+    /** Why delivery stops: nothing lands until the project's owner or a reviewer has looked at it. */
+    private static String mergeAsk(CodingState s) {
+        boolean pr = !(s.delivery.equals("merge") && s.mode.equals("local")); // a remote one is pushed and opened as a PR
+        return "交付前等人确认：这个仓库要求由项目负责人或评审人确认后才" + (pr ? "推送分支、开 PR。" : "合并。")
+                + "\n\n**工作分支**：" + s.branch + " → " + s.deliveryBranch()
+                + "\n验证和独立审查都已通过，改动在工作分支上，还没有" + (pr ? "推送。" : "合并。")
+                + "\n\n👉 下一步：由负责人在项目的评审队列里确认合并，或退回并说明要改什么。在这里直接回复「继续」不会合并。";
+    }
+
+    /** The person sent the delivery back: the developer fixes what they said, then verify, review and the gate again. */
+    private void redo(HarnessRun run, HarnessState.Step step, Workspace ws, String why) {
+        CodingState s = st(run);
+        s.loopBase = s.reviews.size(); // the stop rules count afresh
+        s.spendBase = run.host().spend(run.task()).doubleValue();
+        run.begin(step, "按评审意见返工");
+        run.tell("合并被退回，按评审意见返工：" + firstLine(why));
+        fix(run, ws, List.of(new HarnessState.Finding("high", "评审退回：" + why, null, "open", "MRG")), "评审退回", null);
     }
 
     /** Whether a reply lets the task go on as it proposed, wherever it stopped. */

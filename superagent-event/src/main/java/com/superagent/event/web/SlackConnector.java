@@ -133,10 +133,13 @@ public class SlackConnector extends WebChannelConnector {
         }
         EventSource source = linkOf(message, "slack");
         try {
-            String payload = JSON.createObjectNode().put("channel", source.ownerExternalId())
-                    .put("text", message.body()).toString();
+            var payload = JSON.createObjectNode().put("channel", source.ownerExternalId())
+                    .put("text", message.body());
+            if (message.destination() != null) {
+                payload.put("thread_ts", message.destination()); // answer inside the thread it came from
+            }
             HttpResponse<String> r = postJson("https://slack.com/api/chat.postMessage",
-                    "Bearer " + config("botToken"), payload);
+                    "Bearer " + config("botToken"), payload.toString());
             if (r.statusCode() >= 300 || !JSON.readTree(bodyOf(r)).path("ok").asBoolean(false)) {
                 throw new ChannelSendException("Slack 发送失败：" + bodyOf(r), true);
             }

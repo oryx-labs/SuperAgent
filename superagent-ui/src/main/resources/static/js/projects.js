@@ -17,6 +17,11 @@ Object.assign(api, {
   archiveProject: id => kbPost("/api/v1/projects/" + id + "/archive", {}),
   reopenProject: id => kbPost("/api/v1/projects/" + id + "/reopen", {}),
   addProjectMembers: (id, usernames) => kbPost("/api/v1/projects/" + id + "/members", { usernames }),
+  /** member or reviewer: a reviewer may merge the project's coding deliveries. */
+  setProjectMemberRole: (id, username, role) => fetch("/api/v1/projects/" + id + "/members/"
+    + encodeURIComponent(username) + "/role", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }),
+  }).then(kbJson),
   removeProjectMember: (id, username) => fetch("/api/v1/projects/" + id + "/members/" + encodeURIComponent(username),
     { method: "DELETE" }).then(kbJson),
   projectTasks: id => fetch("/api/v1/tasks?page=1&size=100&project=" + encodeURIComponent(id)).then(kbJson),
@@ -106,6 +111,9 @@ let pjTasks = [];         // its tasks (the panel, the sidebar and the search us
 let pjAutoTaskIds = new Set(); // its tasks that automations started (they place an automation in the project)
 let pjPanelTab = remembered("superagent.projects.tab", "tasks");
 let pjArchivedOpen = false;
+let pjMineCount = 0;      // the "my tasks" badge: what this project assigned to this person
+let pjReviewCount = 0;    // the "review queue" badge: deliveries waiting for a merge
+let pjCountsFor = null;   // the project those two were counted for
 let pjAgentBeforeProjects = null; // the agent open on the Chat page, given back when leaving this page
 let projOpen = null;      // the project in the settings dialog
 let projTab = "agents";
@@ -270,15 +278,22 @@ async function openProject(p) {
   renderProjectHead(p);
   renderProjectSide();
   const chatReady = pjBindChat(p); // its conversation, once loaded (undefined: no chat here)
-  const page = await api.projectTasks(p.id).catch(() => null);
+  await pjLoadTasks(p);
   await chatReady;
   if (!pjCurrent || pjCurrent.id !== p.id) return;
-  const all = (page && page.items) || [];
-  pjTasks = all.filter(t => t.source !== "automation"); // an automation's tasks are in its runs, not in the project's work
-  pjAutoTaskIds = new Set(all.filter(t => t.source === "automation").map(t => t.id));
   renderProjectSide();
   renderProjectPanel();
   if (projOpen && projOpen.id === p.id && !pjel.settings.hidden) renderProjectSettings(p);
+}
+
+/** Its tasks, read again (the panel, the side list and the tab counts all use them). */
+async function pjLoadTasks(p) {
+  const page = await api.projectTasks(p.id).catch(() => null);
+  if (!pjCurrent || pjCurrent.id !== p.id) return false;
+  const all = (page && page.items) || [];
+  pjTasks = all.filter(t => t.source !== "automation"); // an automation's tasks are in its runs, not in the project's work
+  pjAutoTaskIds = new Set(all.filter(t => t.source === "automation").map(t => t.id));
+  return true;
 }
 
 function renderProjectHead(p) {
@@ -399,14 +414,48 @@ function pjNote(text) {
 async function renderProjectPanel() {
   const p = pjCurrent;
   if (!p) return;
-  pjPaintTabCounts({ tasks: pjTasks.filter(pjNeedsYou).length || pjTasks.length, waiting: pjTasks.filter(pjNeedsYou).length,
-    materials: p.fileCount });
+  // The review queue is the owner's and its reviewers': anyone else has no tab for it.
+  const canReview = pjCanReview(p);
+  const reviewsTab = pjel.panelTabs.querySelector('[data-pjtab="reviews"]');
+  if (reviewsTab) reviewsTab.hidden = !canReview;
+  if (!canReview && pjPanelTab === "reviews") {
+    pjPanelTab = "tasks";
+    remember("superagent.projects.tab", pjPanelTab);
+  }
+  if (pjCountsFor !== p.id) { pjCountsFor = p.id; pjMineCount = 0; pjReviewCount = 0; }
+  pjPaintCounts(p);
   pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === pjPanelTab));
   if (pjPanelTab === "tasks") renderPanelTasks(p);
+  else if (pjPanelTab === "mine") await renderPanelMine(p);
+  else if (pjPanelTab === "reviews") await renderPanelReviews(p);
   else if (pjPanelTab === "requirements") rqMount(pjel.panelBody, p.id);
   else if (pjPanelTab === "outputs") await renderPanelOutputs(p);
   else if (pjPanelTab === "materials") await renderPanelMaterials(p);
   else await renderPanelAutomations(p);
+}
+
+/** Whether this person may merge the project's coding deliveries: its owner, or a member made a reviewer. */
+function pjCanReview(p) {
+  if (p.mine) return true;
+  return (p.members || []).some(m => m.role === "reviewer" && m.username === currentUserId);
+}
+
+/** Every tab's badge, the two that need a request included once the panel has counted them. */
+function pjPaintCounts(p) {
+  pjPaintTabCounts({
+    tasks: pjTasks.filter(pjNeedsYou).length || pjTasks.length,
+    waiting: pjTasks.filter(pjNeedsYou).length,
+    materials: p.fileCount,
+    mine: pjMineCount,
+    reviews: pjReviewCount,
+  });
+}
+
+/** The count a panel tab shows, once its list is known. */
+function pjPaintTabCount(tab, n) {
+  if (tab === "mine") pjMineCount = n;
+  if (tab === "reviews") pjReviewCount = n;
+  if (pjCurrent) pjPaintCounts(pjCurrent);
 }
 
 let pjTaskFilter = "";
@@ -506,6 +555,8 @@ function pjTaskRow(t) {
   st.className = "pj-task__status is-" + t.status;
   st.textContent = TASK_STATUS_LABEL[t.status] || t.status;
   const rest = [t.agentName, t.status === "error" && t.error ? t.error : null,
+    t.assigneeType === "user" ? L("tasks.human.state." + (t.humanState || "assigned")) : null,
+    t.mergeState === "pending" ? L("tasks.merge.pending") : null,
     t.subtasks ? L("proj.subtaskProgress", { done: t.subtasksFinished, n: t.subtasks }) : null].filter(Boolean).join(" · ");
   sub.append(st, document.createTextNode(rest ? " · " + rest : ""));
   main.append(title, sub);
@@ -517,6 +568,117 @@ function pjTaskRow(t) {
   b.addEventListener("click", () => openTaskFromProject(t));
   li.appendChild(b);
   return li;
+}
+
+// ---------- what this person owes the project, and what waits for its reviewers ----------
+
+/** After answering a task or a delivery: the project's tasks are read again, then the panel is drawn from them. */
+function pjAfterAnswer() {
+  const p = pjCurrent;
+  if (!p) return;
+  pjLoadTasks(p).then(() => renderProjectPanel());
+}
+
+/** A panel card for one task that waits on a person: what it is, why it waits, and its answers a caller adds. */
+function pjGateCard(t, chipText, chipClass, extraMeta) {
+  const box = document.createElement("article");
+  box.className = "pj-todo";
+  const head = document.createElement("div");
+  head.className = "pj-todo__top";
+  const chip = document.createElement("span");
+  chip.className = "pj-todo__chip " + chipClass;
+  chip.textContent = chipText;
+  const title = document.createElement("button");
+  title.type = "button";
+  title.className = "pj-todo__title";
+  title.textContent = t.title;
+  title.title = t.title;
+  title.addEventListener("click", () => openTaskFromProject(t));
+  head.append(chip, title);
+  box.appendChild(head);
+  const meta = document.createElement("p");
+  meta.className = "pj-todo__meta";
+  meta.textContent = [extraMeta, t.createdBy ? L("proj.from", { name: personName(t.createdBy) }) : null,
+    pjAgo(t.updatedAt || t.createdAt)].filter(Boolean).join(" · ");
+  box.appendChild(meta);
+  // A refusal or a block keeps its reason in the task's error; a finished one keeps its note there.
+  if (t.error && t.assigneeType === "user") {
+    const why = document.createElement("p");
+    why.className = "pj-todo__why";
+    why.textContent = t.humanState === "done"
+      ? L("tasks.merge.note", { note: t.error }) : L("tasks.human.why", { reason: t.error });
+    box.appendChild(why);
+  }
+  return box;
+}
+
+/** The panel's tab for the tasks this project assigned to this person. */
+async function renderPanelMine(p) {
+  const body = pjel.panelBody;
+  body.replaceChildren(pjNote(L("proj.mineLoading")));
+  const all = await api.myProjectTasks().catch(e => { showToast(e.message, true); return []; });
+  if (!pjCurrent || pjCurrent.id !== p.id || pjPanelTab !== "mine") return;
+  const ids = new Set(pjTasks.map(t => t.id));
+  const mine = (all || []).filter(t => ids.has(t.id));
+  const elsewhere = (all || []).length - mine.length;
+  pjPaintTabCount("mine", mine.length);
+
+  const summary = document.createElement("div");
+  summary.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = mine.length ? L("proj.mineHead", { n: mine.length }) : L("proj.mineHeadNone");
+  const hint = document.createElement("p");
+  hint.textContent = L("proj.mineHint");
+  summary.append(h, hint);
+
+  const list = document.createElement("div");
+  list.className = "pj-todos";
+  mine.forEach(t => {
+    const card = pjGateCard(t, L("tasks.human.state." + (t.humanState || "assigned")),
+      "is-human-" + (t.humanState || "assigned"));
+    const buttons = humanTaskButtons(t, "btn btn--sm", pjAfterAnswer);
+    if (buttons.length) {
+      const row = document.createElement("div");
+      row.className = "pj-todo__actions";
+      row.append(...buttons);
+      card.appendChild(row);
+    }
+    list.appendChild(card);
+  });
+  if (elsewhere > 0) list.appendChild(pjNote(L("proj.mineOthers", { n: elsewhere })));
+  body.replaceChildren(summary, list);
+}
+
+/** The panel's tab for coding deliveries waiting for the owner or a reviewer to merge them. */
+async function renderPanelReviews(p) {
+  const body = pjel.panelBody;
+  body.replaceChildren(pjNote(L("proj.reviewLoading")));
+  let list = [];
+  let error = null;
+  try { list = (await api.projectReviews(p.id)) || []; } catch (e) { error = e.message; }
+  if (!pjCurrent || pjCurrent.id !== p.id || pjPanelTab !== "reviews") return;
+  pjPaintTabCount("reviews", list.length);
+
+  const summary = document.createElement("div");
+  summary.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = list.length ? L("proj.reviewHead", { n: list.length }) : L("proj.reviewHeadNone");
+  const hint = document.createElement("p");
+  hint.textContent = L("proj.reviewHint");
+  summary.append(h, hint);
+
+  const box = document.createElement("div");
+  box.className = "pj-todos";
+  list.forEach(t => {
+    const card = pjGateCard(t, L("tasks.merge.pending"), "is-merge-pending", t.branch);
+    const row = document.createElement("div");
+    row.className = "pj-todo__actions";
+    row.append(...mergeButtons(t, "btn btn--sm", pjAfterAnswer));
+    card.appendChild(row);
+    box.appendChild(card);
+  });
+  if (error) box.appendChild(pjNote(L("proj.reviewNoAccess")));
+  body.replaceChildren(summary, box);
 }
 
 function pjAgo(iso) {
@@ -953,8 +1115,9 @@ function projectRepoRow(r) {
       [L("common.delete"), () => deleteProjectRepo(r), "link-btn--danger"],
     ] : []),
   ];
+  const merge = r.mergeRole ? L("proj.mergeGate", { role: L("proj.mergeRole." + r.mergeRole) }) : null;
   const meta = [r.defaultBranch || L("proj.repoDefaultBranch"), L(r.delivery === "pr" ? "proj.deliveryPr" : "proj.deliveryMerge"),
-    r.myPath ? L("proj.myPath", { path: r.myPath }) : null, projUpdatedBy(r)].filter(Boolean).join(" · ");
+    merge, r.myPath ? L("proj.myPath", { path: r.myPath }) : null, projUpdatedBy(r)].filter(Boolean).join(" · ");
   return projRow(r.name, [r.location, r.purpose].filter(Boolean).join(" — "), meta, actions);
 }
 
@@ -973,6 +1136,9 @@ function editProjectRepo(r) {
     { key: "defaultBranch", label: L("proj.repoBranch"), value: r && r.defaultBranch, ph: "main" },
     { key: "delivery", label: L("proj.repoDelivery"), value: (r && r.delivery) || "merge",
       options: [["merge", L("proj.deliveryMerge")], ["pr", L("proj.deliveryPr")]] },
+    { key: "mergeRole", label: L("proj.repoMergeRole"), value: r ? (r.mergeRole || "") : "OWNER_OR_REVIEWER",
+      options: [["OWNER_OR_REVIEWER", L("proj.mergeOwnerOrReviewer")], ["OWNER", L("proj.mergeOwner")],
+                ["REVIEWER", L("proj.mergeReviewer")], ["", L("proj.mergeOff")]] },
     { key: "purpose", label: L("proj.repoPurpose"), value: r && r.purpose, area: true, ph: L("proj.repoPurposePh") },
   ], body => api.saveProjectRepo(projOpen.id, r && r.id, body));
 }
@@ -1088,7 +1254,7 @@ function openProjectFields(title, fields, save) {
       if (f.max) input.maxLength = f.max;
       if (f.ph) input.placeholder = f.ph;
     }
-    input.value = f.value || (f.options ? f.options[0][0] : "");
+    input.value = f.value !== undefined && f.value !== null ? f.value : (f.options ? f.options[0][0] : "");
     input.required = !!f.required;
     projFieldsInputs[f.key] = input;
     label.append(span, input);
@@ -1115,9 +1281,34 @@ pjel.fieldsForm.addEventListener("submit", async e => {
 });
 
 function projectMemberRow(m) {
-  const actions = projOpen.mine && !m.owner && projOpen.status !== "archived"
-    ? [[L("proj.removeMember"), () => removeProjectMember(m.username), "link-btn--danger"]] : [];
-  return projRow(m.displayName, "", m.owner ? L("proj.ownerTag") : "", actions); // m.username is the user id
+  const open = projOpen.mine && !m.owner && projOpen.status !== "archived";
+  const reviewer = m.role === "reviewer";
+  // Only the owner hands out (or takes back) the reviewers' right to merge.
+  const actions = open ? [
+    [L(reviewer ? "proj.makeMember" : "proj.makeReviewer"), () => setProjectMemberRole(m)],
+    [L("proj.removeMember"), () => removeProjectMember(m.username), "link-btn--danger"],
+  ] : [];
+  // m.username is the user id.
+  return projRow(m.displayName, "", m.owner ? L("proj.ownerTag") : L("proj.role." + (m.role || "member")), actions);
+}
+
+/** Makes the member a reviewer, or a plain member again: a reviewer may merge the project's code. */
+async function setProjectMemberRole(m) {
+  const reviewer = m.role === "reviewer";
+  if (!reviewer && !(await uiConfirm({
+    tone: "warn",
+    title: L("proj.makeReviewerTitle", { name: m.displayName }),
+    note: L("proj.makeReviewerBody"),
+    confirmText: L("proj.makeReviewer"),
+  }))) return;
+  try {
+    await api.setProjectMemberRole(projOpen.id, m.username, reviewer ? "MEMBER" : "REVIEWER");
+  } catch (e) {
+    showToast(e.message, true);
+    return;
+  }
+  showToast(L("proj.roleChanged"));
+  await reloadOpenProject();
 }
 
 async function removeProjectMember(username) {

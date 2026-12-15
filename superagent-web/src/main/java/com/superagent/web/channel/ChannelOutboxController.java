@@ -72,7 +72,8 @@ public class ChannelOutboxController {
                 ? requested : ChannelOutboxMessage.TEXT;
         ChannelOutboxMessage message = outbox.enqueue(request.owner().strip(), request.channel().strip(),
                 request.text() == null ? "" : request.text(), ChannelSendOrigin.PROACTIVE, true, null,
-                format, senderIdentity, blank(attachments) ? null : attachments);
+                format, senderIdentity, blank(attachments) ? null : attachments,
+                blank(request.destination()) ? null : request.destination().strip());
         return ApiResponse.ok(message);
     }
 

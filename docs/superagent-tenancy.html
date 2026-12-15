@@ -462,7 +462,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>待处理名单与单个/全部激活</td><td><span class="st st-done">已实现</span></td><td><code>OrgPendingService</code> + 组织页「待处理」标签</td></tr>
         <tr><td>冲突检测与冲突列表</td><td><span class="st st-done">已实现</span></td><td><code>org_sync_conflict</code>：同名、手机号不一致、上级缺失、部门缺失；组织页「冲突」标签可绑定账号或忽略</td></tr>
         <tr><td>Webhook 增量同步</td><td><span class="st st-done">已实现</span></td><td><code>/api/v1/org-sync/callback/&lt;provider&gt;/&lt;company&gt;</code>：飞书 token、企微/钉钉签名校验，事件 id 幂等，一分钟防抖触发同步</td></tr>
-        <tr><td>失败退避、重试与告警</td><td><span class="st st-done">已实现</span></td><td>失败后 1/5 分钟各重试一次，再失败交回每小时全量；组织页显示失败原因、下次重试与「自动重试已暂停」；告警仍是页面提示，没有外发通知</td></tr>
+        <tr><td>失败退避、重试与告警</td><td><span class="st st-done">已实现</span></td><td>失败后 1/5 分钟各重试一次，再失败交回每小时全量；组织页显示失败原因、下次重试与「自动重试已暂停」；组织同步失败仍只写页面提示；统一告警与通知已具备外发能力，把这项接进去属于后续</td></tr>
         <tr><td>离职停用</td><td><span class="st st-done">已实现</span></td><td>同步停用并发布 <code>EmployeeLeft</code>：名下工作交给直属上级（无上级交公司所有者），会话与令牌吊销，写入交接记录</td></tr>
         <tr><td>切换 AUTO / MANUAL 的覆盖提示</td><td><span class="st st-done">已实现</span></td><td>切换时二次确认，说明只读化与覆盖范围</td></tr>
         <tr><td>部门可见性、外部协作者（guest）</td><td><span class="st st-part">部分</span></td><td>项目可指定可见部门（只读可达）；<code>GUEST</code> 角色只能访问受邀项目及其文件/任务；文件与需求尚未按部门限定</td></tr>

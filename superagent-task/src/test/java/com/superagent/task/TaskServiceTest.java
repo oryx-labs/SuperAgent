@@ -17,11 +17,21 @@ import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.ChatSession;
 import com.superagent.core.chat.ChatStore;
+import com.superagent.core.project.ProjectRepo;
+import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskPhaseStore;
 import com.superagent.core.task.TaskRunState;
 import com.superagent.core.task.TaskRunStateStore;
+import com.superagent.core.task.TaskSource;
+import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
+import com.superagent.plugin.api.HarnessRun;
+import com.superagent.plugin.api.HarnessState;
+import com.superagent.plugin.api.TaskHarness;
+import com.superagent.plugin.api.TaskParams;
 import com.superagent.runtime.attachment.ImageAttachmentStore;
 import org.junit.jupiter.api.Test;
 
@@ -444,6 +454,30 @@ class TaskServiceTest {
                 .isInstanceOf(TaskQuestionChangedException.class);
         awaitStatus(tasks, id, "DONE");
         assertThat(service.waitingTasks()).noneMatch(w -> w.task().id().equals(id));
+    }
+
+    @Test
+    void aTaskThatFailedForGoodIsOfferedToSuperAgentAsFailed() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        InMemoryTaskPhaseStore phases = new InMemoryTaskPhaseStore();
+        InMemoryTaskRunStateStore runStates = new InMemoryTaskRunStateStore();
+        TaskService service = new TaskService(tasks, phases, runStates, new InMemoryRunStore(),
+                List.of(new FakeRunner(() -> "done")), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(),
+                "", "", false, 5, "tester", null, null, null, null, null);
+        String id = service.create(brief("Fails for good")).id();
+        awaitStatus(tasks, id, "DONE");
+
+        tasks.save(tasks.findTask(id).orElseThrow()
+                .finished(com.superagent.core.task.TaskStatus.ERROR, 100, "boom"));
+        runStates.save(new TaskRunState(id, null, 5, 5, java.time.Instant.now()));
+
+        var failed = service.failedTasks().stream().filter(w -> w.task().id().equals(id)).findFirst().orElseThrow();
+        assertThat(failed.kind()).isEqualTo(com.superagent.core.advancement.WaitKind.FAILED);
+        assertThat(failed.question().text()).contains("boom").contains("已重试 5 次");
+
+        runStates.save(new TaskRunState(id, null, 0, 1, java.time.Instant.now())); // still inside the retry budget
+        assertThat(service.failedTasks()).noneMatch(w -> w.task().id().equals(id));
     }
 
     @Test

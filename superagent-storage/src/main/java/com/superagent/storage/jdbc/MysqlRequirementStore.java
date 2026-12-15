@@ -38,6 +38,7 @@ public class MysqlRequirementStore implements RequirementStore {
                   description MEDIUMTEXT,
                   page_prd    LONGTEXT,
                   priority    VARCHAR(8)   NOT NULL,
+                  sort_order  INT          NOT NULL DEFAULT 0,
                   status      VARCHAR(16)  NOT NULL,
                   needs_you   VARCHAR(16),
                   needs_note  TEXT,
@@ -63,6 +64,9 @@ public class MysqlRequirementStore implements RequirementStore {
         jdbc.update("UPDATE requirement SET project_id = scope_id WHERE project_id IS NULL AND scope_id <> ''");
         if (!TenantSchema.hasColumn(jdbc, "requirement", "page_prd")) {
             jdbc.execute("ALTER TABLE requirement ADD COLUMN page_prd LONGTEXT");
+        }
+        if (!TenantSchema.hasColumn(jdbc, "requirement", "sort_order")) {
+            jdbc.execute("ALTER TABLE requirement ADD COLUMN sort_order INT NOT NULL DEFAULT 0");
         }
         TenantSchema.create(jdbc, """
                 CREATE TABLE IF NOT EXISTS requirement_pool_sequence (
@@ -95,7 +99,7 @@ public class MysqlRequirementStore implements RequirementStore {
     }
 
     private static final String COLUMNS = "id, project_id, number, title, description, page_prd, priority, status, "
-            + "needs_you, needs_note, approved, origin, owner, created_by, created_at, updated_at";
+            + "needs_you, needs_note, approved, origin, owner, created_by, created_at, updated_at, sort_order";
 
     private static final RowMapper<Requirement> ROW = (rs, i) -> new Requirement(rs.getString("id"),
             rs.getString("project_id"), RequirementSource.BUILTIN, String.valueOf(rs.getInt("number")), rs.getString("title"),
@@ -103,12 +107,20 @@ public class MysqlRequirementStore implements RequirementStore {
             rs.getString("needs_you") == null ? null : NeedsYou.valueOf(rs.getString("needs_you")), rs.getString("needs_note"),
             RequirementPriority.valueOf(rs.getString("priority")), rs.getBoolean("approved"),
             RequirementOrigin.valueOf(rs.getString("origin")), rs.getString("owner"), rs.getString("created_by"), null,
-            List.of(), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
+            List.of(), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(),
+            rs.getInt("sort_order"));
 
     @Override
     public List<Requirement> list(String scopeId) {
         return jdbc.query("SELECT " + COLUMNS + " FROM requirement WHERE company_id = ? AND scope_id = ? AND deleted = FALSE"
-                + " ORDER BY number", ROW, TenantSchema.company(), scopeId);
+                + " ORDER BY CASE priority WHEN 'HIGH' THEN 0 WHEN 'NORMAL' THEN 1 ELSE 2 END, sort_order, number",
+                ROW, TenantSchema.company(), scopeId);
+    }
+
+    @Override
+    public List<Requirement> needingYou(int limit) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM requirement WHERE company_id = ? AND deleted = FALSE"
+                + " AND needs_you IS NOT NULL ORDER BY updated_at LIMIT ?", ROW, TenantSchema.company(), limit);
     }
 
     @Override
@@ -129,18 +141,18 @@ public class MysqlRequirementStore implements RequirementStore {
         int number = Integer.parseInt(r.key());
         Object[] values = {r.title(), r.description(), r.pagePrd(), r.priority().name(), r.status().name(),
                 r.needsYou() == null ? null : r.needsYou().name(), r.needsNote(), r.approved(), r.origin().name(),
-                r.owner(), r.createdBy(), Timestamp.from(r.updatedAt())};
+                r.owner(), r.createdBy(), r.sortOrder(), Timestamp.from(r.updatedAt())};
         int updated = jdbc.update("UPDATE requirement SET title = ?, description = ?, page_prd = ?, priority = ?, status = ?,"
-                + " needs_you = ?, needs_note = ?, approved = ?, origin = ?, owner = ?, created_by = ?, updated_at = ?"
+                + " needs_you = ?, needs_note = ?, approved = ?, origin = ?, owner = ?, created_by = ?, sort_order = ?, updated_at = ?"
                 + " WHERE company_id = ? AND id = ?", concat(values, company, r.id()));
         if (updated == 0) {
             jdbc.update("INSERT INTO requirement (company_id, id, project_id, scope_id, number, title, description, page_prd, priority,"
-                    + " status, needs_you, needs_note, approved, origin, owner, created_by, deleted, created_at, updated_at)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?)",
+                    + " status, needs_you, needs_note, approved, origin, owner, created_by, sort_order, deleted, created_at, updated_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?)",
                     company, r.id(), r.projectId(), RequirementSource.scopeOf(r.projectId()), number, r.title(), r.description(),
                     r.pagePrd(), r.priority().name(), r.status().name(),
                     r.needsYou() == null ? null : r.needsYou().name(), r.needsNote(), r.approved(), r.origin().name(),
-                    r.owner(), r.createdBy(), Timestamp.from(r.createdAt()), Timestamp.from(r.updatedAt()));
+                    r.owner(), r.createdBy(), r.sortOrder(), Timestamp.from(r.createdAt()), Timestamp.from(r.updatedAt()));
         }
     }
 

@@ -9,7 +9,6 @@ import com.superagent.api.skill.SkillDto;
 import com.superagent.api.superagent.SuperAgentPlanDto;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.SuperAgentWork;
-import com.superagent.core.task.Task;
 import com.superagent.skills.SkillService;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolProvider;
@@ -35,8 +34,8 @@ public class SuperAgentTools implements McpToolProvider {
 
     /** Every tool name, in the order they're listed; the round's CLI allowlist is built from this. */
     static final List<String> NAMES = List.of("list_team", "list_skills", "propose_plan", "hire_member",
-            "update_member", "place_member", "assign_task", "list_assigned_tasks", "list_tasks", "get_task", "reply_task", "get_current_time",
-            SuperAgentTools.TELL_USER);
+            "update_member", "place_member", "assign_task", "assign_human_task", "list_assigned_tasks", "list_tasks",
+            "get_task", "reply_task", "get_current_time", SuperAgentTools.TELL_USER);
 
     /** Background rounds only: posts into the chat. */
     static final String TELL_USER = "tell_user";
@@ -126,6 +125,15 @@ public class SuperAgentTools implements McpToolProvider {
                         field("after", "string", com.superagent.task.TaskWaits.DESCRIPTION),
                         field("run_on", "string", "在哪跑：cloud（云端）或 my_computer（用户自己的电脑）；用户没提就省略，按用户对这个成员的设置")),
                 "member_id", "title", "brief", "kind"));
+        tools.add(tool("assign_human_task", "（用户确认后）把一个任务派给项目里的某个人，由他自己做：他会在「我的项目待办」和待办里看到，"
+                        + "接受、拒绝或标阻塞都会回到你这里。派已有的任务传 task_id；新建任务传项目、标题和说明。"
+                        + "你代表用户派活，所以只有项目负责人派得出去，派不了会报错；派之前把「派给谁、做什么、什么时候要」列给用户确认。",
+                props(field("task_id", "string", "已有的任务 id（还没开始跑的项目任务）；新建任务就不填"),
+                        field("project", "string", "新建任务时：在哪个项目里（项目名或 id）"),
+                        field("title", "string", "新建任务的标题"),
+                        field("brief", "string", "新建任务的说明：做什么、交付物、怎样算完成，越具体越好"),
+                        field("person", "string", "派给谁：用户名或姓名（用 collab_find_people 查）")),
+                "person"));
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
         tools.add(tool("list_tasks", "列出用户的全部任务（不只是你派出的）：状态、进度、代码仓库，以及在等哪些任务完成。建任务前用它查有没有改同一处的任务。", props()));
         tools.add(tool("get_task", "查看一个任务的状态与进度，以及它在等哪些任务。", props(field("id", "string", "任务 id")), "id"));
@@ -203,6 +211,8 @@ public class SuperAgentTools implements McpToolProvider {
                             com.superagent.task.TaskWaits.parse(args), CodeSpec.of(args));
                     yield "已派出任务 " + taskId + "，正在执行。结束后你会收到系统消息。";
                 }
+                case "assign_human_task" -> service.assignHuman(owner, text(args, "task_id"), text(args, "project"),
+                        text(args, "title"), text(args, "brief"), required(args, "person"));
                 case "list_assigned_tasks" -> {
                     List<SuperAgentWork> tracked = service.assigned(owner);
                     if (tracked.isEmpty()) {
@@ -217,23 +227,26 @@ public class SuperAgentTools implements McpToolProvider {
                     yield sb.toString();
                 }
                 case "get_task" -> {
-                    Task t = service.task(owner, required(args, "id"))
-                            .orElseThrow(() -> new IllegalArgumentException("No such task"));
+                    com.superagent.api.task.TaskDto t = service.taskView(owner, required(args, "id"));
                     yield t.title() + " — 状态 " + t.status() + "，进度 " + t.progress() + "%"
                             + (t.repo() != null ? "，仓库 " + t.repo() : "")
                             + (t.error() != null ? "，错误：" + t.error() : "")
-                            + com.superagent.task.TaskWaits.detail(service.taskView(owner, t.id()));
+                            + human(t)
+                            + com.superagent.task.TaskWaits.detail(t);
                 }
                 case "list_tasks" -> {
                     List<com.superagent.api.task.TaskDto> list = service.userTasks(owner);
                     if (list.isEmpty()) {
                         yield "用户当前没有任务。";
                     }
+                    java.util.Map<String, String> projectsOf = service.taskProjects(owner);
                     StringBuilder sb = new StringBuilder("共 " + list.size() + " 个任务：\n");
                     for (com.superagent.api.task.TaskDto t : list) {
                         sb.append("- ").append(t.id()).append(" | ").append(t.title()).append(" | ").append(t.status())
                                 .append(" | ").append(t.progress()).append("%")
                                 .append(t.repo() == null ? "" : " | 仓库 " + t.repo())
+                                .append(projectsOf.get(t.id()) == null ? "" : " | 项目 " + projectsOf.get(t.id()))
+                                .append(human(t))
                                 .append(com.superagent.task.TaskWaits.line(t)).append('\n');
                     }
                     yield sb.toString();
@@ -302,6 +315,35 @@ public class SuperAgentTools implements McpToolProvider {
     private static String oneLine(String s) {
         String flat = s.replaceAll("\\s+", " ").strip();
         return flat.length() <= 160 ? flat : flat.substring(0, 160) + "…";
+    }
+
+    /**
+     * The task's other side, for the task tools: a person's task says who has it and where they stand (a refusal or a
+     * block with its reason), a delivery waiting for its merge says so. Empty for an ordinary agent task.
+     */
+    private String human(com.superagent.api.task.TaskDto t) {
+        StringBuilder sb = new StringBuilder();
+        if ("user".equals(t.assigneeType())) {
+            String who = service.personName(t.assigneeUserId());
+            if (who == null) {
+                who = "这个人";
+            }
+            String reason = t.error() == null ? "" : "：" + t.error();
+            sb.append(switch (t.humanState() == null ? "" : t.humanState()) {
+                case "assigned" -> " | 等人接（已派给 " + who + "）";
+                case "accepted" -> " | " + who + " 已接，正在做";
+                case "blocked" -> " | " + who + " 标了阻塞" + reason + "（处理好后请他继续，或改派别人）";
+                case "rejected" -> " | " + who + " 拒绝了" + reason + "——要换个人派，或调整范围后重新派";
+                case "done" -> " | " + who + " 已完成" + reason;
+                default -> " | 派给人 " + who;
+            });
+        }
+        if ("pending".equals(t.mergeState())) {
+            sb.append(" | 等人合并").append(t.branch() == null ? "" : "（分支 " + t.branch() + "）");
+        } else if ("rejected".equals(t.mergeState())) {
+            sb.append(" | 交付被退回").append(t.mergeNote() == null ? "" : "：" + t.mergeNote());
+        }
+        return sb.toString();
     }
 
     // --- schema helpers ---

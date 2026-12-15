@@ -15,8 +15,16 @@ public enum WaitKind {
     REVIEW_STOPPED,
     /** Something only a person can clear: access, a path, the environment, a merge. The default for any stop not named. */
     BLOCKED,
+    /** The delivery is ready and waits for a person's yes (a repository that asks a person to merge). */
+    MERGE_APPROVAL,
     /** The work failed after its own retries and model upgrades. */
-    FAILED;
+    FAILED,
+    /** A to-do is due, or has been sitting untouched. */
+    DUE,
+    /** Nothing has moved for a while and it waits on a person (an event cluster, a stale item). */
+    STALE,
+    /** A requirement waits for a person to approve it or confirm it is done. */
+    APPROVAL;
 
     /** Answered from the materials, in the person's place. */
     public boolean answerable() {

@@ -8,7 +8,25 @@ import java.util.List;
  * a message that asks for work becomes a task proposal.
  * Null on a save keeps the saved value; blank digest time restores the default.
  */
-public record InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean upgradeNotify, Boolean upgradeTodo,
-                               List<String> blockedKeywords, List<String> blockedSources,
-                               Boolean autoTask, List<String> autoTaskKeywords, Integer autoTaskMax) {
+public record InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean digestPush, Boolean upgradeNotify,
+                               Boolean upgradeTodo, List<String> blockedKeywords, List<String> blockedSources,
+                               Boolean autoTask, Boolean autoTaskCreate, List<String> autoTaskKeywords,
+                               Integer autoTaskMax, Integer clusterRetentionDays, Integer notificationRetentionDays) {
+
+    /** The pre-retention shape, so older callers and tests keep compiling. */
+    public InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean digestPush, Boolean upgradeNotify,
+                            Boolean upgradeTodo, List<String> blockedKeywords, List<String> blockedSources,
+                            Boolean autoTask, Boolean autoTaskCreate, List<String> autoTaskKeywords,
+                            Integer autoTaskMax) {
+        this(quietMinutes, digestTime, digestPush, upgradeNotify, upgradeTodo, blockedKeywords, blockedSources,
+                autoTask, autoTaskCreate, autoTaskKeywords, autoTaskMax, null, null);
+    }
+
+    /** The pre-digest-push shape, so older callers and tests keep compiling. */
+    public InboxSettingsDto(Integer quietMinutes, String digestTime, Boolean upgradeNotify, Boolean upgradeTodo,
+                            List<String> blockedKeywords, List<String> blockedSources, Boolean autoTask,
+                            Boolean autoTaskCreate, List<String> autoTaskKeywords, Integer autoTaskMax) {
+        this(quietMinutes, digestTime, null, upgradeNotify, upgradeTodo, blockedKeywords, blockedSources, autoTask,
+                autoTaskCreate, autoTaskKeywords, autoTaskMax, null, null);
+    }
 }

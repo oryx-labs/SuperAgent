@@ -82,6 +82,25 @@ public class MysqlEventClusterStore implements EventClusterStore {
                 + "ORDER BY last_activity_at DESC LIMIT ?", mapper, TenantSchema.company(), projectId, limit);
     }
 
+    @Override
+    public List<EventCluster> oldBefore(Instant cutoff, int limit) {
+        return jdbc.query("SELECT * FROM event_cluster WHERE company_id = ? AND last_activity_at < ? "
+                + "ORDER BY last_activity_at LIMIT ?", mapper, TenantSchema.company(), utc(cutoff), limit);
+    }
+
+    @Override
+    public List<EventCluster> waitingHumanBefore(Instant cutoff, int limit) {
+        return jdbc.query("SELECT * FROM event_cluster WHERE company_id = ? AND scope = 'user' AND state = 'WAITING_HUMAN' "
+                        + "AND last_activity_at < ? ORDER BY last_activity_at LIMIT ?", mapper, TenantSchema.company(),
+                utc(cutoff), limit);
+    }
+
+    @Override
+    public boolean delete(String id) {
+        return jdbc.update("DELETE FROM event_cluster WHERE company_id = ? AND id = ?",
+                TenantSchema.company(), id) > 0;
+    }
+
     private static LocalDateTime utc(Instant at) {
         return LocalDateTime.ofInstant(at, ZoneOffset.UTC);
     }

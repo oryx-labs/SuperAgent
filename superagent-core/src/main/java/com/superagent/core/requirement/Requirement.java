@@ -8,6 +8,7 @@ import java.util.List;
  * done looks like; there is no separate spec or acceptance list. {@code key} is how people and agents refer to it in
  * its project: the built-in source's number ("12", shown as #12), or an external tool's own key ("PAY-123").
  * {@code id} is the built-in row's id (null for an external one). {@code tags} are filled in by the service.
+ * {@code sortOrder} is where it sits among its project's requirements, ascending.
  */
 public record Requirement(
         String id,
@@ -28,11 +29,21 @@ public record Requirement(
         String externalUrl,
         List<String> tags,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        int sortOrder) {
 
     public Requirement {
         tags = tags == null ? List.of() : List.copyOf(tags);
         priority = priority == null ? RequirementPriority.NORMAL : priority;
+    }
+
+    /** Rows from before ordering existed keep their creation order. */
+    public Requirement(String id, String projectId, String source, String key, String title, String description,
+                       String pagePrd, RequirementStatus status, NeedsYou needsYou, String needsNote,
+                       RequirementPriority priority, boolean approved, RequirementOrigin origin, String owner,
+                       String createdBy, String externalUrl, List<String> tags, Instant createdAt, Instant updatedAt) {
+        this(id, projectId, source, key, title, description, pagePrd, status, needsYou, needsNote, priority, approved,
+                origin, owner, createdBy, externalUrl, tags, createdAt, updatedAt, 0);
     }
 
     /** The project-wide reference other tables key on: {@code <source>:<key>}. */
@@ -53,34 +64,39 @@ public record Requirement(
         return new Requirement(id, projectId, source, key, title, description, pagePrd, next, next == RequirementStatus.DONE
                 || next == RequirementStatus.PARKED ? null : needsYou, next == RequirementStatus.DONE
                 || next == RequirementStatus.PARKED ? null : needsNote, priority, approved, origin, owner, createdBy,
-                externalUrl, tags, createdAt, Instant.now());
+                externalUrl, tags, createdAt, Instant.now(), sortOrder);
     }
 
     public Requirement withNeeds(NeedsYou needs, String note) {
         return new Requirement(id, projectId, source, key, title, description, pagePrd, status, needs, needs == null ? null : note,
-                priority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
+                priority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now(), sortOrder);
     }
 
     public Requirement approve() {
         return new Requirement(id, projectId, source, key, title, description, pagePrd, status,
                 needsYou == NeedsYou.APPROVE ? null : needsYou, needsYou == NeedsYou.APPROVE ? null : needsNote,
-                priority, true, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
+                priority, true, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now(), sortOrder);
     }
 
     public Requirement withContent(String newTitle, String newDescription, RequirementPriority newPriority) {
         return new Requirement(id, projectId, source, key, newTitle, newDescription, pagePrd, status, needsYou, needsNote,
-                newPriority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now());
+                newPriority, approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now(), sortOrder);
     }
 
     /** The page PRD is a HTML style draft shown as a sandboxed preview; blank means there is none. */
     public Requirement withPagePrd(String newPagePrd) {
         return new Requirement(id, projectId, source, key, title, description, newPagePrd == null || newPagePrd.isBlank()
                 ? null : newPagePrd, status, needsYou, needsNote, priority, approved, origin, owner, createdBy,
-                externalUrl, tags, createdAt, Instant.now());
+                externalUrl, tags, createdAt, Instant.now(), sortOrder);
     }
 
     public Requirement withTags(List<String> newTags) {
         return new Requirement(id, projectId, source, key, title, description, pagePrd, status, needsYou, needsNote, priority,
-                approved, origin, owner, createdBy, externalUrl, newTags, createdAt, updatedAt);
+                approved, origin, owner, createdBy, externalUrl, newTags, createdAt, updatedAt, sortOrder);
+    }
+
+    public Requirement withSortOrder(int newOrder) {
+        return new Requirement(id, projectId, source, key, title, description, pagePrd, status, needsYou, needsNote, priority,
+                approved, origin, owner, createdBy, externalUrl, tags, createdAt, Instant.now(), newOrder);
     }
 }

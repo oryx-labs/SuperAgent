@@ -257,6 +257,13 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         this.timings = timings;
     }
 
+    private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing is recorded
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setObservability(com.superagent.core.observability.SpanRecorder observability) {
+        this.observability = observability;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCredentials(CredentialService credentials) {
         this.credentials = credentials;
@@ -880,9 +887,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      */
     /** The CLI a model runs under: a company model's, or {@code local:<cli>}'s own; empty: none that runs here. */
     private Optional<AgentType> cliOf(String model) {
+        // The composer offers what the model list calls usable, so the check here follows the same rule.
         Optional<String> cli = isOwnComputerModel(model)
                 ? Optional.of(com.superagent.api.provider.ChatModelsDto.localCli(model))
-                : providerService.cliFor(model);
+                : (modelRouter == null ? Optional.<String>empty() : modelRouter.cliFor(model))
+                        .or(() -> providerService.cliFor(model));
         return cli.map(AgentType::fromString).filter(runners::containsKey);
     }
 
@@ -1184,7 +1193,10 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             store.appendMessage(new ChatMessage(assistantMessageId, attempt.session().id(),
                     MessageRole.ASSISTANT, storedReply(attempt.text(), attempt.error(), cancellation.isCancelled()), Instant.now()));
             saved = true;
-            saveTiming(emitter, attempt.session().id(), assistantMessageId); // before "done": the page reloads then
+            saveTiming(emitter, attempt.session().id(), assistantMessageId, user, model,
+                    attempt.error() != null && !cancellation.isCancelled() ? com.superagent.core.observability.ObsStatus.ERROR
+                            : cancellation.isCancelled() ? com.superagent.core.observability.ObsStatus.CANCELLED
+                            : com.superagent.core.observability.ObsStatus.OK); // before "done": the page reloads then
             persistSessionUpdate(attempt.session(), agentType, attempt.agentSessionId(), prompt);
             logTurn(agent, model, startedAt, attempt, retried, cancellation.isCancelled());
 
@@ -1205,7 +1217,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (!saved) { // keep the error in the conversation, or reopening it shows nothing went wrong
                 store.appendMessage(new ChatMessage(assistantMessageId, session.id(), MessageRole.ASSISTANT,
                         storedReply("", detail, false), Instant.now()));
-                saveTiming(emitter, session.id(), assistantMessageId);
+                saveTiming(emitter, session.id(), assistantMessageId, user, model,
+                        com.superagent.core.observability.ObsStatus.ERROR);
             }
             if (!emitter.live().interrupted()) {
                 send(emitter, new StreamEventDto("error", -1, detail));
@@ -1480,15 +1493,44 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
     }
 
-    /** Keeps where the reply's time went, shown under it; losing it must never cost the reply. */
-    private void saveTiming(TurnStream stream, String sessionId, String messageId) {
-        if (timings == null) {
+    /**
+     * Keeps where the reply's time went, shown under it, and the reply's trace ({@code turn:<session>:<reply>}, the
+     * id its model calls are filed under); losing either must never cost the reply.
+     */
+    private void saveTiming(TurnStream stream, String sessionId, String messageId, String user, String model,
+                            com.superagent.core.observability.ObsStatus status) {
+        if (timings == null && observability == null) {
+            return;
+        }
+        com.superagent.core.timing.TurnTiming timing;
+        try {
+            timing = stream.timer().finish(sessionId, messageId, null);
+            if (timings != null) {
+                timings.save(timing);
+            }
+        } catch (RuntimeException e) {
+            log.warn("could not keep the timing of reply {}: {}", messageId, e.getMessage());
+            return;
+        }
+        if (observability == null || timing.startedAt() == null || timing.finishedAt() == null) {
             return;
         }
         try {
-            timings.save(stream.timer().finish(sessionId, messageId, null));
+            String traceId = "turn:" + sessionId + ":" + messageId;
+            Agent agent = stream.agent();
+            java.util.Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            summary.put("title", agent != null && agent.name() != null ? agent.name() : "chat");
+            summary.put("sessionId", sessionId);
+            if (model != null) {
+                summary.put("model", model);
+            }
+            observability.startTrace(new com.superagent.core.observability.ObsTrace(traceId, "CHAT", messageId, user,
+                    agent == null ? null : agent.id(), null, timing.startedAt(), null,
+                    com.superagent.core.observability.ObsStatus.RUNNING, summary)).end(status, summary);
+            com.superagent.core.observability.TurnSpans.record(observability, traceId, timing, model, "reply",
+                    java.util.Map.of(), status);
         } catch (RuntimeException e) {
-            log.warn("could not keep the timing of reply {}: {}", messageId, e.getMessage());
+            log.warn("could not record the trace of reply {}: {}", messageId, e.getMessage());
         }
     }
 

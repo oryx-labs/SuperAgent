@@ -193,10 +193,10 @@ async function loadAccountSessions() {
   const res = await api.listSessions().catch(() => null);
   const rows = (res && res.data) || [];
   acel.revokeOthers.hidden = rows.filter(s => !s.current).length === 0;
-  acel.sessionList.replaceChildren(...rows.map(sessionRow));
+  acel.sessionList.replaceChildren(...rows.map(accountSessionRow));
 }
 
-function sessionRow(s) {
+function accountSessionRow(s) {
   const row = document.createElement("div");
   row.className = "token-row";
   const what = document.createElement("span");

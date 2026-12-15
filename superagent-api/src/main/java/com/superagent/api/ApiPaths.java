@@ -104,6 +104,10 @@ public final class ApiPaths {
     public static final String USAGE = V1 + "/usage";
     /** "Confirm for me": the caller's rules and records. */
     public static final String PROXY_CONFIRM = V1 + "/proxy-confirm";
+    /** What automated advancement did for the caller, and the switch that stops it. */
+    public static final String ADVANCEMENT = V1 + "/advancement";
+    /** Knowledge bases: configured sources, their health, per-person authorisation, and the one search. */
+    public static final String KNOWLEDGE = V1 + "/knowledge";
     /** Every proxy confirmation in the company (admins, read-only). */
 
     /** Everyone's token usage (admins). */
@@ -154,6 +158,12 @@ public final class ApiPaths {
 
     /** The signed-in user's to-do home page: decisions, actions, finished work, heads-ups. */
     public static final String NOTICES = V1 + "/notices";
+
+    /** Unified notifications and alerts: records, channels, routes, silences and detectors (admins). */
+    public static final String NOTIFICATIONS = V1 + "/notifications";
+
+    /** Traces, spans, cost and quality for tasks and conversations. */
+    public static final String OBSERVABILITY = V1 + "/observability";
 
     /** The company's audit trail: admins see all of it, a member only their own sign-ins. */
     public static final String AUDIT = V1 + "/audit";

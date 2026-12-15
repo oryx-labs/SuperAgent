@@ -209,7 +209,7 @@ function modelRow(p) {
   wrap.appendChild(linkBtn(L(p.enabled ? "models.disable" : "models.enable"), () => setProviderEnabled(p),
     p.enabled ? "link-btn--muted" : ""));
   wrap.append(
-    linkBtn(L("models.details"), () => openModelDetail(p.id), "link-btn--muted"),
+    linkBtn(L("models.details"), () => openProviderDetail(p.id), "link-btn--muted"),
     linkBtn(L("mp.remove"), () => removeProvider(p), "link-btn--danger"));
   tdActions.appendChild(wrap);
 
@@ -328,7 +328,7 @@ mpl.form.addEventListener("submit", async e => {
   }
 });
 
-function openModelDetail(id) {
+function openProviderDetail(id) {
   modelDetailId = id;
   setDetailHash("models", id);
   credLoadedFor = null;

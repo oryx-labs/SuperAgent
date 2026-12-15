@@ -153,6 +153,7 @@ function rqCombineBoards(boards) {
   return {
     cards: boards.flatMap(board => board.cards).sort((a, b) => Number(!a.needsYou) - Number(!b.needsYou)
       || priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
+      || (a.sortOrder || 0) - (b.sortOrder || 0)
       || String(b.updatedAt).localeCompare(String(a.updatedAt))),
     tags: Array.from(tags, ([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count),
     agentsWorking: boards.reduce((sum, board) => sum + board.agentsWorking, 0),
@@ -190,8 +191,7 @@ function rqRender() {
     return b;
   }));
   rqel.tags.hidden = !d.tags.length;
-  const shown = d.cards.filter(c => (!rqNeedsOnly || c.needsYou)
-    && (![...rqTagFilter].length || [...rqTagFilter].every(t => c.tags.includes(t))));
+  const shown = rqShown();
   const cols = rqShowParked ? ["parked"] : RQ_COLS;
   rqel.cols.classList.toggle("is-single", rqShowParked);
   rqel.cols.replaceChildren(...cols.map(status => {
@@ -254,12 +254,22 @@ function rqCard(c) {
   label.className = "rq-card__label";
   label.textContent = c.label;
   top.appendChild(label);
-  if (c.priority === "high") {
-    const hi = document.createElement("span");
-    hi.className = "rq-pri";
-    hi.textContent = L("rq.priority.high");
-    top.appendChild(hi);
+  // The priority shows on every card: it decides where the card sits in its column. Writable boards change it here.
+  const pri = document.createElement(c.writable ? "button" : "span");
+  pri.className = "rq-pri rq-pri--" + (c.priority || "normal") + (c.writable ? " rq-pri--btn" : "");
+  pri.textContent = L("rq.priority." + (c.priority || "normal"));
+  if (c.writable) {
+    pri.type = "button";
+    pri.title = L("rq.priorityMenu");
+    pri.addEventListener("click", e => {
+      e.stopPropagation();
+      openMenu(pri, ["high", "normal", "low"].map(p => ({
+        label: L("rq.priority." + p), checked: c.priority === p,
+        onClick: () => rqUpdateDetail(c, { priority: p }),
+      })));
+    });
   }
+  top.appendChild(pri);
   c.tags.slice(0, 2).forEach(t => {
     const tag = document.createElement("span");
     tag.className = rqTagClass(t);
@@ -294,6 +304,8 @@ function rqCard(c) {
     });
     top.appendChild(del);
   }
+  // Its place among the cards of its band. Next to nothing else in one project's own board, where the order is kept.
+  if (c.writable && c.projectId && rqContext.projectId !== RQ_ALL) top.appendChild(rqMoveControls(c));
   const title = document.createElement("div");
   title.className = "rq-card__title";
   title.textContent = c.title;
@@ -350,6 +362,61 @@ function rqCard(c) {
   card.addEventListener("click", () => rqOpen(c.projectId, c.key));
   card.addEventListener("keydown", e => { if (e.target === card && e.key === "Enter") rqOpen(c.projectId, c.key); });
   return card;
+}
+
+/** ↑ / ↓ among the cards of the same column and priority: the order is the sortOrder the board saves. */
+function rqMoveControls(c) {
+  const band = rqBand(c);
+  const at = band.indexOf(c);
+  const wrap = document.createElement("span");
+  wrap.className = "rq-card__move";
+  const arrow = (delta, glyph, key) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rq-card__arrow";
+    b.textContent = glyph;
+    b.title = L(key + "Hint");
+    b.setAttribute("aria-label", L(key));
+    b.disabled = at < 0 || at + delta < 0 || at + delta >= band.length;
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      if (!b.disabled) rqMove(c, delta);
+    });
+    return b;
+  };
+  wrap.append(arrow(-1, "↑", "rq.moveUp"), arrow(1, "↓", "rq.moveDown"));
+  return wrap;
+}
+
+/** The cards the board is showing now: with the "needs you" and tag filters applied. */
+function rqShown() {
+  const d = rqData;
+  if (!d) return [];
+  return d.cards.filter(c => (!rqNeedsOnly || c.needsYou)
+    && (![...rqTagFilter].length || [...rqTagFilter].every(t => c.tags.includes(t))));
+}
+
+/** The cards a card can move among: its column, and the ones sharing its "needs you" and priority (those sort first). */
+function rqBand(c) {
+  return rqShown().filter(x => x.status === c.status && (x.needsYou || null) === (c.needsYou || null)
+    && x.priority === c.priority);
+}
+
+/** Moves it one place within its band, then saves the band's order as 10, 20, 30… (only what changed is written). */
+async function rqMove(c, delta) {
+  const band = rqBand(c);
+  const at = band.indexOf(c);
+  const to = at + delta;
+  if (at < 0 || to < 0 || to >= band.length) return;
+  const order = band.slice();
+  order.splice(to, 0, order.splice(at, 1)[0]);
+  const writes = order.map((x, i) => ({ card: x, sortOrder: (i + 1) * 10 }))
+    .filter(w => (w.card.sortOrder || 0) !== w.sortOrder);
+  if (!writes.length) return;
+  const results = await Promise.allSettled(writes.map(w => api.rqUpdate(w.card.projectId, w.card.key, { sortOrder: w.sortOrder })));
+  const failed = results.find(r => r.status === "rejected");
+  if (failed) showToast(failed.reason.message, true);
+  await rqLoad(true);
 }
 
 /** The one-click answers a card offers; anything needing words opens the requirement. */
@@ -602,12 +669,12 @@ function rqRenderDetail(d) {
   } else {
     state.append(rqStatusDot(c.status), document.createTextNode(L("rq.status." + c.status)));
   }
-  if (c.priority !== "normal") {
-    const pri = document.createElement("span");
-    pri.className = "rq-pri";
-    pri.textContent = L("rq.priority." + c.priority);
-    state.appendChild(pri);
-  }
+  // The same priority the card shows; the ⋯ menu changes it.
+  const pri = document.createElement("span");
+  pri.className = "rq-pri rq-pri--" + c.priority;
+  pri.textContent = L("rq.priority." + c.priority);
+  pri.title = L("rq.priorityMenu");
+  state.appendChild(pri);
   if (c.activity) {
     const busy = document.createElement("span");
     busy.className = "rq-d-busy";

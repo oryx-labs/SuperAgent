@@ -49,6 +49,8 @@ public class CodingState extends HarnessState {
     public String branch;        // agent/<task>
     public boolean pushed;       // a remote one's branch is on the remote: another machine can carry on from it
     public String delivery;      // merge | pr
+    /** The repository asks a person to merge: delivery stops until the platform says it may go on. */
+    public boolean humanMerge;
     /** The branch this delivery merges into; null: baseBranch. The user may name another one at the delivery stop. */
     public String deliveryTarget;
 

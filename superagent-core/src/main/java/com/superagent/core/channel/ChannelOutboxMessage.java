@@ -28,7 +28,12 @@ public record ChannelOutboxMessage(
         /** bot | employee: whose identity the message goes out as. */
         String senderIdentity,
         /** Files ids (comma-separated) to send alongside the body; null when there are none. */
-        String attachments) {
+        String attachments,
+        /**
+         * Where inside the channel it goes — a thread, or the message it answers (Slack ts, QQ msg_id); null: the
+         * channel's default destination for the owner.
+         */
+        String destination) {
 
     public static final String PENDING = "pending";
     public static final String PROPOSED = "proposed";
@@ -45,42 +50,51 @@ public record ChannelOutboxMessage(
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
                                                boolean approved, String idempotencyKey) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, TEXT, BOT, null);
+        return pending(owner, channel, body, origin, approved, idempotencyKey, TEXT, BOT, null, null);
     }
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
                                                boolean approved, String idempotencyKey, String format) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, format, BOT, null);
+        return pending(owner, channel, body, origin, approved, idempotencyKey, format, BOT, null, null);
     }
 
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
                                                boolean approved, String idempotencyKey, String format,
                                                String senderIdentity) {
-        return pending(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, null);
+        return pending(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, null, null);
+    }
+
+    public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
+                                               boolean approved, String idempotencyKey, String format,
+                                               String senderIdentity, String attachments) {
+        return pending(owner, channel, body, origin, approved, idempotencyKey, format, senderIdentity, attachments, null);
     }
 
     /** An unapproved proactive message waits as {@link #PROPOSED} until someone approves it. */
     public static ChannelOutboxMessage pending(String owner, String channel, String body, ChannelSendOrigin origin,
                                                boolean approved, String idempotencyKey, String format,
-                                               String senderIdentity, String attachments) {
+                                               String senderIdentity, String attachments, String destination) {
         Instant now = Instant.now();
         String text = body == null ? "" : body;
         return new ChannelOutboxMessage(UUID.randomUUID().toString(), owner, channel,
                 text.length() > 4000 ? text.substring(0, 4000) : text, origin, approved, idempotencyKey,
                 approved || origin != ChannelSendOrigin.PROACTIVE ? PENDING : PROPOSED, 0, now, null, null, now, now,
-                format == null ? TEXT : format, senderIdentity == null ? BOT : senderIdentity, attachments);
+                format == null ? TEXT : format, senderIdentity == null ? BOT : senderIdentity, attachments,
+                blank(destination));
     }
 
     /** Approves a proposal: it goes out on the next tick. */
     public ChannelOutboxMessage approve() {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, true, idempotencyKey, PENDING,
-                attempts, Instant.now(), externalId, null, createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts, Instant.now(), externalId, null, createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
     }
 
     /** A proposal nobody approved: kept as a record, never sent. */
     public ChannelOutboxMessage rejected(String why) {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, false, idempotencyKey, REJECTED,
-                attempts, nextAt, externalId, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts, nextAt, externalId, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
     }
 
     /** The Files ids this message carries. */
@@ -91,24 +105,32 @@ public record ChannelOutboxMessage(
 
     public ChannelOutboxMessage sent(String channelMessageId) {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, SENT,
-                attempts, nextAt, channelMessageId, null, createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts, nextAt, channelMessageId, null, createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
     }
 
     /** The channel is pacing its sends: stays pending, not counted as a failed attempt. */
     public ChannelOutboxMessage deferred(Instant next) {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, PENDING,
-                attempts, next, externalId, error, createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts, next, externalId, error, createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
     }
 
     /** Back to the queue for another try; {@code attempts} counts the try that just failed. */
     public ChannelOutboxMessage retryAfter(Instant next, String why) {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, PENDING,
-                attempts + 1, next, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts + 1, next, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
     }
 
     public ChannelOutboxMessage failed(String why) {
         return new ChannelOutboxMessage(id, owner, channel, body, origin, approved, idempotencyKey, FAILED,
-                attempts + 1, nextAt, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments);
+                attempts + 1, nextAt, null, clip(why), createdAt, Instant.now(), format, senderIdentity, attachments,
+                destination);
+    }
+
+    private static String blank(String s) {
+        return s == null || s.isBlank() ? null : s;
     }
 
     private static String clip(String s) {

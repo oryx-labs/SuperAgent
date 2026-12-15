@@ -172,4 +172,27 @@ class ClusterFeedbackServiceTest {
 
         assertThat(decisions.get(0).reason()).contains("稍后提醒");
     }
+
+    @Test
+    void projectEventsAreVisibleAndCorrectableByMembersOnly() {
+        EventCluster project = clusterStore.save(EventCluster.open("p1", EventCluster.PROJECT, "proj-1", "proj",
+                "项目里的事", Instant.now()));
+        linkStore.link(project.id(), "message", "m1");
+        com.superagent.core.project.ProjectAccess access =
+                org.mockito.Mockito.mock(com.superagent.core.project.ProjectAccess.class);
+        org.mockito.Mockito.when(access.member("proj", "ada")).thenReturn(true);
+        org.mockito.Mockito.when(access.member("proj", "bob")).thenReturn(false);
+        org.mockito.Mockito.when(access.member("other", "ada")).thenReturn(true);
+        user.setProjects(access);
+
+        assertThat(user.projectList("ada", "proj", null, 20)).extracting(EventClusterDto::id).containsExactly(project.id());
+        assertThat(user.projectNoise("ada", "proj", project.id(), "跑题").state())
+                .isEqualTo(EventCluster.State.ARCHIVED.name());
+        assertThat(user.projectSnooze("ada", "proj", project.id(), 30).state())
+                .isEqualTo(EventCluster.State.WAITING_HUMAN.name());
+        assertThatThrownBy(() -> user.projectList("bob", "proj", null, 20))
+                .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
+        assertThatThrownBy(() -> user.projectGet("ada", "other", project.id()))
+                .isInstanceOf(com.superagent.core.error.NotFoundException.class);
+    }
 }

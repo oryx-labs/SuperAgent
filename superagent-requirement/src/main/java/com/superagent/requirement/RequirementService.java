@@ -373,6 +373,10 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             r = persist(target, changed);
             record(r, "EDITED", changedFields(u), null, null, actor);
         }
+        if (u.sortOrder() != null) {
+            r = persist(target, r.withSortOrder(u.sortOrder()));
+            record(r, "EDITED", "顺序", null, null, actor);
+        }
         if (u.tags() != null) {
             List<RequirementTrailStore.Tag> current = trail.tags(scopeOf(projectId), r.ref());
             List<RequirementTrailStore.Tag> next = person ? tagsOf(u.tags(), true)
@@ -882,13 +886,14 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         return new RequirementDtos.Card(r.key(), r.label(), r.title(), lower(r.status()), lower(r.priority()), r.tags(),
                 r.needsYou() == null ? null : lower(r.needsYou()), r.needsNote(), activity, its.size(), done,
                 lower(r.origin()), r.updatedAt(), r.projectId(), projectName, writable,
-                r.pagePrd() != null && !r.pagePrd().isBlank());
+                r.pagePrd() != null && !r.pagePrd().isBlank(), r.sortOrder());
     }
 
     /** Waiting on a person first, then by priority, then most recently touched. */
     private static final Comparator<RequirementDtos.Card> BOARD_ORDER = Comparator
             .comparing((RequirementDtos.Card c) -> c.needsYou() == null)
             .thenComparing(c -> RequirementPriority.valueOf(c.priority().toUpperCase(Locale.ROOT)))
+            .thenComparingInt(RequirementDtos.Card::sortOrder)
             .thenComparing(RequirementDtos.Card::updatedAt, Comparator.reverseOrder());
 
     private List<Task> visibleTasks(String projectId, String user, List<String> ids) {
@@ -1100,6 +1105,9 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         }
         if (u.pagePrd() != null) {
             what.add("页面 PRD");
+        }
+        if (u.sortOrder() != null) {
+            what.add("顺序");
         }
         return "改了" + String.join("、", what);
     }

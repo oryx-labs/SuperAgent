@@ -19,6 +19,7 @@ import com.superagent.core.project.ProjectItemKind;
 import com.superagent.core.project.ProjectItemStore;
 import com.superagent.core.project.ProjectLeads;
 import com.superagent.core.project.ProjectMember;
+import com.superagent.core.project.ProjectMemberRole;
 import com.superagent.core.project.ProjectMemory;
 import com.superagent.core.project.ProjectRepo;
 import com.superagent.core.project.ProjectStatus;
@@ -182,6 +183,22 @@ public class ProjectService implements ProjectAccess {
         return toDto(p, owner);
     }
 
+    public ProjectDto setMemberRole(String id, String owner, String username, ProjectMemberRole role) {
+        Project p = requireOwner(id, owner);
+        if (role == null) {
+            throw new IllegalArgumentException("角色要填");
+        }
+        if (Objects.equals(p.owner(), username)) {
+            throw new IllegalArgumentException("负责人不需要设角色");
+        }
+        ProjectMember m = store.members(id).stream()
+                .filter(x -> x.username().equals(username) && x.active())
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("这个人不在项目里"));
+        store.saveMember(new ProjectMember(id, username, m.addedBy(), true, m.createdAt(), Instant.now(), role));
+        return toDto(p, owner);
+    }
+
     public ProjectDto removeMember(String id, String owner, String username) {
         Project p = requireOwner(id, owner);
         if (Objects.equals(p.owner(), username)) {
@@ -273,13 +290,32 @@ public class ProjectService implements ProjectAccess {
         }
         Instant now = Instant.now();
         ProjectRepo existing = repoId == null ? null : repoIn(current, repoId);
+        String mergeRole = mergeRole(r.mergeRole(),
+                existing == null ? ProjectRepo.MERGE_OWNER_OR_REVIEWER : existing.mergeRole());
         ProjectRepo repo = new ProjectRepo(existing == null ? UUID.randomUUID().toString() : existing.id(), p.id(), name, location,
                 blank(r.defaultBranch()), delivery, limit(blank(r.purpose()), TEXT_MAX, "用途说明"),
                 existing == null ? current.stream().mapToInt(ProjectRepo::position).max().orElse(-1) + 1 : existing.position(),
                 existing == null ? now : existing.createdAt(), now, origin.user(), origin.agentId(), origin.sessionId(),
-                origin.taskId());
+                origin.taskId(), mergeRole);
         context.saveRepo(repo);
         return repo;
+    }
+
+    /** New repositories start with a human merge gate; changing one keeps its gate unless the request names another. */
+    private static String mergeRole(String requested, String fallback) {
+        if (requested == null) {
+            return fallback;
+        }
+        String value = requested.strip();
+        if (value.isEmpty()) {
+            return null; // explicitly off: the old automatic delivery
+        }
+        String role = value.toUpperCase(java.util.Locale.ROOT);
+        if (!ProjectRepo.MERGE_OWNER.equals(role) && !ProjectRepo.MERGE_REVIEWER.equals(role)
+                && !ProjectRepo.MERGE_OWNER_OR_REVIEWER.equals(role)) {
+            throw new IllegalArgumentException("合并门槛只能是 OWNER / REVIEWER / OWNER_OR_REVIEWER，或留空关闭");
+        }
+        return role;
     }
 
     private static ProjectRepo repoIn(List<ProjectRepo> repos, String repoId) {
@@ -537,6 +573,17 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean reviewer(String projectId, String user) {
+        return projectId != null && user != null && store.members(projectId).stream()
+                .anyMatch(m -> m.username().equals(user) && m.active() && m.reviewer());
+    }
+
+    @Override
+    public boolean canMerge(String projectId, String user) {
+        return owns(projectId, user) || reviewer(projectId, user);
+    }
+
+    @Override
     public boolean member(String projectId, String user) {
         return projectId != null && user != null && store.projectsOf(user).contains(projectId);
     }
@@ -696,7 +743,8 @@ public class ProjectService implements ProjectAccess {
     private ProjectDto toDto(Project p, String viewer) {
         List<ProjectDto.Member> members = store.members(p.id()).stream()
                 .sorted(Comparator.comparing((ProjectMember m) -> !m.username().equals(p.owner())))
-                .map(m -> new ProjectDto.Member(m.username(), displayName(m.username()), m.username().equals(p.owner())))
+                .map(m -> new ProjectDto.Member(m.username(), displayName(m.username()), m.username().equals(p.owner()),
+                        m.role().name().toLowerCase(java.util.Locale.ROOT)))
                 .toList();
         String lead = leadOf(p.id());
         return new ProjectDto(p.id(), p.name(), p.description(), p.owner(), displayName(p.owner()),
@@ -723,7 +771,8 @@ public class ProjectService implements ProjectAccess {
 
     private ProjectRepoDto toDto(ProjectRepo r) {
         return new ProjectRepoDto(r.id(), r.name(), r.location(), r.defaultBranch(), r.delivery(), r.purpose(), r.updatedBy(),
-                r.updatedBy() == null ? null : displayName(r.updatedBy()), r.updatedAt(), r.agentId(), agentName(r.agentId()));
+                r.updatedBy() == null ? null : displayName(r.updatedBy()), r.updatedAt(), r.agentId(), agentName(r.agentId()),
+                null, r.mergeRole());
     }
 
     private ProjectBriefDto toDto(ProjectBrief b) {

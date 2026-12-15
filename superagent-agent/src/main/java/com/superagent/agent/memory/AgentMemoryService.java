@@ -25,6 +25,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.knowledge.KnowledgeSearchQuery;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
@@ -107,6 +110,13 @@ public class AgentMemoryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setFiles(com.superagent.files.FileService files) {
         this.files = files;
+    }
+
+    private KnowledgeIndex knowledgeIndex; // null without the knowledge module: memory then isn't searchable
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKnowledgeIndex(KnowledgeIndex knowledgeIndex) {
+        this.knowledgeIndex = knowledgeIndex;
     }
 
     /** How many of the agent's files a new session is told about, and how much of the newest text ones it reads. */
@@ -316,7 +326,7 @@ public class AgentMemoryService {
             throw new IllegalArgumentException("记忆不能超过 " + AgentMemoryRules.MAX_CHARS + " 字");
         }
         synchronized (lock(agent.id())) {
-            states.save(state(agent).editedByPerson(text));
+            saveMemory(agent, state(agent).editedByPerson(text));
         }
         runLog.info(agent, AgentLogService.MEMORY, text == null ? by + " 清空了记忆" : by + " 编辑了记忆", null);
     }
@@ -344,7 +354,7 @@ public class AgentMemoryService {
             if (next != null && next.length() > AgentMemoryRules.MAX_CHARS) {
                 throw new IllegalArgumentException("记忆会超过 " + AgentMemoryRules.MAX_CHARS + " 字，请先用 replace 精简这个类别");
             }
-            states.save(s.writtenByAgent(next, MemorySections.withOwned(s.agentSections(), cat), by, sessionId, taskId));
+            saveMemory(agent, s.writtenByAgent(next, MemorySections.withOwned(s.agentSections(), cat), by, sessionId, taskId));
         }
         runLog.info(agent, AgentLogService.MEMORY, agent.name() + (replace ? " 改写了记忆「" : " 往记忆「") + cat
                 + (replace ? "」" : "」里记了一条") + "（代表 " + by + "）", content);
@@ -407,13 +417,16 @@ public class AgentMemoryService {
         }
         states.find(agent.id()).ifPresent(s -> {
             if (!newOwner.equals(s.owner())) {
-                states.save(s.withOwner(newOwner));
+                saveMemory(agent, s.withOwner(newOwner)); // the facts now belong to the new owner too
             }
         });
     }
 
     public void forget(Agent agent) {
         states.delete(agent.id());
+        if (knowledgeIndex != null) {
+            knowledgeIndex.removed(KnowledgeSearchQuery.MEMORY_FACT, agent.id());
+        }
         backoff.remove(agent.id());
     }
 
@@ -653,7 +666,7 @@ public class AgentMemoryService {
     private void write(Agent agent, String distilled) {
         synchronized (lock(agent.id())) {
             AgentMemoryState s = state(agent);
-            states.save(s.withMemory(MemorySections.render(agent.name(),
+            saveMemory(agent, s.withMemory(MemorySections.render(agent.name(),
                     MemorySections.merge(s.memory(), distilled, MemorySections.owned(s.agentSections())))));
         }
     }
@@ -666,6 +679,45 @@ public class AgentMemoryService {
                 .flatMap(id -> chats.listMessages(id).stream())
                 .sorted(Comparator.comparing(ChatMessage::createdAt))
                 .toList();
+    }
+
+    /** Stores the memory and puts its facts into the built-in knowledge base, one chunk per fact. */
+    private void saveMemory(Agent agent, AgentMemoryState s) {
+        states.save(s);
+        index(agent, s);
+    }
+
+    private void index(Agent agent, AgentMemoryState s) {
+        if (knowledgeIndex == null) {
+            return;
+        }
+        try {
+            knowledgeIndex.changedPieces(KnowledgeSearchQuery.MEMORY_FACT, agent.id(), agent.name() + " 的记忆",
+                    MemorySections.facts(s.memory()), s.owner() == null ? agent.owner() : s.owner(), agent.id(), null,
+                    s.updatedAt());
+        } catch (RuntimeException e) {
+            // The memory itself is saved; only its search copy is behind, and the next write or restart rebuilds it.
+            log.warn("memory of agent {} not indexed: {}", agent.id(), e.getMessage());
+        }
+    }
+
+    /** Rebuilds the search copy of every agent's memory in the current company (once at startup). */
+    public int reindexAll() {
+        if (knowledgeIndex == null) {
+            return 0;
+        }
+        int n = 0;
+        for (Agent agent : agents.list()) {
+            if (agent.status() == AgentStatus.DELETED) {
+                continue;
+            }
+            AgentMemoryState s = states.find(agent.id()).orElse(null);
+            if (s != null && s.memory() != null && !s.memory().isBlank()) {
+                index(agent, s);
+                n++;
+            }
+        }
+        return n;
     }
 
     private AgentMemoryState state(Agent agent) {

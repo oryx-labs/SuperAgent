@@ -161,10 +161,10 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术方案 · v0.2</div>
+    <div class="eyebrow">技术方案 · v0.5</div>
     <h1>告警与通知</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.2 · 站内待办与通知已实现；统一告警组件（检测器、外发渠道、路由、配置页）待开发</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.5 · P0 与 P1 大部分已实现（独立模块 <code>superagent-notify</code>：统一模型与六张表、投递队列含多实例抢占、站内 / 群机器人 / Webhook / 短信 / 邮件 / MCP、路由 / 静默 / 重复 / 限流 / 聚合摘要、4 个检测器、保留清理、通知类外发、管理接口与设置页）；手动确认与 Webhook 回调自动确认已有，飞书已读与 Alertmanager / 入站 / 部门路由待开发</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
       <div><dt>范围</dt><dd>通知与告警的统一模型、出站渠道、用量与容量异常检测、路由与配置页、可靠性、安全、模块落位</dd></div>
       <div><dt>边界</dt><dd>到「产生、投递、记录」为止；不做值班表、电话升级与自动止损；公司监控系统的告警接入列为 P2</dd></div>
@@ -227,14 +227,15 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <h3>2.1 功能是什么样</h3>
     <div class="stack-text prose">
       <p><b>现在：一套站内待办首页。</b>顶栏「待办」旁的数字徽标是待确认加待执行的数量，点开是待办首页：顶部是待确认、待执行、未读通知与今天 / 本周 / 本月 / 累计完成数；左侧六个标签——全部、待确认、待执行、已完成、通知、已忽略，另一个「收件箱」放外部消息。每条写着类型、标题、来源（某个 Agent、「定时任务 · 早报」、「飞书 · 研发群」）和更新时间；行尾按类型给操作按钮，去确认、看结果、打开 Agent、打开需求，或忽略、标为已读。</p>
-      <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）、外部需求来源的工具定义变了需要重新确认。</p>
+      <p><b>消息从哪来、谁收到。</b>本人收到：任务等你确认或执行失败、SuperAgent 提交的计划、需求待批准 / 请你确认做完 / 卡住（都进待确认）；任务完成进已完成，带结果摘要；从消息里提取的待办进待执行；项目任务派给本人时进待执行，接受 / 拒绝 / 阻塞 / 完成直接在条目上操作，做完进已完成；编码任务开启合并门禁后停在待合并、不交付，发起人收到「等你合并」（待确认）；协作邀请和代确认的回执进通知；本月额度到 50 / 80 / 90 / 100% 时进通知，只报这次跨过的最高档，每月每档一次。派出去的项目任务被拒绝、阻塞或完成时，发起人在通知里看到结果。管理员另外收到：某个办公软件渠道连接异常、默认模型不可用或已恢复（同一条）、外部需求来源的工具定义变了需要重新确认。</p>
       <p><b>怎么关掉。</b>已完成与通知可以「标为已读」，任何条目可以「忽略」，忽略的能从「已忽略」里「恢复」；「全部标为已读」只收掉已完成与通知，待确认和待执行不动。待确认类的源头办掉以后（在对话或任务页确认完、计划批准），条目自己就转成已完成或离开列表，不用再点。忽略一条从消息里提取的待办，会同步把它在收件箱里标为忽略。条目不自动过期，一直留到处理为止。</p>
-      <p><b>本文设计、还没做的部分。</b>检测器（个人额度之外的用量异常、Worker 离线、任务积压等）、fingerprint 收敛、路由与静默、外部渠道（IM 群机器人 / 短信 / 邮件 / Webhook / Alertmanager）与投递记录目前都还没有，「设置 → 告警与通知」的五个标签页也不存在。所以现在能验的是站内这一半；外发与检测器等 P0 落地后，按本节同一套「场景 / 操作 / 预期」的思路补验。</p>
+      <p><b>系统设置 → 告警与通知。</b>五个块：<b>渠道</b>——站内、飞书 / 钉钉 / 企业微信的群机器人、通用 Webhook、短信，逐个「测试」；<b>路由</b>——按类型 / 来源 / 级别决定发给哪些渠道，可设重复提醒间隔；<b>记录</b>——每条通知的每次投递、失败原因与重试；<b>检测器</b>——Worker 离线、任务积压的阈值与开关；<b>静默</b>——维护窗口内暂缓发送，结束后补发。额度到档时，站内仍由待办页承接，外部渠道走这里。</p>
+      <p><b>还没做的部分。</b>飞书已读回执、Alertmanager 推送、外部告警入站、部门负责人路由、代码级渠道插件，以及 token 突增 / 容量满等剩余检测器都还没有；通知类的站内条目仍由 <code>NoticeService</code> 承接，外发已接入统一投递。</p>
     </div>
 
     <h3>2.2 怎么验证</h3>
     <div class="stack-text prose">
-      <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；告警目前只落站内，所以下面验的是待办首页的读写，以及几处会自己产生条目的来源。</p>
+      <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>）；下面既验待办页，也验「系统设置 → 告警与通知」的渠道、路由、静默、检测器与记录。管理员接口要求 ADMIN 角色。</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>场景</th><th>操作</th><th>预期</th></tr></thead>
@@ -252,10 +253,23 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>任务完成与计划</td><td>跑完一个任务；再让 SuperAgent 提交一份计划</td><td>完成的任务进「已完成」并带结果摘要；计划进「待确认」，批准后条目离开列表，任务继续跑</td></tr>
         <tr><td>默认模型</td><td>让默认模型不可用（Key 失效或服务停掉），再恢复</td><td>管理员只看到一条通知：标题从「用不了」变成「已恢复」，不新增第二条</td></tr>
         <tr><td>需求来源</td><td>让外部需求来源的工具定义发生变化后重新读取</td><td>管理员收到一条「需求来源需要重新确认」（待确认类），到设置页重新确认后条目离开列表</td></tr>
+        <tr><td>派给你的项目任务</td><td>在项目里把一条任务指派给某个成员，再用该成员的账号看 <code>GET /api/v1/notices</code></td><td>待执行出现「派给你的任务…」，来源是该任务；接受 / 拒绝 / 阻塞 / 完成后条目状态跟着变，发起人在通知里看到结果</td></tr>
+        <tr><td>等你合并</td><td>项目仓库打开合并门禁（<code>mergeRole</code> 非空），跑一个编码任务</td><td>任务停在待合并、不交付；发起人的待确认出现「等你合并」；负责人或评审人合并后条目离开，驳回则任务以驳回结束</td></tr>
+        <tr><td>渠道测试</td><td>在告警设置里加一个返回 200 的 Webhook 或群机器人，点「测试」</td><td>成功提示；记录里出现一条投递；返回 500 时页面显示对方的错误，渠道连续失败计数增加</td></tr>
+        <tr><td>邮件</td><td>加一个邮件渠道，填 SMTP 地址、发件人和默认收件人，点「测试」</td><td>收件箱收到测试信；SMTP 拒绝或认证失败时，页面显示真实错误；用户有条目时优先发到该用户登记的邮箱</td></tr>
+        <tr><td>MCP 工具</td><td>选一个已启用的 MCP 连接器，填工具名，参数里用 <code>${title}</code> 占位，点「测试」</td><td>工具收到标题与正文；不填参数时收到标准字段（title / body / severity / source / status / labels）</td></tr>
+        <tr><td>窗口聚合</td><td>建一条聚合 5 分钟、只选一个渠道的路由，连续触发两条告警，等窗口结束</td><td>收到一条「共 N 条通知」，正文逐条列出；两条投递同时变为已发送；不聚合时为两条独立消息</td></tr>
+        <tr><td>回执</td><td>在记录里点「确认」，或对单条投递点「确认」</td><td>条目显示已确认与时间，同一告警不再重复提醒；Webhook 报文带 <code>ackUrl</code> / <code>ackIds</code>，接收方 POST 回调即自动确认；飞书已读尚未接</td></tr>
+        <tr><td>路由</td><td>加两个渠道，建一条只选其中一个的路由，再触发一条告警</td><td>只有路由选中的渠道产生投递，另一个不收到；删掉路由后回到「所有启用渠道」</td></tr>
+        <tr><td>静默</td><td>建一个 30 分钟、来源为 <code>worker</code> 的静默，再停掉一台个人 Worker</td><td>告警照常记录，投递为「静默中」；静默结束后自动补发，不丢</td></tr>
+        <tr><td>检测器</td><td>把 Worker 离线阈值设为 1 分钟，停掉一台个人 Worker</td><td>超过阈值后管理员收到「Worker 离线」告警；Worker 回来后同一条变「已恢复」</td></tr>
+        <tr><td>记录与重试</td><td>让一个渠道失败，再看记录里的投递</td><td>能看到失败原因、次数与下次重试时间；点「重试」立即再发一次</td></tr>
+        <tr><td>告警权限</td><td>用普通成员请求 <code>GET /api/v1/notifications</code></td><td>403，看不到渠道与记录</td></tr>
+        <tr><td>租户隔离</td><td>两个公司各配一个渠道，分别触发告警</td><td>各看各的渠道、记录与投递，互相发不出去</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>自动化回归。</b><code>mvn -pl superagent-platform test -Dtest=NoticeServiceTest,UserQuotaServiceTest</code> 覆盖任务状态到条目的流转、计划批准、待办状态同步与额度只报跨过的最高档；渠道异常这一侧用 <code>mvn -pl superagent-event test -Dtest=ChannelHealthServiceTest</code> 看状态推导与计数。</p>
+      <p><b>自动化回归。</b><code>mvn -pl superagent-notify,superagent-storage test -Dtest=NotifyServiceTest,NotifyStoreTest</code> 覆盖去重与计数、恢复、路由、静默、级别下限、投递唯一约束与租户隔离；<code>mvn -pl superagent-platform test -Dtest=NoticeServiceTest,UserQuotaServiceTest</code> 覆盖任务状态到条目的流转、计划批准、待办状态同步与额度只报跨过的最高档；渠道异常这一侧用 <code>mvn -pl superagent-event test -Dtest=ChannelHealthServiceTest</code> 看状态推导与计数。</p>
     </div>
   </section>
 
@@ -268,15 +282,19 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <thead><tr><th>能力</th><th>现状</th><th>现有代码</th><th>缺口</th></tr></thead>
       <tbody>
         <tr><td>站内待办与通知中心</td><td><span class="pill pill--hi">已实现</span></td><td><code>NoticeService</code>，任务、计划、待办、需求、邀请都落到这里</td><td>只写站内，不能外发</td></tr>
-        <tr><td>通知投递日志</td><td><span class="pill pill--mid">有模型</span></td><td><code>NotificationLog</code> / <code>NotificationLogStore</code></td><td>按人记录，不是「告警 × 渠道」的投递体系</td></tr>
+        <tr><td>统一通知与投递记录</td><td><span class="pill pill--hi">已实现</span></td><td><code>superagent-notify</code>：<code>NotificationStore</code>、六张表、投递队列与重试</td><td>旧的按人 <code>NotificationLog</code> 仍在，P1 收口</td></tr>
         <tr><td>渠道出站队列</td><td><span class="pill pill--hi">已实现</span></td><td><code>ChannelOutboxService</code>：落库、异步、重试、退避、健康</td><td>面向「员工身份发消息」，语义不适合告警的目标模型</td></tr>
         <tr><td>短信</td><td><span class="pill pill--hi">已实现</span></td><td><code>SmsService</code> + 阿里云实现，按公司加密存储</td><td>可直接作为一个渠道复用</td></tr>
         <tr><td>MCP 服务端调用</td><td><span class="pill pill--hi">已实现范式</span></td><td><code>McpRequirementSource</code> + <code>McpClient</code> + 工具映射</td><td>告警可以照这个模式调公司内部告警平台</td></tr>
         <tr><td>指标暴露</td><td><span class="pill pill--hi">已实现</span></td><td><code>/actuator/prometheus</code> 已开放</td><td>指标有了，告警事件还没有</td></tr>
-        <tr><td>额度提醒</td><td><span class="pill pill--mid">部分实现</span></td><td><code>UserQuotaService</code>：50 / 80 / 90 / 100%，每月各一次</td><td>只生成站内项，需要并入统一组件</td></tr>
-        <tr><td>统一模型、级别、fingerprint、路由、配置页</td><td><span class="pill pill--low">未开发</span></td><td>—</td><td>本期主体</td></tr>
+        <tr><td>额度提醒</td><td><span class="pill pill--hi">已实现</span></td><td><code>UserQuotaService</code> + <code>QuotaAlertListener</code>：50 / 80 / 90 / 100%，每月各一次</td><td>站内仍由 <code>NoticeService</code> 承接，外部渠道走统一投递</td></tr>
+        <tr><td>检测器</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 离线、任务积压、渠道连续失败、额度</td><td>token 突增、容量满等留给 P1</td></tr>
+        <tr><td>统一模型、级别、fingerprint、路由、配置页</td><td><span class="pill pill--hi">已实现（P0）</span></td><td><code>superagent-notify</code>，独立模块</td><td>邮件 / MCP / Alertmanager / 回执 / 聚合限流 / 保留清理留在 P1、P2</td></tr>
       </tbody>
     </table></div>
+    <div class="note" id="progress">
+      <b>实现进度</b>：按本文能力清单 23 项计，<b>17 已实现 / 2 部分 / 4 未做</b>，约 <b>78%</b>（与首页一致）。已实现：统一模型与六张表、发布入口、路由（页面可配 labels）、静默、重复提醒、投递队列与重试、多实例投放抢占（租约）、记录与重试、站内 / 飞书 / 钉钉 / 企微群机器人 / Webhook / 短信 / 邮件 / MCP、4 个检测器、限流、窗口聚合摘要、保留清理。部分实现：回执 ack（手动与 Webhook 回调自动确认已有，飞书已读未做）、通知类统一投递（外发已接，站内仍是旧路径）。未做：Alertmanager、外部告警入站、部门负责人路由、渠道插件 SPI。
+    </div>
   </section>
 
   <section id="s4">
@@ -550,13 +568,13 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="table-wrap"><table>
       <thead><tr><th>渠道类型</th><th>target</th><th>配置</th><th>说明</th><th>阶段</th></tr></thead>
       <tbody>
-        <tr><td><code>inapp</code></td><td>user</td><td>无</td><td>写 <code>NoticeService</code>，按通知 id 幂等，避免和现有站内项重复</td><td>P0</td></tr>
-        <tr><td><code>im_bot</code></td><td>group</td><td>Webhook URL、签名密钥</td><td>飞书 / 钉钉 / 企业微信自定义机器人；markdown 不支持时降级为纯文本</td><td>P0</td></tr>
-        <tr><td><code>sms</code></td><td>user</td><td>复用公司短信配置、模板</td><td>只对个人；内容模板 + 变量，变量只做替换</td><td>P1</td></tr>
-        <tr><td><code>email</code></td><td>user / group</td><td>SMTP、发件人、收件人</td><td>公司自己的邮件服务器</td><td>P1</td></tr>
-        <tr><td><code>webhook</code></td><td>endpoint</td><td>URL、方法、headers、body 模板、成功判定、HMAC</td><td>最通用的出口；URL 必须过 <code>EgressGuard</code></td><td>P0</td></tr>
-        <tr><td><code>mcp_tool</code></td><td>endpoint</td><td>连接器、工具名、参数映射</td><td>公司内部告警平台已经以 MCP 暴露时直接调，照 <code>McpRequirementSource</code> 的模式</td><td>P1</td></tr>
-        <tr><td><code>alertmanager</code></td><td>endpoint</td><td>Alertmanager 地址、鉴权</td><td>把告警推给公司统一的 Alertmanager 做收敛</td><td>P2</td></tr>
+        <tr><td><code>inapp</code></td><td>user</td><td>无</td><td>写 <code>NoticeService</code>，按通知 id 幂等，避免和现有站内项重复</td><td>P0 · 已实现</td></tr>
+        <tr><td><code>im_bot</code></td><td>group</td><td>Webhook URL、平台、签名密钥</td><td>飞书 / 钉钉 / 企业微信自定义机器人；统一发纯文本，签名各按自己的规则</td><td>P0 · 已实现</td></tr>
+        <tr><td><code>sms</code></td><td>user</td><td>复用公司短信配置、模板</td><td>只对个人；内容模板 + 变量，变量只做替换。复用 <code>SmsService</code> + 阿里云</td><td>P1 · 已实现</td></tr>
+        <tr><td><code>email</code></td><td>user / group</td><td>SMTP、发件人、收件人</td><td>公司自己的邮件服务器；按渠道配置 SMTP，收件人优先取用户邮箱，没有则用渠道的默认收件人</td><td>P1 · 已实现</td></tr>
+        <tr><td><code>webhook</code></td><td>endpoint</td><td>URL、headers、HMAC</td><td>固定 POST JSON 报文，带 <code>ackUrl</code> 供接收方回调确认；URL 必须过 <code>EgressGuard</code></td><td>P0 · 已实现</td></tr>
+        <tr><td><code>mcp_tool</code></td><td>endpoint</td><td>连接器、工具名、参数映射</td><td>连接器 + 工具名 + 参数模板（<code>${title}</code> 等占位），用公司级凭据；调不通时记录里给出原因</td><td>P1 · 已实现</td></tr>
+        <tr><td><code>alertmanager</code></td><td>endpoint</td><td>Alertmanager 地址、鉴权</td><td>把告警推给公司统一的 Alertmanager 做收敛</td><td>P2 · 未实现</td></tr>
       </tbody>
     </table></div>
 
@@ -634,7 +652,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 
   <section id="s13">
     <h2><span class="num">13</span>API</h2>
-    <div class="note">下表的 <code>/api/v1/notifications/*</code> 是本文设计的接口，尚未实现；当前已实现、可直接验证的是站内这一套 <code>/api/v1/notices</code>（列表、统计、done / ignore / reopen / read-all，见第 2.2 节）。统一组件落地时，站内接口按通知 id 幂等接入，不另起一套。</div>
+    <div class="note">表里的 <code>/api/v1/notifications/*</code> 已实现 P0 子集：渠道 / 路由 / 静默 / 检测器 / 记录 / 测试 / 重试；<code>POST /inbound/{token}</code> 与回执 ack 仍是 P2。站内仍用 <code>/api/v1/notices</code>（列表、统计、done / ignore / reopen / read-all），统一投递按通知 id 幂等写入，不重复打扰。</div>
     <div class="table-wrap"><table>
       <thead><tr><th>方法</th><th>路径</th><th>用途</th></tr></thead>
       <tbody>
@@ -735,17 +753,17 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <h2><span class="num">17</span>分期与验收</h2>
     <ol class="phases">
       <li>
-        <span class="ph">P0</span>
+        <span class="ph">P0 · 已完成</span>
         <div>
           <b>能发出去，可查</b>
-          <span>模型与表、<code>NotificationPublisher</code>、路由（默认 + 级别）、投递队列与记录、站内 + 飞书/钉钉/企微群机器人 + 通用 Webhook、配置页（渠道 / 规则 / 记录）、4 个检测器（个人额度、Worker 离线、渠道连续失败、任务排队积压）、测试发送。</span>
+          <span>模型与表、<code>NotificationPublisher</code>、路由（默认 + 级别）、投递队列与记录、站内 + 飞书/钉钉/企微群机器人 + 通用 Webhook、配置页（渠道 / 规则 / 记录）、4 个检测器（个人额度、Worker 离线、渠道连续失败、任务排队积压）、测试发送。已落地为独立模块 <code>superagent-notify</code>。</span>
         </div>
       </li>
       <li>
         <span class="ph">P1</span>
         <div>
           <b>像一套告警系统</b>
-          <span>短信与邮件、MCP 工具渠道、按 source / labels 的路由、聚合 / 重复提醒 / 静默 / 限流、token 突增与容量满等剩余检测器、检测器阈值页、通知类接入统一投递（站内由 <code>NoticeService</code> 承接并按通知 id 幂等）。</span>
+          <span>邮件、MCP 工具、按 source / labels 的路由、限流、保留清理与通知类外发已补；还差 token 突增与容量满等剩余检测器、飞书已读回执。短信、重复提醒、静默、检测器阈值页与多实例投放抢占已在 P0 / 本轮完成。</span>
         </div>
       </li>
       <li>
@@ -756,15 +774,27 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         </div>
       </li>
     </ol>
-    <h3>验收</h3>
+    <h3>现在就能验收（站内 + P0 告警）</h3>
+    <div class="stack-text prose">
+      <ul class="tight">
+        <li><b>项目任务指派</b>：建项目、加成员，把一条任务指派给成员。成员待办出现条目；接受 / 拒绝 / 阻塞 / 完成各走一次，状态跟着变；发起人在通知里看到拒绝、阻塞与完成的结果。</li>
+        <li><b>待合并</b>：仓库打开合并门禁后跑一个编码任务，任务停在待合并、不交付，发起人收到「等你合并」；负责人和评审人都能合并，其他成员被拒绝；驳回后任务以驳回结束、条目离开待办。</li>
+        <li><b>站内读写</b>：第 2.2 节的列表、统计、done / ignore / reopen / read-all 与越权 404 全部通过。</li>
+        <li><b>渠道</b>：加一个 Webhook，测试发送成功；返回 500 时页面显示错误；连续失败 3 次后产生管理员告警，且这条告警不会再发给该渠道。</li>
+        <li><b>路由与静默</b>：只选一个渠道的路由生效；静默期内的投递为「静默中」，结束后补发。</li>
+        <li><b>检测器</b>：停掉一台个人 Worker，超过阈值产生「Worker 离线」，恢复后同一条变「已恢复」；任务积压按阈值产生与恢复。</li>
+      </ul>
+    </div>
+    <h3>P1 / P2 落地后验收</h3>
     <div class="stack-text prose">
       <ul class="tight">
         <li><b>用量</b>：把某用户额度调到接近已用，依次跨过 50 / 80 / 90 / 100%，每个档位只发一次；站内和配置的 IM 群都能收到；投递记录能看到每次状态。</li>
         <li><b>容量</b>：停掉一个 Worker，两个心跳周期内产生 major 告警；恢复后产生 resolved；反复停启不重复刷屏。</li>
-        <li><b>渠道</b>：配一个返回 500 的 Webhook，测试发送在页面显示错误；连续失败后熔断并降级站内。</li>
+        <li><b>渠道（P1）</b>：邮件与 MCP 工具各发一次；邮件到用户邮箱或默认收件人，MCP 工具收到标准字段或模板替换后的参数。</li>
         <li><b>隔离</b>：A 公司配的渠道和产生的告警，B 公司看不到、发不出去。</li>
         <li><b>安全</b>：密钥接口只回掩码；指向内网的 Webhook 被 <code>EgressGuard</code> 拒绝；模板里的表达式不被执行。</li>
-        <li><b>恢复</b>：服务重启后 pending 投递继续，已 sent 的不重发；限流超出的合并成摘要而不是丢弃。</li>
+        <li><b>恢复</b>：服务重启后 pending 投递继续，已 sent 的不重发；静默结束后补发。</li>
+        <li><b>聚合限流（P1）</b>：同一 fingerprint 在窗口内合并，超出的合成摘要而不是丢弃。</li>
       </ul>
     </div>
   </section>
@@ -786,8 +816,8 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
   </section>
 
   <footer class="doc-foot">
-    <span>告警与通知 · v0.2</span>
-    <span>站内通知已实现 · 外发与检测器为方案 · 实现后按代码现状回填进度</span>
+    <span>告警与通知 · v0.5</span>
+    <span>P0 已实现（独立模块 superagent-notify） · 邮件 / MCP / Alertmanager / 回执 / 聚合限流待开发</span>
   </footer>
 </div>
 <script src="nav.js"></script>

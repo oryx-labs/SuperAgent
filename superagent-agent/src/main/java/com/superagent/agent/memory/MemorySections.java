@@ -1,5 +1,7 @@
 package com.superagent.agent.memory;
 
+import com.superagent.core.knowledge.KnowledgeIndex;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -7,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * An agent's memory as one Markdown document of {@code ## category} sections, with no I/O. Categories are open-ended;
@@ -117,6 +120,47 @@ final class MemorySections {
             return OTHER;
         }
         return LEGACY.getOrDefault(c, c);
+    }
+
+    /**
+     * The memory as separate facts, each with its category: a list item is one fact (indented lines under it belong
+     * to it), and outside a list a paragraph is one. Feeds the built-in knowledge base, one chunk per fact.
+     */
+    static List<KnowledgeIndex.Piece> facts(String memory) {
+        List<KnowledgeIndex.Piece> out = new ArrayList<>();
+        parse(memory).forEach((cat, text) -> {
+            StringBuilder fact = new StringBuilder();
+            boolean inItem = false; // the fact being collected is a list item (indented lines continue it)
+            for (String line : text.split("\n", -1)) {
+                String trimmed = line.strip();
+                boolean item = LIST_ITEM.matcher(trimmed).lookingAt();
+                boolean indented = line.startsWith(" ") || line.startsWith("\t");
+                if (trimmed.isEmpty() || item || (inItem && !indented)) {
+                    addFact(out, cat, fact); // a blank line, a new item, or plain text after an item ends a fact
+                    inItem = false;
+                }
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                if (item) {
+                    inItem = true;
+                    trimmed = LIST_ITEM.matcher(trimmed).replaceFirst("");
+                }
+                fact.append(fact.isEmpty() ? "" : " ").append(trimmed);
+            }
+            addFact(out, cat, fact);
+        });
+        return out;
+    }
+
+    private static final Pattern LIST_ITEM = Pattern.compile("^([-*+]|\\d+[.)])\\s+");
+
+    private static void addFact(List<KnowledgeIndex.Piece> out, String cat, StringBuilder fact) {
+        String text = fact.toString().strip();
+        if (!text.isEmpty()) {
+            out.add(new KnowledgeIndex.Piece(cat, text));
+        }
+        fact.setLength(0);
     }
 
     private static String addNewLines(String mine, String theirs) {

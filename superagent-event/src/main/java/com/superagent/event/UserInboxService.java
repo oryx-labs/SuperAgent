@@ -45,6 +45,12 @@ public class UserInboxService {
     private final TaskService tasks;
     private final ApplicationEventPublisher publisher;
     private com.superagent.requirement.RequirementService requirements; // null in tests: to-dos stay to-dos
+    private com.superagent.core.notify.NotificationLogStore notificationLog; // null in tests
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNotificationLog(com.superagent.core.notify.NotificationLogStore notificationLog) {
+        this.notificationLog = notificationLog;
+    }
 
     /** What a to-do the owner wrote down themselves is marked with (one picked from messages names its chat). */
     static final String MANUAL_SOURCE = "手动录入";
@@ -84,6 +90,27 @@ public class UserInboxService {
 
     public List<InboxTodoDto> todos(String owner) {
         return todos.list(owner).stream().map(UserInboxService::toDto).toList();
+    }
+
+    /** What SuperAgent tried to tell the owner through a channel, and how far each attempt got. */
+    public List<com.superagent.api.inbox.NotificationDto> notifications(String owner, int limit) {
+        return notifications(owner, limit, null, null);
+    }
+
+    /** As above, narrowed to one status (pending / sent / read / failed) and/or one channel, when given. */
+    public List<com.superagent.api.inbox.NotificationDto> notifications(String owner, int limit, String status,
+                                                                        String channel) {
+        if (notificationLog == null) {
+            return List.of();
+        }
+        String wantedStatus = status == null ? "" : status.strip().toLowerCase(Locale.ROOT);
+        String wantedChannel = channel == null ? "" : channel.strip().toLowerCase(Locale.ROOT);
+        return notificationLog.recent(owner, Math.max(1, Math.min(limit, 200))).stream()
+                .filter(n -> wantedStatus.isEmpty() || wantedStatus.equalsIgnoreCase(n.status()))
+                .filter(n -> wantedChannel.isEmpty() || wantedChannel.equalsIgnoreCase(n.channel()))
+                .map(n -> new com.superagent.api.inbox.NotificationDto(n.id(), n.channel(), n.body(), n.status(),
+                        n.error(), n.createdAt(), n.sentAt()))
+                .toList();
     }
 
     public InboxTodoDto setTodoStatus(String owner, String id, String status) {
@@ -231,6 +258,28 @@ public class UserInboxService {
         List<InboxEvent> events = resolve(owner, refs);
         mark(events, handling);
         return events.size();
+    }
+
+    /** Turns one message into a to-do of the owner's (the digest's "make it a to-do" action). */
+    public InboxTodoDto eventToTodo(String owner, String eventId, String titleOverride) {
+        InboxEvent event = requireEvent(owner, eventId);
+        String title = titleOverride == null || titleOverride.isBlank()
+                ? "回复：" + clip(event.text() == null ? "" : event.text().strip(), 80)
+                : titleOverride.strip();
+        return superAgentAddTodo(owner, title, event.text(), event.senderName(), null, List.of(event.id()));
+    }
+
+    /** Files one message away as ignored (the digest's "not for me" action). */
+    public InboxEventDto ignoreEvent(String owner, String eventId) {
+        InboxEvent event = requireEvent(owner, eventId);
+        InboxEvent next = event.handledAs("ignored");
+        events.update(next);
+        return toDto(next);
+    }
+
+    private InboxEvent requireEvent(String owner, String eventId) {
+        return events.findEvent(eventId).filter(e -> e.owner().equals(owner))
+                .orElseThrow(() -> new com.superagent.core.error.NotFoundException("没有这条消息"));
     }
 
     private List<InboxEvent> resolve(String owner, List<String> refs) {

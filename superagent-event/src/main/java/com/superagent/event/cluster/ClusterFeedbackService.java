@@ -125,6 +125,38 @@ public class ClusterFeedbackService {
                 .orElseThrow(() -> new NotFoundException("没有这个事件"));
     }
 
+    /** A project's cluster, for anyone the caller has already checked is a member of that project. */
+    public EventCluster requireProject(String projectId, String clusterId) {
+        return clusters.findById(clusterId)
+                .filter(c -> EventCluster.PROJECT.equals(c.scope()) && projectId.equals(c.projectId()))
+                .orElseThrow(() -> new NotFoundException("没有这个项目事件"));
+    }
+
+    /** Project-scoped counterparts of the owner's moves; the caller has checked project membership. */
+    public EventCluster markNoiseInProject(String projectId, String clusterId, String why) {
+        return move(requireProject(projectId, clusterId), EventCluster.State.ARCHIVED, NOISE,
+                why == null ? "项目成员标记为噪音" : why);
+    }
+
+    public EventCluster reopenInProject(String projectId, String clusterId, String why) {
+        return move(requireProject(projectId, clusterId), EventCluster.State.OPEN, REOPEN,
+                why == null ? "项目成员重新打开" : why);
+    }
+
+    public EventCluster doneInProject(String projectId, String clusterId, String why) {
+        return move(requireProject(projectId, clusterId), EventCluster.State.DONE, DONE,
+                why == null ? "项目成员标记完成" : why);
+    }
+
+    /** Project-scoped snooze: put the event aside without touching the project's own state machine. */
+    public EventCluster snoozeInProject(String projectId, String clusterId, Duration forHowLong) {
+        EventCluster cluster = requireProject(projectId, clusterId);
+        Duration wait = forHowLong == null || forHowLong.isNegative() || forHowLong.isZero()
+                ? Duration.ofHours(1) : forHowLong;
+        return move(cluster, EventCluster.State.WAITING_HUMAN, SNOOZE,
+                "稍后提醒：" + Instant.now().plus(wait));
+    }
+
     private EventCluster move(EventCluster cluster, EventCluster.State state, String action, String why) {
         Instant now = Instant.now();
         decisions.add(EventDecision.of(cluster.id(), FEEDBACK, action, 1.0, why, EventDecision.BY_HUMAN, now));

@@ -8,6 +8,7 @@ import com.superagent.core.agent.AgentMemoryStateStore;
 import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.MessageRole;
+import com.superagent.core.knowledge.KnowledgeIndex;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -18,7 +19,11 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /** An agent writes its memory by category; distilling folds new conversation in without wiping what it wrote. */
 class AgentMemoryWriteTest {
@@ -160,6 +165,24 @@ class AgentMemoryWriteTest {
         // The owner's own edit is theirs: nothing is held for the agent any more.
         memory.edit(agent, "## 用户偏好\n- 中文", "alice");
         assertThat(memory.agentSections(agent)).isEmpty();
+    }
+
+    @Test
+    void everyChangeOfTheMemoryReachesTheKnowledgeIndexFactByFact() {
+        KnowledgeIndex index = mock(KnowledgeIndex.class);
+        memory.setKnowledgeIndex(index);
+
+        memory.writeSection(agent, "项目理解", "- 看板项目给 A 客户\n- 十二月上线", false, "alice", "s1", null);
+        verify(index).changedPieces(eq("memory_fact"), eq("a1"), eq("Ada 的记忆"),
+                eq(List.of(new KnowledgeIndex.Piece("项目理解", "看板项目给 A 客户"),
+                        new KnowledgeIndex.Piece("项目理解", "十二月上线"))),
+                eq("alice"), eq("a1"), isNull(), any());
+
+        memory.edit(agent, null, "alice"); // cleared: nothing left to find
+        verify(index).changedPieces(eq("memory_fact"), eq("a1"), any(), eq(List.of()), any(), any(), any(), any());
+
+        memory.forget(agent);
+        verify(index).removed("memory_fact", "a1");
     }
 
     @Test

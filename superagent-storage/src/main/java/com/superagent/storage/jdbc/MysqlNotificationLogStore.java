@@ -59,6 +59,12 @@ public class MysqlNotificationLogStore implements NotificationLogStore {
                 mapper, TenantSchema.company(), owner, limit);
     }
 
+    @Override
+    public int deleteBefore(Instant cutoff) {
+        return jdbc.update("DELETE FROM notification_log WHERE company_id = ? AND created_at < ?",
+                TenantSchema.company(), utc(cutoff));
+    }
+
     private static LocalDateTime utc(Instant at) {
         return LocalDateTime.ofInstant(at, ZoneOffset.UTC);
     }

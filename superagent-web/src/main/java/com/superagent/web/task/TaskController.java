@@ -4,6 +4,7 @@ import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.chat.SendMessageRequest;
 import com.superagent.api.task.CreateTaskRequest;
+import com.superagent.api.task.HumanTaskRequests;
 import com.superagent.api.task.TaskAgentOptionDto;
 import com.superagent.api.task.TaskDetailDto;
 import com.superagent.api.task.TaskDto;
@@ -12,6 +13,7 @@ import com.superagent.api.task.TaskPageDto;
 import com.superagent.api.task.TaskStatsDto;
 import com.superagent.api.task.TaskStateDto;
 import com.superagent.core.chat.AgentType;
+import com.superagent.core.task.AssigneeType;
 import com.superagent.core.provider.ProviderCatalog;
 import com.superagent.platform.provider.ProviderService;
 import com.superagent.runtime.attachment.ImageAttachmentStore;
@@ -223,6 +225,76 @@ public class TaskController {
     @PostMapping(ApiPaths.TASKS + "/{id}/run-now")
     public ApiResponse<TaskDto> runNow(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(taskService.runNow(id, auth.getName()));
+    }
+
+    // --- human tasks ---
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/assignee")
+    public ApiResponse<TaskDto> assign(@PathVariable String id, @RequestBody HumanTaskRequests.Assign request,
+                                       Authentication auth) {
+        AssigneeType type;
+        try {
+            type = AssigneeType.valueOf(request == null || request.assigneeType() == null ? ""
+                    : request.assigneeType().strip().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("执行者类型只能是 agent 或 user");
+        }
+        return ApiResponse.ok(taskService.assign(id, auth.getName(), type,
+                request == null ? null : request.userId()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/feedback")
+    public ApiResponse<TaskDto> feedback(@PathVariable String id, @RequestBody com.superagent.api.task.TaskFeedbackRequest request,
+                                         Authentication auth) {
+        return ApiResponse.ok(taskService.feedback(id, auth.getName(), request != null && request.accepted()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/accept")
+    public ApiResponse<TaskDto> accept(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(taskService.accept(id, auth.getName()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/reject")
+    public ApiResponse<TaskDto> reject(@PathVariable String id, @RequestBody HumanTaskRequests.Reason request,
+                                       Authentication auth) {
+        return ApiResponse.ok(taskService.reject(id, auth.getName(), request == null ? null : request.reason()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/block")
+    public ApiResponse<TaskDto> block(@PathVariable String id, @RequestBody HumanTaskRequests.Reason request,
+                                      Authentication auth) {
+        return ApiResponse.ok(taskService.block(id, auth.getName(), request == null ? null : request.reason()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/complete")
+    public ApiResponse<TaskDto> complete(@PathVariable String id, @RequestBody(required = false) HumanTaskRequests.Note request,
+                                         Authentication auth) {
+        return ApiResponse.ok(taskService.complete(id, auth.getName(), request == null ? null : request.note()));
+    }
+
+    @GetMapping(ApiPaths.V1 + "/me/project-tasks")
+    public ApiResponse<List<TaskDto>> myProjectTasks(Authentication auth) {
+        return ApiResponse.ok(taskService.myProjectTasks(auth.getName()));
+    }
+
+    // --- the merge gate ---
+
+    @GetMapping(ApiPaths.PROJECTS + "/{id}/reviews")
+    public ApiResponse<List<TaskDto>> reviews(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(taskService.reviewQueue(id, auth.getName()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/merge")
+    public ApiResponse<TaskDto> merge(@PathVariable String id,
+                                      @RequestBody(required = false) HumanTaskRequests.Note request,
+                                      Authentication auth) {
+        return ApiResponse.ok(taskService.approveMerge(id, auth.getName(), request == null ? null : request.note()));
+    }
+
+    @PostMapping(ApiPaths.TASKS + "/{id}/merge/reject")
+    public ApiResponse<TaskDto> rejectMerge(@PathVariable String id, @RequestBody HumanTaskRequests.Reason request,
+                                            Authentication auth) {
+        return ApiResponse.ok(taskService.rejectMerge(id, auth.getName(), request == null ? null : request.reason()));
     }
 
     @DeleteMapping(ApiPaths.TASKS + "/{id}")

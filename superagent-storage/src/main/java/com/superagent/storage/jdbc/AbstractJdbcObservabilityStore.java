@@ -1,0 +1,360 @@
+package com.superagent.storage.jdbc;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.superagent.core.observability.CostRollup;
+import com.superagent.core.observability.LatencyRollup;
+import com.superagent.core.observability.ObsKind;
+import com.superagent.core.observability.ObsModelCall;
+import com.superagent.core.observability.ObsSpan;
+import com.superagent.core.observability.ObsSlo;
+import com.superagent.core.observability.ObsStatus;
+import com.superagent.core.observability.ObsTrace;
+import com.superagent.core.observability.ObservabilityStore;
+import com.superagent.core.observability.QualityRollup;
+import com.superagent.core.observability.QualitySignal;
+import com.superagent.core.observability.QualityType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/** JDBC detail store for the observability tables; MySQL is the first backend. */
+abstract class AbstractJdbcObservabilityStore implements ObservabilityStore {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() { };
+
+    protected final JdbcTemplate jdbc;
+
+    protected AbstractJdbcObservabilityStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    protected final void create(String ddl) {
+        TenantSchema.create(jdbc, ddl);
+    }
+
+    // --- trace ---
+
+    private final RowMapper<ObsTrace> traceMapper = (rs, i) -> new ObsTrace(rs.getString("id"), rs.getString("kind"),
+            empty(rs.getString("subject_id")), empty(rs.getString("user_id")), empty(rs.getString("agent_id")),
+            empty(rs.getString("project_id")), instant(rs, "started_at"), instant(rs, "ended_at"),
+            ObsStatus.valueOf(rs.getString("status")), map(rs.getString("summary")));
+
+    private static final String TRACE_COLUMNS = "(company_id, id, kind, subject_id, user_id, agent_id, project_id, "
+            + "started_at, ended_at, status, summary, flow, model, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    /** Work type and model come from the summary, and the duration is kept as a number, so SQL can group and rank. */
+    @Override
+    public void saveTrace(ObsTrace t) {
+        jdbc.update("REPLACE INTO obs_trace " + TRACE_COLUMNS, TenantSchema.company(), t.id(), t.kind(), nn(t.subjectId()),
+                nn(t.userId()), nn(t.agentId()), nn(t.projectId()), utc(t.startedAt()), utc(t.endedAt()),
+                t.status().name(), json(t.summary()), text(t.summary().get("flow")), text(t.summary().get("model")),
+                durationMs(t.startedAt(), t.endedAt()));
+    }
+
+    @Override
+    public List<ObsTrace> tracesMissingLinks(Instant before, int limit) {
+        return jdbc.query("SELECT * FROM obs_trace WHERE company_id = ? AND kind = 'TASK' AND started_at < ? "
+                + "AND (agent_id IS NULL OR agent_id = '' OR project_id IS NULL OR project_id = '') "
+                + "ORDER BY started_at DESC LIMIT ?", traceMapper, TenantSchema.company(), utc(before), limit);
+    }
+
+    @Override
+    public void setTraceLinks(String traceId, String agentId, String projectId) {
+        jdbc.update("UPDATE obs_trace SET agent_id = ?, project_id = ? WHERE company_id = ? AND id = ?",
+                nn(agentId), nn(projectId), TenantSchema.company(), traceId);
+    }
+
+    private static String text(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static Long durationMs(Instant from, Instant to) {
+        return from == null || to == null ? null : java.time.Duration.between(from, to).toMillis();
+    }
+
+    @Override
+    public Optional<ObsTrace> findTrace(String id) {
+        return jdbc.query("SELECT * FROM obs_trace WHERE company_id = ? AND id = ?", traceMapper, TenantSchema.company(),
+                id).stream().findFirst();
+    }
+
+    // --- span ---
+
+    private final RowMapper<ObsSpan> spanMapper = (rs, i) -> new ObsSpan(rs.getString("id"), rs.getString("trace_id"),
+            empty(rs.getString("parent_span_id")), ObsKind.valueOf(rs.getString("kind")), rs.getString("name"),
+            empty(rs.getString("step")), rs.getInt("attempt"), instant(rs, "started_at"), instant(rs, "ended_at"),
+            ObsStatus.valueOf(rs.getString("status")), empty(rs.getString("error_code")), empty(rs.getString("model")),
+            empty(rs.getString("provider")), nullableLong(rs, "tokens_in"), nullableLong(rs, "tokens_out"),
+            nullableLong(rs, "tokens_cache_read"), nullableLong(rs, "tokens_cache_write"),
+            nullableDouble(rs, "cost_usd"), map(rs.getString("attributes")), rs.getDouble("sample_rate"));
+
+    private static final String SPAN_COLUMNS = "(company_id, id, trace_id, parent_span_id, kind, name, step, attempt, "
+            + "started_at, ended_at, status, error_code, model, provider, tokens_in, tokens_out, tokens_cache_read, "
+            + "tokens_cache_write, cost_usd, attributes, sample_rate, duration_ms) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    @Override
+    public void saveSpan(ObsSpan s) {
+        jdbc.update("REPLACE INTO obs_span " + SPAN_COLUMNS, TenantSchema.company(), s.id(), s.traceId(),
+                nn(s.parentSpanId()), s.kind().name(), s.name(), nn(s.step()), s.attempt(), utc(s.startedAt()),
+                utc(s.endedAt()), s.status().name(), nn(s.errorCode()), nn(s.model()), nn(s.provider()), s.tokensIn(),
+                s.tokensOut(), s.tokensCacheRead(), s.tokensCacheWrite(), s.costUsd(), json(s.attributes()),
+                s.sampleRate(), durationMs(s.startedAt(), s.endedAt()));
+    }
+
+    @Override
+    public List<ObsSpan> spans(String traceId) {
+        return jdbc.query("SELECT * FROM obs_span WHERE company_id = ? AND trace_id = ? ORDER BY started_at, id",
+                spanMapper, TenantSchema.company(), traceId);
+    }
+
+    // --- model calls ---
+
+    private final RowMapper<ObsModelCall> callMapper = (rs, i) -> new ObsModelCall(rs.getString("id"),
+            rs.getString("trace_id"), empty(rs.getString("span_id")), rs.getString("model"), rs.getString("provider"),
+            map(rs.getString("price_snapshot")), rs.getLong("tokens_in"), rs.getLong("tokens_out"),
+            rs.getLong("tokens_cache_read"), rs.getLong("tokens_cache_write"), rs.getDouble("cost_usd"),
+            nullableInt(rs, "ttft_ms"), nullableInt(rs, "total_ms"), ObsStatus.valueOf(rs.getString("status")),
+            empty(rs.getString("error_code")), instant(rs, "created_at"));
+
+    private static final String CALL_COLUMNS = "(company_id, id, trace_id, span_id, model, provider, price_snapshot, "
+            + "tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, cost_usd, ttft_ms, total_ms, status, "
+            + "error_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    @Override
+    public void saveModelCall(ObsModelCall c) {
+        jdbc.update("REPLACE INTO obs_model_call " + CALL_COLUMNS, TenantSchema.company(), c.id(), c.traceId(),
+                nn(c.spanId()), c.model(), c.provider(), json(c.priceSnapshot()), c.tokensIn(), c.tokensOut(),
+                c.tokensCacheRead(), c.tokensCacheWrite(), c.costUsd(), c.ttftMs(), c.totalMs(), c.status().name(),
+                nn(c.errorCode()), utc(c.createdAt()));
+    }
+
+    @Override
+    public List<ObsModelCall> modelCalls(String traceId) {
+        return jdbc.query("SELECT * FROM obs_model_call WHERE company_id = ? AND trace_id = ? ORDER BY created_at, id",
+                callMapper, TenantSchema.company(), traceId);
+    }
+
+    // --- quality ---
+
+    private final RowMapper<QualitySignal> qualityMapper = (rs, i) -> new QualitySignal(rs.getString("id"),
+            rs.getString("trace_id"), empty(rs.getString("task_id")), QualityType.valueOf(rs.getString("type")),
+            rs.getDouble("signal_value"), rs.getString("source"), nullableDouble(rs, "confidence"),
+            instant(rs, "created_at"));
+
+    private static final String QUALITY_COLUMNS = "(company_id, id, trace_id, task_id, type, signal_value, source, "
+            + "confidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+    @Override
+    public void saveQuality(QualitySignal q) {
+        jdbc.update("REPLACE INTO obs_quality_signal " + QUALITY_COLUMNS, TenantSchema.company(), q.id(), q.traceId(),
+                nn(q.taskId()), q.type().name(), q.value(), q.source(), q.confidence(), utc(q.createdAt()));
+    }
+
+    @Override
+    public List<QualitySignal> qualitySignals(String traceId) {
+        return jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND trace_id = ? ORDER BY created_at, id",
+                qualityMapper, TenantSchema.company(), traceId);
+    }
+
+    // --- ranges ---
+
+    @Override
+    public List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM obs_trace WHERE company_id = ? AND started_at >= ? "
+                + "AND started_at <= ?");
+        List<Object> args = new ArrayList<>();
+        args.add(TenantSchema.company());
+        args.add(utc(from));
+        args.add(utc(to));
+        if (userId != null && !userId.isBlank()) {
+            sql.append(" AND user_id = ?");
+            args.add(userId);
+        }
+        if (status != null) {
+            sql.append(" AND status = ?");
+            args.add(status.name());
+        }
+        sql.append(" ORDER BY started_at DESC LIMIT ?");
+        args.add(limit);
+        return jdbc.query(sql.toString(), traceMapper, args.toArray());
+    }
+
+    @Override
+    public List<ObsModelCall> modelCallsBetween(Instant from, Instant to, int limit) {
+        return jdbc.query("SELECT * FROM obs_model_call WHERE company_id = ? AND created_at >= ? AND created_at <= ? "
+                + "ORDER BY created_at DESC LIMIT ?", callMapper, TenantSchema.company(), utc(from), utc(to), limit);
+    }
+
+    @Override
+    public List<ObsSpan> spansBetween(Instant from, Instant to, ObsKind kind, int limit) {
+        if (kind == null) {
+            return jdbc.query("SELECT * FROM obs_span WHERE company_id = ? AND started_at >= ? AND started_at <= ? "
+                            + "ORDER BY started_at DESC LIMIT ?", spanMapper, TenantSchema.company(), utc(from),
+                    utc(to), limit);
+        }
+        return jdbc.query("SELECT * FROM obs_span WHERE company_id = ? AND started_at >= ? AND started_at <= ? "
+                        + "AND kind = ? ORDER BY started_at DESC LIMIT ?", spanMapper, TenantSchema.company(),
+                utc(from), utc(to), kind.name(), limit);
+    }
+
+    @Override
+    public List<QualitySignal> qualityBetween(Instant from, Instant to, int limit) {
+        return jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND created_at >= ? AND created_at <= ? "
+                + "ORDER BY created_at DESC LIMIT ?", qualityMapper, TenantSchema.company(), utc(from), utc(to), limit);
+    }
+
+    @Override
+    public int deleteDetailBefore(Instant cutoff) {
+        String company = TenantSchema.company();
+        jdbc.update("DELETE FROM obs_quality_signal WHERE company_id = ? AND created_at < ?", company, utc(cutoff));
+        jdbc.update("DELETE FROM obs_model_call WHERE company_id = ? AND created_at < ?", company, utc(cutoff));
+        jdbc.update("DELETE FROM obs_span WHERE company_id = ? AND started_at < ?", company, utc(cutoff));
+        return jdbc.update("DELETE FROM obs_trace WHERE company_id = ? AND started_at < ?", company, utc(cutoff));
+    }
+
+    // --- rollups ---
+
+    private final RowMapper<CostRollup> costRollupMapper = (rs, i) -> new CostRollup(instant(rs, "bucket_start"),
+            rs.getString("bucket"), rs.getString("rollup_key"), rs.getInt("calls"), rs.getDouble("cost_usd"),
+            rs.getLong("tokens_in"), rs.getLong("tokens_out"));
+
+    @Override
+    public void saveCostRollup(CostRollup r) {
+        jdbc.update("REPLACE INTO obs_cost_rollup (company_id, bucket_start, bucket, rollup_key, calls, cost_usd, "
+                        + "tokens_in, tokens_out) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", TenantSchema.company(),
+                utc(r.bucketStart()), r.bucket(), r.key(), r.calls(), r.costUsd(), r.tokensIn(), r.tokensOut());
+    }
+
+    @Override
+    public void saveLatencyRollup(LatencyRollup r) {
+        jdbc.update("REPLACE INTO obs_latency_rollup (company_id, bucket_start, bucket, segment, count, p50_ms, p95_ms, "
+                        + "p99_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", TenantSchema.company(), utc(r.bucketStart()),
+                r.bucket(), r.segment(), r.count(), r.p50Ms(), r.p95Ms(), r.p99Ms());
+    }
+
+    @Override
+    public void saveQualityRollup(QualityRollup r) {
+        jdbc.update("REPLACE INTO obs_quality_rollup (company_id, bucket_start, bucket, flow, model, signal_type, "
+                        + "count, sum_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", TenantSchema.company(),
+                utc(r.bucketStart()), r.bucket(), nn(r.flow()), nn(r.model()), r.type(), r.count(), r.sum());
+    }
+
+    @Override
+    public List<QualityRollup> qualityRollups(String bucket, Instant from, Instant to, int limit) {
+        return jdbc.query("SELECT * FROM obs_quality_rollup WHERE company_id = ? AND bucket = ? AND bucket_start >= ? "
+                        + "AND bucket_start <= ? ORDER BY bucket_start DESC LIMIT ?",
+                (rs, i) -> new QualityRollup(instant(rs, "bucket_start"), rs.getString("bucket"), empty(rs.getString("flow")),
+                        empty(rs.getString("model")), rs.getString("signal_type"), rs.getInt("count"), rs.getDouble("sum_value")),
+                TenantSchema.company(), bucket, utc(from), utc(to), limit);
+    }
+
+    @Override
+    public List<CostRollup> costRollups(String bucket, Instant from, Instant to, int limit) {
+        return jdbc.query("SELECT * FROM obs_cost_rollup WHERE company_id = ? AND bucket = ? AND bucket_start >= ? "
+                        + "AND bucket_start <= ? ORDER BY bucket_start DESC, rollup_key LIMIT ?", costRollupMapper,
+                TenantSchema.company(), bucket, utc(from), utc(to), limit);
+    }
+
+    private final RowMapper<ObsSlo> sloMapper = (rs, i) -> new ObsSlo(rs.getString("name"),
+            rs.getInt("window_days"), rs.getDouble("target_success_rate"), rs.getLong("p95_budget_ms"),
+            rs.getBoolean("enabled"));
+
+    @Override
+    public Optional<ObsSlo> findSlo() {
+        return jdbc.query("SELECT * FROM obs_slo WHERE company_id = ?", sloMapper, TenantSchema.company()).stream()
+                .findFirst();
+    }
+
+    @Override
+    public void saveSlo(ObsSlo slo) {
+        jdbc.update("REPLACE INTO obs_slo (company_id, name, window_days, target_success_rate, p95_budget_ms, "
+                        + "enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", TenantSchema.company(), slo.name(),
+                slo.windowDays(), slo.targetSuccessRate(), slo.p95BudgetMs(), slo.enabled(), utc(Instant.now()));
+    }
+
+    private final RowMapper<LatencyRollup> latencyRollupMapper = (rs, i) -> new LatencyRollup(instant(rs, "bucket_start"),
+            rs.getString("bucket"), rs.getString("segment"), rs.getInt("count"), rs.getLong("p50_ms"),
+            rs.getLong("p95_ms"), rs.getLong("p99_ms"));
+
+    @Override
+    public List<LatencyRollup> latencyRollups(String bucket, Instant from, Instant to, int limit) {
+        return jdbc.query("SELECT * FROM obs_latency_rollup WHERE company_id = ? AND bucket = ? AND bucket_start >= ? "
+                        + "AND bucket_start <= ? ORDER BY bucket_start DESC LIMIT ?", latencyRollupMapper,
+                TenantSchema.company(), bucket, utc(from), utc(to), limit);
+    }
+
+    @Override
+    public int deleteRollupsBefore(Instant cutoff) {
+        String company = TenantSchema.company();
+        int n = 0;
+        for (String table : List.of("obs_cost_rollup", "obs_latency_rollup", "obs_quality_rollup")) {
+            n += jdbc.update("DELETE FROM " + table + " WHERE company_id = ? AND bucket_start < ?", company, utc(cutoff));
+        }
+        return n;
+    }
+
+    // --- helpers ---
+
+    private static String json(Object value) {
+        try {
+            return JSON.writeValueAsString(value == null ? Map.of() : value);
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot encode observability field", e);
+        }
+    }
+
+    private static Map<String, Object> map(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return JSON.readValue(raw, MAP);
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        LocalDateTime t = rs.getObject(column, LocalDateTime.class);
+        return t == null ? null : t.toInstant(ZoneOffset.UTC);
+    }
+
+    private static LocalDateTime utc(Instant i) {
+        return i == null ? null : LocalDateTime.ofInstant(i, ZoneOffset.UTC);
+    }
+
+    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+        long v = rs.getLong(column);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static Integer nullableInt(ResultSet rs, String column) throws SQLException {
+        int v = rs.getInt(column);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static Double nullableDouble(ResultSet rs, String column) throws SQLException {
+        double v = rs.getDouble(column);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static String nn(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String empty(String s) {
+        return s == null || s.isEmpty() ? null : s;
+    }
+}

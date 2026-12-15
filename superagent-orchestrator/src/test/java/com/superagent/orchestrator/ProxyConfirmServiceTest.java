@@ -46,6 +46,11 @@ class ProxyConfirmServiceTest {
             return Optional.ofNullable(rules.get(k(owner, projectId)));
         }
 
+        public List<ProxyConfirmRule> rules(String owner) {
+            String prefix = TenantContext.require() + "|" + owner + "|";
+            return rules.entrySet().stream().filter(e -> e.getKey().startsWith(prefix)).map(Map.Entry::getValue).toList();
+        }
+
         public void saveRule(ProxyConfirmRule r) {
             rules.put(k(r.owner(), r.projectId()), r);
         }
@@ -162,6 +167,28 @@ class ProxyConfirmServiceTest {
 
             // bob turned it off in this company only: elsewhere he has the default
             TenantContext.run("other-" + UUID.randomUUID(), () -> assertThat(service().allows("bob", null, ConfirmType.TASK_PARAMS)).isTrue());
+        });
+    }
+
+    @Test
+    void stopAllTurnsOffTheGlobalRuleAndEveryProjectRule() {
+        TenantContext.run("acme-" + UUID.randomUUID(), () -> {
+            ProxyConfirmService s = service();
+            s.save("ada", null, on());
+            s.save("ada", "p1", on());
+            s.save("ada", "p2", on());
+            s.save("bob", "p3", on()); // someone else's project rule is untouched
+
+            ProxyConfirmDtos.RuleDto rule = s.stopAll("ada");
+            assertThat(rule.enabled()).isFalse();
+            assertThat(s.allows("ada", null, ConfirmType.TASK_ANSWER)).isFalse();
+            assertThat(s.allows("ada", "p1", ConfirmType.TASK_ANSWER)).isFalse(); // project rules stopped too
+            assertThat(s.rule("ada", "p1").enabled()).isFalse();
+            assertThat(s.allows("bob", "p3", ConfirmType.TASK_ANSWER)).isTrue();
+
+            s.save("ada", null, on()); // turning the switch back on does not quietly reopen the projects
+            assertThat(s.allows("ada", null, ConfirmType.TASK_ANSWER)).isTrue();
+            assertThat(s.allows("ada", "p1", ConfirmType.TASK_ANSWER)).isFalse();
         });
     }
 

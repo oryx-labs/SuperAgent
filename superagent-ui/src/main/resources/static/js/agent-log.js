@@ -48,10 +48,10 @@ async function loadAgentSessions() {
   const agent = logAgent;
   const res = await fetch("/api/v1/agents/" + agent.id + "/sessions").then(r => r.json()).catch(() => null);
   if (logAgent !== agent || logCategory !== "session") return;
-  lel.sessions.replaceChildren(...((res && res.data) || []).map(sessionRow));
+  lel.sessions.replaceChildren(...((res && res.data) || []).map(agentSessionRow));
 }
 
-function sessionRow(s) {
+function agentSessionRow(s) {
   const li = document.createElement("li");
   li.className = "sess-row" + (s.current ? " is-current" : "");
   const head = document.createElement("div");

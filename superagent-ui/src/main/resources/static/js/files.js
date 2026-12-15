@@ -201,7 +201,7 @@ async function openFile(fileOrId) {
     try { f = await api.getFile(fileOrId); } catch (e) { showToast(L("fl.gone"), true); return; }
   }
   flOpen = f;
-  if (currentView === "files") setDetailHash("files", f.id); // a refresh comes back to this file
+  if (currentView === "files" || currentView === "knowledge") setDetailHash(currentView, f.id); // a refresh comes back to this file
   flel.title.textContent = fileIcon(f) + " " + f.name;
   const link = f.kind === "link";
   flel.meta.textContent = [fileSource(f), L(link ? "fl.sharedBy" : "fl.askedBy", { name: f.ownerName || personName(f.owner) }),
@@ -367,7 +367,7 @@ async function saveFileTags(f, tags) {
 function closeFile() {
   flel.drawer.hidden = true;
   flOpen = null;
-  if (currentView === "files") setDetailHash("files", null);
+  if (currentView === "files" || currentView === "knowledge") setDetailHash(currentView, null);
 }
 flel.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeFile));
 document.addEventListener("keydown", e => {

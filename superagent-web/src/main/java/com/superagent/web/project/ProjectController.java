@@ -73,6 +73,19 @@ public class ProjectController {
         return ApiResponse.ok(projects.addMembers(id, auth.getName(), request.usernames()));
     }
 
+    @PutMapping(ApiPaths.PROJECTS + "/{id}/members/{username}/role")
+    public ApiResponse<ProjectDto> setMemberRole(@PathVariable String id, @PathVariable String username,
+                                                 @RequestBody ProjectRequests.Role request, Authentication auth) {
+        com.superagent.core.project.ProjectMemberRole role;
+        try {
+            role = com.superagent.core.project.ProjectMemberRole.valueOf(
+                    request == null || request.role() == null ? "" : request.role().strip().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("角色只能是 member 或 reviewer");
+        }
+        return ApiResponse.ok(projects.setMemberRole(id, auth.getName(), username, role));
+    }
+
     @DeleteMapping(ApiPaths.PROJECTS + "/{id}/members/{username}")
     public ApiResponse<ProjectDto> removeMember(@PathVariable String id, @PathVariable String username, Authentication auth) {
         return ApiResponse.ok(projects.removeMember(id, auth.getName(), username));

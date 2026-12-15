@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OryxWork 存储迁移到 PostgreSQL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --paper: #f6f7f9; --surface: #ffffff; --ink: #14171d; --muted: #5a606c;
+  --line: #dde0e6; --line-strong: #b9bec8; --brand: #2457f5; --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe; --brand-line: #a9bdf8; --trust-hi: #f0f4fe; --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea; --trust-low-line: #d99a55;
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+    --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+    --brand-soft: #1b2440; --brand-line: #3a4f8f; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+    --trust-low: #2a1f13; --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; --paper: #0f1115; --surface: #171a20; --ink: #e7e9ee; --muted: #9aa1ad;
+  --line: #2a2f38; --line-strong: #3d4450; --brand: #7f9dff; --brand-ink: #a9bcff;
+  --brand-soft: #1b2440; --brand-line: #3a4f8f; --trust-hi: #141b2e; --trust-mid: #1b1e25;
+  --trust-low: #2a1f13; --trust-low-line: #a8743a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font-family: var(--font-ui);
+  font-size: 15px; line-height: 1.7;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1120px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 40px; }
+h1 { font-size: 31px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 22px; line-height: 1.35; margin: 0; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
+h3 { font-size: 16.5px; margin: 14px 0 0; font-weight: 600; }
+p { margin: 0; }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 8px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover { color: var(--brand-ink); border-color: var(--brand); }
+section { display: grid; gap: 14px; padding-top: 22px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+section:first-of-type { border-top: 0; padding-top: 0; }
+.num { font-family: var(--font-mono); font-size: 14px; color: var(--brand-ink); }
+.prose { display: grid; gap: 10px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--paper); letter-spacing: 0.04em; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 12.5px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+.doc-foot { border-top: 1px solid var(--line); padding-top: 14px; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+@media (max-width: 760px) {
+  h1 { font-size: 26px; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+  .meta { flex-direction: column; gap: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="eyebrow">技术方案 · v0.3</div>
+    <h1>OryxWork 存储迁移到 PostgreSQL</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>方案 · v0.3 · 已定：中文全文用 2-gram（pg_bigm）、引入 Flyway、分析数据默认存 PG 且保留 ClickHouse 为可选；未开发。待确认：各部署环境的扩展可用性</dd></div>
+      <div><dt>读者</dt><dd>研发团队</dd></div>
+      <div><dt>范围</dt><dd>业务数据整体从 MySQL 换到 PostgreSQL；知识索引的全文与向量；多租户行级安全；测试与部署</dd></div>
+      <div><dt>边界</dt><dd>不做存量数据迁移（按存量重建处理）；不保留 MySQL 实现；ClickHouse 保留为分析数据的可选项，代码不变</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">结论</a></li>
+      <li><a href="#s2">为什么换</a></li>
+      <li><a href="#s3">现状盘点</a></li>
+      <li><a href="#s4">目标架构</a></li>
+      <li><a href="#s5">写法逐类改法</a></li>
+      <li><a href="#s6">语义差异</a></li>
+      <li><a href="#s7">表结构管理</a></li>
+      <li><a href="#s8">行级安全</a></li>
+      <li><a href="#s9">热表与清理</a></li>
+      <li><a href="#s10">分析与可观测数据</a></li>
+      <li><a href="#s11">知识索引：全文与向量</a></li>
+      <li><a href="#s12">测试</a></li>
+      <li><a href="#s13">部署与配置</a></li>
+      <li><a href="#s14">分阶段计划</a></li>
+      <li><a href="#s15">验收</a></li>
+      <li><a href="#s16">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>结论</h2>
+    <div class="prose">
+      <p><b>业务数据整体换到 PostgreSQL 16+（带 pgvector 和一个中文全文扩展），不保留 MySQL 实现，存量数据不迁移。</b>ClickHouse 继续作为分析数据的可选项。</p>
+      <ul class="tight">
+        <li><b>做法</b>：存储层的接口（core 里的各个 <code>*Store</code>）不变，只换 <code>superagent-storage</code> 里的实现；其余模块不动。</li>
+        <li><b>分析与可观测数据</b>：默认也存 PG（按时间分区）；ClickHouse 保留为可选项，只限 7 张表、范围冻结（<a href="#s10">§10</a>）。</li>
+        <li><b>顺序</b>：先迁移、再在 PG 上做向量检索，不做「MySQL + 应用内向量」的过渡版。</li>
+        <li><b>工作量</b>：约 3～4 周（单人），其中方言改写约一半；行级安全放在最后单独上线。</li>
+        <li><b>已定（2026-12-15）</b>：中文全文用 2-gram（pg_bigm 扩展），行为与现在的 MySQL ngram 一致；引入 Flyway 管理表结构（<a href="#s7">§7</a>、<a href="#s11">§11</a>）。</li>
+        <li><b>开工前还要确认</b>：pgvector、pg_bigm 在目标部署环境里能否安装（<a href="#s16">§16</a>）。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>为什么换</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>方面</th><th>PostgreSQL</th><th>MySQL（现状）</th></tr></thead>
+      <tbody>
+        <tr><td>向量</td><td>pgvector：HNSW 索引；公司 / 权限过滤和相似度在一条 SQL 里完成</td><td>社区版（含 9.x）有 <code>VECTOR</code> 类型但没有距离函数，只能应用内算或外挂向量库</td></tr>
+        <tr><td>多租户隔离</td><td>行级安全（RLS）：漏写 <code>company_id</code> 也查不到别家数据</td><td>只能靠每条 SQL 自己带条件；八十多张表漏一处就是跨公司泄露</td></tr>
+        <tr><td>半结构化数据</td><td>JSONB：可按字段查询、建索引</td><td>JSON 存在 TEXT 里，只能整段读出再解析</td></tr>
+        <tr><td>写入语义</td><td><code>ON CONFLICT … DO UPDATE</code> 只改指定字段</td><td><code>REPLACE INTO</code> 实为先删后插，未写的列被清空</td></tr>
+        <tr><td>表结构变更</td><td>建表、改表可以放在事务里，失败整体回滚</td><td>DDL 隐式提交，改到一半失败会留下半成品</td></tr>
+        <tr><td>分析数据</td><td>原生分区：过期数据整分区删除；私有化只需一个库</td><td>按行删除，表和索引随之膨胀</td></tr>
+        <tr><td>后续能力</td><td>图（Apache AGE）、部分索引、数组；LightRAG 可整体用 PG 存</td><td>需要另加组件</td></tr>
+        <tr><td>国产化</td><td>openGauss、人大金仓、瀚高为 PG 系</td><td>OceanBase、TiDB、PolarDB 为 MySQL 系</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">PG 要多付出的：频繁更新的表需要关注后台清理（<a href="#s9">§9</a>）；连接数多时要配连接池；中文全文依赖扩展（<a href="#s11">§11</a>）；国内运维对 MySQL 更熟。</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>现状盘点</h2>
+    <p>统计自 <code>superagent-storage/src/main/java/com/superagent/storage/jdbc</code>（2026-12-15）。</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>数量</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>源文件 / 代码行</td><td>166 / 约 1.3 万</td><td>含 30 个 <code>AbstractJdbc*</code> 基类（ClickHouse 时代留下的两层结构）</td></tr>
+        <tr><td>建表位置</td><td>88</td><td>都在存储类构造函数里 <code>CREATE TABLE IF NOT EXISTS</code></td></tr>
+        <tr><td><code>REPLACE INTO</code></td><td>59</td><td>改成 <code>ON CONFLICT</code>，要逐个核对唯一键</td></tr>
+        <tr><td><code>ON DUPLICATE KEY UPDATE</code></td><td>37（18 个文件用 <code>VALUES()</code>）</td><td>改成 <code>ON CONFLICT … DO UPDATE SET x = EXCLUDED.x</code></td></tr>
+        <tr><td><code>INSERT IGNORE</code></td><td>4</td><td>改成 <code>ON CONFLICT DO NOTHING</code></td></tr>
+        <tr><td><code>DATETIME(3)</code></td><td>218</td><td>改成 <code>TIMESTAMPTZ(3)</code></td></tr>
+        <tr><td><code>ENGINE=InnoDB …</code></td><td>126</td><td>删掉</td></tr>
+        <tr><td><code>TINYINT</code> 布尔列</td><td>35</td><td>改成 <code>BOOLEAN</code>；另有 17 处 SQL 写 <code>= 1 / = 0</code>，PG 会报类型错</td></tr>
+        <tr><td><code>MEDIUMTEXT / LONGTEXT</code></td><td>25</td><td>改成 <code>TEXT</code></td></tr>
+        <tr><td><code>information_schema</code> 探测</td><td>39</td><td>补列 / 补索引的探测；引入迁移工具后大部分删掉</td></tr>
+        <tr><td>唯一约束</td><td>17</td><td>MySQL 下不区分大小写，PG 下区分（<a href="#s6">§6</a>）</td></tr>
+        <tr><td>MySQL 专有函数</td><td>少量</td><td><code>TIMESTAMPDIFF</code> / <code>DIV</code>（可观测 2 处）、全文 <code>MATCH … AGAINST</code>（知识索引）</td></tr>
+        <tr><td>外键 / 自增</td><td>0 / 0</td><td>主键都是 UUID，迁移友好</td></tr>
+        <tr><td>H2 测试</td><td>55 个测试类</td><td>存储 49，其余在词汇表、可观测、项目、需求模块</td></tr>
+        <tr><td>部署</td><td>Docker 镜像内置 MySQL 8.4</td><td><code>docker/Dockerfile</code>、<code>entrypoint.sh</code>；README 要求 MySQL 8</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>目标架构</h2>
+    <pre class="code"><code>业务模块（不变）
+   │  core 里的 *Store 接口（不变）
+   ▼
+superagent-storage
+   ├─ Pg*Store              业务表（替换 Mysql*Store，并去掉 AbstractJdbc* 中间层）
+   ├─ PgKnowledgeChunkStore 知识索引：中文全文 + pgvector，混合检索
+   ├─ Flyway 迁移脚本       classpath:db/migration/V1__baseline.sql …（见 §7）
+   └─ ClickHouse*（可选）   分析数据，不变
+   │
+   ▼
+PostgreSQL 16+  ── 扩展：vector（pgvector）、pg_bigm（中文 2-gram 全文）
+   └─ 连接池：HikariCP；规模大时前置 PgBouncer（事务模式）</code></pre>
+    <ul class="tight">
+      <li><b>版本</b>：PG 16 起步（各大云托管版本都有、pgvector 可用）；测试和镜像固定在同一个大版本。</li>
+      <li><b>时间</b>：统一 <code>TIMESTAMPTZ</code>，连接时区设 UTC；Java 侧继续用 <code>Instant</code>。</li>
+      <li><b>命名</b>：表名、列名保持现有小写下划线，不加引号；PG 会把不加引号的名字转小写，和现有习惯一致。</li>
+      <li><b>顺带清理</b>：去掉 <code>AbstractJdbc*</code> 基类和 <code>readFinal()</code> 这类 ClickHouse 时代的空钩子，一个存储一个类。</li>
+    </ul>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>写法逐类改法</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>MySQL 写法</th><th>PostgreSQL 写法</th><th>注意</th></tr></thead>
+      <tbody>
+        <tr><td><code>REPLACE INTO t (…) VALUES (…)</code></td><td><code>INSERT … ON CONFLICT (pk) DO UPDATE SET c = EXCLUDED.c, …</code></td><td>MySQL 是先删后插：没写到的列会被清成默认值。改写时要确认原意是「整行替换」还是「只改部分」，按原意列出所有列</td></tr>
+        <tr><td><code>ON DUPLICATE KEY UPDATE c = VALUES(c)</code></td><td><code>ON CONFLICT (…) DO UPDATE SET c = EXCLUDED.c</code></td><td>PG 必须写出冲突列，且要有对应的唯一约束或主键；<code>c = c + 1</code> 写成 <code>c = t.c + 1</code></td></tr>
+        <tr><td><code>INSERT IGNORE</code></td><td><code>ON CONFLICT DO NOTHING</code></td><td>MySQL 的 IGNORE 还会吞掉其他错误（如超长截断），PG 只忽略冲突</td></tr>
+        <tr><td><code>DATETIME(3)</code></td><td><code>TIMESTAMPTZ(3)</code></td><td>JDBC 读写用 <code>OffsetDateTime</code> / <code>Instant</code>，去掉现在手写的 UTC 转换</td></tr>
+        <tr><td><code>TINYINT(1)</code> + <code>= 1</code></td><td><code>BOOLEAN</code> + <code>= TRUE</code>（或直接 <code>AND active</code>）</td><td>17 处字面量比较必须改，否则报错</td></tr>
+        <tr><td><code>TEXT / MEDIUMTEXT / LONGTEXT</code></td><td><code>TEXT</code></td><td>PG 的 TEXT 无 64KB 上限</td></tr>
+        <tr><td>JSON 存 TEXT</td><td><code>JSONB</code></td><td>先只改类型（读写仍是字符串），需要按字段查的再加表达式索引</td></tr>
+        <tr><td><code>ENGINE=InnoDB DEFAULT CHARSET=utf8mb4</code></td><td>删掉</td><td>库级编码 UTF8</td></tr>
+        <tr><td><code>KEY idx (…)</code> 写在建表里</td><td>单独 <code>CREATE INDEX</code></td><td>PG 建表语句里不能写普通索引</td></tr>
+        <tr><td><code>TIMESTAMPDIFF(MICROSECOND, a, b) DIV 1000</code></td><td><code>(EXTRACT(EPOCH FROM b - a) * 1000)::BIGINT</code></td><td>可观测 2 处</td></tr>
+        <tr><td><code>LIKE</code>（MySQL 默认不区分大小写）</td><td><code>ILIKE</code> 或比较 <code>LOWER(…)</code></td><td>逐处按原意选</td></tr>
+        <tr><td><code>information_schema</code> 补列探测</td><td>迁移脚本</td><td>见 §7</td></tr>
+        <tr><td><code>LIMIT ?</code> / <code>CONCAT</code> / <code>COALESCE</code></td><td>不变</td><td>PG 都支持</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>语义差异（最容易出隐蔽错误的地方）</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>差异</th><th>影响</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>大小写</td><td>MySQL 默认排序规则 <code>utf8mb4_0900_ai_ci</code> 不区分大小写和重音：<code>username = 'Ada'</code> 能查到 <code>ada</code>，唯一键把它们当同一个值。PG 默认区分</td><td>逐列定：用户名、邮箱用 <code>LOWER(col)</code> 唯一索引并在写入时规范化（或用 <code>citext</code>）；id、token、hash 保持区分。17 个唯一约束和所有按名字查找的地方都过一遍</td></tr>
+        <tr><td>重音 / 全角</td><td>MySQL 的 <code>ai</code> 规则把 é 和 e 当相同</td><td>PG 不这样做；目前没有依赖它的业务，记录在案即可</td></tr>
+        <tr><td>空串与 NULL</td><td>两边都区分，行为一致</td><td>无</td></tr>
+        <tr><td>事务中出错</td><td>PG 事务里任一语句出错，整个事务进入中止状态，后续语句都失败；MySQL 只是那一句失败</td><td>代码里「先试插、冲突了再更新」这类写法要改成 <code>ON CONFLICT</code>；用 <code>SAVEPOINT</code> 的地方单独审</td></tr>
+        <tr><td>隐式类型转换</td><td>MySQL 会把 <code>'1' = 1</code> 自动转换；PG 报错</td><td>参数一律按列类型传；测试覆盖每个查询</td></tr>
+        <tr><td>排序中的 NULL</td><td>MySQL 升序 NULL 在前，PG 在后</td><td>依赖顺序的地方显式写 <code>NULLS FIRST / LAST</code></td></tr>
+        <tr><td>超长截断</td><td>非严格模式下 MySQL 截断，PG 报错</td><td>本来就是严格模式，影响小；写入前校验长度</td></tr>
+        <tr><td>错误码</td><td>重复键：MySQL 1062，PG 23505</td><td>统一用 Spring 的 <code>DuplicateKeyException</code> 判断，不看原始错误码</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>表结构管理：Flyway</h2>
+    <div class="prose">
+      <p><b>已定：引入 Flyway。</b>表结构全部写在带版本号的 SQL 脚本里，启动时由 Flyway 执行；存储类的构造函数不再建表、不再探测补列。</p>
+      <h3>为什么</h3>
+      <ul class="tight">
+        <li>现在 88 处建表分散在构造函数里，补列靠 39 处 <code>information_schema</code> 探测；表结构的历史只能翻 git，启动时改了什么也看不到。</li>
+        <li>PG 下每个脚本在一个事务里执行：中途失败整体回滚，不会留下改了一半的表。</li>
+        <li>已执行过的脚本有校验和，被人改动会在启动时报错，防止各环境的表结构悄悄不一致。</li>
+      </ul>
+      <h3>放在哪、怎么命名</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>项</th><th>约定</th></tr></thead>
+        <tbody>
+          <tr><td>位置</td><td><code>superagent-storage/src/main/resources/db/migration/</code>：表结构归存储模块所有，其他模块不放脚本</td></tr>
+          <tr><td>基线</td><td><code>V1__baseline.sql</code>：一次建好全部表、索引、热表参数（§9）、扩展（<code>CREATE EXTENSION IF NOT EXISTS vector</code> / <code>pg_bigm</code>）</td></tr>
+          <tr><td>之后的改动</td><td><code>V{n}__{说明}.sql</code>，如 <code>V2__task_add_priority.sql</code>；一次改动一个脚本，说明用英文小写下划线</td></tr>
+          <tr><td>RLS</td><td>单独的脚本（如 <code>V{n}__row_level_security.sql</code>），便于单独上线和回退（§8）</td></tr>
+          <tr><td>插件</td><td>插件需要自己的表时，脚本放在插件自己的 <code>db/migration/plugin-{name}/</code>，表名加插件前缀；Flyway 的 <code>locations</code> 按已安装插件拼出来。现在的插件没有自己的表</td></tr>
+        </tbody>
+      </table></div>
+      <h3>规则</h3>
+      <ul class="tight">
+        <li><b>已执行的脚本不改</b>：要改就新加一个脚本。开发分支上还没合并的脚本可以改，合并后就冻结。</li>
+        <li><b>只向前</b>：不写回滚脚本；回退靠新脚本或备份恢复。</li>
+        <li><b>改表要能在线做</b>：大表加列给默认值、建索引用 <code>CREATE INDEX CONCURRENTLY</code>（这类语句不能在事务里，单独一个脚本并在脚本头注明）。</li>
+        <li><b>禁止清库</b>：生产配置 <code>spring.flyway.clean-disabled=true</code>；测试才允许清空。</li>
+      </ul>
+      <h3>和应用的衔接</h3>
+      <ul class="tight">
+        <li><b>依赖</b>：<code>flyway-core</code> + <code>flyway-database-postgresql</code>（Flyway 10 起 PG 支持是单独模块），版本跟 Spring Boot 管理的走。</li>
+        <li><b>启动顺序</b>：Spring Boot 自动配置在应用启动时执行迁移。我们的存储用自定义的 <code>JdbcTemplate</code> bean，要显式声明依赖 Flyway 的初始化（<code>@DependsOn("flywayInitializer")</code> 或等价方式），保证迁移完成后存储类才开始用库。</li>
+        <li><b>多实例同时启动</b>：Flyway 在 PG 上用数据库锁串行执行，只有一个实例真正跑迁移，其余等待后跳过。</li>
+        <li><b>公司</b>：所有公司共用一套表（按 <code>company_id</code> 区分），迁移只跑一次，与公司数量无关。</li>
+        <li><b>测试</b>：测试库也用同一套脚本建（§12），保证测试和生产表结构一致。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>行级安全（RLS）</h2>
+    <div class="prose">
+      <p>目标：公司隔离从「每条 SQL 自觉带 <code>company_id</code>」升级为「数据库层兜底」。代码里的 <code>company_id</code> 条件保留（用得上索引），RLS 是第二道防线。</p>
+      <pre class="code"><code>-- 每张公司表
+ALTER TABLE task ENABLE ROW LEVEL SECURITY;
+ALTER TABLE task FORCE ROW LEVEL SECURITY;          -- 表的所有者也受约束
+CREATE POLICY tenant ON task
+  USING      (company_id = current_setting('app.company_id', true))
+  WITH CHECK (company_id = current_setting('app.company_id', true));
+-- 没设置 app.company_id 时 current_setting 返回 NULL，条件不成立：什么都查不到（fail-closed）</code></pre>
+      <ul class="tight">
+        <li><b>怎么设公司</b>：包一层 <code>DataSource</code>，借出连接时执行 <code>SET app.company_id = TenantContext.require()</code>，归还时 <code>RESET</code>。没有公司上下文就拿不到连接，和现在 <code>TenantContext.require()</code> 的 fail-closed 一致。</li>
+        <li><b>连接池</b>：用会话级设置时，PgBouncer 只能用会话模式；要用事务模式，就改成在每个事务开头 <code>SET LOCAL</code>（需要所有读写都在事务里）。第一版走前者。</li>
+        <li><b>平台级的表</b>（公司列表、模型价格目录、Worker 注册等跨公司数据）不开 RLS；需要跨公司的后台任务用单独的、带 <code>BYPASSRLS</code> 的数据库角色和独立连接池，调用点集中、可审计。</li>
+        <li><b>应用角色</b>：业务连接用的角色不能是超级用户，也不能是表的所有者（或用 <code>FORCE</code>），否则策略不生效。</li>
+        <li><b>验收</b>：现有的跨公司隔离测试在 RLS 下全部通过；再加一组「故意不带 <code>company_id</code> 的查询」测试，确认查不到别家数据。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>热表与清理</h2>
+    <div class="prose">
+      <p>PG 每次更新都会留下旧版本行，靠后台清理（autovacuum）回收。频繁更新同一行的表要单独照顾，否则表和索引会膨胀、查询变慢。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>表（按现有存储类）</th><th>为什么热</th><th>处理</th></tr></thead>
+        <tbody>
+          <tr><td>Worker 注册与绑定</td><td>心跳不停更新</td><td>心跳时间单独一张窄表；<code>fillfactor=70</code> 让更新原地完成（HOT）；更积极的 autovacuum</td></tr>
+          <tr><td>渠道租约、发件箱</td><td>抢占 / 续租 / 投递状态</td><td>同上；发件箱投递完的行定期删除，必要时按天分区</td></tr>
+          <tr><td>推进记录、工作项认领</td><td>租约续期</td><td>同上</td></tr>
+          <tr><td>Agent 记忆状态</td><td>每轮更新失败计数、最近模型</td><td>把会话簿记字段和记忆正文拆开，正文是大字段不该跟着每轮重写</td></tr>
+          <tr><td>验证码、邀请、API 令牌最近使用时间</td><td>短生命周期、频繁写</td><td>过期定期删除；「最近使用」按分钟粒度合并写</td></tr>
+          <tr><td>通知</td><td>已读状态</td><td><code>fillfactor</code> + autovacuum 参数</td></tr>
+        </tbody>
+      </table></div>
+      <p>这些参数都写在迁移脚本里（<code>ALTER TABLE … SET (fillfactor = 70, autovacuum_vacuum_scale_factor = 0.02)</code>），上线后用 <code>pg_stat_user_tables</code> 观察死行比例再调。</p>
+    </div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>分析与可观测数据</h2>
+    <div class="prose">
+      <p><b>已定：默认全部存 PG；ClickHouse 保留为可选项，只限下面 7 张表，范围冻结，不再新增 ClickHouse 表。</b>私有化部署只需要一个 PG；托管很多公司、明细到几十亿行的 SaaS 部署再打开 ClickHouse。</p>
+      <h3>涉及的表</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>表</th><th>内容</th><th>现在</th><th>保留方式</th><th>PG 分区</th></tr></thead>
+        <tbody>
+          <tr><td><code>token_usage</code></td><td>每次模型调用的用量</td><td>主库；<code>analytics=clickhouse</code> 时只存 ClickHouse</td><td>长期保留（额度、成本要用）</td><td>按月</td></tr>
+          <tr><td><code>agent_log</code></td><td>Agent 运行日志</td><td>同上</td><td>全局 30 天，且每个 Agent 最多 5000 条</td><td>按天</td></tr>
+          <tr><td><code>turn_timing</code></td><td>回复和任务的耗时分段</td><td>同上</td><td>长期保留</td><td>按月</td></tr>
+          <tr><td><code>obs_trace</code></td><td>调用链</td><td>主库为准，可选镜像到 ClickHouse</td><td>按公司设置的保留期</td><td>按天</td></tr>
+          <tr><td><code>obs_span</code></td><td>调用片段（量最大）</td><td>同上</td><td>同上</td><td>按天</td></tr>
+          <tr><td><code>obs_model_call</code></td><td>模型调用账本</td><td>同上</td><td>同上</td><td>按天</td></tr>
+          <tr><td><code>obs_quality_signal</code></td><td>质量信号</td><td>同上</td><td>同上</td><td>按天</td></tr>
+        </tbody>
+      </table></div>
+      <h3>在 PG 上怎么存</h3>
+      <ul class="tight">
+        <li><b>分区</b>：PG 原生按时间范围分区（<code>PARTITION BY RANGE (at)</code>）。父表由 Flyway 建；子分区由后台任务提前建好未来 N 个周期，另建一个默认分区接住时间异常的数据并告警。</li>
+        <li><b>主键要带时间列</b>：PG 要求分区表的主键和唯一约束包含分区列，所以主键从 <code>(company_id, id)</code> 改成 <code>(company_id, id, 时间列)</code>。
+          <ul class="tight">
+            <li>id 都是 UUID，唯一性不受影响。</li>
+            <li>「有则更新」的写法（如耗时按 <code>message_id</code> 覆盖）冲突目标要带上时间列，写入方必须每次传同一个时间值（用开始时间，不用结束时间）。</li>
+            <li>只按 id 查（如打开某条调用链）时 PG 要逐个分区查索引：按天分区、保留 90 天就是 90 次索引查找，可以接受；调用方知道大致时间的，查询带上时间范围。</li>
+          </ul>
+        </li>
+        <li><b>索引</b>：时间列用 BRIN（按时间顺序写入，索引很小）；按公司查的用 <code>(company_id, 时间列)</code> 的普通索引；其余索引照现状。</li>
+        <li><b>写入</b>：沿用现有的异步批量写入，改成多行 <code>INSERT</code>（量大时用 <code>COPY</code>）。</li>
+        <li><b>补写字段</b>：调用链、片段结束后要回填耗时（现在是 <code>UPDATE … SET duration_ms</code>）。在 PG 上照常 <code>UPDATE</code>；这两张表设 <code>fillfactor</code>，让回填尽量原地完成（同 §9）。</li>
+        <li><b>页面读汇总</b>：总览、趋势继续读每日汇总表（<code>ObsRollupJob</code>），不扫明细；汇总表数据量小，不分区。</li>
+        <li><b>行级安全</b>：这 7 张表都是公司表，同样加 RLS 策略（§8）；分区表上的策略自动作用于所有子分区。</li>
+      </ul>
+      <h3>清理</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>表</th><th>做法</th></tr></thead>
+        <tbody>
+          <tr><td>可观测 4 张表</td><td>保留期按公司设，各家不同：整个分区只有在「超过平台允许的最长保留期」时才删（<code>DROP</code> 分区，又快又不留垃圾）；公司自己更短的保留期，仍在分区内按公司 <code>DELETE</code>（现在 <code>ObsRetention</code> 的做法）</td></tr>
+          <tr><td><code>agent_log</code></td><td>超过 30 天的分区整个删；每个 Agent 超过 5000 条的部分仍按条删</td></tr>
+          <tr><td><code>token_usage</code>、<code>turn_timing</code></td><td>不自动删；以后如需归档，按月分区整体导出后删除</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">建分区、删分区放在现有的清理任务里（每天一次），对所有公司只做一次，不按公司循环。删分区前确认该分区内所有公司的数据都已超过平台上限。</p>
+      <h3>ClickHouse（可选，保留）</h3>
+      <ul class="tight">
+        <li><b>不受迁移影响</b>：ClickHouse 走独立的连接和存储类，主库从 MySQL 换成 PG 不改它的代码；配置项 <code>superagent.storage.analytics=clickhouse</code> 和可观测镜像的开关保持不变。</li>
+        <li><b>语义不变</b>：分析 3 张表开启后只写 ClickHouse（PG 里的同名表仍由 Flyway 建出，空着）；可观测 4 张表仍以 PG 为准，ClickHouse 只是镜像。</li>
+        <li><b>范围冻结</b>：只有这 7 张表有 ClickHouse 实现；新的分析类数据先在 PG 上做，确实到了量级再评估。</li>
+        <li><b>验收测试</b>：现有 ClickHouse 验收测试（环境变量开启）保留，迁移后再跑一次，确认「主库 PG + 分析 ClickHouse」的组合可用。</li>
+        <li><b>什么时候打开</b>：调用片段明细到数亿行以上、或者总览 / 趋势在已用汇总表的情况下仍然明显变慢时；单家公司的私有化部署一般用不到。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>知识索引：全文与向量</h2>
+    <div class="prose">
+      <p>知识索引（<code>knowledge_chunk</code>）是派生数据，可以从文件和记忆重建，所以它是最适合在 PG 上先做好的部分。</p>
+      <h3>中文全文：2-gram（pg_bigm）</h3>
+      <p><b>已定。</b>pg_bigm 把文本按 2 个字一组建 GIN 索引，用来加速 <code>LIKE '%词%'</code>；和现在 MySQL ngram（2 字一组）的行为一致，中英文都能查，不需要维护词典。</p>
+      <pre class="code"><code>CREATE EXTENSION IF NOT EXISTS pg_bigm;
+CREATE INDEX knowledge_chunk_bigm ON knowledge_chunk
+  USING gin ((LOWER(title) || ' ' || LOWER(text)) gin_bigm_ops);</code></pre>
+      <ul class="tight">
+        <li><b>查询</b>：查询词按空白拆开、转小写，每个词一个 <code>LIKE likequery(?)</code> 条件（<code>likequery</code> 会转义 <code>% _</code> 并加上前后 <code>%</code>）。先要求所有词都出现；一块都没有时退回「任一词出现」，与现状一致。</li>
+        <li><b>单字词</b>：pg_bigm 对 1 个字也能用索引（这是相对 MySQL ngram 的改进，现在单字词要走无索引的 LIKE）。</li>
+        <li><b>排序</b>：pg_bigm 只负责找到，不负责排序。在候选（最多 200 块）上算分：每个词在标题里出现加权、在正文里按出现次数计分，再按更新时间；最终和向量结果按排名合并（下面「混合检索」）。</li>
+        <li><b>代价</b>：2-gram 索引比分词索引大，写入稍慢；知识块表是派生数据，量可控。</li>
+        <li><b>扩展缺失时</b>：启动时检查 <code>pg_bigm</code>，没有就用不带索引的 <code>LIKE</code>（结果仍正确，只是慢），并在管理后台「知识库」页明确提示「中文全文索引不可用」，不静默降级。</li>
+        <li><b>以后要提升相关度</b>：可以再加分词扩展（zhparser / pg_jieba）作为第二路召回，和 2-gram、向量一起按排名合并；不影响现在的设计。</li>
+      </ul>
+      <h3>向量</h3>
+      <ul class="tight">
+        <li><b>表</b>：<code>knowledge_embedding(company_id, chunk_id, model, dim, embedding vector)</code>，和块表分开：换模型时整批重算，不影响全文。</li>
+        <li><b>索引</b>：HNSW + 余弦距离；带公司和权限过滤的检索用 pgvector 的迭代扫描（0.8 起），避免过滤后结果不足。</li>
+        <li><b>维度</b>：按公司配置的 embedding 模型定；同一列只放同一维度，换维度换列或换表。</li>
+        <li><b>混合检索</b>：2-gram 全文和向量各取前 N，按排名合并（RRF：每路第 k 名得 1/(60+k)，相加后排序），一条 SQL（CTE）返回；没配向量模型时只走全文。</li>
+        <li><b>模型与费用</b>（已定）：embedding 模型在系统设置里按公司单独配（OpenAI 兼容地址 + 加密 Key + 模型名）；算向量的费用记公司，在用量页单列「知识库索引」，不占个人额度；不配模型就只用全文，页面上说明。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>测试</h2>
+    <ul class="tight">
+      <li><b>去掉 H2</b>：H2 的 MySQL 兼容模式掩盖了真实差异，换 PG 后也没有可靠的 PG 兼容模式，55 个测试类全部改跑真实 PG。</li>
+      <li><b>怎么起 PG</b>：默认用 Testcontainers 拉一个带 pgvector 和中文扩展的镜像，整个 JVM 共用一个容器；设了 <code>SUPERAGENT_PG_TEST_URL</code> 就连本机已有的 PG（没有 Docker 的机器）。</li>
+      <li><b>并行隔离</b>（按项目约定）：每个测试类建一个随机名字（UUID）的 schema 或数据库，跑迁移脚本，结束删掉；不共用表。</li>
+      <li><b>速度</b>：Flyway 对一个模板库跑一次迁移，测试从模板复制（<code>CREATE DATABASE … TEMPLATE</code>），避免每个测试类重跑全部建表脚本。</li>
+      <li><b>脚本自检</b>：一个测试对空库跑全部脚本、再跑一次确认没有待执行的脚本，并检查每张公司表都有 <code>company_id</code> 和（阶段 5 后）RLS 策略。</li>
+      <li><b>新增覆盖</b>：大小写（§6）、布尔字面量、每个 <code>ON CONFLICT</code> 的「整行替换 / 部分更新」语义、RLS fail-closed。</li>
+    </ul>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>部署与配置</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>现在</th><th>之后</th></tr></thead>
+      <tbody>
+        <tr><td>配置</td><td><code>superagent.storage.mysql.url</code> / <code>SUPERAGENT_STORAGE_MYSQL_URL</code></td><td><code>superagent.storage.pg.url</code> / <code>SUPERAGENT_STORAGE_PG_URL</code>（用户名、密码同样走环境变量）</td></tr>
+        <tr><td>Docker 镜像</td><td>内置 MySQL 8.4，首启生成密码</td><td>内置 PG 16 + pgvector + pg_bigm；首启 <code>initdb</code>、生成密码、建应用角色（非超级用户，配合 RLS）；表结构由应用启动时的 Flyway 建</td></tr>
+        <tr><td>压缩包</td><td>README 要求 Java 21 + MySQL 8</td><td>Java 21 + PG 16（需 pgvector、pg_bigm；装扩展需要数据库管理员权限，README 写明命令）</td></tr>
+        <tr><td>本地开发</td><td><code>scripts/run-local.sh</code> 连本机 MySQL</td><td>连本机 PG；提供一条 <code>docker run</code> 起开发库的说明</td></tr>
+        <tr><td>发布流水线</td><td>镜像基于 MySQL</td><td>更换基础层；镜像大小变化在发布说明里写明</td></tr>
+        <tr><td>存量数据</td><td>—</td><td>不迁移，按存量重建；发布说明明确写出</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>分阶段计划</h2>
+    <ol class="phases">
+      <li><span class="ph">阶段 0</span><div><b>基础（2～3 天）</b><span>PG 依赖与连接配置；Flyway 接入（依赖、启动顺序、禁止清库）；测试基建（Testcontainers / 本机 PG、随机 schema、Flyway 模板库）；开发库启动说明；扩展可用性清单。</span></div></li>
+      <li><span class="ph">阶段 1</span><div><b>表结构基线（2 天）</b><span>把 88 处建表整理成 <code>V1__baseline.sql</code>：类型按 §5 换、索引单独建、大小写相关唯一索引按 §6 定、热表参数按 §9 设、<code>vector</code> / <code>pg_bigm</code> 扩展；删掉构造函数里的建表和 39 处补列探测。</span></div></li>
+      <li><span class="ph">阶段 2</span><div><b>存储实现改写（6～8 天）</b><span>按模块逐个改：先用户 / 公司 / 设置，再 Agent、对话、任务、项目、事件、知识，最后分析与可观测 7 张表（分区、主键带时间列、建分区 / 删分区任务）；同时去掉 <code>AbstractJdbc*</code> 中间层。每改完一个模块，对应测试跑在 PG 上全绿再继续。</span></div></li>
+      <li><span class="ph">阶段 3</span><div><b>部署（2 天）</b><span>Docker 镜像换 PG、entrypoint、README、<code>run-local.sh</code>、发布流水线；全量测试 + 本地起服务手工走查主要页面；ClickHouse 验收测试在「主库 PG」下重跑。</span></div></li>
+      <li><span class="ph">阶段 4</span><div><b>知识索引（3～4 天）</b><span>pg_bigm 全文（含单字词）、pgvector、embedding 模型配置页、后台补算队列、混合检索（RRF）、用量单列、扩展缺失时的后台提示。</span></div></li>
+      <li><span class="ph">阶段 5</span><div><b>行级安全（3～4 天）</b><span>应用角色与 BYPASSRLS 角色、连接级设置公司、所有公司表加策略、隔离测试；单独发布，出问题可单独回退（关掉策略）。</span></div></li>
+    </ol>
+    <p class="note">阶段 0～3 必须一次完成后再合并（不保留 MySQL，中间状态跑不起来），建议在独立分支上做；阶段 4、5 各自独立合并。</p>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>验收</h2>
+    <ul class="tight">
+      <li>全量测试在 PG 上通过，代码里不再出现 H2 和 MySQL 驱动。</li>
+      <li>存储目录里搜不到 <code>REPLACE INTO</code>、<code>ON DUPLICATE KEY</code>、<code>INSERT IGNORE</code>、<code>ENGINE=</code>、<code>DATETIME</code>、<code>TINYINT</code>。</li>
+      <li>空库启动：Flyway 一次建完全部表；第二次启动没有待执行的脚本；改动已执行的脚本会让启动失败。</li>
+      <li>存储类里搜不到 <code>CREATE TABLE</code> 和 <code>information_schema</code>。</li>
+      <li>Docker 镜像 <code>docker run</code> 即可用；压缩包按 README 连外部 PG 可用。</li>
+      <li>大小写：用户名、邮箱大小写不同的重复注册被拒，登录时大小写不敏感（与现在一致）。</li>
+      <li>知识检索：中文多词、单字词、英文、语义近义（向量）都能查到；不配 embedding 模型时只走全文并有提示；缺 pg_bigm 时结果仍正确并有提示。</li>
+      <li>RLS：不带 <code>company_id</code> 的查询查不到别家数据；没有公司上下文拿不到连接。</li>
+      <li>分析与可观测：7 张表按时间分区；清理任务提前建好分区、整分区删除超过平台上限的数据，公司更短的保留期仍生效；打开 ClickHouse 后用量、运行日志、耗时、可观测镜像照常工作。</li>
+    </ul>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>风险与待定</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>说明</th><th>建议</th></tr></thead>
+      <tbody>
+        <tr><td>中文全文（已定）</td><td>2-gram，用 pg_bigm（§11）</td><td>相关度不够时再加分词作为第二路召回</td></tr>
+        <tr><td>迁移工具（已定）</td><td>Flyway（§7）</td><td>按 §7 的规则执行</td></tr>
+        <tr><td>扩展可用性（待确认）</td><td>pgvector、pg_bigm 在各云托管 PG、国产库上的支持情况未逐一核实</td><td>阶段 0 列出清单：自带镜像、阿里云、腾讯云、华为云、计划支持的国产库；不支持的环境按 §11 的降级方式提示</td></tr>
+        <tr><td>大小写语义</td><td>最容易出隐蔽错误：唯一键和查找在两种库下结果不同</td><td>§6 逐列定，并补测试</td></tr>
+        <tr><td><code>REPLACE INTO</code> 原意</td><td>59 处里有的本意是「整行替换」，有的只是图省事</td><td>逐处判断，改成显式列清单的 <code>ON CONFLICT</code></td></tr>
+        <tr><td>分区表主键</td><td>主键必须带时间列；「有则更新」的写入要每次传同一个时间值；只按 id 查要逐分区查</td><td>§10 的约定；调用方尽量带时间范围</td></tr>
+        <tr><td>分区维护</td><td>没提前建好分区时，数据落进默认分区，之后建同范围分区会失败</td><td>提前建 N 个周期；默认分区有数据就告警，由清理任务搬走</td></tr>
+        <tr><td>热表膨胀</td><td>心跳、租约类表更新频繁</td><td>§9 的参数 + 上线后观察 <code>pg_stat_user_tables</code></td></tr>
+        <tr><td>连接数</td><td>PG 每连接一个进程</td><td>先用 HikariCP 控制上限；多实例部署再加 PgBouncer</td></tr>
+        <tr><td>开发停顿</td><td>阶段 0～3 期间存储层大面积改动，其他功能改表会冲突</td><td>迁移期间冻结新建表；或其他功能直接按新写法在迁移分支上开发</td></tr>
+        <tr><td>运维习惯</td><td>私有化客户 DBA 对 PG 不熟</td><td>部署文档写清备份恢复、扩展安装、常见监控项</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <footer class="doc-foot">
+    <span>OryxWork · 存储迁移到 PostgreSQL · v0.3</span>
+    <span>2026-12-15</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -47,6 +47,12 @@ public class MysqlEventLinkStore implements EventLinkStore {
                 TenantSchema.company(), clusterId, linkType);
     }
 
+    @Override
+    public int deleteByCluster(String clusterId) {
+        return jdbc.update("DELETE FROM event_link WHERE company_id = ? AND cluster_id = ?",
+                TenantSchema.company(), clusterId);
+    }
+
     private static LocalDateTime utc(Instant at) {
         return LocalDateTime.ofInstant(at, ZoneOffset.UTC);
     }

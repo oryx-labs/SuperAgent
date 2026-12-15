@@ -21,7 +21,12 @@ public record ProjectDto(
         Instant updatedAt,
         Instant archivedAt) {
 
-    public record Member(String username, String displayName, boolean owner) {
+    public record Member(String username, String displayName, boolean owner, String role) {
+
+        /** Members from before roles existed are plain members. */
+        public Member(String username, String displayName, boolean owner) {
+            this(username, displayName, owner, "member");
+        }
     }
 
     /** A department the project is visible to, for people in it who aren't members. */

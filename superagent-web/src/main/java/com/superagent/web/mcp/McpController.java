@@ -4,6 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.superagent.core.observability.ObsKind;
+import com.superagent.core.observability.ObsSpan;
+import com.superagent.core.observability.ObsStatus;
+import com.superagent.core.observability.SpanHandle;
+import com.superagent.core.observability.SpanRecorder;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
@@ -20,7 +25,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * SuperAgent's own MCP server. It speaks the MCP Streamable-HTTP transport by hand: JSON-RPC 2.0
@@ -44,6 +52,8 @@ public class McpController {
 
     private final McpGrants grants;
     private final List<McpToolProvider> providers;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpanRecorder observability;
     private final ObjectMapper mapper = new ObjectMapper();
     private boolean compactChat;
 
@@ -159,8 +169,24 @@ public class McpController {
         }
         McpToolProvider provider = providersFor(grant).stream().filter(p -> p.handles(name)).findFirst()
                 .orElseThrow(() -> new McpToolException("Unknown tool: " + name));
-        McpToolResult r = provider.call(grant, name, params.path("arguments"));
-        return textContent(r.text(), r.error());
+        SpanHandle span = observability == null ? null : observability.startSpan(new ObsSpan(
+                UUID.randomUUID().toString(), traceId(grant), null, ObsKind.MCP, name, null, 1, Instant.now(), null,
+                ObsStatus.RUNNING, null, null, null, null, null, null, null, null,
+                Map.of("mcp.tool", name, "mcp.grant", grant.kind().name()), 1));
+        try {
+            McpToolResult r = provider.call(grant, name, params.path("arguments"));
+            if (span != null) {
+                span.attribute("mcp.error", r.error());
+                span.end(r.error() ? ObsStatus.ERROR : ObsStatus.OK);
+            }
+            return textContent(r.text(), r.error());
+        } catch (RuntimeException e) {
+            if (span != null) {
+                span.error(e.getClass().getSimpleName());
+                span.end(ObsStatus.ERROR);
+            }
+            throw e;
+        }
     }
 
     private ObjectNode initializeResult() {
@@ -172,6 +198,16 @@ public class McpController {
         info.put("name", "superagent");
         info.put("version", "0.1.0");
         return result;
+    }
+
+    private static String traceId(McpGrants.Grant grant) {
+        if (grant.taskId() != null && !grant.taskId().isBlank()) {
+            return "task:" + grant.taskId();
+        }
+        if (grant.sessionId() != null) {
+            return "turn:" + grant.sessionId() + (grant.messageId() == null ? "" : ":" + grant.messageId());
+        }
+        return "mcp:" + (grant.owner() == null ? "unknown" : grant.owner());
     }
 
     private ObjectNode textContent(String text, boolean isError) {

@@ -102,10 +102,10 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 <body>
 <div class="page">
   <header>
-    <div class="eyebrow">技术方案 · v0.1</div>
+    <div class="eyebrow">技术方案 · v1.1</div>
     <h1>OryxWork 可观测体系</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.1 · 未开发</dd></div>
+      <div><dt>状态</dt><dd>方案 · v1.1 · P0、P1、P2 已实现，聚合全部在数据库里算，本地端到端验证过；剩余见 §16</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品 · 运维</dd></div>
       <div><dt>范围</dt><dd>透视任务/对话的底层运行：成本、耗时、效果三条主线；传统指标 + 模型可观测；采集、存储、页面、告警、分期</dd></div>
       <div><dt>边界</dt><dd>不做通用 APM / 日志平台 / 数据仓库；默认不采集 prompt/response 正文；第一期只做「看清」，不自动改路由或流程</dd></div>
@@ -130,6 +130,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <li><a href="#s13">安全与多租户</a></li>
       <li><a href="#s14">分期与验收</a></li>
       <li><a href="#s15">风险与待定</a></li>
+      <li><a href="#s16">实现方案（开发前定稿）</a></li>
     </ol>
   </nav>
 
@@ -156,7 +157,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>效果主指标</td><td>公司级看「任务成功率 + 一次通过率」；返工、人工介入、用户接受作为过程指标，不合成单一分数。</td></tr>
         <tr><td>隐私</td><td>默认只存元数据，不存 prompt/response 正文；需要样本时按公司开关、脱敏、短保留。</td></tr>
         <tr><td>视角</td><td>公司内可观测；平台运营方只看内置公司的运维视图；不做跨公司比较。</td></tr>
-        <tr><td>实时性</td><td>任务 X-ray 和公司总览分钟级；趋势和模型对比用小时级汇总。</td></tr>
+        <tr><td>实时性</td><td>任务 X-ray 和公司总览分钟级，直接在明细上用 SQL 聚合；超出明细保留期的部分用每日汇总。</td></tr>
       </tbody>
     </table></div>
     <div class="note">一句话：先把「一次运行」看清，再把「一家公司」看清，最后才谈自动优化。</div>
@@ -209,7 +210,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 
           <rect class="box" x="298" y="300" width="212" height="70" rx="3"/>
           <text class="t-b" x="310" y="322">汇总任务</text>
-          <text class="t-s" x="310" y="340">小时 / 天</text>
+          <text class="t-s" x="310" y="340">按天</text>
           <text class="t-s" x="310" y="357">成本 · 延迟 · 质量</text>
 
           <rect class="zone-run" x="562" y="26" width="252" height="370" rx="4"/>
@@ -263,7 +264,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <tbody>
         <tr><td>采集</td><td>在任务、Runtime、模型、工具、Worker、渠道、HTTP/DB 处产生 Span 和指标</td><td>不阻塞主流程；不采集正文和密钥</td></tr>
         <tr><td>管道</td><td>租户上下文、脱敏、采样、异步批量、错误归类</td><td>不做业务判断</td></tr>
-        <tr><td>存储</td><td>明细、成本账本、质量信号、按小时/天汇总</td><td>不做数据仓库；不无限期保留明细</td></tr>
+        <tr><td>存储</td><td>明细、成本账本、质量信号、按天汇总</td><td>不做数据仓库；不无限期保留明细</td></tr>
         <tr><td>查询</td><td>任务 X-ray、公司总览、模型页、质量页、成本页、告警</td><td>不做跨公司比较</td></tr>
         <tr><td>反馈</td><td>把观察结果交给模型路由、成本优化、工作类型和容量规划</td><td>第一期只读，不自动改行为</td></tr>
       </tbody>
@@ -335,7 +336,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     </table></div>
     <div class="prose">
       <p><b>归集维度</b>：公司 / 人 / Agent / 项目 / 任务 / 需求 / 工作类型 / 模型 / Provider / 步骤 / 第几次尝试。每个维度都能从总览下钻到具体 Span。</p>
-      <p><b>成本账本</b>：一次模型调用一行，记模型、Provider、token、价格快照、金额、任务与步骤；汇总按天/小时生成。现有的 <code>token_usage</code>、价格目录、<code>TaskModelRouter</code> 统一进来，不再各算一套。</p>
+      <p><b>成本账本</b>：一次模型调用一行，记模型、Provider、token、价格快照、金额、任务与步骤；汇总按天生成。现有的 <code>token_usage</code>、价格目录、<code>TaskModelRouter</code> 统一进来，不再各算一套。</p>
     </div>
   </section>
 
@@ -534,9 +535,9 @@ CREATE TABLE obs_quality_signal (
     <div class="table-wrap"><table>
       <thead><tr><th>汇总表</th><th>粒度</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td><code>obs_cost_rollup</code></td><td>公司 / 天 / 小时 × 维度</td><td>成本、token、调用数、失败数</td></tr>
-        <tr><td><code>obs_latency_rollup</code></td><td>公司 / 天 / 小时 × 段</td><td>p50 / p95 / p99、计数</td></tr>
-        <tr><td><code>obs_quality_rollup</code></td><td>公司 / 天 × 工作类型 × 模型</td><td>成功、一次通过、返工、介入、接受</td></tr>
+        <tr><td><code>obs_cost_rollup</code></td><td>公司 / 天 × 模型</td><td>成本、token、调用数、失败数</td></tr>
+        <tr><td><code>obs_latency_rollup</code></td><td>公司 / 天 × 段</td><td>p50 / p95 / p99、计数</td></tr>
+        <tr><td><code>obs_quality_rollup</code></td><td>公司 / 天 × 工作类型 × 模型</td><td>每种信号的次数和合计（成功、检查、审查、返工、介入、接受、修改）</td></tr>
       </tbody>
     </table></div>
     <div class="prose">
@@ -568,7 +569,7 @@ CREATE TABLE obs_quality_signal (
         <tr><td><code>GET /api/v1/observability/costs</code></td><td>成本构成、浪费、异常</td></tr>
       </tbody>
     </table></div>
-    <div class="note">新鲜度：X-ray 和总览分钟级；趋势和模型对比小时级汇总。页面不直接扫全量明细，除非是单任务的 X-ray。</div>
+    <div class="note">新鲜度：X-ray 和总览分钟级。所有总览、下钻、成本、质量、模型、对照实验和告警都在数据库里聚合（计数、求和、最近秩分位数、中位数），不把明细读进内存；超出明细保留期时，运行数、结果和成本由每日汇总补上，p95 只按明细算。</div>
   </section>
 
   <section id="s12">
@@ -636,8 +637,118 @@ CREATE TABLE obs_quality_signal (
     <div class="note">第一期只解决「看清」：成本、耗时、效果能下钻到一次运行。自动优化、跨公司基准、因果分析留到后面。</div>
   </section>
 
+  <section id="s16">
+    <h2><span class="num">16</span>实现方案（开发前定稿）</h2>
+    <div class="prose">
+      <p>前面是目标和口径，这一节把它落成代码结构、接口和开发顺序；实现时以本节为准。</p>
+    </div>
+
+    <h3>模块与依赖</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>层</th><th>位置</th><th>职责</th></tr></thead>
+      <tbody>
+        <tr><td>L0</td><td><code>superagent-core</code> · <code>com.superagent.core.observability</code></td><td><code>ObsTrace</code>、<code>ObsSpan</code>、<code>ObsModelCall</code>、<code>QualitySignal</code>、<code>SpanRecorder</code> 与 no-op 实现</td></tr>
+        <tr><td>L1</td><td><code>superagent-storage</code> · <code>com.superagent.storage.jdbc</code></td><td>四张明细表、三张汇总表的 JDBC 实现，全部按公司隔离</td></tr>
+        <tr><td>L3</td><td><b>新模块 <code>superagent-observability</code></b> · <code>com.superagent.observability</code></td><td>异步写入、查询、汇总、保留清理、成本账本、P1 告警检测器</td></tr>
+        <tr><td>L5</td><td><code>superagent-web</code> · <code>com.superagent.web.observability</code></td><td>只做 HTTP 映射与权限</td></tr>
+        <tr><td>L5</td><td><code>superagent-ui</code> · <code>js/observability.js</code></td><td>公司总览、模型、质量、成本、任务 X-ray</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">低层模块只注入 core 的 <code>SpanRecorder</code>（可选、默认 no-op），不反向依赖可观测模块；告警复用 <code>superagent-notify</code> 的 <code>NotificationPublisher</code>。</div>
+
+    <h3>核心接口</h3>
+    <pre class="code"><code>public interface SpanRecorder {
+    TraceHandle startTrace(ObsTrace trace);
+    SpanHandle startSpan(ObsSpan span);
+    void modelCall(ObsModelCall call);
+    void quality(QualitySignal signal);
+}
+
+public interface SpanHandle {
+    String id();
+    SpanHandle attribute(String key, Object value);
+    SpanHandle model(String model, String provider, long in, long out,
+                     long cacheRead, long cacheWrite, Double costUsd);
+    SpanHandle error(String code);
+    void end(ObsStatus status);              // RUNNING → OK / ERROR / CANCELLED
+}</code></pre>
+    <p><code>trace_id</code> 对任务是 <code>task:&lt;id&gt;</code>，对对话是 <code>turn:&lt;session&gt;:&lt;message&gt;</code>；不新增任务字段。跨线程用 <code>ObsContext.run(traceId, …)</code> 传递。</p>
+
+    <h3>写入、采样与配置</h3>
+    <ul class="tight">
+      <li>有界队列 + 单线程批量写；队列满时丢弃并计数，绝不阻塞业务。</li>
+      <li>任务、模型、错误、慢于 <code>slow-ms</code> 的 Span 全量；工具 / MCP / HTTP 默认采样 10%，采样率随行保存，汇总按权重还原。</li>
+      <li>Span 开始时写一条 RUNNING，结束时更新；X-ray 能看到进行中的步骤。</li>
+    </ul>
+    <pre class="code"><code>superagent.observability.enabled=true
+superagent.observability.queue-size=10000
+superagent.observability.batch-size=500
+superagent.observability.tool-sample-rate=0.1
+superagent.observability.sample-pressure=0.8
+superagent.observability.slow-ms=3000</code></pre>
+    <p>以上只管本进程怎么记录。公司自己决定的——告警阈值、Trace 推送地址和请求头、明细 / 汇总保留天数、SLO——都是公司设置，在「可观测 → 设置」里改，存在本公司的系统设置里；请求头用公司数据密钥加密，页面只显示名称不显示值。</p>
+
+    <h3>埋点位置</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>位置</th><th>Span</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>TaskService</code> / 调度器</td><td>queue / schedule / retry / human_wait / deliver</td><td>任务创建、开始、等确认、完成；人工等待只进 wall clock</td></tr>
+        <tr><td><code>ChatService</code> / <code>TurnTimer</code></td><td>model / tool / cli_start</td><td>一轮对话的模型与工具调用；token 与耗时从现有计时器取</td></tr>
+        <tr><td><code>TokenUsage</code> 写入处</td><td><code>obs_model_call</code></td><td>一次模型调用一行，价格用调用时快照</td></tr>
+        <tr><td><code>McpClient</code></td><td>mcp / tool</td><td>工具名、耗时、状态、结果大小</td></tr>
+        <tr><td><code>Files</code> / <code>ChannelOutbox</code></td><td>file / deliver</td><td>读写、附件、发送与失败</td></tr>
+        <tr><td>Worker 注册表</td><td>worker</td><td>分配、冷热启动、心跳</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>权限、迁移与顺序</h3>
+    <ul class="tight">
+      <li><b>权限</b>：管理员看全公司；成员只看自己的任务 / 对话；成本、模型、质量页管理员可见。</li>
+      <li><b>迁移</b>：P0 新旧并行，<code>token_usage</code> 继续供现有页面；<code>obs_model_call</code> 是新账本，双写一段时间后以账本为准，旧表只做对照。</li>
+      <li><b>顺序</b>：P0-1 core + storage → P0-2 recorder → P0-3 任务埋点 → P0-4 模型账本 → P0-5 任务 X-ray → P0-6 公司总览 + 汇总 → P0-7 权限 / 保留；之后 P1 质量信号、模型页、Trace 检索、告警，最后 P2 导出与外部接入。</li>
+    </ul>
+    <div class="note">
+      <b>实现进度</b>：P0 已实现——统一 Span / 明细四表、异步有界写入与采样、任务 queue/schedule/human_wait/deliver、轮次 model/tool span、模型调用账本、任务 X-ray、公司总览、模型 / 质量 / 成本页、30 天明细保留。P1 已补齐——成功 / 人工介入 / 返工、检查通过 / 审查通过、用户接受 / 需要修改质量信号；通用 / 工作类型 / 编码三条流程都写检查与审查结果，任务详情的「接受 / 需要修改」和 <code>POST /tasks/{id}/feedback</code> 写用户反馈；MCP 工具调用、文件写入、Worker 上下线都有 Span：个人 Worker 写其公司，共享 Worker 写平台内置公司 superagent；任务跑在远程 Worker 上时另有一条 Worker Span 挂在任务 trace 下。P2 已实现——OpenTelemetry 导出（管理员拉取 OTLP JSON，可选推送到 Collector）、ClickHouse Span 镜像、SLO、自适应确定性采样、对照实验（确定性分流 + 按实验 / 变体汇总成本、错误率、p95），并已接模型路由：任务按 id 分到 A/B，路由直接选该变体模型，模型 Span 带 experiment / variant；失败不自动升档，避免对比被换模型污染。外部 APM 走 OTLP 推送。
+      <br><br><b>v0.8 补的</b>：告警阈值、OTLP 推送、保留期从部署配置改成公司设置；导出与改设置写审计；汇总表按公司保留期清理；SLO 页面可改；对话每轮生成 trace（<code>turn:&lt;会话&gt;:&lt;回复&gt;</code>，与模型账本同一个 id），回复下的耗时明细可打开 X-ray；任务详情页有 X-ray 标签；任务和对话共用 <code>TurnSpans</code>，新增 <code>CLI_START</code>、<code>RETRY</code> Span。
+      <br><br><b>v0.9 补的</b>：渠道投递每次发送落 <code>DELIVER</code> Span（trace 为 <code>channel:&lt;渠道&gt;</code>，投递消息上没有任务）；新告警——延迟回退（最近 24 小时 p95 对比前 7 天）、模型提供方 1 小时失败率、渠道连接出错 / 连续发送失败、共享 Worker 离线（发给平台内置公司），阈值都是公司设置；总览按人 / 项目 / Agent / 模型 / 步骤下钻（任务 trace 现在记录 Agent 和项目），并显示来自每日汇总表的长期趋势；明细保留期以外的成本从汇总表补上；质量页按工作类型和模型分组；成本页显示花在失败上的钱、每个成功任务的成本、成本超过中位数 3 倍的任务；模型页显示任务的模型是怎么选的以及结果；对照实验的成本改从模型账本按 trace 汇总（之前读模型 Span 上的成本，任务的 Span 不带成本，一直是 0）。
+      <br><br><b>v1.0 补的</b>：ClickHouse 镜像四张明细表（trace、Span、模型调用、质量信号）；trace 和 Span 会先后写两次（开始、结束），用 <code>ReplacingMergeTree(version)</code> 按 id 留最新一行，模型调用和质量信号只追加；对话 X-ray 按对话本身的访问规则开放（Agent 所有者、协作成员、同项目成员，加上发送人和管理员）；下钻按 Agent / 项目分组时，老任务的 trace 没记这两个值，就按任务关联查一次补上；同一任务多次收到「等待中」事件时只记一条排队 Span。
+      <br><br><b>验证</b>：本机 ClickHouse 26.8 上跑过镜像验收（<code>ClickHouseObsMirrorAcceptanceIT</code>，<code>SUPERAGENT_CLICKHOUSE_ACCEPTANCE=1</code>）：建表通过、四张表都能写、开始 / 结束两次写入按 <code>FINAL</code> 读出一行且是结束状态。端到端：服务以 <code>analytics=clickhouse</code> 启动在独立库上，注册组织、改初始密码、登录管理员，15 个可观测接口返回 200；配内网 Collector 被拒（403）；请求头以 <code>v2:</code> 公司密钥加密存储、读取只返回名称；导出和改设置写入审计；新建任务的 trace 和排队 Span 同时出现在 MySQL 和 ClickHouse。
+      <br><br><b>v1.1 补的</b>：页面和告警的聚合全部改到数据库里（新增 <code>ObsStatsStore</code>，<code>obs_trace</code> 加 <code>flow</code> / <code>model</code> / <code>duration_ms</code>，<code>obs_span</code> 加 <code>duration_ms</code>，已有的表启动时自动加列并补算老数据的耗时）——之前把最多 5000 条 trace、20000 次调用读进内存再算，超出的部分不提示就丢了；超出明细保留期时运行数和成功 / 失败也从每日汇总补上；写入队列满时丢弃的条数按公司计数并显示在总览上；路由统计只读最新 2000 个任务时明确提示；对照实验改按任务统计（分流记录关联 trace 和模型账本）；新增「日成本是前一周日均的 N 倍」和「单个任务成本超过 X」两种告警；质量汇总按工作类型和模型分；去掉了没有页面使用的小时级汇总；老任务 trace 的 Agent / 项目由启动后的回填任务写进表里。
+      <br><br><b>按设计不做的</b>：渠道投递 Span 不挂到任务上——发出的消息来自 SuperAgent 提醒、告警通知和手动发送，链路上没有任务；告警通知的投递 Span 带通知 id。「需要修改」只记录信号，不自动返工；共享 Worker 只记上下线；受控样本表（可选）没做。
+      <br><br><b>v1.1 的验证</b>：聚合 SQL 在 H2 上逐项核对（计数、求和、最近秩分位数、中位数、跨公司隔离）；真实 MySQL 上先按旧结构建表放入老数据再启动服务，列自动加上、耗时补算正确，所有聚合接口返回 200。
+      <br><br><b>没有验证的</b>：真实 OpenTelemetry Collector 的推送（内网地址按设计会被拒，没有往外部地址发过数据）；有模型 Key 时的完整任务 / 对话运行（模型 Span、账本、质量信号、对照实验分流在真实运行里的数字）。
+    </div>
+
+    <h3>P1 补齐的接入点</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>位置</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>检查通过</td><td>通用流程 <code>checkOnce</code>、工作类型平台检查、编码验证</td><td>每轮检查写 <code>CHECK_PASS</code>，值 1 / 0</td></tr>
+        <tr><td>审查通过</td><td>工作类型评审、编码独立审查</td><td>每轮评审写 <code>REVIEW_PASS</code>，值 1 / 0</td></tr>
+        <tr><td>用户接受 / 修改</td><td>任务详情按钮、<code>POST /api/v1/tasks/{id}/feedback</code></td><td>写 <code>USER_ACCEPT</code> / <code>USER_EDIT</code>；不改任务状态</td></tr>
+        <tr><td>MCP 调用</td><td><code>McpController</code></td><td>按任务 / 会话落 <code>MCP</code> Span，记录工具名、授权类型、错误</td></tr>
+        <tr><td>文件写入</td><td><code>FileService</code></td><td>写入 / 修订落 <code>FILE</code> Span，带文件 id、大小、来源</td></tr>
+        <tr><td>Worker</td><td><code>WorkerRegistry</code>、<code>TaskService</code></td><td>Worker 上线 / 下线落 <code>WORKER</code> Span：个人 Worker 写其公司，共享 Worker 写平台内置公司 <code>superagent</code>；任务在远程 Worker 上执行时另有一条 <code>WORKER</code> Span 挂 <code>task:&lt;id&gt;</code>，带 worker id 和工作区</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>P2 接入点</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>能力</th><th>入口 / 配置</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>OTLP 拉取</td><td><code>GET /api/v1/observability/export/otlp?from&amp;to&amp;limit</code></td><td>管理员导出 OTLP JSON；一次最多 5000 条 trace</td></tr>
+        <tr><td>OTLP 推送</td><td>公司设置（<code>GET / PUT /api/v1/observability/settings</code>）</td><td>每家公司只推自己的 Trace 到自己配的 Collector；地址必须是公网（<code>EgressGuard.PUBLIC_ONLY</code>，保存和每次推送都检查），不跟随重定向；请求头加密保存。失败只记日志</td></tr>
+        <tr><td>导出审计</td><td><code>/export/otlp</code>、<code>PUT /settings</code></td><td>导出和改设置都写审计（<code>observability.export</code> / <code>observability.settings</code>）</td></tr>
+        <tr><td>ClickHouse 明细</td><td><code>superagent.storage.analytics=clickhouse</code></td><td>MySQL 仍是查询源；Span 追加到 ClickHouse <code>obs_span</code>，镜像失败不影响主写</td></tr>
+        <tr><td>SLO</td><td><code>GET / PUT /api/v1/observability/slo</code>、「设置」标签</td><td>按公司保存窗口、成功率目标、p95 预算；返回错误预算和 healthy / at_risk / breach；页面可改</td></tr>
+        <tr><td>对照实验</td><td><code>GET / PUT /api/v1/observability/experiment</code>、<code>GET /experiments</code>、<code>POST /experiments/assign</code></td><td>管理员配 key、模型 A / B、B 比例；新任务按 id 确定性分到变体，<code>TaskModelRouter</code> 直接选该变体模型并记录 assignment；模型 / 工具 Span 带 <code>experiment</code> / <code>variant</code>，实验页按变体汇总。固定模型设置优先于实验；实验任务失败不升档</td></tr>
+        <tr><td>采样</td><td><code>tool-sample-rate</code>、<code>sample-pressure</code></td><td>同一 trace 的高频 Span 确定性采样；队列超过压力线自动降采样，错误和慢请求仍全留</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
   <footer class="doc-foot">
-    <span>OryxWork 可观测体系 · v0.1</span>
+    <span>OryxWork 可观测体系 · v1.1</span>
     <span>方案阶段 · 未开发 · 实现后按代码现状回填进度</span>
   </footer>
 </div>

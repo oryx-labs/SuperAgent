@@ -2,6 +2,7 @@ package com.superagent.storage.jdbc;
 
 import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectMember;
+import com.superagent.core.project.ProjectMemberRole;
 import com.superagent.core.project.ProjectStatus;
 import com.superagent.core.project.ProjectStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,7 +31,7 @@ abstract class AbstractJdbcProjectStore implements ProjectStore {
     protected static final String PROJECT_INSERT =
             "(company_id, id, name, description, owner, status, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
     protected static final String MEMBER_INSERT =
-            "(company_id, project_id, username, added_by, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)";
+            "(company_id, project_id, username, added_by, active, created_at, updated_at, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
     protected Object[] params(Project p) {
         return new Object[]{TenantSchema.company(), p.id(), p.name(), p.description() == null ? "" : p.description(), p.owner(), p.status().name(),
@@ -39,7 +40,7 @@ abstract class AbstractJdbcProjectStore implements ProjectStore {
 
     protected Object[] params(ProjectMember m) {
         return new Object[]{TenantSchema.company(), m.projectId(), m.username(), m.addedBy() == null ? "" : m.addedBy(), m.active() ? 1 : 0,
-                utc(m.createdAt()), utc(m.updatedAt())};
+                utc(m.createdAt()), utc(m.updatedAt()), m.role().name()};
     }
 
     private final RowMapper<Project> projectMapper = (rs, n) -> new Project(rs.getString("id"), rs.getString("name"),
@@ -49,7 +50,8 @@ abstract class AbstractJdbcProjectStore implements ProjectStore {
 
     private final RowMapper<ProjectMember> memberMapper = (rs, n) -> new ProjectMember(rs.getString("project_id"),
             rs.getString("username"), blank(rs.getString("added_by")), rs.getInt("active") != 0,
-            instant(rs.getObject("created_at", LocalDateTime.class)), instant(rs.getObject("updated_at", LocalDateTime.class)));
+            instant(rs.getObject("created_at", LocalDateTime.class)), instant(rs.getObject("updated_at", LocalDateTime.class)),
+            ProjectMemberRole.valueOf(rs.getString("role")));
 
     @Override
     public Optional<Project> find(String id) {

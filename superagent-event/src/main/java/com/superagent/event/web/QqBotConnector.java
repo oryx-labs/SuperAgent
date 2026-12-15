@@ -153,10 +153,13 @@ public class QqBotConnector extends WebChannelConnector {
         }
         EventSource source = linkOf(message, config("appId"));
         try {
-            String payload = JSON.createObjectNode().put("content", message.body()).put("msg_type", 0).toString();
+            var payload = JSON.createObjectNode().put("content", message.body()).put("msg_type", 0);
+            if (message.destination() != null) {
+                payload.put("msg_id", message.destination()); // reply to the message it answers
+            }
             HttpResponse<String> r = postJson("https://api.sgroup.qq.com/v2/users/"
                             + enc(source.ownerExternalId()) + "/messages",
-                    "Bot " + config("token"), payload);
+                    "Bot " + config("token"), payload.toString());
             if (r.statusCode() >= 300) {
                 throw new ChannelSendException("QQ 机器人发送失败：HTTP " + r.statusCode() + " " + bodyOf(r), true);
             }

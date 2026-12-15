@@ -28,6 +28,8 @@ public record TaskModelChoice(String taskId, int seq, String by, String difficul
     public static final String BY_FIXED = "fixed";
     /** The model that reviews or checks a task's work: another one than the one that did it, where there is another. */
     public static final String BY_REVIEWER = "reviewer";
+    /** An A/B experiment chose the model for this task. */
+    public static final String BY_EXPERIMENT = "experiment";
 
     /** Nothing left to run it on: the task is to fail, not to fall back to some other model. */
     public boolean refused() {

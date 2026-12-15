@@ -50,6 +50,16 @@ public interface ProjectAccess {
     /** Whether the project is archived (then everything in it is read-only). */
     boolean projectArchived(String projectId);
 
+    /** Whether the user is one of the project's reviewers (may merge code). */
+    default boolean reviewer(String projectId, String user) {
+        return false;
+    }
+
+    /** Who may merge a project's code: its owner or one of its reviewers. */
+    default boolean canMerge(String projectId, String user) {
+        return owns(projectId, user);
+    }
+
     /** Throws unless the user is a member of the project and it isn't archived (archived projects are read-only). */
     void requireWritable(String projectId, String user);
 

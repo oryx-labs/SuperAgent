@@ -10,7 +10,11 @@ import com.superagent.core.inbox.InboxTodoStore;
 import com.superagent.core.notice.Notice;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.notice.NoticeStore;
+import com.superagent.core.notify.NotificationMessage;
 import com.superagent.core.settings.SystemSettingStore;
+import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
@@ -84,6 +88,20 @@ class NoticeServiceTest {
     }
 
     @Test
+    void anItemIsAlsoHandedToTheNotificationModuleForExternalChannels() {
+        List<NotificationMessage> messages = new ArrayList<>();
+        service.setNotificationPublisher(messages::add);
+        task("needs_confirmation", null);
+
+        assertThat(messages).singleElement().satisfies(m -> {
+            assertThat(m.source()).isEqualTo("notice");
+            assertThat(m.recipient()).isEqualTo("ada");
+            assertThat(m.inapp()).isFalse();
+            assertThat(m.fingerprint()).contains("task:t1").contains("CONFIRM");
+        });
+    }
+
+    @Test
     void plansCloseOnApprovalAndIgnoredTodosAreHandedBack() {
         service.onPlan(new NoticeEvents.PlanChanged("ada", "p1", "调研三家竞品", true));
         assertThat(service.list("ada")).singleElement().satisfies(n -> assertThat(n.kind()).isEqualTo("confirm"));
@@ -115,5 +133,89 @@ class NoticeServiceTest {
             assertThat(n.kind()).isEqualTo("done");
             assertThat(n.state()).isEqualTo("done");
         });
+    }
+
+    @Test
+    void aTaskHandedToSomeoneWaitsOnThemAndTheirAnswerGoesBackToWhoeverAsked() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.assigneeType()).thenReturn(AssigneeType.USER);
+        Mockito.when(t1.assigneeUserId()).thenReturn("bob");
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ASSIGNED);
+
+        human("t1", "bob", "assigned", null);
+        assertThat(service.list("bob")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.title()).contains("对账");
+            assertThat(n.linkType()).isEqualTo("task");
+            assertThat(n.linkId()).isEqualTo("t1");
+        });
+        assertThat(service.list("ada")).isEmpty(); // nothing to tell whoever asked yet
+
+        // He takes it: it no longer waits on him, and the asker still hears nothing.
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ACCEPTED);
+        human("t1", "bob", "accepted", null);
+        assertThat(service.list("bob")).isEmpty();
+        assertThat(service.list("ada")).isEmpty();
+
+        // Blocked, with what he needs: the asker hears it.
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.BLOCKED);
+        human("t1", "bob", "blocked", "等财务开权限");
+        assertThat(service.list("ada")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.body()).contains("等财务开权限");
+        });
+        assertThat(service.list("bob")).isEmpty();
+    }
+
+    @Test
+    void aTaskNothingWaitsOnAnyMoreLeavesTheListEvenWithoutItsEvent() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.assigneeType()).thenReturn(AssigneeType.USER);
+        Mockito.when(t1.assigneeUserId()).thenReturn("bob");
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ASSIGNED);
+        human("t1", "bob", "assigned", null);
+        assertThat(service.list("bob")).hasSize(1);
+
+        // Reassigned to someone else while the server was down: the item no longer waits on bob.
+        Mockito.when(t1.assigneeUserId()).thenReturn("eve");
+        assertThat(service.list("bob")).isEmpty();
+    }
+
+    @Test
+    void whatTheUserSettledIsNotReopenedByTheSameNews() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.assigneeType()).thenReturn(AssigneeType.USER);
+        Mockito.when(t1.assigneeUserId()).thenReturn("bob");
+        Mockito.when(t1.humanState()).thenReturn(HumanTaskState.ASSIGNED);
+        human("t1", "bob", "assigned", null);
+        String id = service.list("bob").get(0).id();
+        service.markDone("bob", id);
+
+        human("t1", "bob", "assigned", null); // the same task, still waiting: nothing new to say
+        assertThat(service.list("bob")).singleElement().satisfies(n -> assertThat(n.state()).isEqualTo("done"));
+    }
+
+    @Test
+    void aDeliveryWaitingForItsMergeIsOneItemUntilItMoves() {
+        Task t2 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t2")).thenReturn(Optional.of(t2));
+        Mockito.when(t2.status()).thenReturn(TaskStatus.NEEDS_CONFIRMATION); // a delivery stops for its merge
+        Mockito.when(t2.mergeState()).thenReturn(MergeState.PENDING);
+        service.onMergeWaiting(new NoticeEvents.TaskMergeWaiting("t2", "ada", "登录限制", "dev-14"));
+        assertThat(service.list("ada")).singleElement().satisfies(n -> {
+            assertThat(n.kind()).isEqualTo("confirm");
+            assertThat(n.title()).contains("等你合并");
+            assertThat(n.body()).contains("dev-14");
+        });
+
+        Mockito.when(t2.mergeState()).thenReturn(MergeState.MERGED); // merged in the task page; the event never came
+        assertThat(service.list("ada")).isEmpty();
+    }
+
+    private void human(String taskId, String assignee, String state, String reason) {
+        service.onHumanTask(new NoticeEvents.HumanTaskChanged(taskId, "ada", "对账", assignee, state, reason));
     }
 }

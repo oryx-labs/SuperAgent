@@ -29,9 +29,11 @@ let memAgent = null;
 let memState = null;
 let memPoll = null;
 
-async function openMemory() {
-  if (!activeAgent) return;
-  memAgent = activeAgent;
+// The open agent's memory, or (from a Knowledge search hit) the given agent's; a click event is not an agent.
+async function openMemory(agent) {
+  const target = agent && agent.id ? agent : activeAgent;
+  if (!target) return;
+  memAgent = target;
   memEl.title.textContent = L("mem.title", { name: memAgent.name });
   memEl.form.hidden = true;
   memEl.view.hidden = false;

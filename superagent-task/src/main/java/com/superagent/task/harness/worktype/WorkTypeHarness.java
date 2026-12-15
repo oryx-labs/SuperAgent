@@ -309,6 +309,8 @@ public class WorkTypeHarness implements TaskHarness {
             checks.add(new HarnessState.CheckRound(s.round, Instant.now(), issues.isEmpty(), platform, null, null, issues));
             s.checks = checks;
             run.save();
+            run.host().quality(run.task(), com.superagent.core.observability.QualityType.CHECK_PASS,
+                    issues.isEmpty() ? 1 : 0, "PLATFORM_CHECK");
             if (issues.isEmpty()) {
                 run.done(step, "平台核对通过" + (fixes > 0 ? "（改了 " + fixes + " 次）" : ""));
                 return;
@@ -381,6 +383,8 @@ public class WorkTypeHarness implements TaskHarness {
                 r.issues()));
         s.checks = checks;
         run.save();
+        run.host().quality(run.task(), com.superagent.core.observability.QualityType.REVIEW_PASS, r.passed() ? 1 : 0,
+                "REVIEW");
         if (r.passed()) {
             run.done(step, "第 " + s.round + " 轮通过");
             return;

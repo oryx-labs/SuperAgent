@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.superagent</groupId>
+    <artifactId>superagent</artifactId>
+    <version>0.1.0-RELEASE</version>
+  </parent>
+
+  <artifactId>superagent-knowledge</artifactId>
+  <packaging>jar</packaging>
+
+  <name>superagent-knowledge</name>
+  <description>Knowledge bases and unified retrieval: the built-in file index, MCP / adapter bases, one search for agents, memory and the search page</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-runtime</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

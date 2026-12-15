@@ -28,6 +28,13 @@ public class WorkerRegistry implements AutoCloseable {
     static final int HEARTBEAT_SECONDS = 10;
     static final int GRACE_SECONDS = 300;
 
+    private com.superagent.core.observability.SpanRecorder observability; // null in tests / when disabled
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setObservability(com.superagent.core.observability.SpanRecorder observability) {
+        this.observability = observability;
+    }
+
     private final Map<String, WorkerConnection> online = new ConcurrentHashMap<>();
     private final Map<String, WorkerLink> links = new ConcurrentHashMap<>();
     private final ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -74,6 +81,7 @@ public class WorkerRegistry implements AutoCloseable {
     }
 
     void attach(WorkerConnection c) {
+        workerSpan(c.worker(), "worker.online");
         WorkerConnection before = online.put(c.workerId(), c);
         if (before != null && before != c) {
             log.info("Worker {} connected again: closing its previous connection", c.workerId());
@@ -119,6 +127,7 @@ public class WorkerRegistry implements AutoCloseable {
 
     /** Its connection ended: what runs on it waits for it to come back within the grace, else ends as lost. */
     void detach(WorkerConnection c) {
+        workerSpan(c.worker(), "worker.offline");
         String key = c.workerId();
         if (!online.remove(key, c)) {
             return; // replaced by a newer connection, which has the link
@@ -181,6 +190,33 @@ public class WorkerRegistry implements AutoCloseable {
         if (c != null) {
             c.revoked();
         }
+    }
+
+    /**
+     * A personal Worker files under its company; a shared platform Worker has none, so it files under the built-in
+     * platform company — the operator's own view, not any customer's.
+     */
+    private void workerSpan(com.superagent.core.worker.Worker worker, String name) {
+        if (observability == null || worker == null) {
+            return;
+        }
+        String company = worker.companyId() == null ? com.superagent.core.tenant.Company.DEFAULT_ID
+                : worker.companyId();
+        com.superagent.core.tenant.TenantContext.run(company, () -> {
+            java.util.Map<String, Object> attrs = new java.util.LinkedHashMap<>();
+            attrs.put("worker.id", worker.id());
+            attrs.put("worker.kind", worker.kind().name());
+            if (worker.name() != null) {
+                attrs.put("worker.name", worker.name());
+            }
+            attrs.put("worker.company", company);
+            var span = observability.startSpan(new com.superagent.core.observability.ObsSpan(
+                    java.util.UUID.randomUUID().toString(), "worker:" + worker.id(), null,
+                    com.superagent.core.observability.ObsKind.WORKER, name, null, 1, Instant.now(), null,
+                    com.superagent.core.observability.ObsStatus.RUNNING, null, null, null, null, null, null, null,
+                    null, attrs, 1));
+            span.end(com.superagent.core.observability.ObsStatus.OK);
+        });
     }
 
     private void sweep() {

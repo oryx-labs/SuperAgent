@@ -11,6 +11,11 @@ public interface RequirementStore {
 
     Optional<Requirement> find(String scopeId, String key);
 
+    /** Requirements waiting on a person (approve, confirm done, stuck), oldest first: what advancement may nudge. */
+    default List<Requirement> needingYou(int limit) {
+        return List.of();
+    }
+
     /** Inserts or replaces by id. */
     void save(Requirement requirement);
 

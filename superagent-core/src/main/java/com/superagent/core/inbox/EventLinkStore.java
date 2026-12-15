@@ -13,4 +13,9 @@ public interface EventLinkStore {
 
     /** Targets of one kind, oldest first. */
     List<String> targets(String clusterId, String linkType);
+
+    /** Drops everything linked to a cluster, when the cluster itself is removed by retention. */
+    default int deleteByCluster(String clusterId) {
+        return 0;
+    }
 }

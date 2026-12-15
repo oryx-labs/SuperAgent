@@ -117,6 +117,14 @@ class TaskAdvancerTest {
         return new WaitingTask(t, null, new TaskCardDto.Question(questionId, "PDF or Word?", Instant.EPOCH), kind, retryReply, "执行");
     }
 
+    private static WaitingTask failed(String id, String error) {
+        Task t = new Task(id, "Write the report", "Summarise Q3 sales as a one-page PDF", TaskSource.WEB_CHAT, null, null,
+                "general", TaskStatus.ERROR, 50, BigDecimal.ZERO, "m", null, "/ws/" + id, "ada", error,
+                Instant.EPOCH, Instant.EPOCH, null, Instant.EPOCH);
+        return new WaitingTask(t, null, new TaskCardDto.Question("failed:" + id, error + "（已重试 5 次）", Instant.EPOCH),
+                WaitKind.FAILED, null, "执行");
+    }
+
     private void modelSays(String answer) {
         when(call.ask(anyString(), anyString(), anyLong(), any())).thenReturn(answer);
     }
@@ -196,6 +204,24 @@ class TaskAdvancerTest {
         verify(tasks).answerFor(eq("t2"), any(), any(), any(), any());
         verify(tasks, never()).answerFor(eq("t3"), any(), any(), any(), any()); // over the day's limit
         assertThat(store.items.get("t3").lastReason()).contains("上限");
+    }
+
+    @Test
+    void aTaskThatFailedForGoodIsExplainedAndHandedToThePersonWithoutAnotherRound() {
+        TaskAdvancer a = advancer(50);
+        when(tasks.failedTasks()).thenReturn(List.of(failed("t9", "no such file or directory: /ws/t9")));
+
+        a.tick(now);
+        assertThat(store.items.get("t9").state()).isEqualTo(WorkItem.ESCALATED);
+        assertThat(store.items.get("t9").lastReason()).contains("任务失败了").contains("no such file")
+                .contains("建议：").contains("路径");
+        assertThat(store.actions()).containsExactly(AdvanceAction.ESCALATE);
+        verify(call, never()).ask(anyString(), anyString(), anyLong(), any());
+        verify(tasks, never()).answerFor(any(), any(), any(), any(), any());
+        verify(tasks, never()).retryStronger(any(), any(), any(), any(), any());
+
+        a.tick(now.plusSeconds(60)); // the same final failure hands over once, not every pass
+        assertThat(store.actions()).containsExactly(AdvanceAction.ESCALATE);
     }
 
     @Test

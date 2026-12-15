@@ -25,16 +25,40 @@ public class InboxController {
     private final UserInboxService inbox;
     /** The daily overview; null only in a test that builds this controller alone. */
     private final com.superagent.event.InboxDigestService digest;
+    /** What the person's own corrections suggest changing; null only in a test. */
+    private final com.superagent.event.InboxRuleSuggestions suggestions;
 
-    public InboxController(UserInboxService inbox, com.superagent.event.InboxDigestService digest) {
+    public InboxController(UserInboxService inbox, com.superagent.event.InboxDigestService digest,
+                           com.superagent.event.InboxRuleSuggestions suggestions) {
         this.inbox = inbox;
         this.digest = digest;
+        this.suggestions = suggestions;
     }
 
     /** What a once-a-day read would say: routine messages by conversation, unhandled urgent ones, open to-dos. */
     @GetMapping(ApiPaths.INBOX + "/digest")
     public ApiResponse<com.superagent.api.inbox.InboxDigestDto> digest(Authentication auth) {
         return ApiResponse.ok(digest.compose(auth.getName()));
+    }
+
+    /** Rules worth considering from the owner's corrections (e.g. a source they keep filing away as noise). */
+    @GetMapping(ApiPaths.INBOX + "/rule-suggestions")
+    public ApiResponse<List<com.superagent.api.inbox.RuleSuggestionDto>> suggestions(Authentication auth) {
+        return ApiResponse.ok(suggestions.list(auth.getName()));
+    }
+
+    /** A digest item the person wants to act on: becomes a to-do of theirs, with the message attached. */
+    @PostMapping(ApiPaths.INBOX + "/digest/items/{id}/todo")
+    public ApiResponse<InboxTodoDto> digestItemToTodo(@PathVariable String id,
+                                                       @RequestBody(required = false) Map<String, String> body,
+                                                       Authentication auth) {
+        return ApiResponse.ok(inbox.eventToTodo(auth.getName(), id, body == null ? null : body.get("title")));
+    }
+
+    /** A digest item that isn't for them: filed away as ignored. */
+    @PostMapping(ApiPaths.INBOX + "/digest/items/{id}/ignore")
+    public ApiResponse<InboxEventDto> digestItemIgnore(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(inbox.ignoreEvent(auth.getName(), id));
     }
 
     @GetMapping(ApiPaths.INBOX + "/summary")
@@ -50,6 +74,16 @@ public class InboxController {
     @GetMapping(ApiPaths.INBOX + "/todos")
     public ApiResponse<List<InboxTodoDto>> todos(Authentication auth) {
         return ApiResponse.ok(inbox.todos(auth.getName()));
+    }
+
+    /** Channel notifications the owner received: sent, read (when the channel reports it), or failed with a reason. */
+    @GetMapping(ApiPaths.INBOX + "/notifications")
+    public ApiResponse<List<com.superagent.api.inbox.NotificationDto>> notifications(
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String channel,
+            Authentication auth) {
+        return ApiResponse.ok(inbox.notifications(auth.getName(), limit, status, channel));
     }
 
     @PostMapping(ApiPaths.INBOX + "/todos")

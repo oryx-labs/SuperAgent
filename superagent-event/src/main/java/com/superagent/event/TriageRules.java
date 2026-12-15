@@ -20,7 +20,9 @@ import java.util.regex.Pattern;
  */
 public final class TriageRules {
 
-    static final List<String> URGENT_WORDS = List.of("线上故障", "紧急", "加急", "今天必须", "马上", "宕机", "urgent", "asap");
+    static final List<String> URGENT_WORDS = com.superagent.core.inbox.InboxSettings.DEFAULT_URGENT_WORDS;
+    /** How {@link #triage} labels a sender the company listed as important. */
+    static final String IMPORTANT = "重要的人";
     private static final Set<String> ACKS = Set.of("收到", "好的", "好", "ok", "okay", "嗯", "嗯嗯", "谢谢", "多谢",
             "thanks", "thx", "👍", "1", "+1", "了解", "明白", "[表情]");
     private static final Pattern NO_WORDS = Pattern.compile("^[\\p{Punct}\\p{IsPunctuation}\\p{So}\\s]*$");
@@ -36,6 +38,15 @@ public final class TriageRules {
      * {@code people}: lower-cased names of those who matter to the owner → how ("上级", "下属").
      */
     public static Decision triage(InboxEvent e, boolean fromOwner, boolean fromBot, Map<String, String> people) {
+        return triage(e, fromOwner, fromBot, people, null);
+    }
+
+    /**
+     * As above; {@code urgentWords} replaces the built-in list when given (the company's own words).
+     */
+    public static Decision triage(InboxEvent e, boolean fromOwner, boolean fromBot, Map<String, String> people,
+                                   List<String> urgentWords) {
+        List<String> words = urgentWords == null || urgentWords.isEmpty() ? URGENT_WORDS : urgentWords;
         boolean direct = "p2p".equals(e.chatType());
         if (fromBot) {
             return new Decision(EventPriority.IGNORE, "机器人消息");
@@ -50,7 +61,8 @@ public final class TriageRules {
         boolean addressed = direct || e.mentionsMe();
         String sender = e.senderName() == null ? "" : e.senderName().strip();
         String relation = people.get(sender.toLowerCase(Locale.ROOT));
-        String urgent = URGENT_WORDS.stream().filter(w -> text.toLowerCase(Locale.ROOT).contains(w)).findFirst().orElse(null);
+        String urgent = words.stream().filter(w -> text.toLowerCase(Locale.ROOT).contains(w.toLowerCase(Locale.ROOT)))
+                .findFirst().orElse(null);
         if (urgent != null && (addressed || relation != null)) {
             return new Decision(EventPriority.P0, "紧急信号「" + urgent + "」");
         }
@@ -59,6 +71,9 @@ public final class TriageRules {
         }
         if (addressed) {
             return new Decision(EventPriority.P1, direct ? "私聊" : "@我");
+        }
+        if (IMPORTANT.equals(relation)) {
+            return new Decision(EventPriority.P1, "重要的人「" + sender + "」的群消息");
         }
         return new Decision(EventPriority.P2, relation != null ? relation + "的群消息" : "群消息");
     }

@@ -12,4 +12,9 @@ public interface NotificationLogStore {
 
     /** The owner's latest attempts, newest first. */
     List<NotificationLog> recent(String owner, int limit);
+
+    /** Drops attempts older than {@code cutoff}; returns how many. */
+    default int deleteBefore(java.time.Instant cutoff) {
+        return 0;
+    }
 }

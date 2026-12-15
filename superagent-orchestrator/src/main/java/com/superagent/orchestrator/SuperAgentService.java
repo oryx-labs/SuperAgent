@@ -120,7 +120,8 @@ public class SuperAgentService {
 
     /** Marks a delivery of received messages; such rounds can't touch the team or its tasks. */
     static final String EXTERNAL = "【外部消息】";
-    static final Set<String> ACTING_TOOLS = Set.of("hire_member", "update_member", "place_member", "assign_task", "reply_task");
+    static final Set<String> ACTING_TOOLS = Set.of("hire_member", "update_member", "place_member", "assign_task",
+            "assign_human_task", "reply_task");
     static final List<String> EXTERNAL_ROUND_TOOLS = BACKGROUND_TOOLS.stream()
             .filter(t -> !ACTING_TOOLS.contains(t.substring("mcp__superagent__".length()))).toList();
 
@@ -152,6 +153,13 @@ public class SuperAgentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.project.ProjectService projects) {
         this.projects = projects;
+    }
+
+    private com.superagent.core.user.UserStore users; // null in tests: people are named by id
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUsers(com.superagent.core.user.UserStore users) {
+        this.users = users;
     }
 
     private final AgentService agents;
@@ -791,6 +799,159 @@ public class SuperAgentService {
     /** Where coding tasks can work, for {@code memberId} (null: no member), who must be one the user commands. */
     String codingTargets(String owner, String memberId) {
         return taskService.codeTargets(owner, memberId == null || memberId.isBlank() ? null : member(owner, memberId).id());
+    }
+
+    // --- work handed to people ---
+
+    /**
+     * Hands a task to a person in one of the user's projects: an existing task that hasn't started ({@code taskId}), or
+     * a new one made for them ({@code project}, {@code title}, {@code brief}). The SuperAgent acts as the person it
+     * works for, so that person must be the project's owner — {@code TaskService.assign} decides, and a SuperAgent
+     * never dispatches for someone else. A refusal or a block comes back to the to-do page and to these tools.
+     */
+    String assignHuman(String owner, String taskId, String project, String title, String brief, String personQuery) {
+        if (projects == null) {
+            throw new IllegalArgumentException("项目没有启用，派不了人类任务");
+        }
+        com.superagent.core.user.User who = person(personQuery);
+        boolean made = false;
+        String id;
+        if (taskId != null && !taskId.isBlank()) {
+            id = taskId.strip();
+        } else {
+            if (title == null || title.isBlank() || brief == null || brief.isBlank()) {
+                throw new IllegalArgumentException("新任务要有标题和说明；派已有的任务就传 task_id");
+            }
+            String projectId = project(owner, project);
+            if (!projects.owns(projectId, owner)) {
+                throw new IllegalArgumentException("只有项目负责人可以派活");
+            }
+            if (!projects.member(projectId, who.id())) {
+                throw new IllegalArgumentException(personName(who.id()) + " 不在这个项目里，先请他加入项目");
+            }
+            String lead = projects.leadOf(projectId);
+            if (lead == null) {
+                throw new IllegalArgumentException("这个项目还没有主 Agent，任务记不到项目里");
+            }
+            // Made first, handed over right after: only the project a task was made in can hold its assignee.
+            id = taskService.create(new CreateTaskRequest(title.strip(), brief.strip(), "web_chat", null, null, null,
+                    null, null, null, null, null, null, List.of(), null, null), owner, lead).id();
+            made = true;
+        }
+        try {
+            taskService.assign(id, owner, com.superagent.core.task.AssigneeType.USER, who.id());
+        } catch (RuntimeException e) {
+            if (made) {
+                taskService.delete(id, owner); // nothing was handed over: don't leave a task behind
+            }
+            throw e;
+        }
+        String name = personName(who.id());
+        String what = tasks.findTask(id).map(Task::title).orElse(id);
+        try {
+            // Told at once, so the person's to-do has it without waiting for the next sweep (the sweep repeats it
+            // harmlessly, and keeps the items right when an event is missed).
+            if (events != null) {
+                events.publishEvent(new NoticeEvents.HumanTaskChanged(id, owner, what, who.id(), "assigned", null));
+            }
+        } catch (RuntimeException e) {
+            log.warn("human task notice not written for {}: {}", id, e.getMessage());
+        }
+        logSuper(owner, "info", "把任务「" + what + "」派给了 " + name, "任务 " + id);
+        logAction(owner, "把任务「" + what + "」派给了 " + name, "任务 " + id);
+        return "已把「" + what + "」派给 " + name + "（任务 " + id + "），等他接。他会在「我的项目待办」和待办里看到；"
+                + "接下、拒绝或标阻塞时，用 get_task / list_tasks 就能看到，待办里也会给你一条。";
+    }
+
+    /** The project each of the user's tasks was made in, by name (a task outside their projects is absent). */
+    Map<String, String> taskProjects(String owner) {
+        if (projects == null) {
+            return Map.of();
+        }
+        Map<String, String> names = new HashMap<>();
+        projects.projectsOf(owner).forEach(p -> names.put(p.id(), p.name()));
+        Map<String, String> out = new HashMap<>();
+        projects.projectsOfKind(com.superagent.core.project.ProjectItemKind.TASK).forEach((taskId, projectId) -> {
+            String name = names.get(projectId);
+            if (name != null) {
+                out.put(taskId, name);
+            }
+        });
+        return out;
+    }
+
+    /** What to call someone in a tool's text: their display name, else their username, else their id. */
+    String personName(String userId) {
+        if (userId == null) {
+            return null;
+        }
+        return users == null ? userId : users.findById(userId)
+                .map(u -> u.displayName() == null || u.displayName().isBlank() ? u.username() : u.displayName())
+                .orElse(userId);
+    }
+
+    /** The person the user named: a user id, a username or a display name — several people matching is an error. */
+    private com.superagent.core.user.User person(String query) {
+        String q = query == null ? "" : query.strip();
+        if (q.isEmpty()) {
+            throw new IllegalArgumentException("要说明派给谁");
+        }
+        if (users == null) {
+            throw new IllegalArgumentException("派活要用到用户目录，这里没有");
+        }
+        List<com.superagent.core.user.User> all = users.listUsers().stream()
+                .filter(com.superagent.core.user.User::enabled).toList();
+        Optional<com.superagent.core.user.User> id = all.stream().filter(u -> q.equals(u.id())).findFirst();
+        if (id.isPresent()) {
+            return id.get();
+        }
+        String low = q.toLowerCase(Locale.ROOT);
+        List<com.superagent.core.user.User> exact = all.stream()
+                .filter(u -> low.equals(lower(u.username())) || low.equals(lower(u.displayName()))).toList();
+        if (exact.size() == 1) {
+            return exact.get(0);
+        }
+        if (exact.size() > 1) {
+            throw new IllegalArgumentException("有重名的人：" + people(exact) + "，请用用户名");
+        }
+        List<com.superagent.core.user.User> loose = all.stream()
+                .filter(u -> lower(u.username()).contains(low) || lower(u.displayName()).contains(low)).limit(6).toList();
+        if (loose.size() == 1) {
+            return loose.get(0);
+        }
+        throw new IllegalArgumentException(loose.isEmpty() ? "没有找到这个人：" + q
+                : "对得上的人有几位：" + people(loose) + "，请说清楚是哪一位（用用户名）");
+    }
+
+    /** The project the user named, by id or name, who must be one of its members. */
+    private String project(String owner, String query) {
+        List<com.superagent.core.project.Project> mine = projects.projectsOf(owner);
+        String names = mine.stream().map(com.superagent.core.project.Project::name).collect(Collectors.joining("、"));
+        if (query == null || query.isBlank()) {
+            if (mine.size() == 1) {
+                return mine.get(0).id();
+            }
+            throw new IllegalArgumentException(mine.isEmpty() ? "你还没有项目，派不了人类任务" : "要在哪个项目里派活：" + names);
+        }
+        String q = query.strip();
+        List<com.superagent.core.project.Project> found = mine.stream()
+                .filter(p -> q.equals(p.id()) || q.equalsIgnoreCase(p.name())).toList();
+        if (found.size() != 1) {
+            found = mine.stream().filter(p -> lower(p.name()).contains(lower(q))).toList();
+        }
+        if (found.size() == 1) {
+            return found.get(0).id();
+        }
+        throw new IllegalArgumentException("找不到这个项目：" + q + (mine.isEmpty() ? "" : "；你的项目：" + names));
+    }
+
+    private static String people(List<com.superagent.core.user.User> users) {
+        return users.stream().map(u -> u.displayName() == null || u.displayName().isBlank() ? u.username()
+                : u.displayName() + "（" + u.username() + "）").collect(Collectors.joining("、"));
+    }
+
+    private static String lower(String s) {
+        return s == null ? "" : s.toLowerCase(Locale.ROOT);
     }
 
     /** The user's tasks as the task list shows them, with what each waits for. */

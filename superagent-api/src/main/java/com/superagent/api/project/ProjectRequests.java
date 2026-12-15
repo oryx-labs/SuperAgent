@@ -11,6 +11,10 @@ public final class ProjectRequests {
     public record Members(List<String> usernames) {
     }
 
+    /** A member's role: member or reviewer. */
+    public record Role(String role) {
+    }
+
     /** Departments that may read the project besides its members; empty takes that back to members only. */
     public record Departments(List<String> departmentIds) {
     }
@@ -20,7 +24,12 @@ public final class ProjectRequests {
     public record RepoPath(String path) {
     }
 
-    public record Repo(String name, String location, String defaultBranch, String delivery, String purpose) {
+    public record Repo(String name, String location, String defaultBranch, String delivery, String purpose,
+                       String mergeRole) {
+
+        public Repo(String name, String location, String defaultBranch, String delivery, String purpose) {
+            this(name, location, defaultBranch, delivery, purpose, null);
+        }
     }
 
     public record Brief(String goal, String background, String norms, String glossary) {

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /** Parsing and rendering the categorised memory document. */
 class MemorySectionsTest {
@@ -21,5 +22,31 @@ class MemorySectionsTest {
         assertThat(MemorySections.render("X", MemorySections.parse(" "))).isNull();
         assertThat(MemorySections.withOwned("项目理解", "## 踩过的坑")).isEqualTo("项目理解\n踩过的坑");
         assertThat(MemorySections.owned(null)).isEqualTo(List.of());
+    }
+
+    @Test
+    void eachListItemOrParagraphIsOneFactUnderItsCategory() {
+        var facts = MemorySections.facts("""
+                # X 的记忆
+
+                ## 工作约定
+                - 提交信息用英文
+                - 发布前跑测试，
+                  包括集成测试
+                1. 金额保留两位
+
+                ## 其他
+                用户叫 Alice
+                在杭州
+
+                第二段
+                """);
+        assertThat(facts).extracting("locator", "text").containsExactly(
+                tuple("工作约定", "提交信息用英文"),
+                tuple("工作约定", "发布前跑测试， 包括集成测试"),
+                tuple("工作约定", "金额保留两位"),
+                tuple("其他", "用户叫 Alice 在杭州"),
+                tuple("其他", "第二段"));
+        assertThat(MemorySections.facts(null)).isEmpty();
     }
 }

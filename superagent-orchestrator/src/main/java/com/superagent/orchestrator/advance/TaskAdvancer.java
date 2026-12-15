@@ -31,6 +31,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -96,7 +97,9 @@ public class TaskAdvancer {
     /** One pass over the current company's waiting tasks. */
     public void tick(Instant now) {
         int acted = 0;
-        for (WaitingTask w : tasks.waitingTasks()) {
+        List<WaitingTask> waiting = new java.util.ArrayList<>(tasks.waitingTasks());
+        waiting.addAll(tasks.failedTasks()); // failed for good: no more rounds, explain and hand back
+        for (WaitingTask w : waiting) {
             if (acted >= perTick) {
                 return; // the rest on the next pass
             }
@@ -147,6 +150,11 @@ public class TaskAdvancer {
 
     /** True when it acted on the task (answered or sent it round again). */
     private boolean advance(WaitingTask w, WorkItem item, Instant now) {
+        if (w.kind() == WaitKind.FAILED) {
+            // Every round and every model upgrade is spent: do not buy another one, say what happened and stop.
+            escalate(w, item, failureReason(w), now);
+            return false;
+        }
         String owner = w.task().createdBy();
         ConfirmType type = w.kind().answerable() ? ConfirmType.TASK_ANSWER : w.kind().retryable() ? ConfirmType.TASK_RETRY : null;
         if (type == null) {
@@ -253,6 +261,39 @@ public class TaskAdvancer {
             case ESCALATE -> "交给本人";
             default -> a.name();
         };
+    }
+
+    /** What was tried, and what usually clears this shape of failure: the person decides, the text only points. */
+    private static String failureReason(WaitingTask w) {
+        String error = w.question().text();
+        return "任务失败了（模型 " + w.task().model() + "）：" + abbreviate(error) + "。建议：" + suggestion(error);
+    }
+
+    private static String suggestion(String error) {
+        String e = error == null ? "" : error.toLowerCase(Locale.ROOT);
+        if (e.contains("权限") || e.contains("401") || e.contains("403") || e.contains("forbidden")
+                || e.contains("unauthorized")) {
+            return "先补上相关账号或仓库的权限，再在任务里回复继续。";
+        }
+        if (e.contains("路径") || e.contains("no such file") || e.contains("不存在") || e.contains("not found")) {
+            return "确认仓库或工作区路径存在，修好后重新开始这个任务。";
+        }
+        if (e.contains("冲突") || e.contains("conflict") || e.contains("分支") || e.contains("branch")) {
+            return "先把分支或合并冲突处理好，再重新开始。";
+        }
+        if (e.contains("超时") || e.contains("timeout") || e.contains("429") || e.contains("限流")
+                || e.contains("rate limit") || e.contains("连接") || e.contains("network")) {
+            return "像是临时故障，稍后在任务里回复继续；仍失败就换个模型再试。";
+        }
+        if (e.contains("额度") || e.contains("quota") || e.contains("余额") || e.contains("balance")) {
+            return "额度或余额不够，调整后继续。";
+        }
+        return "看清上面的错误，补充信息或处理后在任务里回复继续。";
+    }
+
+    private static String abbreviate(String s) {
+        String one = s == null ? "未知错误" : s.strip().replaceAll("\\s+", " ");
+        return one.length() <= 300 ? one : one.substring(0, 300) + "…";
     }
 
     private String model() {

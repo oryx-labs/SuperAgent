@@ -28,12 +28,16 @@ public class MysqlProjectStore extends AbstractJdbcProjectStore {
                   username   VARCHAR(128) NOT NULL,
                   added_by   VARCHAR(128),
                   active     TINYINT      NOT NULL,
+                  role       VARCHAR(16)  NOT NULL DEFAULT 'MEMBER',
                   created_at DATETIME(3)  NOT NULL,
                   updated_at DATETIME(3)  NOT NULL,
                   PRIMARY KEY (company_id, project_id, username),
                   KEY idx_project_member_user (company_id, username)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """);
+        if (!TenantSchema.hasColumn(jdbc, "project_member", "role")) {
+            jdbc.execute("ALTER TABLE project_member ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'MEMBER'");
+        }
     }
 
     @Override

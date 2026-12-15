@@ -8,6 +8,9 @@ public interface ProxyConfirmStore {
 
     Optional<ProxyConfirmRule> findRule(String owner, String projectId);
 
+    /** Every rule the owner has (global and per project): the one-click stop turns them all off. */
+    List<ProxyConfirmRule> rules(String owner);
+
     void saveRule(ProxyConfirmRule rule);
 
     void deleteRule(String owner, String projectId);

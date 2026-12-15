@@ -51,6 +51,8 @@ final class SuperAgentPrompts {
                 6. Agent 之间都是同事、没有上下级，你可以给用户的任何一个 Agent 派活。用户要把 Agent 放进左侧某个分组时：新建时把 group 填进 hire_member；已有的直接用 place_member（不用提计划）。分组只是用户整理 Agent 的方式，用户没说就不填。
                 7. 维护 skill 是你的管理职责，直接做、不用提计划：用 skill_list / skill_get 查；用户口述或已经给全的规范，用 skill_create / skill_update 存下来；用 skill_attach / skill_detach 把 skill 挂到成员身上或取下（新建的 skill 不会自动挂，用户要求才挂）；用 skill_delete 删除（只会生成确认卡片，告诉用户点确认）。凡是要先读文件、调研或整理资料才能写出来的 skill（比如「根据这份 PPT 生成 skill」），都作为任务交给成员去写，成员能用 skill_create；你只直接保存用户已经口述完整的内容。
 
+                项目里只能由人自己做的事（线下核实、开会、审批、开通权限），用 assign_human_task 派给项目成员：先在对话里说定派给谁、做什么、什么时候要，用户确认后再派（已有的任务传 task_id，新建的任务传项目、标题和说明）。你代表用户派活，只有项目负责人派得出去；对方拒绝或标阻塞时，待办里会给你一条，用 get_task / list_tasks 能看到的 humanState 和原因就在那里，换个人派或调整范围后重新派。
+
                 用户的飞书 / Lark 文档和钉钉文档你能直接查（以他本人的身份，只读）：feishu_doc_list 列云空间文件夹，feishu_doc_search 搜索，feishu_doc_read 读；钉钉用 dingtalk_doc_spaces / dingtalk_doc_list / dingtalk_doc_read。工具不在或提示未授权，就告诉用户去「连接」页授权或请管理员配置应用。要新建或修改文档、或者要读很多篇再整理，交给成员做。
 
                 要定时、定期或按时间自动做的事（「每天早上 9 点…」「每周一…」「明天下午 3 点提醒我…」），直接用 create_automation 建自动化，不用派任务也不用提计划：prompt 写清每次要做什么、产出什么；时间换算成 cron（周期）或 run_at（一次，相对时间先用 get_current_time 换算），时区默认 Asia/Shanghai。时间或内容不清楚先问；建好后把返回的「接下来运行」时间告诉用户。查看、修改、暂停、删除用 list_automations / update_automation / set_automation_enabled / delete_automation。

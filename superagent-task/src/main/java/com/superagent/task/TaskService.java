@@ -12,6 +12,9 @@ import com.superagent.api.task.TaskPageDto;
 import com.superagent.api.task.TaskStatsDto;
 import com.superagent.api.task.TaskPhaseDto;
 import com.superagent.core.error.ConflictException;
+import com.superagent.core.error.ForbiddenException;
+import com.superagent.core.error.NotFoundException;
+import com.superagent.core.project.ProjectRepo;
 import com.superagent.core.requirement.RequirementSource;
 import com.superagent.core.chat.AgentEvent;
 import com.superagent.core.chat.AgentEventSink;
@@ -30,6 +33,9 @@ import com.superagent.core.link.LinkUrls;
 import com.superagent.core.link.UnreadableLinkException;
 import com.superagent.core.link.UnreadableMaterialsException;
 import com.superagent.core.notice.NoticeEvents;
+import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.tenant.CompanyStarted;
 import com.superagent.core.tenant.TenantContext;
@@ -324,10 +330,22 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private com.superagent.core.task.TaskModelSelector selector; // null in tests: tasks run on the model they were given
     private com.superagent.core.task.TaskModelChoiceStore choices; // null in tests: decisions aren't kept
     private com.superagent.core.timing.TurnTimingStore timings; // null in tests: timings aren't kept
+    private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing is recorded
+    private com.superagent.core.observability.ObsExperimentStore experimentStore; // null in tests / experiments off
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExperimentStore(com.superagent.core.observability.ObsExperimentStore experimentStore) {
+        this.experimentStore = experimentStore;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTimings(com.superagent.core.timing.TurnTimingStore timings) {
         this.timings = timings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setObservability(com.superagent.core.observability.SpanRecorder observability) {
+        this.observability = observability;
     }
 
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no projects
@@ -1180,7 +1198,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 null, who, null, now, null, null, now, null);
         if (harness != null) {
             // Before the task row: the scheduler may pick it up at once, and then must find it a harness task.
-            saveHarness(id, harness.start(task, params(request, repo)));
+            saveHarness(id, harness.start(task, params(request, repo, humanMergeRepo(repo, via, who))));
         } else if (splitters.containsKey(kind) && splitters.get(kind).checksConclusion() && general() != null) {
             // Its conclusion is checked: only a complex task created with this record is (not one from before).
             saveHarness(id, general().startSummary(kind));
@@ -1307,8 +1325,12 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     }
 
     private static com.superagent.plugin.api.TaskParams params(CreateTaskRequest r, String repo) {
+        return params(r, repo, false);
+    }
+
+    private static com.superagent.plugin.api.TaskParams params(CreateTaskRequest r, String repo, boolean humanMerge) {
         return new com.superagent.plugin.api.TaskParams(repo, blankToNull(r.branch()), blankToNull(r.delivery()),
-                blankToNull(r.genre()), blankToNull(r.size()));
+                blankToNull(r.genre()), blankToNull(r.size()), humanMerge);
     }
 
     // --- admission (driven by TaskScheduler) ---
@@ -1325,7 +1347,8 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     List<Task> awaitingAdmission() {
         List<Task> all = tasks.listTasks();
         List<Task> waiting = all.stream()
-                .filter(t -> t.status() == TaskStatus.PENDING && t.workspaceDir() == null)
+                .filter(t -> t.status() == TaskStatus.PENDING && t.workspaceDir() == null
+                        && t.assigneeType() == AssigneeType.AGENT)
                 .sorted(Comparator.comparing(Task::createdAt)).toList();
         Set<String> ids = new java.util.HashSet<>();
         waiting.forEach(t -> ids.add(t.id()));
@@ -1841,7 +1864,237 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      * Schedules a task onto a session: reuse an idle session (resuming its context),
      * else a new one under the per-owner parallel cap, else queue until a slot frees.
      */
+    // --- human tasks and the merge gate ---
+
+    /** Hands a project task to a person (or back to an agent). Only the project's owner may do it. */
+    public TaskDto assign(String id, String actor, AssigneeType type, String userId) {
+        Task t = tasks.findTask(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
+        String projectId = projects == null ? null : projects.projectOfTask(id).orElse(null);
+        if (projectId == null) {
+            throw new IllegalArgumentException("只有项目里的任务可以派给执行者");
+        }
+        if (!projects.owns(projectId, actor)) {
+            throw new ForbiddenException("只有项目负责人可以派活");
+        }
+        if (projects.projectArchived(projectId)) {
+            throw new ConflictException("项目已归档");
+        }
+        if (t.status() != TaskStatus.PENDING || t.workspaceDir() != null) {
+            throw new ConflictException("任务已经开始，不能再改执行者");
+        }
+        if (type == null) {
+            throw new IllegalArgumentException("执行者类型要填");
+        }
+        if (type == AssigneeType.USER) {
+            if (userId == null || userId.isBlank()) {
+                throw new IllegalArgumentException("要指定执行人");
+            }
+            if (!projects.member(projectId, userId)) {
+                throw new IllegalArgumentException("这个人不在项目里");
+            }
+            return toDto(tasks.save(t.assignedTo(type, userId, HumanTaskState.ASSIGNED)));
+        }
+        return toDto(tasks.save(t.assignedTo(type, null, null)));
+    }
+
+    private Task requireHuman(String id, String user) {
+        Task t = tasks.findTask(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
+        if (t.assigneeType() != AssigneeType.USER || !java.util.Objects.equals(t.assigneeUserId(), user)) {
+            throw new NotFoundException("Task not found: " + id);
+        }
+        String projectId = projects == null ? null : projects.projectOfTask(id).orElse(null);
+        if (projectId != null && projects.projectArchived(projectId)) {
+            throw new ConflictException("项目已归档");
+        }
+        return t;
+    }
+
+    public TaskDto accept(String id, String user) {
+        Task t = requireHuman(id, user);
+        if (t.humanState() != HumanTaskState.ASSIGNED) {
+            throw new ConflictException("任务不是待接受状态");
+        }
+        Task saved = tasks.save(t.withHumanState(HumanTaskState.ACCEPTED).withError(null));
+        recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "USER");
+        return toDto(saved);
+    }
+
+    /** A user's verdict on a delivered task; it only records the signal, the task itself is unchanged. */
+    public TaskDto feedback(String id, String user, boolean accepted) {
+        Task t = tasks.findTask(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
+        if (!user.equals(t.createdBy())) {
+            throw new NotFoundException("Task not found: " + id);
+        }
+        recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, accepted ? 1 : 0, "USER");
+        recordQuality(id, com.superagent.core.observability.QualityType.USER_EDIT, accepted ? 0 : 1, "USER");
+        return toDto(t);
+    }
+
+    public TaskDto reject(String id, String user, String reason) {
+        Task t = requireHuman(id, user);
+        if (t.humanState() != HumanTaskState.ASSIGNED) {
+            throw new ConflictException("任务不是待接受状态");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("拒绝要说明原因");
+        }
+        Task saved = tasks.save(t.withHumanState(HumanTaskState.REJECTED).withError(reason));
+        recordQuality(id, com.superagent.core.observability.QualityType.USER_EDIT, 1, "USER");
+        return toDto(saved);
+    }
+
+    public TaskDto block(String id, String user, String reason) {
+        Task t = requireHuman(id, user);
+        if (t.humanState() != HumanTaskState.ACCEPTED) {
+            throw new ConflictException("任务不是进行中状态");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("阻塞要说明原因");
+        }
+        return toDto(tasks.save(t.withHumanState(HumanTaskState.BLOCKED).withError(reason)));
+    }
+
+    public TaskDto complete(String id, String user, String note) {
+        Task t = requireHuman(id, user);
+        if (t.humanState() != HumanTaskState.ACCEPTED && t.humanState() != HumanTaskState.BLOCKED) {
+            throw new ConflictException("任务不是进行中状态");
+        }
+        Task done = t.finished(TaskStatus.DONE, 100, note == null || note.isBlank() ? null : note)
+                .withHumanState(HumanTaskState.DONE);
+        return toDto(tasks.save(done));
+    }
+
+    /** The person's open human tasks across every project, newest first. */
+    public List<TaskDto> myProjectTasks(String user) {
+        if (user == null) {
+            return List.of();
+        }
+        java.util.Set<HumanTaskState> open = java.util.Set.of(HumanTaskState.ASSIGNED, HumanTaskState.ACCEPTED,
+                HumanTaskState.BLOCKED);
+        return tasks.listTasks().stream()
+                .filter(t -> t.assigneeType() == AssigneeType.USER && user.equals(t.assigneeUserId())
+                        && open.contains(t.humanState()))
+                .sorted(Comparator.comparing(Task::updatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(this::toDto).toList();
+    }
+
+    /** Coding tasks waiting for a person to merge; owner or reviewer only. */
+    public List<TaskDto> reviewQueue(String projectId, String user) {
+        if (projects == null || !projects.canMerge(projectId, user)) {
+            throw new ForbiddenException("只有负责人或评审人可以看待合并的任务");
+        }
+        java.util.Set<String> wanted = new java.util.HashSet<>(
+                projects.itemsInProject(projectId, com.superagent.core.project.ProjectItemKind.TASK, user));
+        return tasks.listTasks().stream()
+                .filter(t -> wanted.contains(t.id()) && t.mergeState() == MergeState.PENDING)
+                .sorted(Comparator.comparing(Task::updatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(this::toDto).toList();
+    }
+
+    /**
+     * The person's yes on a coding task's delivery: recorded, then the task goes on and performs it (merge back into
+     * the branch, or push and open a PR). A reply can't stand in for it — the flow only delivers once this says MERGED.
+     */
+    public TaskDto approveMerge(String id, String user, String note) {
+        synchronized (schedulerLock) { // checking the task and moving it on is one step
+            Task t = mergeable(id, user);
+            Task approved = tasks.save(t.withMergeState(MergeState.MERGED, t.mergeRequestedAt(), user,
+                    java.time.Instant.now(), blankToNull(note)));
+            runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
+                    user + " 确认了合并" + (blankToNull(note) == null ? "" : "：" + note.strip()) + "，接着交付。"));
+            send(approved, approved.createdBy(), "继续", List.of(), List.of());
+            return toDto(approved);
+        }
+    }
+
+    /** The person sends the delivery back: the developer fixes what they said, and the task is reviewed and delivered again. */
+    public TaskDto rejectMerge(String id, String user, String reason) {
+        synchronized (schedulerLock) {
+            Task t = mergeable(id, user);
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException("退回要说明原因");
+            }
+            Task rejected = tasks.save(t.withMergeState(MergeState.REJECTED, t.mergeRequestedAt(), user,
+                    java.time.Instant.now(), reason.strip()));
+            runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
+                    user + " 退回了这次交付，要先改：" + reason.strip()));
+            send(rejected, rejected.createdBy(), reason.strip(), List.of(), List.of());
+            return toDto(rejected);
+        }
+    }
+
+    private Task mergeable(String id, String user) {
+        Task t = tasks.findTask(id).orElseThrow(() -> new NotFoundException("Task not found: " + id));
+        String projectId = projects == null ? null : projects.projectOfTask(id).orElse(null);
+        if (projectId == null || !projects.canMerge(projectId, user)) {
+            throw new ForbiddenException("只有负责人或评审人可以合并");
+        }
+        if (projects.projectArchived(projectId)) {
+            throw new ConflictException("项目已归档");
+        }
+        if (t.mergeState() != MergeState.PENDING) {
+            throw new ConflictException("这个任务不在待合并状态");
+        }
+        return t;
+    }
+
+    /** Whether a task set off through {@code via} for {@code repo} asks a person to merge: its project repository's role. */
+    private boolean humanMergeRepo(String repo, String via, String owner) {
+        if (projects == null || via == null) {
+            return false;
+        }
+        String projectId = projects.projectOfAgent(via).orElse(null);
+        ProjectRepo repoOf = projectId == null ? null
+                : projectRepo(projects.reposOfAgent(via), projectId, repo, owner);
+        return repoOf != null && repoOf.humanMerge();
+    }
+
+    /** The project repository {@code repo} names (its location, or where {@code owner} keeps it); null when none does. */
+    private ProjectRepo projectRepo(List<ProjectRepo> repos, String projectId, String repo, String owner) {
+        if (projects == null || repo == null) {
+            return null;
+        }
+        for (ProjectRepo r : repos) {
+            boolean location = sameRepoLocation(r.location(), repo);
+            boolean theirCheckout = projectId != null && projects.localRepoPath(projectId, r.location(), owner)
+                    .filter(p -> sameRepoLocation(p, repo)).isPresent();
+            if (location || theirCheckout) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    /** {@code https://host/a/b.git} and {@code https://host/a/b/} are one repository (as the project module has it). */
+    private static boolean sameRepoLocation(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        java.util.function.UnaryOperator<String> plain = x -> x.strip().replaceAll("/+$", "")
+                .replaceAll("(?i)\\.git$", "").toLowerCase(Locale.ROOT);
+        return plain.apply(a).equals(plain.apply(b));
+    }
+
+    /**
+     * A coding task stopped for a person to merge joins the review queue, and one that stopped for any other reason
+     * leaves it: the queue holds what really waits for someone.
+     */
+    private Task mergeGate(Task t, TaskStatus status) {
+        if (status != TaskStatus.NEEDS_CONFIRMATION) {
+            return t.mergeState() == MergeState.PENDING ? t.withMergeState(MergeState.NONE, null, null, null, null) : t;
+        }
+        var state = harnessState(t.id()).orElse(null);
+        if (state == null || !com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name().equals(state.waitKind)
+                || t.mergeState() == MergeState.PENDING) {
+            return t;
+        }
+        return t.withMergeState(MergeState.PENDING, java.time.Instant.now(), null, null, null);
+    }
+
     private void schedule(Task task) {
+        if (task.assigneeType() != AssigneeType.AGENT) {
+            return; // a person's task never enters the run pool
+        }
         synchronized (schedulerLock) {
             TaskSessionPool.Lease lease;
             try {
@@ -2085,7 +2338,33 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         return out;
     }
 
-    /** What the task was asked to do, with the requirement it serves (if any), for answering its questions. */
+    /**
+     * Tasks that failed for good — the retry budget is spent and no model upgrade is left — and now wait on their
+     * owner. SuperAgent takes these as {@link com.superagent.core.advancement.WaitKind#FAILED}: it does not spend
+     * another round, it explains what was tried and hands back a suggestion with the failure.
+     */
+    public List<WaitingTask> failedTasks() {
+        List<WaitingTask> out = new ArrayList<>();
+        for (Task t : tasks.listTasks()) {
+            if (t.status() != TaskStatus.ERROR || t.workspaceDir() == null || onItsOwn(t)) {
+                continue;
+            }
+            var run = runStates.find(t.id()).orElse(null);
+            if (run == null || run.attemptCount() < MAX_ATTEMPTS) {
+                continue; // still inside the retry budget: the task service is driving it
+            }
+            String error = t.error() == null || t.error().isBlank() ? "未知错误" : t.error();
+            var step = harnessState(t.id()).orElse(null);
+            // The same final failure hands over once; a different failure is a new thing to explain.
+            String questionId = "failed:" + Integer.toHexString(error.replaceAll("\\s+", " ").trim().hashCode());
+            out.add(new WaitingTask(t, projects == null ? null : projects.projectOfTask(t.id()).orElse(null),
+                    new com.superagent.api.task.TaskCardDto.Question(questionId,
+                            error + "（已重试 " + run.attemptCount() + " 次）", run.updatedAt()),
+                    com.superagent.core.advancement.WaitKind.FAILED, null,
+                    step == null || step.current() == null ? null : step.current().name));
+        }
+        return out;
+    }
     public String requirementText(String taskId) {
         return requirementLinks == null ? null : requirementLinks.textOf(taskId).orElse(null);
     }
@@ -2812,13 +3091,77 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             return timedTurn(task, prompt, agentSessionId, sessionFirstTurn, wrapBriefPrompt, onToolUse, cancellation,
                     timer, turnId, readOnly, label, independentCheck, maxTools, prior);
         } finally {
-            if (timings != null) {
-                try {
-                    timings.save(timer.finish(task.id(), turnId, label));
-                } catch (RuntimeException e) {
-                    log.warn("could not keep the timing of a turn of task {}: {}", task.id(), e.getMessage());
+            try {
+                com.superagent.core.timing.TurnTiming timing = timer.finish(task.id(), turnId, label);
+                if (timings != null) {
+                    try {
+                        timings.save(timing);
+                    } catch (RuntimeException e) {
+                        log.warn("could not keep the timing of a turn of task {}: {}", task.id(), e.getMessage());
+                    }
                 }
+                recordTurn(task, timing, label);
+            } catch (RuntimeException e) {
+                log.warn("could not keep the timing of a turn of task {}: {}", task.id(), e.getMessage());
             }
+        }
+    }
+
+    /** One model span per turn, plus one tool span per tool the turn used; both attach to the task's trace. */
+    private void recordQuality(String taskId, com.superagent.core.observability.QualityType type, double value,
+                               String source) {
+        if (observability == null || taskId == null) {
+            return;
+        }
+        observability.quality(new com.superagent.core.observability.QualitySignal(UUID.randomUUID().toString(),
+                "task:" + taskId, taskId, type, value, source == null ? "SYSTEM" : source, 1.0, Instant.now()));
+    }
+
+    private void recordTurn(Task task, com.superagent.core.timing.TurnTiming timing, String label) {
+        if (observability == null || timing.startedAt() == null || timing.finishedAt() == null) {
+            return;
+        }
+        String traceId = "task:" + task.id();
+        java.util.Map<String, Object> experiment = experimentAttributes(task.id());
+        com.superagent.core.observability.TurnSpans.record(observability, traceId, timing, task.model(), label,
+                experiment, com.superagent.core.observability.ObsStatus.OK);
+        if (task.workspaceDir() != null) {
+            try {
+                com.superagent.core.workspace.WorkspaceRef ref =
+                        com.superagent.core.workspace.WorkspaceRef.of(task.workspaceDir());
+                if (ref != null && !ref.isLocal()) {
+                    java.util.Map<String, Object> workerAttributes = new java.util.LinkedHashMap<>();
+                    workerAttributes.put("worker.id", ref.worker());
+                    workerAttributes.put("worker.workspace", ref.root());
+                    workerAttributes.putAll(experiment);
+                    observability.startSpan(new com.superagent.core.observability.ObsSpan(
+                            UUID.randomUUID().toString(), traceId, null,
+                            com.superagent.core.observability.ObsKind.WORKER, "worker", label, 1,
+                            timing.startedAt(), timing.finishedAt(),
+                            com.superagent.core.observability.ObsStatus.OK, null, null, null, null, null, null, null,
+                            null, workerAttributes, 1));
+                }
+            } catch (RuntimeException e) {
+                log.warn("could not record the Worker span of task {}: {}", task.id(), e.getMessage());
+            }
+        }
+    }
+
+    private java.util.Map<String, Object> experimentAttributes(String taskId) {
+        if (experimentStore == null) {
+            return java.util.Map.of();
+        }
+        try {
+            return experimentStore.assignment(taskId).map(a -> {
+                java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+                out.put("experiment", a.key());
+                out.put("variant", a.variant());
+                out.put("experiment.model", a.model());
+                return out;
+            }).orElse(java.util.Map.of());
+        } catch (RuntimeException e) {
+            log.warn("could not read experiment assignment for task {}: {}", taskId, e.getMessage());
+            return java.util.Map.of();
         }
     }
 
@@ -3491,6 +3834,11 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
 
         @Override
+        public void quality(Task task, com.superagent.core.observability.QualityType type, double value, String source) {
+            recordQuality(task.id(), type, value, source);
+        }
+
+        @Override
         public void settle(Task task, TaskStatus status, int progress, String output, String error) {
             settle(task, status, progress, output, error, false);
         }
@@ -3578,6 +3926,14 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     .flatMap(r -> java.util.stream.Stream.concat(java.util.stream.Stream.of(r.location()),
                             projects.localRepoPath(p, r.location(), task.createdBy()).stream()))
                     .toList()).orElse(null);
+        }
+
+        @Override
+        public String mergeRole(Task task, String repo) {
+            String projectId = projects == null ? null : projects.projectOfTask(task.id()).orElse(null);
+            ProjectRepo r = projectId == null ? null
+                    : projectRepo(projects.reposOfTask(task.id()), projectId, repo, task.createdBy());
+            return r == null ? null : r.mergeRole();
         }
 
         @Override
@@ -3821,6 +4177,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             return;
         }
         Task latest = tasks.findTask(task.id()).orElse(task);
+        latest = mergeGate(latest, status); // a delivery that stopped for a person is the review queue's
         boolean machineGone = status == TaskStatus.ERROR && itsMachineIsGone(latest);
         if (machineGone) {
             log.info("task {} failed with its Worker gone: retried on another, still on {}", task.id(), latest.model());
@@ -4191,7 +4548,15 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 requirement,
                 requirements.isEmpty() ? null : requirements.get(0).title(),
                 requirements.isEmpty() ? null : requirements.get(0).link(),
-                requirements);
+                requirements,
+                t.assigneeType().name().toLowerCase(),
+                t.assigneeUserId(),
+                t.humanState() == null ? null : t.humanState().name().toLowerCase(),
+                t.mergeState().name().toLowerCase(),
+                t.mergedBy(),
+                t.mergedAt(),
+                t.mergeNote(),
+                projects == null ? null : projects.projectOfTask(t.id()).orElse(null));
     }
 
     /** The name a plugin gives the task's kind, or null for the core's own kinds. */

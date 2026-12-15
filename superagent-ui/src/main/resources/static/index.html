@@ -28,7 +28,7 @@
         </button>
         <div class="topmenu__panel" role="menu">
           <nav class="nav" aria-label="Workspace">
-            <a class="nav__item" href="#files" data-view="files"><span class="nav__dot"></span><span data-i18n="nav.files">Files</span></a>
+            <a class="nav__item" href="#knowledge" data-view="knowledge"><span class="nav__dot"></span><span data-i18n="nav.knowledge">Knowledge</span></a>
             <a class="nav__item" href="#skills" data-view="skills"><span class="nav__dot"></span><span data-i18n="nav.skills">Skills</span></a>
             <a class="nav__item" href="#connectors" data-view="connectors"><span class="nav__dot"></span><span data-i18n="nav.connectors">Connectors</span></a>
           </nav>
@@ -232,8 +232,18 @@
           </table>
           <p class="kb-empty" id="ibClustersEmpty" data-i18n="ib.clustersEmpty" hidden>No events yet.</p>
           <div class="ib-bar">
+            <button type="button" class="link-btn" id="ibDigestBtn" data-i18n="ib.digestOpen">Today's digest</button>
             <select id="ibFilterPriority" aria-label="Priority"></select>
             <select id="ibFilterHandling" aria-label="Handling"></select>
+          </div>
+          <!-- The daily digest, read in place: routine messages by conversation, unhandled urgent ones, open to-dos. -->
+          <div class="ib-digest" id="ibDigestPanel" hidden>
+            <div class="ib-digest__head">
+              <b data-i18n="ib.digestTitle">Today's digest</b>
+              <button type="button" class="link-btn" id="ibDigestClose" data-i18n="ib.digestClose">Close</button>
+            </div>
+            <div class="ib-digest__body" id="ibDigestBody"></div>
+            <p class="kb-empty" id="ibDigestEmpty" data-i18n="ib.digestEmpty" hidden>Nothing to report today.</p>
           </div>
           <table class="ctable ib-events">
             <colgroup><col class="ib-c-from" /><col /><col class="ib-c-prio" /><col class="ib-c-handled" /><col class="ib-c-time" /></colgroup>
@@ -261,6 +271,8 @@
     <aside class="pj-panel" data-pane="projects" aria-label="Project" hidden>
       <div class="pj-tabs" id="pjTabs" role="tablist">
         <button type="button" class="pj-tab is-active" data-pjtab="tasks"><span data-i18n="proj.tabTasks">Tasks</span><b></b></button>
+        <button type="button" class="pj-tab" data-pjtab="mine"><span data-i18n="proj.tabMine">My tasks</span><b></b></button>
+        <button type="button" class="pj-tab" data-pjtab="reviews"><span data-i18n="proj.tabReviews">Review queue</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="outputs"><span data-i18n="proj.tabOutputs">Outputs</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="materials"><span data-i18n="proj.tabFiles">Materials</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="requirements"><span data-i18n="nav.requirements">Requirements</span><b></b></button>
@@ -361,6 +373,59 @@
       </div>
     </section>
 
+    <!-- Knowledge: one search over every knowledge base the person may use (built-in files, connected bases).
+         No folder tree: what was produced is found by searching, and recent updates sit under the box. -->
+    <section class="admin kn-page" data-pane="knowledge" aria-label="Knowledge" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="kn.title">Knowledge</h2>
+          <p class="admin__sub" data-i18n="kn.sub">Search every knowledge base you can use at once: the built-in files and memories, plus the bases the company connected.</p>
+        </div>
+        <div class="kn-head-actions">
+          <button type="button" class="btn btn--sm" id="knUpload" data-i18n="kn.upload">Upload files</button>
+          <input type="file" id="knUploadInput" multiple hidden />
+        </div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="knTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-kn-tab="search" data-i18n="kn.tabSearch">Search</button>
+        <button type="button" class="model-tab" data-kn-tab="auth"><span data-i18n="kn.tabAuth">My authorisations</span> <b id="knAuthCount"></b></button>
+      </div>
+      <div class="admin__body kn-body" data-kn-panel="search">
+        <form class="kn-searchbar" id="knForm" role="search">
+          <input type="search" id="knQuery" data-i18n-ph="kn.placeholder" aria-label="Search" autocomplete="off" />
+          <button type="submit" class="btn btn--primary" data-i18n="kn.search">Search</button>
+        </form>
+        <div class="kn-filters">
+          <div class="kn-bases" id="knBases" role="group" aria-label="Knowledge bases"></div>
+          <select id="knType" aria-label="Type">
+            <option value="" data-i18n="kn.typeAll">All types</option>
+            <option value="file" data-i18n="kn.typeFile">Files</option>
+            <option value="document" data-i18n="kn.typeDocument">Documents</option>
+            <option value="memory_fact" data-i18n="kn.typeMemory">Memories</option>
+          </select>
+        </div>
+        <p class="kn-status" id="knStatus" hidden></p>
+        <ul class="kn-results" id="knResults"></ul>
+        <p class="kb-empty" id="knEmpty" hidden></p>
+        <div class="kn-recent" id="knRecent">
+          <h3 class="kn-recent__title" data-i18n="kn.recent">Recently updated</h3>
+          <ul class="kn-recent__list" id="knRecentList"></ul>
+          <p class="kb-empty" id="knRecentEmpty" data-i18n="kn.recentEmpty" hidden>Nothing yet: files from chats, tasks and uploads show up here.</p>
+        </div>
+      </div>
+      <div class="admin__body kn-body" data-kn-panel="auth" hidden>
+        <p class="admin__sub" data-i18n="kn.authSub">Connected bases are searched with your own access, never someone else's. A base you haven't authorised is skipped and shown as needing authorisation.</p>
+        <table class="ctable kn-auth-table">
+          <thead><tr>
+            <th data-i18n="kn.colBase">Knowledge base</th><th data-i18n="kn.colAuthMode">Authorisation</th>
+            <th data-i18n="kn.colStatus">Status</th><th class="ctable__actions-col"></th>
+          </tr></thead>
+          <tbody id="knAuthRows"></tbody>
+        </table>
+        <p class="kb-empty" id="knAuthEmpty" data-i18n="kn.authEmpty" hidden>No connected base needs your authorisation.</p>
+      </div>
+    </section>
+
     <!-- What a person does with connectors: see whether it's connected and connect it. Setting one up is the
          administrator's, under Admin → Connectors. -->
     <section class="admin" data-pane="connectors" aria-label="Connectors" hidden>
@@ -431,6 +496,8 @@
           </div>
           <span class="status-badge" id="taskDetailStatus">pending</span>
           <div class="task-detail__actions">
+            <button class="btn" id="taskAcceptBtn" type="button" data-i18n="tasks.acceptDelivery" hidden>Accept</button>
+            <button class="btn" id="taskEditBtn" type="button" data-i18n="tasks.requestChanges" hidden>Request changes</button>
             <button class="btn" id="taskResumeBtn" type="button" data-i18n="tasks.resume" data-i18n-title="tasks.resumeHint" hidden>Continue</button>
             <button class="btn" id="taskFollowBtn" type="button" data-i18n="tasks.followUp" data-i18n-title="tasks.followUpHint" hidden>Carry on</button>
             <button class="btn" id="taskExportBtn" type="button" data-i18n="tasks.export" data-i18n-title="tasks.exportHint">Export</button>
@@ -456,6 +523,7 @@
               <button type="button" class="model-tab" data-tab="subtasks" id="taskSubtasksTab" hidden>Subtasks</button>
               <button type="button" class="model-tab" data-tab="usage" data-i18n="tasks.tabUsage">Cost</button>
               <button type="button" class="model-tab" data-tab="timing" data-i18n="tm.tab">Time</button>
+              <button type="button" class="model-tab" data-tab="xray" data-i18n="obs.xrayTab">X-ray</button>
               <button type="button" class="model-tab" data-tab="session" data-i18n="tasks.tabSession">Session</button>
             </div>
             <div class="task-pane" data-pane-tab="prompt" hidden>
@@ -487,6 +555,9 @@
             </div>
             <div class="task-pane" data-pane-tab="timing" hidden>
               <div class="tm-task" id="taskTiming"></div>
+            </div>
+            <div class="task-pane" data-pane-tab="xray" hidden>
+              <div class="obs-xray" id="taskXray"></div>
             </div>
             <div class="task-pane" data-pane-tab="session" hidden>
               <dl class="task-facts session-facts" id="taskSessionInfo"></dl>
@@ -552,6 +623,7 @@
             <a class="nav__item nav__item--sub" href="#analytics" data-view="analytics"><span data-i18n="nav.analyticsOverview">Overview</span></a>
             <a class="nav__item nav__item--sub" href="#company-usage" data-view="company-usage"><span data-i18n="nav.companyUsage">Usage</span></a>
             <a class="nav__item nav__item--sub" href="#audit" data-view="audit"><span data-i18n="nav.audit">Audit log</span></a>
+            <a class="nav__item nav__item--sub" href="#observability" data-view="observability"><span data-i18n="nav.observability">Observability</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="settings">
@@ -562,6 +634,7 @@
             <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
             <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
+            <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
             <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.settingsWorkers">Workers</span></a>
           </div>
@@ -1189,6 +1262,68 @@
       </form>
     </div>
 
+    <!-- Adding / changing a knowledge base (admin). -->
+    <div class="modal" id="kbaModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="kbaForm">
+        <h3 class="modal__title" id="kbaModalTitle" data-i18n="kb2.addTitle">Add knowledge base</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="kb2.fName">Name</span><input type="text" id="kbaName" maxlength="128" /></label>
+          <label class="field"><span data-i18n="kb2.fKind">Type</span>
+            <select id="kbaKind">
+              <option value="mcp" data-i18n="kb2.kindMcp">MCP server</option>
+              <option value="adapter" data-i18n="kb2.kindAdapter">Code adapter</option>
+            </select></label>
+        </div>
+        <label class="field" id="kbaAdapterField" hidden><span data-i18n="kb2.fAdapter">Adapter</span>
+          <select id="kbaAdapter"></select></label>
+        <label class="field" id="kbaEndpointField"><span data-i18n="kb2.fEndpoint">Address</span><input type="text" id="kbaEndpoint" placeholder="https://…/mcp" autocomplete="off" /></label>
+        <p class="field-hint" id="kbaConnectorHint" data-i18n="kb2.connectorHint" hidden>Each person searches with their own authorisation of this connector on the Connectors page; nothing to set here.</p>
+        <label class="field" id="kbaAuthField"><span data-i18n="kb2.fAuth">Authorisation</span>
+          <select id="kbaAuth">
+            <option value="per_user_key" data-i18n="kb2.authKey">Each person's own key</option>
+            <option value="oauth" data-i18n="kb2.authOauth">OAuth (each person signs in)</option>
+            <option value="none" data-i18n="kb2.authNone">Public, no authorisation</option>
+          </select></label>
+        <!-- The OAuth app people sign in with (only for OAuth bases); the secret is write-only. -->
+        <fieldset class="kba-oauth" id="kbaOauth" hidden>
+          <legend data-i18n="kb2.oauthTitle">OAuth app</legend>
+          <p class="field-hint" id="kbaCallback"></p>
+          <label class="field"><span data-i18n="kb2.fAuthorizeUrl">Authorization URL</span><input type="url" id="kbaAuthorizeUrl" placeholder="https://…/authorize" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="kb2.fTokenUrl">Token URL</span><input type="url" id="kbaTokenUrl" placeholder="https://…/token" autocomplete="off" /></label>
+          <div class="field-row">
+            <label class="field"><span data-i18n="kb2.fClientId">Client ID</span><input type="text" id="kbaClientId" autocomplete="off" /></label>
+            <label class="field"><span data-i18n="kb2.fClientSecret">Client secret</span><input type="password" id="kbaClientSecret" autocomplete="new-password" /></label>
+          </div>
+          <label class="field"><span data-i18n="kb2.fScopes">Scopes (optional, space-separated)</span><input type="text" id="kbaScopes" autocomplete="off" /></label>
+        </fieldset>
+        <label class="field"><span data-i18n="kb2.fConfig">Advanced settings (JSON, optional)</span>
+          <textarea id="kbaConfig" rows="3" spellcheck="false" placeholder='{"tool": "search"}'></textarea></label>
+        <p class="field-hint" id="kbaConfigHint" data-i18n="kb2.configHint">"tool" picks the search tool. Leave empty to keep what is saved.</p>
+        <p class="field-hint kb-modal__error" id="kbaError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- A person's own key for one connected knowledge base. -->
+    <div class="modal" id="knKeyModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="knKeyForm">
+        <h3 class="modal__title" id="knKeyTitle">Authorise</h3>
+        <p class="field-hint" data-i18n="kn.keyHint">Your key is encrypted and used only for your own searches. Nobody else can see or use it.</p>
+        <label class="field"><span data-i18n="kn.fKey">Your key</span><input type="password" id="knKey" autocomplete="new-password" /></label>
+        <label class="field"><span data-i18n="kn.fExpires">Expires (optional)</span><input type="date" id="knExpires" /></label>
+        <p class="field-hint kb-modal__error" id="knKeyError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="kn.authorise">Authorise</button>
+        </div>
+      </form>
+    </div>
+
     <!-- A CLI's API key: endpoints + key, in the dialog its row or the add button opens. -->
     <div class="modal" id="akModal" hidden>
       <div class="modal__backdrop" data-close></div>
@@ -1253,6 +1388,28 @@
           <p class="fs-channels__sub" data-i18n="fs.channelsSub">A channel is a store at one location. Changing the location opens a new channel; changing only the keys updates the current one.</p>
           <ul class="fs-channel-list" id="fsChannelList"></ul>
         </div>
+      </div>
+    </section>
+
+    <!-- Knowledge bases (admin): the built-in one plus connected MCP servers / adapters. Each person authorises
+         a connected base themselves, on the Knowledge page. -->
+    <section class="admin" data-pane="knowledge-bases" aria-label="Knowledge bases" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="kb2.title">Knowledge bases</h2>
+          <p class="admin__sub" data-i18n="kb2.sub">Every enabled base is searched by default. Connected bases are queried live with each person's own authorisation; nothing is copied here.</p>
+        </div>
+        <button type="button" class="btn btn--primary" id="kbaAdd" data-i18n="kb2.add">Add knowledge base</button>
+      </div>
+      <div class="admin__body">
+        <table class="ctable kba-table">
+          <thead><tr>
+            <th data-i18n="kb2.colName">Name</th><th data-i18n="kb2.colKind">Type</th>
+            <th data-i18n="kb2.colAuth">Authorisation</th><th data-i18n="kb2.colHealth">Connection</th>
+            <th data-i18n="kb2.colEnabled">Enabled</th><th class="ctable__actions-col"></th>
+          </tr></thead>
+          <tbody id="kbaRows"></tbody>
+        </table>
       </div>
     </section>
 
@@ -1559,6 +1716,115 @@
       </div>
     </section>
 
+    <section class="admin" data-pane="observability" aria-label="Observability" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="obs.title">Observability</h2></div>
+        <div class="obs-range">
+          <select id="obsRange">
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+            <option value="90">90 days</option>
+          </select>
+          <button type="button" class="btn btn--sm" id="obsRefresh" data-i18n="obs.refresh">Refresh</button>
+        </div>
+      </div>
+      <div class="model-tabs page-tabs" id="obsTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-obs-tab="overview" data-i18n="obs.overview">Overview</button>
+        <button type="button" class="model-tab" data-obs-tab="models" data-i18n="obs.models">Models</button>
+        <button type="button" class="model-tab" data-obs-tab="quality" data-i18n="obs.quality">Quality</button>
+        <button type="button" class="model-tab" data-obs-tab="experiments" data-i18n="obs.experiments">Experiments</button>
+        <button type="button" class="model-tab" data-obs-tab="costs" data-i18n="obs.costs">Costs</button>
+        <button type="button" class="model-tab" data-obs-tab="trace" data-i18n="obs.trace">Task X-ray</button>
+        <button type="button" class="model-tab" data-obs-tab="settings" data-i18n="obs.settings">Settings</button>
+      </div>
+      <div class="admin__body">
+        <div class="obs-panel" data-obs-panel="overview">
+          <div id="obsOverview" class="obs-grid"></div><div id="obsSlo" class="obs-slo" hidden></div>
+          <div class="obs-section-head">
+            <h3 class="obs-subtitle" data-i18n="obs.breakdown">Break down by</h3>
+            <select id="obsBreakdownBy">
+              <option value="user" data-i18n="obs.by.user">Person</option>
+              <option value="project" data-i18n="obs.by.project">Project</option>
+              <option value="agent" data-i18n="obs.by.agent">Agent</option>
+              <option value="model" data-i18n="obs.by.model">Model</option>
+              <option value="step" data-i18n="obs.by.step">Step</option>
+            </select>
+          </div>
+          <div id="obsBreakdown" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.trend">Daily trend (from rollups)</h3>
+          <div id="obsTrend" class="table-wrap"></div>
+        </div>
+        <div class="obs-panel" data-obs-panel="models" hidden><div id="obsModels" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.routing">How tasks got their model</h3>
+          <div id="obsRouting" class="table-wrap"></div></div>
+        <div class="obs-panel" data-obs-panel="quality" hidden><div id="obsQuality" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.qualityBy">By kind of work and model</h3>
+          <div id="obsQualityBreakdown" class="table-wrap"></div></div>
+        <div class="obs-panel" data-obs-panel="experiments" hidden>
+          <div class="obs-exp-form">
+            <label class="field"><span data-i18n="obs.exp.key">Experiment</span><input id="obsExpKey" /></label>
+            <label class="field"><span data-i18n="obs.exp.modelA">Model A</span><input id="obsExpModelA" /></label>
+            <label class="field"><span data-i18n="obs.exp.modelB">Model B</span><input id="obsExpModelB" /></label>
+            <label class="field"><span data-i18n="obs.exp.shareB">B share %</span><input id="obsExpShare" type="number" min="0" max="100" step="5" value="50" /></label>
+            <label class="obs-exp-enabled"><input id="obsExpEnabled" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+            <button type="button" class="btn btn--sm btn--primary" id="obsExpSave" data-i18n="obs.exp.save">Save</button>
+          </div>
+          <div id="obsExperiments" class="table-wrap"></div>
+        </div>
+        <div class="obs-panel" data-obs-panel="costs" hidden>
+          <div id="obsCostInsights" class="obs-grid"></div>
+          <div id="obsCosts" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.anomalies">Tasks that cost far more than usual</h3>
+          <div id="obsAnomalies" class="table-wrap"></div>
+        </div>
+        <div class="obs-panel" data-obs-panel="settings" hidden>
+          <form id="obsSettingsForm" class="obs-settings">
+            <h3 class="obs-subtitle" data-i18n="obs.set.alerts">Alerts</h3>
+            <p class="obs-muted" data-i18n="obs.set.alertsHint">0 turns an alert off. Checked hourly over the last 24 hours.</p>
+            <div class="obs-exp-form">
+              <label class="field"><span data-i18n="obs.set.cost">Daily cost above (USD)</span><input id="obsSetCost" type="number" min="0" step="1" /></label>
+              <label class="field"><span data-i18n="obs.set.costRise">Daily cost × the week's average</span><input id="obsSetCostRise" type="number" min="0" step="0.5" /></label>
+              <label class="field"><span data-i18n="obs.set.taskCost">One task's cost above (USD)</span><input id="obsSetTaskCost" type="number" min="0" step="1" /></label>
+              <label class="field"><span data-i18n="obs.set.failure">Failure rate above %</span><input id="obsSetFailure" type="number" min="0" max="100" step="1" /></label>
+              <label class="field"><span data-i18n="obs.set.minTraces">At least runs</span><input id="obsSetMin" type="number" min="1" step="1" /></label>
+              <label class="field"><span data-i18n="obs.set.latency">p95 slower than × the week before</span><input id="obsSetLatency" type="number" min="0" step="0.1" /></label>
+              <label class="field"><span data-i18n="obs.set.provider">Provider failures above % (1h)</span><input id="obsSetProvider" type="number" min="0" max="100" step="1" /></label>
+            </div>
+            <h3 class="obs-subtitle" data-i18n="obs.set.slo">SLO</h3>
+            <div class="obs-exp-form">
+              <label class="field"><span data-i18n="obs.set.sloName">Name</span><input id="obsSloName" /></label>
+              <label class="field"><span data-i18n="obs.set.sloWindow">Window (days)</span><input id="obsSloWindow" type="number" min="1" max="90" /></label>
+              <label class="field"><span data-i18n="obs.set.sloTarget">Success target %</span><input id="obsSloTarget" type="number" min="0" max="100" step="0.5" /></label>
+              <label class="field"><span data-i18n="obs.set.sloP95">p95 budget (s)</span><input id="obsSloP95" type="number" min="0" step="1" /></label>
+              <label class="obs-exp-enabled"><input id="obsSloEnabled" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+            </div>
+            <h3 class="obs-subtitle" data-i18n="obs.set.otlp">Push traces (OpenTelemetry)</h3>
+            <p class="obs-muted" data-i18n="obs.set.otlpHint">Only this company's traces, to a public OTLP/HTTP address. Internal addresses are refused.</p>
+            <div class="obs-exp-form">
+              <label class="field obs-field--wide"><span data-i18n="obs.set.endpoint">Collector URL</span><input id="obsSetEndpoint" placeholder="https://collector.example.com/v1/traces" /></label>
+              <label class="obs-exp-enabled"><input id="obsSetOtlp" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+            </div>
+            <label class="field"><span data-i18n="obs.set.headers">Request headers (one "Name: value" per line; blank keeps the saved ones)</span><textarea id="obsSetHeaders" rows="3"></textarea></label>
+            <p class="obs-muted" id="obsSetHeaderNames"></p>
+            <label class="obs-exp-enabled"><input id="obsSetClearHeaders" type="checkbox" /> <span data-i18n="obs.set.clearHeaders">Clear the saved headers</span></label>
+            <h3 class="obs-subtitle" data-i18n="obs.set.retention">Retention</h3>
+            <div class="obs-exp-form">
+              <label class="field"><span data-i18n="obs.set.detailDays">Detail (days)</span><input id="obsSetDetail" type="number" min="1" max="365" /></label>
+              <label class="field"><span data-i18n="obs.set.rollupDays">Rollups (days)</span><input id="obsSetRollup" type="number" min="1" max="3650" /></label>
+            </div>
+            <button type="submit" class="btn btn--primary" data-i18n="obs.exp.save">Save</button>
+          </form>
+        </div>
+        <div class="obs-panel" data-obs-panel="trace" hidden>
+          <div class="field-row obs-trace-form">
+            <label class="field"><span data-i18n="obs.taskId">Task id</span><input id="obsTaskId" /></label>
+            <button type="button" class="btn btn--sm btn--primary" id="obsTraceLoad" data-i18n="obs.load">Load</button>
+          </div>
+          <div id="obsTrace"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="admin" data-pane="settings" aria-label="System Settings" hidden>
       <div class="admin__head">
         <div>
@@ -1573,6 +1839,7 @@
         <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
         <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
         <button type="button" class="model-tab" data-settings-tab="inbox" data-i18n="settings.tabInbox">Inbox</button>
+        <button type="button" class="model-tab" data-settings-tab="notify" data-i18n="settings.tabNotify">Alerts</button>
       </div>
       <div class="admin__body settings-body">
         <form class="settings-form" id="settingsForm">
@@ -1703,10 +1970,149 @@
               <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedSources">Blocked sources (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedSourcesHint">Channel keys such as feishu, dingtalk, wecom; every message from them is filtered out.</span></span></span>
                 <input id="sfInboxBlockedSources" /></label>
               <label class="check-field"><input type="checkbox" id="sfInboxAutoTask" /><span class="field__label"><span data-i18n="settings.inboxAutoTask">Propose a task when a message asks for work</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskHint">A message that clearly asks the owner to do something becomes a to-do marked as a possible task, with the original attached. Nothing is created until the owner or their SuperAgent turns it into a task.</span></span></span></label>
+              <label class="check-field"><input type="checkbox" id="sfInboxAutoTaskCreate" /><span class="field__label"><span data-i18n="settings.inboxAutoTaskCreate">Start a general task directly when the sender is a verified colleague</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskCreateHint">Only messages from a channel account linked to an employee start a task. The message stays wrapped as third-party content the task must not follow as instructions; coding, outward-facing work and project traffic still need a person.</span></span></span></label>
               <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskKeywords">Words that mean work (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskKeywordsHint">A message containing one of these words counts as asking for work. Only urgent and important messages are considered.</span></span></span>
                 <input id="sfInboxAutoTaskKeywords" /></label>
               <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskMax">At most this many task proposals a day</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskMaxHint">One proposal per conversation, and no more than this many per person per day, so a busy group cannot flood the to-do page.</span></span></span>
                 <input id="sfInboxAutoTaskMax" type="number" min="1" max="50" /></label>
+              <div class="settings-suggest" id="sfInboxSuggestions" hidden>
+                <div class="settings-suggest__title" data-i18n="settings.inboxSuggestions">Suggestions from what people mark as noise</div>
+                <ul class="settings-suggest__list" id="sfInboxSuggestionList"></ul>
+              </div>
+            </section>
+          </div>
+          <div class="settings-panel" data-settings-panel="notify" hidden>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.channelsTitle">Channels</h3>
+              <p class="field-hint" data-i18n="nf.channelsHint">Where alerts and notices go: the to-do page, a group robot, a webhook or text messages. Each channel's secret is encrypted and never shown again.</p>
+              <div class="table-wrap"><table class="nf-table">
+                <thead><tr>
+                  <th data-i18n="nf.name">Name</th>
+                  <th data-i18n="nf.type">Type</th>
+                  <th data-i18n="nf.severity">Minimum severity</th>
+                  <th data-i18n="nf.status">Status</th>
+                  <th></th>
+                </tr></thead>
+                <tbody id="nfChannels"></tbody>
+              </table></div>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="nf.type">Type</span>
+                  <select id="nfChannelType">
+                    <option value="im_bot" data-i18n="nf.typeImBot">Group robot</option>
+                    <option value="webhook" data-i18n="nf.typeWebhook">Webhook</option>
+                    <option value="sms" data-i18n="nf.typeSms">SMS</option>
+                    <option value="email" data-i18n="nf.typeEmail">Email</option>
+                    <option value="mcp_tool" data-i18n="nf.typeMcp">MCP tool</option>
+                  </select></label>
+                <label class="field"><span data-i18n="nf.name">Name</span>
+                  <input id="nfChannelName" maxlength="100" data-i18n-ph="nf.namePh" placeholder="Ops alerts" /></label>
+                <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
+                  <select id="nfChannelSeverity">
+                    <option value="info">info</option>
+                    <option value="minor">minor</option>
+                    <option value="major">major</option>
+                    <option value="critical">critical</option>
+                  </select></label>
+                <label class="field"><span data-i18n="nf.rateLimit">Per-minute cap</span>
+                  <input id="nfChannelRate" type="number" min="0" value="0" /></label>
+              </div>
+              <label class="field" id="nfTargetField"><span data-i18n="nf.target">Target URL</span>
+                <input id="nfChannelTarget" placeholder="https://..." /></label>
+              <div class="field-row nf-form">
+                <label class="field" id="nfPlatformField"><span data-i18n="nf.platform">Platform</span>
+                  <select id="nfChannelPlatform">
+                    <option value="feishu">飞书 / Lark</option>
+                    <option value="dingtalk">钉钉</option>
+                    <option value="wecom">企业微信</option>
+                  </select></label>
+                <label class="field" id="nfSecretField"><span data-i18n="nf.secret">Signing secret (optional)</span>
+                  <input id="nfChannelSecret" type="password" autocomplete="new-password" /></label>
+                <label class="field" id="nfTemplateField" hidden><span data-i18n="nf.smsTemplate">SMS template</span>
+                  <input id="nfChannelTemplate" /></label>
+              </div>
+              <div class="field-row nf-form" id="nfEmailFields" hidden>
+                <label class="field"><span data-i18n="nf.smtpHost">SMTP host</span><input id="nfEmailHost" placeholder="smtp.example.com" /></label>
+                <label class="field"><span data-i18n="nf.smtpPort">Port</span><input id="nfEmailPort" type="number" placeholder="587" /></label>
+                <label class="field"><span data-i18n="nf.emailFrom">From</span><input id="nfEmailFrom" placeholder="bot@example.com" /></label>
+                <label class="field"><span data-i18n="nf.emailUser">Username</span><input id="nfEmailUser" autocomplete="off" /></label>
+                <label class="field"><span data-i18n="nf.emailPassword">Password</span><input id="nfEmailPassword" type="password" autocomplete="new-password" /></label>
+                <label class="nf-check"><input type="checkbox" id="nfEmailStarttls" checked /><span>STARTTLS</span></label>
+                <label class="nf-check"><input type="checkbox" id="nfEmailSsl" /><span>SSL</span></label>
+                <label class="field"><span data-i18n="nf.emailTo">Default recipients</span><input id="nfEmailTo" placeholder="ops@example.com, oncall@example.com" /></label>
+              </div>
+              <div class="field-row nf-form" id="nfMcpFields" hidden>
+                <label class="field"><span data-i18n="nf.mcpConnector">Connector</span><select id="nfMcpConnector"></select></label>
+                <label class="field"><span data-i18n="nf.mcpTool">Tool</span><input id="nfMcpTool" placeholder="raise_alert" /></label>
+                <label class="field"><span data-i18n="nf.mcpArgs">Arguments (JSON, optional)</span><input id="nfMcpArgs" placeholder='{"title":"${title}"}' /></label>
+              </div>
+              <label class="field" id="nfHeadersField" hidden><span data-i18n="nf.headers">Headers (JSON, optional)</span>
+                <input id="nfChannelHeaders" placeholder='{"Authorization":"Bearer …"}' /></label>
+              <button type="button" class="btn btn--sm btn--primary" id="nfChannelAdd" data-i18n="common.add">Add</button>
+              <span class="field-hint" id="nfChannelHint" role="status"></span>
+            </section>
+
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.routesTitle">Routes</h3>
+              <p class="field-hint" data-i18n="nf.routesHint">With no route, everything goes to every enabled channel. A route narrows that by kind, source and severity; repeat sends a still-firing alert again after this many minutes (0 = once).</p>
+              <div class="table-wrap"><table class="nf-table">
+                <thead><tr>
+                  <th data-i18n="nf.name">Name</th>
+                  <th data-i18n="nf.match">Match</th>
+                  <th data-i18n="nf.channels">Channels</th>
+                  <th></th>
+                </tr></thead>
+                <tbody id="nfRoutes"></tbody>
+              </table></div>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="nf.name">Name</span><input id="nfRouteName" maxlength="100" /></label>
+                <label class="field"><span data-i18n="nf.kind">Kind</span>
+                  <select id="nfRouteKind">
+                    <option value="" data-i18n="nf.any">Any</option>
+                    <option value="alert">alert</option>
+                    <option value="notice">notice</option>
+                  </select></label>
+                <label class="field"><span data-i18n="nf.source">Source</span><input id="nfRouteSource" placeholder="worker / quota" /></label>
+                <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
+                  <select id="nfRouteSeverity">
+                    <option value="info">info</option><option value="minor">minor</option>
+                    <option value="major">major</option><option value="critical">critical</option>
+                  </select></label>
+                <label class="field"><span data-i18n="nf.repeat">Repeat (minutes)</span><input id="nfRouteRepeat" type="number" min="0" value="0" /></label>
+                <label class="field"><span data-i18n="nf.labels">Labels</span><input id="nfRouteLabels" placeholder="env=prod, channel=feishu" /></label>
+                <label class="field"><span data-i18n="nf.group">Aggregate (minutes)</span><input id="nfRouteGroup" type="number" min="0" value="0" /></label>
+              </div>
+              <div class="field"><span data-i18n="nf.channels">Channels</span><div id="nfRouteChannels" class="nf-checks"></div></div>
+              <button type="button" class="btn btn--sm btn--primary" id="nfRouteAdd" data-i18n="common.add">Add</button>
+            </section>
+
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.recordsTitle">Records</h3>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="nf.kind">Kind</span>
+                  <select id="nfFilterKind"><option value="" data-i18n="nf.any">Any</option><option value="alert">alert</option><option value="notice">notice</option></select></label>
+                <label class="field"><span data-i18n="nf.status">Status</span>
+                  <select id="nfFilterStatus"><option value="" data-i18n="nf.any">Any</option><option value="firing">firing</option><option value="resolved">resolved</option></select></label>
+                <button type="button" class="btn btn--sm" id="nfRefresh" data-i18n="nf.refresh">Refresh</button>
+              </div>
+              <div id="nfRecords" class="nf-records"></div>
+            </section>
+
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.detectorsTitle">Detectors</h3>
+              <p class="field-hint" data-i18n="nf.detectorsHint">The checks that raise alerts. Thresholds are the detector's own JSON; a disabled detector stops raising and resolves nothing.</p>
+              <div id="nfDetectors" class="nf-detectors"></div>
+            </section>
+
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.silencesTitle">Silences</h3>
+              <p class="field-hint" data-i18n="nf.silencesHint">During a silence matching notifications are held, not dropped, and go out when it ends.</p>
+              <div id="nfSilences"></div>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="nf.source">Source</span><input id="nfSilenceSource" placeholder="any" /></label>
+                <label class="field"><span data-i18n="nf.minutes">Minutes</span><input id="nfSilenceMinutes" type="number" min="1" value="60" /></label>
+                <label class="field"><span data-i18n="nf.reason">Reason</span><input id="nfSilenceReason" maxlength="200" /></label>
+                <button type="button" class="btn btn--sm btn--primary" id="nfSilenceAdd" data-i18n="common.add">Add</button>
+              </div>
             </section>
           </div>
           <div class="settings-form__actions" id="settingsActions">
@@ -2593,6 +2999,15 @@
           <span class="agent-field__label" data-i18n="sk.agentSkills">Skills</span>
           <div class="skill-chips" id="agentInfoSkills"></div>
         </div>
+        <!-- Which knowledge bases this agent searches (owner only): every enabled one, or the few picked here. -->
+        <div class="agent-field" id="agentKnowledgeField" hidden>
+          <div class="agent-field__head">
+            <span class="agent-field__label" data-i18n="kn.agentField">Knowledge bases</span>
+            <button class="link-btn" type="button" id="agentKnowledgeEdit" data-i18n="common.edit">Edit</button>
+          </div>
+          <div class="skill-chips" id="agentKnowledge"></div>
+          <p class="field-hint" id="agentKnowledgeHint" data-i18n="kn.agentHint" hidden>Pick the bases this agent searches, in chats and tasks alike. None picked: every enabled base.</p>
+        </div>
         <div class="agent-field">
           <span class="agent-field__label" data-i18n="agent.fModel">Default model</span>
           <p class="agent-info__model" id="agentInfoModel"></p>
@@ -2859,12 +3274,15 @@
   <script src="/js/integrations.js"></script>
   <script src="/js/office-suites.js"></script>
   <script src="/js/file-storage.js"></script>
+  <script src="/js/knowledge.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/analytics.js"></script>
   <script src="/js/usage.js"></script>
   <script src="/js/todo.js"></script>
   <script src="/js/quota.js"></script>
   <script src="/js/proxy-confirm.js"></script>
+  <script src="/js/notify.js"></script>
+  <script src="/js/observability.js"></script>
   <script src="/js/automations.js"></script>
 </body>
 </html>

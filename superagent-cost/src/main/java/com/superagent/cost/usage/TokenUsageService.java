@@ -48,6 +48,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
 
     private final UsageStore store;
     private final ModelPriceService prices;
+    private com.superagent.core.observability.SpanRecorder observability; // null in tests: nothing is recorded
     private final AgentStore agents;
     private final UserStore users;
     private final ObjectMapper json = new ObjectMapper()
@@ -188,6 +189,11 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         return id -> id == null ? null : parent.getOrDefault(id, id);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setObservability(com.superagent.core.observability.SpanRecorder observability) {
+        this.observability = observability;
+    }
+
     public TokenUsageService(UsageStore store, ModelPriceService prices, AgentStore agents, UserStore users,
                              com.superagent.core.task.TaskStore tasks) {
         this.store = store;
@@ -225,6 +231,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
             }
             // On an employee's own account their plan prices it (Qoder in its own credits): tokens only, no estimate.
             Double usd = theirs ? null : u.credits() != null ? creditCost(u.credits()) : cost(u);
+            recordModelCall(context, u, usd, now);
             // The run's tools and time go on its first model only, so adding records up counts them once.
             store.save(new UsageRecord(UUID.randomUUID().toString(), now, context.user(), context.source(),
                     context.agentId(), context.taskId(), context.sessionId(), context.cli(), u.model(), u.input(),
@@ -249,6 +256,38 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
             }
         }
         return total;
+    }
+
+    /** One ledger row per model call, so the cost page does not have to re-derive it from the old usage table. */
+    private void recordModelCall(UsageContext context, TokenUsage u, Double usd, Instant now) {
+        if (observability == null) {
+            return;
+        }
+        String traceId = context.taskId() != null && !context.taskId().isBlank() ? "task:" + context.taskId()
+                : context.sessionId() != null && !context.sessionId().isBlank()
+                    ? "turn:" + context.sessionId() + ":" + (context.messageId() == null
+                        ? String.valueOf(now.toEpochMilli()) : context.messageId())
+                    : "run:" + (context.runId() == null ? String.valueOf(now.toEpochMilli()) : context.runId());
+        java.util.Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+        if (u.model() != null) {
+            prices.price(u.model()).ifPresent(p -> {
+                snapshot.put("input", p.input());
+                snapshot.put("output", p.output());
+                if (p.cacheRead() != null) {
+                    snapshot.put("cacheRead", p.cacheRead());
+                }
+                if (p.cacheWrite() != null) {
+                    snapshot.put("cacheWrite", p.cacheWrite());
+                }
+                if (p.source() != null) {
+                    snapshot.put("source", p.source());
+                }
+            });
+        }
+        observability.modelCall(new com.superagent.core.observability.ObsModelCall(
+                UUID.randomUUID().toString(), traceId, null, u.model(), context.cli(), snapshot, u.input(), u.output(),
+                u.cacheRead(), u.cacheWrite(), usd == null ? 0 : usd, null, null,
+                com.superagent.core.observability.ObsStatus.OK, null, now));
     }
 
     @Override

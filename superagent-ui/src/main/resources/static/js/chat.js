@@ -609,6 +609,7 @@ function renderAgentPanel(agent) {
   }).catch(() => {});
   renderComposerModel(agent);
   renderAgentSkills(agent);
+  if (typeof renderAgentKnowledge === "function") renderAgentKnowledge(agent);
 }
 
 // The project the agent leads, on its card and in its details; a click opens the project.

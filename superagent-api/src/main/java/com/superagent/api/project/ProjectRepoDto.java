@@ -9,10 +9,20 @@ import java.time.Instant;
 public record ProjectRepoDto(String id, String name, String location, String defaultBranch, String delivery, String purpose,
                              String updatedBy, String updatedByName, Instant updatedAt, String agentId, String agentName,
                              /** Where the viewer keeps it on their own computer (null: not said). */
-                             String myPath) {
+                             String myPath,
+                             /** OWNER / REVIEWER / OWNER_OR_REVIEWER when a person must merge; null: the old automatic delivery. */
+                             String mergeRole) {
+
+    public ProjectRepoDto(String id, String name, String location, String defaultBranch, String delivery, String purpose,
+                          String updatedBy, String updatedByName, Instant updatedAt, String agentId, String agentName,
+                          String myPath) {
+        this(id, name, location, defaultBranch, delivery, purpose, updatedBy, updatedByName, updatedAt, agentId, agentName,
+                myPath, null);
+    }
 
     public ProjectRepoDto(String id, String name, String location, String defaultBranch, String delivery, String purpose,
                           String updatedBy, String updatedByName, Instant updatedAt, String agentId, String agentName) {
-        this(id, name, location, defaultBranch, delivery, purpose, updatedBy, updatedByName, updatedAt, agentId, agentName, null);
+        this(id, name, location, defaultBranch, delivery, purpose, updatedBy, updatedByName, updatedAt, agentId, agentName,
+                null, null);
     }
 }

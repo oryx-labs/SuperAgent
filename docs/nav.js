@@ -29,7 +29,7 @@
       { href: "superagent-knowledge.html", label: "文件存储与知识库" },
       { href: "superagent-memory.html", label: "Agent 记忆" },
       { href: "model-routing.html", label: "模型选择与路由" },
-      { href: "superagent-cost-reduction.html", label: "降本" },
+      { href: "superagent-cost.html", label: "成本体系" },
       { href: "superagent-observability.html", label: "可观测体系" }
     ] },
     { title: "执行与隔离", items: [

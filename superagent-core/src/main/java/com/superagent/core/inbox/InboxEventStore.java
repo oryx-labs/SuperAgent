@@ -17,6 +17,11 @@ public interface InboxEventStore {
     /** The owner's most recent events, newest first. */
     List<InboxEvent> recent(String owner, int limit);
 
+    /** A project's most recent events, newest first: what the project's own daily summary reads. */
+    default List<InboxEvent> recentForProject(String projectId, int limit) {
+        return List.of();
+    }
+
     /** The owner's events after a (receivedAt, id) cursor, oldest first: what a processor pulls to take over. */
     List<InboxEvent> deliverable(String owner, Instant after, String afterId, int limit);
 

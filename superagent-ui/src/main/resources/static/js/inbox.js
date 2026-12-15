@@ -10,6 +10,13 @@ Object.assign(api, {
   ibClusterAction: (id, action, body) => fetch("/api/v1/inbox/clusters/" + encodeURIComponent(id) + "/" + action, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
   }).then(kbJson),
+  ibDigest: () => fetch("/api/v1/inbox/digest").then(kbJson),
+  ibDigestTodo: id => fetch("/api/v1/inbox/digest/items/" + encodeURIComponent(id) + "/todo", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  }).then(kbJson),
+  ibDigestIgnore: id => fetch("/api/v1/inbox/digest/items/" + encodeURIComponent(id) + "/ignore", {
+    method: "POST",
+  }).then(kbJson),
 });
 
 const IB_SOURCES = { feishu: "ib.source.feishu", dingtalk: "ib.source.dingtalk", wecom: "ib.source.wecom" };
@@ -20,6 +27,11 @@ const ibel = {
   eventsEmpty: document.getElementById("ibEventsEmpty"),
   clusters: document.getElementById("ibClusters"),
   clustersEmpty: document.getElementById("ibClustersEmpty"),
+  digestBtn: document.getElementById("ibDigestBtn"),
+  digestPanel: document.getElementById("ibDigestPanel"),
+  digestBody: document.getElementById("ibDigestBody"),
+  digestEmpty: document.getElementById("ibDigestEmpty"),
+  digestClose: document.getElementById("ibDigestClose"),
   fPriority: document.getElementById("ibFilterPriority"),
   fHandling: document.getElementById("ibFilterHandling"),
 };
@@ -101,6 +113,114 @@ function ibAction(cluster, action, labelKey, body) {
     }
   });
   return b;
+}
+
+if (ibel.digestBtn) {
+  ibel.digestBtn.addEventListener("click", async () => {
+    ibel.digestPanel.hidden = false;
+    await loadDigest();
+  });
+  ibel.digestClose.addEventListener("click", () => { ibel.digestPanel.hidden = true; });
+}
+
+let ibDigest = null;
+
+async function loadDigest() {
+  try {
+    ibDigest = await api.ibDigest();
+  } catch (e) {
+    showToast(e.message, true);
+    return;
+  }
+  renderDigest();
+}
+
+/** The digest, read in place: urgent items you can turn into a to-do or file away, then conversations and to-dos. */
+function renderDigest() {
+  const body = ibel.digestBody;
+  body.innerHTML = "";
+  const empty = !ibDigest || (!(ibDigest.missed || []).length && !(ibDigest.groups || []).length
+      && !(ibDigest.openTodos || []).length);
+  ibel.digestEmpty.hidden = !empty;
+  if (empty) return;
+
+  if ((ibDigest.missed || []).length) {
+    body.appendChild(ibDigestHeading("ib.digestMissed"));
+    ibDigest.missed.forEach(m => {
+      const row = document.createElement("div");
+      row.className = "ib-digest__item";
+      const text = document.createElement("span");
+      text.className = "ib-digest__text";
+      text.textContent = "[" + m.priority + "] " + (m.from || "") + "：" + (m.text || "");
+      const todo = document.createElement("button");
+      todo.type = "button";
+      todo.className = "link-btn";
+      todo.textContent = L("ib.digestMakeTodo");
+      todo.addEventListener("click", async () => {
+        todo.disabled = true;
+        try {
+          await api.ibDigestTodo(m.id);
+          showToast(L("ib.digestTodoDone"));
+          await loadDigest();
+        } catch (e) {
+          showToast(e.message, true);
+          todo.disabled = false;
+        }
+      });
+      const ignore = document.createElement("button");
+      ignore.type = "button";
+      ignore.className = "link-btn";
+      ignore.textContent = L("ib.digestIgnore");
+      ignore.addEventListener("click", async () => {
+        ignore.disabled = true;
+        try {
+          await api.ibDigestIgnore(m.id);
+          showToast(L("ib.digestIgnoredDone"));
+          await loadDigest();
+        } catch (e) {
+          showToast(e.message, true);
+          ignore.disabled = false;
+        }
+      });
+      row.append(text, todo, ignore);
+      body.appendChild(row);
+    });
+  }
+
+  if ((ibDigest.groups || []).length) {
+    body.appendChild(ibDigestHeading("ib.digestGroups"));
+    ibDigest.groups.forEach(g => {
+      const wrap = document.createElement("div");
+      wrap.className = "ib-digest__group";
+      const name = document.createElement("b");
+      name.textContent = g.chat || "—";
+      wrap.appendChild(name);
+      (g.lines || []).forEach(line => {
+        const p = document.createElement("div");
+        p.className = "ib-digest__line";
+        p.textContent = line;
+        wrap.appendChild(p);
+      });
+      body.appendChild(wrap);
+    });
+  }
+
+  if ((ibDigest.openTodos || []).length) {
+    body.appendChild(ibDigestHeading("ib.digestTodos"));
+    ibDigest.openTodos.forEach(t => {
+      const p = document.createElement("div");
+      p.className = "ib-digest__line";
+      p.textContent = "· " + t;
+      body.appendChild(p);
+    });
+  }
+}
+
+function ibDigestHeading(key) {
+  const h = document.createElement("div");
+  h.className = "ib-digest__heading";
+  h.textContent = L(key);
+  return h;
 }
 
 function fillIbFilters() {

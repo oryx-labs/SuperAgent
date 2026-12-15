@@ -1,0 +1,160 @@
+package com.superagent.knowledge;
+
+import com.superagent.core.knowledge.KnowledgeAdapter;
+import com.superagent.core.knowledge.KnowledgeAuthRequiredException;
+import com.superagent.core.knowledge.KnowledgeBase;
+import com.superagent.core.knowledge.KnowledgeBaseKind;
+import com.superagent.core.knowledge.KnowledgeBaseStore;
+import com.superagent.core.knowledge.KnowledgeHit;
+import com.superagent.core.knowledge.KnowledgeSearch;
+import com.superagent.core.knowledge.KnowledgeSearchQuery;
+import com.superagent.core.knowledge.KnowledgeSearchResult;
+import com.superagent.core.knowledge.KnowledgeSelection;
+import com.superagent.core.project.ProjectAccess;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The one search: every enabled base, unless the Agent / project is narrowed to a set or the caller names a subset
+ * (inside the narrowing). The built-in base is searched locally, MCP bases and code adapters live with the caller's
+ * own authorisation;
+ * a base that cannot be queried is reported, never silently replaced by another one.
+ */
+@Service
+public class KnowledgeSearchService implements KnowledgeSearch {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeSearchService.class);
+
+    private final KnowledgeBaseStore bases;
+    private final BuiltinKnowledgeSearcher builtin;
+    private final McpKnowledgeClient mcp;
+    private final KnowledgeCredentialService credentials;
+    private final KnowledgeAdapters adapters;
+    private ProjectAccess projects; // optional: resolves an Agent's project for the project narrowing
+
+    public KnowledgeSearchService(KnowledgeBaseStore bases, BuiltinKnowledgeSearcher builtin, McpKnowledgeClient mcp,
+                                  KnowledgeCredentialService credentials, KnowledgeAdapters adapters) {
+        this.bases = bases;
+        this.builtin = builtin;
+        this.mcp = mcp;
+        this.credentials = credentials;
+        this.adapters = adapters;
+    }
+
+    @Autowired(required = false)
+    void setProjects(ProjectAccess projects) {
+        this.projects = projects;
+    }
+
+    @Override
+    public KnowledgeSearchResult search(KnowledgeSearchQuery query) {
+        List<KnowledgeBase> all = bases();
+        List<String> narrowed = query.ownMemory() ? List.of() : narrowing(query);
+        List<String> wanted;
+        if (!query.bases().isEmpty()) {
+            wanted = query.bases();
+        } else if (!narrowed.isEmpty()) {
+            wanted = narrowed;
+        } else {
+            wanted = all.stream().filter(KnowledgeBase::enabled).map(KnowledgeBase::id).toList();
+        }
+
+        List<KnowledgeHit> hits = new ArrayList<>();
+        List<String> queried = new ArrayList<>();
+        List<KnowledgeSearchResult.Unavailable> unavailable = new ArrayList<>();
+
+        for (String id : wanted) {
+            KnowledgeBase base = all.stream().filter(b -> b.id().equals(id)).findFirst().orElse(null);
+            if (!narrowed.isEmpty() && !narrowed.contains(id)) {
+                // The owner narrowed this Agent / project; a run cannot widen it by naming another base.
+                unavailable.add(new KnowledgeSearchResult.Unavailable(id, "not_selected"));
+            } else if (base == null) {
+                unavailable.add(new KnowledgeSearchResult.Unavailable(id, "not_found"));
+            } else if (!base.enabled()) {
+                unavailable.add(new KnowledgeSearchResult.Unavailable(id, "disabled"));
+            } else if (base.kind() == KnowledgeBaseKind.BUILTIN) {
+                hits.addAll(ranked(builtin.search(query)));
+                queried.add(id);
+            } else {
+                // MCP or a code adapter, queried live. Checked before the call: a base this person has not
+                // authorised is never queried with someone else's credential; it is reported as needing it instead.
+                KnowledgeAdapter adapter = base.kind() == KnowledgeBaseKind.ADAPTER ? adapters.of(base).orElse(null) : null;
+                if (base.kind() == KnowledgeBaseKind.ADAPTER && adapter == null) {
+                    unavailable.add(new KnowledgeSearchResult.Unavailable(id, "adapter_missing"));
+                    continue;
+                }
+                if (!credentials.canSearch(query.owner(), base)) {
+                    unavailable.add(new KnowledgeSearchResult.Unavailable(id, "needs_auth"));
+                    continue;
+                }
+                try {
+                    hits.addAll(ranked(adapter == null ? mcp.search(base, query)
+                            : adapter.search(base, query, credentials.credential(base, query.owner()).orElse(null))));
+                    queried.add(id);
+                } catch (KnowledgeAuthRequiredException e) {
+                    unavailable.add(new KnowledgeSearchResult.Unavailable(id, "needs_auth"));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    unavailable.add(new KnowledgeSearchResult.Unavailable(id, "error"));
+                } catch (Exception e) {
+                    log.warn("knowledge base {} failed: {}", id, e.getMessage());
+                    unavailable.add(new KnowledgeSearchResult.Unavailable(id, "error"));
+                }
+            }
+        }
+
+        Map<String, KnowledgeHit> best = new LinkedHashMap<>();
+        for (KnowledgeHit hit : hits) {
+            best.merge(hit.ref(), hit, (a, b) -> a.score() >= b.score() ? a : b);
+        }
+        List<KnowledgeHit> merged = best.values().stream()
+                .sorted(Comparator.comparingDouble(KnowledgeHit::score).reversed())
+                .limit(query.limit())
+                .toList();
+        return new KnowledgeSearchResult(merged, queried, unavailable);
+    }
+
+    /** The Agent's own narrowing wins; otherwise its project's (or the queried project's); empty = no narrowing. */
+    private List<String> narrowing(KnowledgeSearchQuery query) {
+        if (query.agentId() != null) {
+            List<String> agent = bases.selection(KnowledgeSelection.AGENT, query.agentId());
+            if (!agent.isEmpty()) {
+                return agent;
+            }
+        }
+        String project = query.projectId();
+        if (project == null && query.agentId() != null && projects != null) {
+            project = projects.projectOfAgent(query.agentId()).orElse(null);
+        }
+        return project == null ? List.of() : bases.selection(KnowledgeSelection.PROJECT, project);
+    }
+
+    /** Rank-based scores so the merge is RRF-like: each base's first hit counts most, whatever its own scale is. */
+    private static List<KnowledgeHit> ranked(List<KnowledgeHit> hits) {
+        List<KnowledgeHit> out = new ArrayList<>();
+        for (int i = 0; i < hits.size(); i++) {
+            KnowledgeHit h = hits.get(i);
+            out.add(new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), h.title(), h.locator(),
+                    h.snippet(), h.url(), h.updatedAt(), 1.0 / (60 + i)));
+        }
+        return out;
+    }
+
+    private List<KnowledgeBase> bases() {
+        List<KnowledgeBase> all = bases.list();
+        if (all.stream().noneMatch(b -> b.kind() == KnowledgeBaseKind.BUILTIN)) {
+            bases.save(KnowledgeBase.builtin(Instant.now()));
+            all = bases.list();
+        }
+        return all;
+    }
+}

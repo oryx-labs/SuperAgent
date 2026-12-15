@@ -9,4 +9,9 @@ public interface EventDecisionStore {
 
     /** A cluster's decisions, oldest first. */
     List<EventDecision> byCluster(String clusterId, int limit);
+
+    /** Drops a cluster's decisions, when the cluster itself is removed by retention. */
+    default int deleteByCluster(String clusterId) {
+        return 0;
+    }
 }

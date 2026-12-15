@@ -222,6 +222,7 @@ public class GeneralHarness implements TaskHarness {
         checks.add(new HarnessState.CheckRound(s.round, Instant.now(), passed, platform, verdict, checker, issues));
         s.checks = checks;
         run.save();
+        run.host().quality(task, com.superagent.core.observability.QualityType.CHECK_PASS, passed ? 1 : 0, "GENERAL_CHECK");
         if (passed) {
             run.done(step, "第 " + s.round + " 轮通过");
             return Outcome.PASSED;

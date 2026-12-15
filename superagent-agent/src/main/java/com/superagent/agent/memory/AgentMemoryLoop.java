@@ -45,6 +45,17 @@ public class AgentMemoryLoop {
 
     @EventListener(ApplicationReadyEvent.class)
     void start() {
+        // Memory written before the knowledge base indexed it (or while its index was behind) becomes searchable.
+        scheduler.execute(() -> companies.forEach(() -> {
+            try {
+                int n = service.reindexAll();
+                if (n > 0) {
+                    log.info("indexed the memory of {} agents", n);
+                }
+            } catch (RuntimeException e) {
+                log.warn("memory reindex failed: {}", e.getMessage(), e);
+            }
+        }));
         if (!enabled) {
             log.info("agent memory disabled");
             return;

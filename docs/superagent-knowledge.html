@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>OryxWork 文件存储与知识库</title>
+<title>OryxWork 知识库与检索</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -87,13 +87,13 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 <body>
 <div class="page">
   <header>
-    <div class="eyebrow">技术方案 · v0.1</div>
-    <h1>OryxWork 文件存储与知识库</h1>
+    <div class="eyebrow">技术方案 · v0.2</div>
+    <h1>OryxWork 知识库与检索</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.1 · 部分已实现（文件存储、解析、按名称查找）；按内容索引与外部来源待做</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.2 · 部分已实现：知识库抽象与存储、内置库（文件写入即索引、切块检索）、统一检索接口与 <code>knowledge_search</code>、知识库 REST、MCP 连接测试（<code>tools/list</code>、健康回写）、MCP 检索查询（<code>tools/call</code>、结果归一）、按人授权（每人 Key 加密存储、授权 / 撤销、检索前按人校验，MCP 只用本人凭证）、Agent / 项目收窄（所有者设置，运行时不能越过）、知识库设置页（管理员）、「知识」检索页与「我的授权」、Agent 详情里的「知识库」范围（所有者选，选完即存）、记忆按条进内置库（检索页可查记忆、点开即看）、OAuth 登录授权（授权码 + PKCE、自动续期）、代码适配器（飞书 / Lark 云文档、LightRAG）、内置库 ngram 全文检索（多词、相关度）；钉钉文档适配器、项目级收窄的界面待做</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
-      <div><dt>范围</dt><dd>文件存储、文档来源、解析、索引、检索；共享检索内核；权限、成本、分期</dd></div>
-      <div><dt>边界</dt><dd>记忆的整体思路写在这里，详细设计见另篇《Agent 记忆》；不做独立知识库页；不复制外部知识源</dd></div>
+      <div><dt>范围</dt><dd>知识库的接入与选择（默认查所有启用的库）、内置知识库、外部知识库（MCP / 代码适配，按人授权、实时查询）、统一检索、检索页、与 Agent 记忆的接口；权限、成本、分期</dd></div>
+      <div><dt>边界</dt><dd>默认联合检索、不整库复制外部知识；不做文件树；内置文件存储只是知识库的一部分；记忆的详细设计见另篇《Agent 记忆》</dd></div>
     </dl>
   </header>
 
@@ -102,34 +102,42 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <ol>
       <li><a href="#s1">目标与边界</a></li>
       <li><a href="#s2">现状与缺口</a></li>
-      <li><a href="#s3">总体架构</a></li>
-      <li><a href="#s4">文件存储</a></li>
-      <li><a href="#s5">文档来源</a></li>
-      <li><a href="#s6">解析与索引</a></li>
-      <li><a href="#s7">检索</a></li>
-      <li><a href="#s8">记忆的整体思路</a></li>
-      <li><a href="#s9">数据模型</a></li>
-      <li><a href="#s10">接口</a></li>
-      <li><a href="#s11">模块与分层</a></li>
-      <li><a href="#s12">权限与多租户</a></li>
-      <li><a href="#s13">成本与容量</a></li>
-      <li><a href="#s14">分期与验收</a></li>
-      <li><a href="#s15">风险与待定</a></li>
+      <li><a href="#s3">概念与角色</a></li>
+      <li><a href="#s4">总体架构</a></li>
+      <li><a href="#s5">知识库配置</a></li>
+      <li><a href="#s6">内置知识库</a></li>
+      <li><a href="#s7">外部知识库</a></li>
+      <li><a href="#s8">统一检索</a></li>
+      <li><a href="#s9">检索页面</a></li>
+      <li><a href="#s10">与 Agent 记忆</a></li>
+      <li><a href="#s11">数据模型</a></li>
+      <li><a href="#s12">接口</a></li>
+      <li><a href="#s13">模块与分层</a></li>
+      <li><a href="#s14">权限与多租户</a></li>
+      <li><a href="#s15">成本与容量</a></li>
+      <li><a href="#s16">分期与验收</a></li>
+      <li><a href="#s17">风险与待定</a></li>
     </ol>
   </nav>
 
   <section id="s1">
     <h2><span class="num">1</span>目标与边界</h2>
     <div class="prose">
-      <p><b>这篇写两件事</b>：一是文件存储，把公司的文件、附件、外部文档系统沉淀下来；二是知识库，把这些东西解析、切块、建索引，让 Agent 能按内容找到，并带出处。</p>
+      <p><b>要解决的问题</b>：知识散落在不同地方——AI 产出的文件、聊天和任务附件、飞书 / 钉钉文档、LightRAG 这类开源知识库、别家系统的资料。现在的「文件」页只能列目录、按名字找，Agent 也拿不到这些地方的内容。结果是每个人都在重复找资料，Agent 每次从零开始。</p>
+      <p><b>目标</b>：把知识库抽象成一层可插拔的检索能力。公司可以接多个知识库，默认全部一起查；Agent、检索页和 Agent 记忆都通过同一个出口查询，拿到片段、出处和链接。</p>
       <ul class="tight">
-        <li><b>文件存储</b>：内置文档系统。目录、标签、上传与附件、本地/S3 存储、归档、可见范围、配额与回收。</li>
-        <li><b>知识库</b>：文档来源 + 解析 + 切块 + 索引 + 检索。来源包括内置文件、飞书/钉钉文档、Notion 等；外部知识源通过 MCP 只读联合查询，不复制。</li>
-        <li><b>共享检索内核</b>：解析、切块、全文/向量检索、权限复核、预算封顶。Agent 记忆另篇设计，但复用这套内核，不自己再建一套索引。</li>
+        <li><b>多个知识库</b>：内置的、外部 MCP 的、我们写代码适配的，都注册成知识库实例，可启用、禁用。</li>
+        <li><b>内置知识库</b>：内置文件存储 + 解析 + 本地索引，只是其中一个知识库，不是全部。</li>
+        <li><b>默认全查</b>：默认查所有启用的库，因为内容本来就散落在各个渠道；Agent / 项目可以收窄，本次查询也可以只查指定的库。</li>
+        <li><b>按人授权</b>：外部库由管理员配置，每个人自己去授权（OAuth 或自己的 Key）；没有授权的人不查这个库。</li>
+        <li><b>统一检索</b>：一次查询扇出到选中的知识库，合并、去重、复核权限、按预算返回；某个库不可用或没授权要说明，不静默换库。</li>
+        <li><b>一个 MCP 工具</b>：<code>knowledge_search</code> 对 Agent 暴露同一个出口。</li>
+        <li><b>检索页</b>：替换现在的文件页——一个搜索框和结果列表，不要目录树；保留「最近更新」。</li>
+        <li><b>记忆的来源</b>：Agent 记忆的检索走同一套接口；知识库的结果也可以被沉淀成记忆。</li>
       </ul>
-      <p><b>原则</b>：文件和来源是正本，索引是派生，随时可以从正本重建；权限先于召回；索引不阻塞业务；外部来源只查询、不落库；所有数据按公司隔离。</p>
+      <p><b>原则</b>：知识库是提供方，检索是统一出口；外部库只实时查询、不复制、不落本地索引；权限先于召回；结果永远带出处和知识库标识；外部库不可用或没授权时返回部分结果并说明，不静默降级。</p>
     </div>
-    <div class="note">不做：独立的「知识库」上传页；把外部知识源复制进我们的索引；抓取链接文件指向的网页；知识图谱；Agent 记忆的事实与摘要（另篇）。</div>
+    <div class="note">不做：把外部知识同步进我们的索引；文件目录树；知识图谱；一套新的记忆系统（记忆另篇）。</div>
   </section>
 
   <section id="s2">
@@ -137,360 +145,407 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="table-wrap"><table>
       <thead><tr><th>能力</th><th>现状</th><th>缺口</th></tr></thead>
       <tbody>
-        <tr><td>文件元数据与存储</td><td><code>WorkFile</code> 元数据在 MySQL；内容在本地盘或 S3，<code>FileStorageService</code> 按公司切换；有目录树、自动归档、标签（<code>FileTagger</code>）</td><td>外部文档系统未接入；版本只留最新版</td></tr>
-        <tr><td>文件读取</td><td><code>file_find</code> 按名称、目录、标签找；<code>file_read</code> 读前 2 万字</td><td>不能按内容找</td></tr>
+        <tr><td>文件存储</td><td><code>WorkFile</code> 元数据在 MySQL；内容在本地盘或 S3；有目录树、自动归档、标签</td><td>目录树是唯一的组织方式；页面没有搜索</td></tr>
+        <tr><td>文件读取</td><td><code>file_find</code> 按名称、目录、标签找；<code>file_read</code> 读前 2 万字</td><td>不能按内容找；不能跨来源找</td></tr>
         <tr><td>文档解析</td><td><code>DocumentText</code> 能读 pptx、pdf、txt、md、srt、vtt</td><td>Word、Excel 读不了；扫描件、复杂表格缺解析</td></tr>
-        <tr><td>外部文档</td><td>连接器已有 MCP / OAuth 基础；<code>superagent-docs</code> 已接飞书、钉钉文档工具</td><td>没有把外部文档作为来源持续同步、索引</td></tr>
-        <tr><td>索引与检索</td><td>项目里没有 FULLTEXT 索引；没有统一检索工具</td><td>缺 <code>knowledge_chunk</code>、索引队列、检索与权限复核</td></tr>
-        <tr><td>索引状态与重建</td><td>无</td><td>文件详情看不到索引状态；换引擎无法重建</td></tr>
+        <tr><td>外部文档</td><td><code>superagent-docs</code> 已接飞书、钉钉文档；连接器有 MCP / OAuth 基础</td><td>没有作为知识库接入；没有统一检索</td></tr>
+        <tr><td>其他知识库</td><td>知识库注册表与 REST、MCP 查询、连接测试、按人授权（每人 Key、OAuth 登录）、代码适配器（飞书 / Lark 云文档用员工在连接页的授权；LightRAG 用库自己的授权）已实现</td><td>钉钉文档（我们接的钉钉接口没有关键词搜索）；MCP 授权服务器自动发现；适配器真实环境联调</td></tr>
+        <tr><td>知识库配置</td><td>REST 与页面已有：管理后台 → 系统设置 → 知识库（新增 / 修改 / 启停 / 测试连接 / 删除）；可配 OAuth 应用（授权地址、Token 地址、Client ID / Secret、Scope）；改地址、授权方式、OAuth 应用或删除，都会清掉所有人的授权</td><td>MCP 授权服务器自动发现、动态注册客户端</td></tr>
+        <tr><td>统一检索</td><td>核心接口、内置库检索、<code>knowledge_search</code> 与 <code>/knowledge/search</code>、MCP 外部库实时查询、按人授权校验、Agent / 项目收窄已实现</td><td>代码适配器、多库合并实测、多词 / 全文索引</td></tr>
+        <tr><td>检索页</td><td>资源菜单「文件」已换成「知识」：搜索框、库与类型筛选、命中高亮与按文档折叠、查了哪些库 / 哪些不可用、最近更新、次要上传入口；「我的授权」标签页</td><td>时间范围筛选、最近搜索、沉淀为记忆</td></tr>
       </tbody>
     </table></div>
-    <div class="note">今天员工能感知到的是「文件能存、能按名字找」；「按内容找、外部文档自动进来」是这篇要补的。</div>
+    <div class="note">这一版把重心从「文件怎么存、怎么索引」改成「知识在哪个库、怎么统一查」。文件存储、解析、索引都保留，只是降为内置知识库的实现细节。</div>
   </section>
 
   <section id="s3">
-    <h2><span class="num">3</span>总体架构</h2>
-    <pre class="code"><code>文件 / 外部文档 / 其他来源
-        │ ① 内容变化：KnowledgeIndex.changed(ref, 文本或文件 id, 可见范围)
-        ▼
-┌──────────────── superagent-knowledge ──────────────────────────┐
-│  队列 knowledge_job ──▶ 取内容 → Parser → 切块 →（Embedder）      │
-│                                      │                          │
-│                                      ▼                          │
-│                IndexBackend（MySQL 全文 │ OpenSearch）            │
-│                                                                 │
-│  ② 检索：可见范围 → 关键词 ┐                                     │
-│                   向量    ├─▶ RRF 合并 → 权限复核 → 预算 → 结果    │
-│    外部知识源（MCP）───────┘                                     │
-└─────────────────────────────────────────────────────────────────┘
-        ▲ ③ 使用：knowledge_search（对话 / 任务 / SuperAgent）
-        ▲ ④ 记忆：另篇《Agent 记忆》复用检索内核，不另建索引</code></pre>
+    <h2><span class="num">3</span>概念与角色</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>部件</th><th>可替换</th><th>内置</th><th>外部</th></tr></thead>
+      <thead><tr><th>概念</th><th>是什么</th><th>关键字段 / 规则</th></tr></thead>
       <tbody>
-        <tr><td>文件存储</td><td>是</td><td>本地盘</td><td>S3 兼容</td></tr>
-        <tr><td>解析器</td><td>是</td><td>Apache Tika；保留 <code>DocumentText</code> 分页</td><td>外部解析服务（扫描件、复杂表格）</td></tr>
-        <tr><td>向量化</td><td>是</td><td>无（只做关键词）</td><td>公司自己的 OpenAI 兼容 <code>/v1/embeddings</code></td></tr>
-        <tr><td>索引</td><td>是</td><td>MySQL <code>knowledge_chunk</code> + ngram 全文</td><td>OpenSearch / Elasticsearch</td></tr>
-        <tr><td>外部知识源</td><td>可加多个</td><td>无</td><td>MCP：别家知识库、Confluence、飞书知识库等，只读</td></tr>
-        <tr><td>可见范围、复核、合并、预算、工具</td><td>否</td><td>固定在我们这边</td><td>—</td></tr>
+        <tr><td>知识库 <code>KnowledgeBase</code></td><td>一个可检索的知识来源实例，公司自己配置</td><td>名称、类型（<code>builtin</code> / <code>mcp</code> / <code>adapter</code>）、地址与凭证、启用、授权方式、健康、限额</td></tr>
+        <tr><td>来源 <code>Source</code></td><td>知识库内部的一类内容</td><td>内置库：文件、任务产出、需求、项目记忆、记忆事实；外部库：由对方定义</td></tr>
+        <tr><td>片段 <code>KnowledgeHit</code></td><td>一次检索命中的最小结果</td><td>知识库、来源类型、<code>ref</code>、标题、片段、位置、链接、更新时间、分数</td></tr>
+        <tr><td>统一检索 <code>KnowledgeSearch</code></td><td>一个查询，扇出到选中的知识库并合并</td><td>查询、选择的库、类型、范围、预算；返回结果 + 不可用 / 未授权的库</td></tr>
+        <tr><td>选择</td><td>这次查询用哪些库</td><td>默认所有启用的库；Agent / 项目可以收窄成一组；本次查询可显式指定；没有「公司默认库」这一层</td></tr>
+        <tr><td>授权</td><td>外部库按人授权</td><td>OAuth 或每人自己的 Key；配置由管理员做，授权由每个人自己做；没授权的人不查这个库</td></tr>
+        <tr><td>权限复核</td><td>返回前再确认一次能不能看</td><td>内置库按文件 / 记忆的可见范围；外部库用调用人自己的授权，由对方 ACL 决定</td></tr>
       </tbody>
     </table></div>
-    <div class="note">正本永远在文件/来源系统里；索引是派生，换引擎就是重建，不迁移数据。</div>
+    <div class="note">知识库不是一个新页面上的「上传入口」，而是检索的来源。内置库不需要创建，每家公司自动有一个；外部库由管理员添加。</div>
   </section>
 
   <section id="s4">
-    <h2><span class="num">4</span>文件存储</h2>
+    <h2><span class="num">4</span>总体架构</h2>
+    <pre class="code"><code>Agent 对话 / 任务 / SuperAgent        检索页             Agent 记忆
+             │ knowledge_search        │ GET /search        │ memory_search
+             └──────────────┬───────────┴─────────┬──────────┘
+                            ▼                     ▼
+                 ┌──────── superagent-knowledge ────────┐
+                 │ 选择知识库：所有启用的库             │
+                 │ Agent / 项目收窄 / 本次指定           │
+                 │                                       │
+                 │ 扇出（并发、各自超时、按人授权）      │
+                 │  ├─ 内置知识库（本地索引：文件、记忆） │
+                 │  ├─ MCP 知识库（飞书、LightRAG、别家）│
+                 │  └─ 代码适配（我们写的连接器）        │
+                 │                                       │
+                 │ 合并：去重 → RRF → 权限复核 → 预算    │
+                 └───────────────────┬───────────────────┘
+                                     ▼
+                 片段 + 出处 + 知识库 + 链接（不可用 / 未授权的库单独列出）</code></pre>
+    <div class="table-wrap"><table>
+      <thead><tr><th>部件</th><th>可替换</th><th>内置</th><th>外部</th></tr></thead>
+      <tbody>
+        <tr><td>知识库接入</td><td>可加多个</td><td><code>builtin</code>：本地文件与索引</td><td><code>mcp</code>：远程知识库；<code>adapter</code>：飞书 / 钉钉 / LightRAG 等代码适配</td></tr>
+        <tr><td>检索与合并</td><td>否</td><td>固定在我们这边：扇出、去重、RRF、权限、预算</td><td>—</td></tr>
+        <tr><td>本地索引</td><td>是</td><td>MySQL <code>knowledge_chunk</code> + ngram 全文</td><td>OpenSearch / Elasticsearch（第二期）</td></tr>
+        <tr><td>解析</td><td>是</td><td>Apache Tika；保留 <code>DocumentText</code> 分页</td><td>外部解析服务（扫描件、复杂表格）</td></tr>
+        <tr><td>向量化</td><td>是</td><td>无（P0 只做关键词）</td><td>公司自己的 OpenAI 兼容 <code>/v1/embeddings</code></td></tr>
+        <tr><td>权限、审计、限额</td><td>否</td><td>固定在我们这边</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">只有内置知识库有本地索引；外部知识库一律实时查询，不复制、不落库、不建本地索引。</div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>知识库配置</h2>
     <div class="prose">
-      <p>文件存储是内置文档系统：AI 和员工产出的文件、聊天和任务附件、项目资料，都落在这里。</p>
+      <p>管理员在「系统设置 → 知识库」里管理公司的知识库：内置的自动存在，外部的手动添加。每个库可以启用 / 禁用、测试连接、看健康和最近错误；没有「默认库」，默认就是所有启用的库。</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>项</th><th>设计</th></tr></thead>
       <tbody>
-        <tr><td>存储后端</td><td>本地盘默认，按公司可切 S3 兼容；元数据在 MySQL，内容按公司隔离；<code>FileStorageService</code> 统一读写。</td></tr>
-        <tr><td>目录与归档</td><td>个人目录树 + 项目资料目录；任务产出、附件自动归档；只保留最新版，覆盖即最新。</td></tr>
-        <tr><td>标签</td><td><code>FileTagger</code> 后台自动打；人可增删；<code>file_find</code> 用标签过滤。</td></tr>
-        <tr><td>附件</td><td>聊天/任务上传进 Files；工作区 <code>uploads/</code> 中转，产出经 MCP 交回；不做格式转换。</td></tr>
-        <tr><td>可见范围</td><td>发起人 + Agent 成员 + 项目成员；第一期不做「全公司公开文件」；公司 skill 另算。</td></tr>
-        <tr><td>生命周期</td><td>新建、覆盖、改名、移动、删除、回收站恢复；删除后索引块跟着删，恢复按重新索引入队。</td></tr>
-        <tr><td>解析文本</td><td><code>DocumentText</code> 抽文本与分页；Word/Excel 由 Tika 补；扫描件可走外部解析。</td></tr>
-        <tr><td>配额</td><td>按公司/人限制存储量；超限拒绝新上传，保留只读。</td></tr>
+        <tr><td>内置知识库</td><td>每家公司自动一个，名称「内置」；不能删除；可以禁用。它包住现有文件存储、解析和本地索引，默认参与所有检索。</td></tr>
+        <tr><td>添加 MCP 知识库</td><td>填名称、MCP 地址、授权方式（OAuth / 每人自己的 Key / 公开无授权）、可选的自定义头；测试时列工具，确认有检索能力；保存后显示健康状态。</td></tr>
+        <tr><td>添加代码适配</td><td>我们内置的适配器（飞书文档、钉钉文档、LightRAG + OpenSearch 等）只需选类型、授权、选空间 / 站点；不适用的适配器不显示。</td></tr>
+        <tr><td>默认范围</td><td>没有「公司默认库」：默认查所有启用的库。Agent / 项目可以收窄成一组；本次查询也可以只查指定的库。</td></tr>
+        <tr><td>启用 / 禁用</td><td>禁用后不再参与任何检索，配置保留；重新启用即回到默认范围。</td></tr>
+        <tr><td>健康与限额</td><td>每个库显示最近一次成功 / 失败、平均耗时、本月调用次数；可设每次查询超时、每天调用上限、每人每天上限。</td></tr>
+        <tr><td>凭证</td><td>管理员配的是应用凭证（OAuth 授权地址、Token 地址、Client ID / Secret、Scope；Secret 加密、不回显；回调地址固定为 <code>/api/v1/knowledge/oauth/callback</code>）；Token 快过期时用 refresh token 自动续期，续期被拒就标记过期、请本人重新登录；检索用的是每个人自己的授权，用 <code>SecretCipher</code> 加密后按 <code>(base_id, owner)</code> 存，不进日志、不返回前端。</td></tr>
+        <tr><td>我的授权</td><td>每人在「知识 → 我的授权」里看每个外部库的授权状态，授权 / 更换 Key / 撤销；撤销后这个库不再出现在他的检索里；检索结果里「需要你授权」可直接跳过去。</td></tr>
       </tbody>
     </table></div>
-    <div class="note">文件是知识库的正本，也是记忆的来源之一；记忆不复制文件内容，只引用 <code>source_ref</code>。</div>
-  </section>
-
-  <section id="s5">
-    <h2><span class="num">5</span>文档来源</h2>
-    <div class="prose">
-      <p>来源分三类：内置文件、外部文档系统、外部知识源。每类都说清四件事：切什么粒度、谁能看、何时更新、内容是推还是拉。</p>
-    </div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>来源</th><th>类型</th><th>粒度</th><th>谁能看</th><th>何时更新</th><th>阶段</th></tr></thead>
-      <tbody>
-        <tr><td>内置文件</td><td><code>file</code></td><td>按页 / 标题节，约 800 字，重叠 100 字</td><td>文件 owner、Agent 成员、项目成员</td><td>新建、覆盖、改名、删除、移交</td><td>P0</td></tr>
-        <tr><td>飞书 / 钉钉文档</td><td><code>feishu_doc</code> / <code>dingtalk_doc</code></td><td>按标题节，约 800 字</td><td>文档自己的协作者 / 组织可见性；查询时按查看人复核</td><td>定时同步 + 手动刷新；编辑、删除、撤权</td><td>P1</td></tr>
-        <tr><td>Notion</td><td><code>notion</code></td><td>按页面 / 块，约 800 字</td><td>页面共享范围；按查看人复核</td><td>定时同步 + 手动刷新</td><td>P1</td></tr>
-        <tr><td>外部知识源</td><td><code>external</code></td><td>不索引；只返回片段和链接</td><td>用查询人自己的授权</td><td>每次查询实时</td><td>P2</td></tr>
-        <tr><td>链接类文件</td><td><code>file</code></td><td>只索引名称和标签</td><td>同文件</td><td>新建、改名、删除</td><td>P0</td></tr>
-        <tr><td>图片 / 视频</td><td><code>file</code></td><td>只索引名称和标签；视频字幕文件正常索引</td><td>同文件</td><td>新建、删除</td><td>P0</td></tr>
-        <tr><td>任务产出 / 需求 / 项目记忆 / 对话 / skill</td><td>扩展类型</td><td>各模块推送文本</td><td>各模块自己的读权限</td><td>模块内容变化时推 <code>changed()</code></td><td>P1 / P2</td></tr>
-      </tbody>
-    </table></div>
-    <h3>外部文档怎么接</h3>
-    <ul class="tight">
-      <li><b>连接方式</b>：复用连接器和 <code>superagent-docs</code> 的飞书/钉钉文档客户端；Notion 走 OAuth；不新写一套 OAuth。</li>
-      <li><b>同步</b>：管理员选文档/空间后，定时全量 + 增量；有编辑、删除、撤权事件就更新来源状态；失败按退避重试，页面显示上次同步和错误。</li>
-      <li><b>身份</b>：同步用公司服务账号读，索引里存来源范围键；查询时按查看人的授权复核（<code>KnowledgeAccess</code>），看不到的条目不返回。</li>
-      <li><b>不复制网页</b>：链接类文件只索引名称和标签；正文要读时走来源系统。</li>
-      <li><b>外部知识源</b>：MCP 只读联合查询，结果标「外部」，只给片段和链接，不缓存、不建索引；未授权就跳过并提示。</li>
-    </ul>
+    <div class="note">配置权限只给公司管理员；Agent / 项目的选择（收窄）由所有者设置；授权是每个人自己的事，所有者和管理员都不能替别人授权。</div>
   </section>
 
   <section id="s6">
-    <h2><span class="num">6</span>解析与索引</h2>
+    <h2><span class="num">6</span>内置知识库</h2>
     <div class="prose">
-      <p>索引链路：<code>changed()</code> 只写一行队列，后台按公司取任务，取内容 → 解析 → 切块 →（向量化）→ 写索引；不阻塞文件保存和任务结束。</p>
+      <p>内置知识库是现有文件能力的封装：文件存储、解析、切块、本地索引、按内容检索。它默认参与所有检索，也是 Agent 产出和附件最自然的落点。</p>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>环节</th><th>设计</th></tr></thead>
+      <thead><tr><th>项</th><th>设计</th></tr></thead>
       <tbody>
-        <tr><td>解析</td><td>内置 Tika：Word、Excel、PPT、PDF、HTML、纯文本；保留 <code>DocumentText</code> 的分页；扫描件可选外部解析，走 <code>EgressGuard</code>。</td></tr>
-        <tr><td>切块</td><td>文件按页/标题节约 800 字，重叠 100；记录 <code>title</code>、<code>locator</code>（第 3 页、## 部署）和范围键。</td></tr>
-        <tr><td>向量化</td><td>可选；公司配自己的 OpenAI 兼容接口和 Key；按 token 记用量；不配就只做关键词。</td></tr>
-        <tr><td>索引</td><td>MySQL <code>knowledge_chunk</code> + ngram 全文索引；可换 OpenSearch/ES（BM25 + 向量）。</td></tr>
-        <tr><td>写入</td><td>同一来源整源替换，在一个事务里；<code>content_hash</code> 去重；只改标签不重切块。</td></tr>
-        <tr><td>补建</td><td>上线和换引擎时按来源类型全量入队；每公司每分钟限速。</td></tr>
-        <tr><td>删除</td><td>来源删除入队 <code>delete</code>，删块并标记来源；回收站恢复按重新新建处理。</td></tr>
-        <tr><td>移交</td><td>归属变了只更新范围键，不重新切块。</td></tr>
-        <tr><td>失败</td><td>退避重试；超过次数记 <code>failed</code> 和错误，文件详情显示索引状态。</td></tr>
-        <tr><td>换引擎</td><td>新引擎全量重建；重建期间双写；完成后切读，旧索引保留 7 天；设置页显示进度。</td></tr>
+        <tr><td>存什么</td><td>AI 和员工产出的文件、聊天和任务附件、项目资料、任务产出、需求、项目记忆、记忆事实。每类内容有自己的来源类型和范围键。</td></tr>
+        <tr><td>存储后端</td><td>本地盘默认，按公司可切 S3 兼容；元数据在 MySQL；<code>FileStorageService</code> 统一读写。</td></tr>
+        <tr><td>解析</td><td>Tika 补 Word、Excel、PPT、HTML；保留 <code>DocumentText</code> 分页；扫描件可选外部解析。</td></tr>
+        <tr><td>切块与索引</td><td>按页 / 标题节约 800 字、重叠 100；写 <code>knowledge_chunk</code>（MySQL ngram 全文）；来源变化只写队列，不阻塞保存。</td></tr>
+        <tr><td>可见范围</td><td>文件 owner、Agent 成员、项目成员；记忆按 Agent / 任务 / 项目作用域；没有权限的块不返回。</td></tr>
+        <tr><td>生命周期</td><td>新建、覆盖、改名、移动、删除、回收站恢复；删除即删块，恢复重新入队；只留最新版。</td></tr>
+        <tr><td>页面</td><td>不再展示目录树；文件通过检索页找到。上传仍从聊天 / 任务进入，检索页可以有一个次要的「上传」入口，但不是页面的主体。</td></tr>
+        <tr><td>配额</td><td>按公司 / 人限制存储量、索引条数；超限拒绝新上传，保留只读。</td></tr>
       </tbody>
     </table></div>
+    <div class="note">内置知识库的索引机制沿用上一版设计（队列、整源替换、内容 hash 去重、重建），这里不重复；见第 11 节的数据模型。</div>
   </section>
 
   <section id="s7">
-    <h2><span class="num">7</span>检索</h2>
-    <ol class="tight">
-      <li><b>算可见范围</b>：当前用户名；他能访问的 Agent、项目；是否包括公司级资料。复用 <code>FileService.accessibleAgents</code> 的规则，抽成公共方法，文件页和检索共用。</li>
-      <li><b>召回</b>：关键词（MySQL <code>MATCH ... AGAINST</code>，带范围条件，取前 50）；向量（配了才有，取前 50）；外部知识源（每个源前 10，带超时）。</li>
-      <li><b>合并</b>：RRF 按排名倒数加权；同一来源最多留 2 块，避免一份长文档占满结果。</li>
-      <li><b>复核权限</b>：对每个来源调 <code>KnowledgeAccess.canRead(user, ref)</code>；不通过就丢掉，fail-closed。</li>
-      <li><b>预算</b>：默认 8 条、6000 字、3 秒；外部源超时就丢掉这一路，不拖慢整体。</li>
-      <li><b>返回</b>：片段 + 出处（<code>ref</code>、类型、标题、locator、更新时间、来源）；全文让 Agent 用 <code>file_read</code> 或来源工具去读。</li>
-    </ol>
-    <h3>给 Agent 的工具</h3>
-    <pre class="code"><code>knowledge_search(query, types?, agent_id?, project_id?, limit?)
-  → [{ ref: "file:abc#p3", type: "file", title: "部署手册.pdf",
-       locator: "第 3 页", snippet: "...命中处前后 300 字...",
-       updated_at, source: "内置" }]</code></pre>
+    <h2><span class="num">7</span>外部知识库</h2>
     <div class="prose">
-      <p>通过 <code>McpToolProvider</code> 在知识模块里提供，对话、任务、SuperAgent 三种授权都给；权限按调用这次运行的「人」算。工具说明写明什么时候该用：用户提到「以前」「之前做过」「有没有资料」，或开始一项工作前先查有没有相关沉淀。</p>
+      <p>外部知识库有两种接法，对上层是同一个 <code>KnowledgeBaseProvider</code>；两种都实时查询，不把对方的内容复制进来。</p>
     </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>方式</th><th>适合</th><th>权限</th><th>成本</th><th>阶段</th></tr></thead>
+      <tbody>
+        <tr><td><b>MCP 远程库</b></td><td>已经有 MCP 检索接口的知识库、别家 SaaS、LightRAG 等开源知识库</td><td>按人授权：OAuth 或每人自己的 Key；没有授权的人不查这个库</td><td>每次查询调用对方接口；有超时和配额</td><td>P0 配置 / P1 联调</td></tr>
+        <tr><td><b>代码适配</b></td><td>飞书 / 钉钉文档、LightRAG + OpenSearch、内部系统；需要我们自己处理分页、鉴权、字段映射</td><td>按人授权；适配器把调用人的凭证带给对方</td><td>按对方 API 配额；不本地缓存</td><td>P1</td></tr>
+      </tbody>
+    </table></div>
+    <h3>MCP 知识库的约定</h3>
+    <ul class="tight">
+      <li><b>发现</b>：配置后可以点「测试」：握手 → <code>tools/list</code>，找到检索工具（名称可配，默认 <code>search</code> / <code>knowledge_search</code>）；结果写回 <code>health</code> / <code>last_error</code>，没有检索工具就标错。</li>
+      <li><b>调用</b>：按工具的 <code>inputSchema</code> 把查询映射到 <code>query</code> / <code>q</code> / <code>keyword</code> 等参数，限制映射到 <code>limit</code> / <code>top_k</code> 等；10 秒超时；401 / 403 记为 <code>needs_auth</code>，不再发第二次。</li>
+      <li><b>结果归一</b>：对方返回的字段映射成 <code>KnowledgeHit</code>：标题、片段、链接、更新时间、位置；缺字段就留空，不猜。</li>
+      <li><b>失败</b>：超时、401、5xx、未授权都只影响这一个库；结果里列「不可用」和原因（<code>timeout</code> / <code>needs_auth</code> / <code>error</code>），不静默换库、不把空结果当成没找到。</li>
+      <li><b>不本地保存</b>：外部结果只用于本次返回，只记调用日志和命中 <code>ref</code>；不写库、不建索引、不缓存正文。</li>
+      <li><b>LightRAG 等开源库</b>：如果有 MCP 接口就走 MCP；没有就写一个薄适配器，不把对方的数据模型带进核心。</li>
+    </ul>
+    <div class="note">外部库的「有哪些内容」由对方决定，我们只负责问和合并；不要为了统一而要求对方改数据结构。</div>
+    <h3>LightRAG + OpenSearch</h3>
+    <div class="prose">
+      <p>LightRAG 负责图检索和混合检索，OpenSearch 做全文 / 向量存储，是外部知识库的一个典型组合。我们把它当成一个 <code>adapter</code>：管理员填 LightRAG 的查询地址和 OpenSearch 连接信息；每个人在「我的授权」里填自己的 Key（如果部署支持按人鉴权）；检索时调它的查询接口，把返回的实体、关系、片段映射成 <code>KnowledgeHit</code>，链接指回 LightRAG / 原始文档。</p>
+      <p><b>已实现</b>：适配器是 core 里的 <code>KnowledgeAdapter</code> 接口，由各模块提供（飞书在 superagent-docs，LightRAG 在 superagent-knowledge），知识模块按库配置里的 <code>adapter</code> 调用。<b>飞书 / Lark 云文档</b>：授权方式固定为「连接页授权」（<code>connector</code>），用员工在连接页给的本人授权调飞书搜索，前 3 篇新版文档读正文取命中片段；没授权标 <code>needs_auth</code> 并引导去连接页。<b>LightRAG</b>：调 <code>/query</code>（<code>mode=hybrid</code>、<code>only_need_context=true</code>，只要检索上下文、不要生成答案），Key 放在 <code>X-API-Key</code>；路径、模式、请求头可在高级设置里改（<code>queryPath</code> / <code>mode</code> / <code>keyHeader</code>）；只允许 https 公网地址、每次请求前复查、不跟跳转。两个适配器都只做了模拟验证，未连真实服务。</p>
+      <p>不复制 LightRAG 的图或索引，也不要求它改数据结构；适配器只负责查询、映射和健康检查。没有 MCP 接口时这是默认接法，有 MCP 接口时优先走 MCP。</p>
+    </div>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>统一检索</h2>
+    <ol class="tight">
+      <li><b>定库</b>：默认取所有启用的知识库；Agent 有收窄用 Agent 的，否则用它所在项目的；本次显式指定只能在收窄范围内，范围外的库标 <code>not_selected</code>；再按人授权过滤——没授权的库跳过，标 <code>needs_auth</code>，不替他用别人的凭证。</li>
+      <li><b>扇出</b>：并发查询每个库，各自超时；内置库走本地索引，MCP 库实时调检索工具，代码适配器待接。</li>
+      <li><b>归一</b>：每个结果补齐知识库 id、来源类型、<code>ref</code>、标题、片段、位置、链接、更新时间。</li>
+      <li><b>合并</b>：按来源去重（同一文档多处命中只留最好的两条）；RRF 按各库排名合并，避免某个库一次返回很多把结果占满。</li>
+      <li><b>复核</b>：内置结果调 <code>KnowledgeAccess.canRead(user, ref)</code>，fail-closed；外部结果用调用人自己的授权，对方 ACL 决定能不能看。</li>
+      <li><b>预算</b>：默认 8 条、6000 字、3 秒；外部库超时就丢掉这一路，不拖慢整体。</li>
+      <li><b>返回</b>：片段 + 出处 + 知识库 + 链接；另带 <code>unavailable</code>（哪个库、为什么）和 <code>bases</code>（实际查了哪些）。</li>
+    </ol>
+    <pre class="code"><code>knowledge_search(query, bases?, types?, agent_id?, project_id?, limit?)
+  → {
+      hits: [{ base: "builtin" | "&lt;知识库 id&gt;", base_name: "内置" | "飞书知识库",
+               type: "file" | "feishu_doc" | "memory_fact" | ...,
+               ref: "file:abc#p3", title: "部署手册.pdf", locator: "第 3 页",
+               snippet: "...命中处前后 300 字...", url?, updated_at, score }],
+      bases: ["builtin", "kb_feishu"],
+      unavailable: [{ base: "kb_graph", reason: "timeout" }, { base: "kb_lightrag", reason: "needs_auth" }]
+    }</code></pre>
     <div class="table-wrap"><table>
       <thead><tr><th>限制</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>中文全文</td><td>MySQL ngram 默认 2；单字查询查不到，长查询排序一般；查询词去标点、拆词、加 <code>+</code>，结果太少退回「有一个就行」。</td></tr>
-        <tr><td>检索记录</td><td>谁、什么时候、查了什么、返回哪些 <code>ref</code> 写运行日志，可审计「Agent 看过什么资料」。</td></tr>
+        <tr><td>不静默降级</td><td>选中的库查不了就列出来；不会偷偷用另一个库补上，也不会把「库挂了 / 没授权」显示成「没找到」。</td></tr>
+        <tr><td>中文全文（已实现）</td><td>内置库在 MySQL 上建 InnoDB ngram 全文索引（<code>title, text</code>，2 字一组），布尔模式检索：每个词都要出现、按相关度排序；没有一块同时含所有词时，退回「有一个词命中即可」。建索引时用一张空停用词表（默认停用词里有 <code>a</code>、<code>i</code>，ngram 会丢掉所有含停用词的词元，英文会大片缺失）。单字词（短于一组）、H2 测试库、建不了索引的库都走 LIKE（每个词都要出现，<code>% _</code> 按字面）；布尔运算符按普通字符去掉。真实 MySQL 的验收测试：<code>SUPERAGENT_MYSQL_ACCEPTANCE=1</code>。</td></tr>
+        <tr><td>结果条数</td><td>每个库先取前 10，合并后按预算截断；同一来源最多 2 条。</td></tr>
+        <tr><td>检索记录</td><td>谁、什么时候、查了什么、用了哪些库、返回哪些 <code>ref</code> 写运行日志，可审计「Agent 看过什么资料」。</td></tr>
         <tr><td>片段脱敏</td><td>返回片段和其他 MCP 输出一样走现有脱敏。</td></tr>
       </tbody>
     </table></div>
   </section>
 
-  <section id="s8">
-    <h2><span class="num">8</span>记忆的整体思路</h2>
+  <section id="s9">
+    <h2><span class="num">9</span>检索页面</h2>
     <div class="prose">
-      <p>记忆是另篇《Agent 记忆》的详细设计；这里只写它的模型、作用域、写入方式和与知识库的接口，保证两篇是一套系统，不是两套索引。</p>
+      <p>把现在的「文件」页改成「知识」页：一个搜索框 + 结果列表，不再有目录树。文件仍然存在，只是通过搜索找到，而不是一层层点进去。</p>
     </div>
-    <pre class="code"><code>L0 原始对话（消息表）
-        │ 整理：按游标取新内容，ADD / UPDATE / DELETE / NONE
-        ▼
-L1 事实 memory_fact（一条一行，可增改删）
-        │ 生成
-        ▼
-L2 摘要 memory_summary（≤3000 字，新会话注入）
-
-检索：memory_search → KnowledgeSearch（agent_fact）→ 相关事实 → 注入</code></pre>
     <div class="table-wrap"><table>
-      <thead><tr><th>层</th><th>是什么</th><th>怎么用</th></tr></thead>
+      <thead><tr><th>区域</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td>L0 原始对话</td><td>每条消息原文</td><td>整理输入；不作为记忆注入</td></tr>
-        <tr><td>L1 事实</td><td>一条一行的偏好、事实、约定、坑、任务上下文</td><td>按条增改删；按内容检索；摘要的原料</td></tr>
-        <tr><td>L2 摘要</td><td>从有效事实生成</td><td>新会话注入；可重建，不是正本</td></tr>
+        <tr><td>搜索框</td><td>顶部一个输入框；回车检索；支持多词；显示这次查了哪些知识库、哪些不可用或未授权。</td></tr>
+        <tr><td>筛选</td><td>知识库（默认「全部启用的库」，可只选一个或几个）、类型（文件 / 文档 / 记忆 / 全部）、时间范围；筛选变化即重新检索。</td></tr>
+        <tr><td>结果</td><td>每条：标题、命中片段（高亮）、来源徽标（内置 / 飞书 / LightRAG…）、位置（第 3 页 / ## 部署）、更新时间、打开链接。同一文档的多条命中折叠成一组。</td></tr>
+        <tr><td>空状态</td><td>没有结果时给一句「试试更短的关键词或换一个知识库」，不显示目录树；可以列出最近搜索。</td></tr>
+        <tr><td>最近更新</td><td>搜索框下面一块「最近更新」：内置库最近的文件和记忆；外部库没有统一的「最近」接口，不假造。</td></tr>
+        <tr><td>动作</td><td>在来源中打开、复制链接；P1 起可以把一条结果「沉淀为记忆」或「交给 Agent 继续查」。</td></tr>
+        <tr><td>上传</td><td>不是页面主体；聊天 / 任务附件仍进内置知识库。检索页可以有一个次要上传入口，但不恢复文件树。</td></tr>
+        <tr><td>导航</td><td>资源菜单「文件」改为「知识」；旧的 <code>#files</code> 链接落到检索页（带文件 id 的直接打开预览）；文件夹页只保留给项目的「管理文件」入口；权限沿用现有文件可见范围。</td></tr>
       </tbody>
     </table></div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>作用域</th><th>归属</th><th>谁能读/改</th></tr></thead>
-      <tbody>
-        <tr><td>Agent</td><td>一个 Agent，跟着 Agent 走</td><td>所有者可改；协作者可读</td></tr>
-        <tr><td>Task</td><td>一个任务，结束就收尾</td><td>任务参与者</td></tr>
-        <tr><td>Project</td><td>一个项目，成员共享</td><td>项目成员可读；项目 Agent 写；所有者/管理员可改</td></tr>
-      </tbody>
-    </table></div>
-    <h3>写入与整理</h3>
-    <ul class="tight">
-      <li><b>显式写入</b>：Agent 调 <code>memory_write</code>，记一条事实。</li>
-      <li><b>对话整理</b>：按游标取新对话，检索相关事实，模型输出 <code>ADD</code> / <code>UPDATE</code> / <code>DELETE</code> / <code>NONE</code>，应用后重生成摘要。</li>
-      <li><b>用户修改</b>：记忆抽屉里加/改/删；人写的事实直接生效，模型不能覆盖。</li>
-      <li><b>任务收尾</b>：任务结束提炼任务事实；高置信度、耐久类型的事实晋升到 Agent/项目记忆，其余作为建议。</li>
-    </ul>
-    <h3>四条关键决定</h3>
-    <ul class="tight">
-      <li><b>事实是正本，摘要派生</b>：事实变了摘要重生成；人写的摘要固定保留。</li>
-      <li><b>人写优先</b>：模型不能改/删人写的事实，只能新增并标「可能冲突」。</li>
-      <li><b>任务晋升</b>：高置信度 + 耐久类型才自动；其余建议；任务事实 30 天后清理。</li>
-      <li><b>来源权限</b>：事实带 <code>source_ref</code>；来源看不到就不返回这条事实；文件删除后事实保留并标「来源已删除」。</li>
-    </ul>
-    <h3>和知识库的接口</h3>
-    <ul class="tight">
-      <li><b>不另建索引</b>：事实作为 <code>agent_fact</code> 来源进知识索引，一条事实一个块；<code>memory_search</code> 走 <code>KnowledgeSearch</code>。</li>
-      <li><b>没有知识模块时</b>：退回 <code>memory_fact</code> 表的文本检索；接口不变。</li>
-      <li><b>权限</b>：<code>KnowledgeAccess.canRead</code> 按作用域复核；来源看不到就不返回。</li>
-      <li><b>详细设计</b>：去重冲突、摘要、注入预算、数据模型、分期与验收，见<a href="superagent-memory.html">《Agent 记忆》</a>。</li>
-    </ul>
+    <div class="note">页面只负责「问」和「看结果」；文件的重命名、移动、删除等管理动作放在结果条目的菜单里，不靠目录树完成。</div>
   </section>
 
-  <section id="s9">
-    <h2><span class="num">9</span>数据模型</h2>
-    <div class="prose"><p>所有表带 <code>company_id</code>，查询走 <code>TenantContext.require()</code>。文件元数据沿用现有表，下面只列新增和关键字段。</p></div>
-    <pre class="code"><code>-- 现有：文件元数据（字段以代码为准）
-work_file (
-  company_id, id, owner, agent_id, project_id, folder_id,
-  name, kind, mime, size, storage, path, tags, status,
-  created_at, updated_at, deleted_at
+  <section id="s10">
+    <h2><span class="num">10</span>与 Agent 记忆</h2>
+    <div class="prose">
+      <p>记忆是另篇《Agent 记忆》的详细设计；这里只定它和知识库的关系：<b>记忆是知识库里的一类来源，检索走同一个出口</b>。</p>
+    </div>
+    <ul class="tight">
+      <li><b>事实作为来源（已实现过渡版）</b>：Agent 记忆按条进内置知识库，来源类型 <code>memory_fact</code>、一条一个块、位置是类别；人改、Agent 自己写、整理、换所有者都同步，删 Agent 时移除，启动时补一次。<code>memory_search</code> 内部调 <code>KnowledgeSearch</code>（<code>ownMemory</code>：只查内置库里本 Agent 的条目，不受知识库收窄影响），不另建一套索引。现在的「条」从 Markdown 记忆按列表项 / 段落拆出；<code>memory_fact</code> 表落地后换成表里的事实。</li>
+      <li><b>知识库喂记忆</b>：检索结果可以「沉淀为记忆」（人确认或 Agent 按规则写），事实带 <code>source_ref</code> 指回知识库条目；来源没了，事实保留并标「来源已删除」。</li>
+      <li><b>权限</b>：记忆事实按 Agent / 任务 / 项目作用域复核；来源看不到就不返回这条事实；跨库检索时记忆结果和文件结果一样参与合并。</li>
+      <li><b>没有知识模块时</b>：退回 <code>memory_fact</code> 表的文本检索，接口不变。</li>
+    </ul>
+    <div class="note">记忆的事实与摘要模型（L0 / L1 / L2）、写入与晋升规则不在这篇重复，见<a href="superagent-memory.html">《Agent 记忆》</a>。</div>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>数据模型</h2>
+    <div class="prose"><p>所有表带 <code>company_id</code>，查询走 <code>TenantContext.require()</code>。文件元数据沿用现有表；下面是知识库新增的表。</p></div>
+    <pre class="code"><code>-- 知识库实例：内置 / MCP / 代码适配
+CREATE TABLE knowledge_base (
+  company_id   VARCHAR(64) NOT NULL,
+  id           VARCHAR(64) NOT NULL,
+  name         VARCHAR(128) NOT NULL,
+  kind         VARCHAR(16) NOT NULL,    -- builtin / mcp / adapter
+  endpoint     VARCHAR(1024),           -- MCP 地址或适配器标识
+  config       TEXT,                    -- 工具名、空间、限额等
+  enabled      TINYINT NOT NULL DEFAULT 1,
+  auth_mode    VARCHAR(16) NOT NULL,    -- oauth / per_user_key / none
+  health       VARCHAR(16),             -- ok / auth / error / unknown
+  last_error   VARCHAR(1024),
+  last_ok_at   DATETIME(3),
+  created_at, updated_at,
+  PRIMARY KEY (company_id, id)
 );
 
--- 现有：解析文本（分页）
-document_text (company_id, file_id, page, text, ...);
+-- 每人对每个外部库的授权
+knowledge_base_auth (
+  company_id, base_id, owner,
+  status,          -- ok / needs_auth / expired / revoked
+  credential_ref,  -- 密钥服务里的引用
+  authorized_at, expires_at
+);
 
--- 新增：检索块
+-- Agent / 项目对检索范围的收窄（为空 = 所有启用的库）
+knowledge_selection (
+  company_id, scope_type, scope_id,   -- agent / project
+  base_ids, updated_at
+);
+
+-- 本地索引的块（内置库、记忆事实）
 CREATE TABLE knowledge_chunk (
   company_id   VARCHAR(64) NOT NULL,
   id           VARCHAR(64) NOT NULL,
-  source_type  VARCHAR(32) NOT NULL,   -- file / feishu_doc / dingtalk_doc / notion / task / ...
+  base_id      VARCHAR(64) NOT NULL,    -- 内置库的 id
+  source_type  VARCHAR(32) NOT NULL,    -- file / task / requirement / memory_fact / ...
   source_id    VARCHAR(64) NOT NULL,
   seq          INT NOT NULL,
   title        VARCHAR(255),
-  locator      VARCHAR(255),           -- 第 3 页 / ## 部署
+  locator      VARCHAR(255),
   text         TEXT NOT NULL,
-  owner        VARCHAR(128),           -- 范围键：owner
+  owner        VARCHAR(128),
   agent_id     VARCHAR(64),
   project_id   VARCHAR(64),
   company_wide TINYINT NOT NULL DEFAULT 0,
   source_updated_at DATETIME(3) NOT NULL,
   PRIMARY KEY (company_id, id),
-  KEY idx_chunk_source (company_id, source_type, source_id),
-  FULLTEXT KEY ft_chunk (title, text) WITH PARSER ngram
+  KEY idx_chunk_source (company_id, base_id, source_type, source_id),
+  FULLTEXT KEY ft_knowledge_chunk (title, text) WITH PARSER ngram  -- 空停用词表
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 新增：来源状态
+-- 本地来源状态
 knowledge_source (
-  company_id, source_type, source_id, content_hash,
+  company_id, base_id, source_type, source_id, content_hash,
   status,          -- pending / indexed / skipped / failed / deleted
   error, indexed_at, backend
 );
 
--- 新增：索引队列
+-- 本地索引队列
 knowledge_job (
-  company_id, id, source_type, source_id,
+  company_id, id, base_id, source_type, source_id,
   action,          -- upsert / delete
-  payload,         -- 推来的文本；文件为空，由管线拉
-  attempts, run_after, created_at
+  payload, attempts, run_after, created_at
+);
+
+-- 每次检索的日志（可选，进运行日志也可以）
+knowledge_query_log (
+  company_id, id, owner, query, bases, hit_refs, unavailable, at
 );</code></pre>
     <div class="table-wrap"><table>
       <thead><tr><th>规则</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>去重</td><td><code>content_hash</code> 没变就不重切；只改标签/改名只更新范围键和标题。</td></tr>
-        <tr><td>范围键</td><td>冗余存在块上，检索时 SQL 过滤；成员变动不用重建索引，查询时现算。</td></tr>
-        <tr><td>整源替换</td><td>同一来源先删旧块再写新块，一个事务，不出现新旧并存。</td></tr>
-        <tr><td>删除</td><td>来源删除即删块，<code>knowledge_source</code> 标删除；回收站恢复重新入队。</td></tr>
+        <tr><td>外置库不建块</td><td><code>kind = mcp / adapter</code> 的库没有 <code>knowledge_chunk</code>；它们的结果实时返回，只记日志。</td></tr>
+        <tr><td>内置库唯一</td><td>每家公司一个 <code>kind = builtin</code>，创建公司时自动建；不能删除。</td></tr>
+        <tr><td>选择只收窄</td><td>默认是全部启用的库；<code>knowledge_selection</code> 只记录 Agent / 项目的收窄，不记录「默认库」。</td></tr>
+        <tr><td>按人授权（已实现）</td><td>外部库的检索凭证按 <code>(base_id, owner)</code> 加密存；没有授权就不查这个库，不共享服务账号；MCP 检索只用本人凭证。</td></tr>
+        <tr><td>来源范围</td><td>块上冗余范围键，检索时 SQL 过滤；成员变动不用重建索引，查询时现算。</td></tr>
+        <tr><td>整源替换</td><td>同一来源先删旧块再写新块，一个事务；<code>content_hash</code> 没变不重切。</td></tr>
       </tbody>
     </table></div>
-  </section>
-
-  <section id="s10">
-    <h2><span class="num">10</span>接口</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>接口</th><th>用途</th></tr></thead>
-      <tbody>
-        <tr><td><code>KnowledgeIndex.changed(ref, text?, scope)</code></td><td>来源内容变化；只写队列，不阻塞业务</td></tr>
-        <tr><td><code>KnowledgeIndex.removed(ref)</code></td><td>来源删除</td></tr>
-        <tr><td><code>KnowledgeAccess.canRead(user, ref)</code></td><td>来源模块实现的权限复核</td></tr>
-        <tr><td><code>KnowledgeSearch.search(query, scope, budget)</code></td><td>共享检索内核；记忆和工具都用它</td></tr>
-        <tr><td><code>knowledge_search</code></td><td>给 Agent 的 MCP 工具，返回片段和出处</td></tr>
-        <tr><td><code>GET /api/v1/files</code> / <code>POST /api/v1/files/uploads</code></td><td>文件列表、上传（现有）</td></tr>
-        <tr><td><code>GET /api/v1/files/{id}/index-status</code></td><td>文件索引状态、最近错误</td></tr>
-        <tr><td><code>GET /api/v1/knowledge/sources</code></td><td>来源列表、同步状态</td></tr>
-        <tr><td><code>POST /api/v1/knowledge/sources/{id}/sync</code></td><td>手动同步外部文档</td></tr>
-        <tr><td><code>GET/PUT /api/v1/knowledge/settings</code></td><td>解析器、向量、索引后端；测试连接</td></tr>
-        <tr><td><code>POST /api/v1/knowledge/reindex</code></td><td>全量重建、查看进度</td></tr>
-      </tbody>
-    </table></div>
-    <div class="note">只有标「现有」的那一行今天能调；<code>index-status</code>、<code>knowledge/*</code> 和 <code>knowledge_search</code> 都是随 P0 一起做的规划接口，现在请求是 404 / 没有这个工具。</div>
-  </section>
-
-  <section id="s11">
-    <h2><span class="num">11</span>模块与分层</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>模块</th><th>层</th><th>内容</th></tr></thead>
-      <tbody>
-        <tr><td><code>superagent-core</code></td><td>L0</td><td><code>KnowledgeIndex</code>、<code>KnowledgeAccess</code>、<code>KnowledgeSearch</code>、<code>KnowledgeRef</code> / <code>KnowledgeScope</code>、存储接口</td></tr>
-        <tr><td><code>superagent-storage</code></td><td>L1</td><td>上述存储接口的 MySQL 实现，建表</td></tr>
-        <tr><td><code>superagent-knowledge</code>（新）</td><td>L3</td><td>管线、队列、检索、RRF、权限复核、预算；Parser / Embedder / IndexBackend / ExternalKnowledgeSource 及内置实现；<code>knowledge_search</code>；设置页</td></tr>
-        <tr><td><code>superagent-files</code></td><td>L2</td><td>文件存储、目录、标签、<code>DocumentText</code>、<code>FileService.accessibleAgents</code> 的可见范围规则</td></tr>
-        <tr><td><code>superagent-docs</code></td><td>L3</td><td>飞书 / 钉钉文档客户端；外部文档来源的同步</td></tr>
-        <tr><td><code>superagent-platform</code></td><td>L2</td><td>设置、密钥、连接器、用量</td></tr>
-        <tr><td><code>superagent-web</code> / <code>superagent-ui</code></td><td>L5</td><td>「文件」页的索引状态；「资料检索」设置页；检索结果与出处</td></tr>
-        <tr><td>其他模块</td><td>—</td><td>只依赖 core 的 <code>KnowledgeIndex</code>，内容变化时推送；实现自己的 <code>KnowledgeAccess</code>；不依赖知识模块，没装时是空实现</td></tr>
-      </tbody>
-    </table></div>
-    <div class="note">共享检索内核放在 <code>superagent-knowledge</code>；记忆模块通过 core 的 <code>KnowledgeSearch</code> 使用，不直接依赖实现。</div>
   </section>
 
   <section id="s12">
-    <h2><span class="num">12</span>权限与多租户</h2>
-    <ul class="tight">
-      <li><b>租户隔离</b>：所有表带 <code>company_id</code>，查询 fail-closed；后台循环在 <code>TenantContext.run</code> 里执行。</li>
-      <li><b>两道关</b>：SQL 范围键过滤 + 命中后调 <code>KnowledgeAccess.canRead</code> 复核；宁可少返回，不能多返回。</li>
-      <li><b>文件可见</b>：owner、Agent 成员、项目成员；第一期没有全公司公开文件；公司 skill 另算。</li>
-      <li><b>外部文档</b>：同步用公司服务账号，索引存来源范围键；查询按查看人授权复核；看不到的条目不返回。</li>
-      <li><b>外部知识源</b>：用查询人自己的授权；未授权跳过并提示，不用公司服务账号替人查。</li>
-      <li><b>审计</b>：检索记录写运行日志；查看/导出敏感汇总写审计；返回片段走脱敏。</li>
-    </ul>
+    <h2><span class="num">12</span>接口</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>接口</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /api/v1/knowledge/bases</code></td><td>知识库列表（含健康、授权方式、是否内置）</td></tr>
+        <tr><td><code>POST /api/v1/knowledge/bases</code></td><td>添加 MCP / 适配器知识库；内置的自动存在</td></tr>
+        <tr><td><code>PUT /api/v1/knowledge/bases/{id}</code></td><td>改名、改配置、启用 / 禁用</td></tr>
+        <tr><td><code>DELETE /api/v1/knowledge/bases/{id}</code></td><td>删除外部库；内置库不能删</td></tr>
+        <tr><td><code>POST /api/v1/knowledge/bases/{id}/test</code></td><td>测试连接、列工具、返回健康结果</td></tr>
+        <tr><td><code>GET /api/v1/knowledge/bases/{id}/health</code></td><td>最近成功 / 失败、耗时、本月调用</td></tr>
+        <tr><td><code>POST /api/v1/knowledge/bases/{id}/authorize</code></td><td>本人提交自己的 Key（每人 Key 模式）</td></tr>
+        <tr><td><code>GET /api/v1/knowledge/bases/{id}/oauth/authorize</code></td><td>本人开始 OAuth 登录（整页跳转到对方，授权码 + PKCE；state 一次性、10 分钟、绑定公司和本人）</td></tr>
+        <tr><td><code>GET /api/v1/knowledge/oauth/callback</code></td><td>OAuth 回调：换 token、加密存到本人名下，回到「知识 → 我的授权」</td></tr>
+        <tr><td><code>DELETE /api/v1/knowledge/bases/{id}/authorize</code></td><td>本人撤销授权</td></tr>
+        <tr><td><code>GET /api/v1/knowledge/auth</code></td><td>我的授权列表：每个外部库的状态、过期时间</td></tr>
+        <tr><td><code>GET / PUT /api/v1/knowledge/selection</code></td><td>查看 / 设置 Agent / 项目收窄到哪些库（只有所有者能看和改；界面在 Agent 详情的「知识库」一栏）；传空 = 回到「所有启用的库」</td></tr>
+        <tr><td><code>GET /api/v1/knowledge/search</code></td><td>统一检索：<code>q</code>、<code>bases</code>、<code>types</code>、<code>limit</code></td></tr>
+        <tr><td><code>KnowledgeSearch.search(query, scope, budget)</code></td><td>模块内共享的检索接口；记忆和 MCP 工具都用它</td></tr>
+        <tr><td><code>knowledge_search</code></td><td>给 Agent 的 MCP 工具，参数与返回同上</td></tr>
+        <tr><td><code>GET /api/v1/files</code> / <code>POST /api/v1/files/uploads</code></td><td>文件列表与上传（现有）；列表不再是页面主体</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note">今天能调的只有最后一行（文件列表与上传）；<code>knowledge/*</code> 与 <code>knowledge_search</code> 是随 P0 做的规划接口，现在请求是 404 / 没有这个工具。</div>
   </section>
 
   <section id="s13">
-    <h2><span class="num">13</span>成本与容量</h2>
+    <h2><span class="num">13</span>模块与分层</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>开销</th><th>内置</th><th>接外部后</th></tr></thead>
+      <thead><tr><th>模块</th><th>层</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td>建索引</td><td>CPU + 数据库写入</td><td>向量按 token 计费；补建和增量按公司限速</td></tr>
-        <tr><td>检索</td><td>一次 SQL</td><td>每次查询一次向量调用；外部源按次调用，有超时</td></tr>
-        <tr><td>解析</td><td>Tika，免费</td><td>外部解析按页/次计费</td></tr>
-        <tr><td>存储</td><td>文件本地/S3 + 块表</td><td>OpenSearch 额外存储；重建时双份</td></tr>
-        <tr><td>配额</td><td>公司文件配额、索引条数</td><td>向量 token 预算、外部源调用次数</td></tr>
+        <tr><td><code>superagent-core</code></td><td>L0</td><td><code>KnowledgeBase</code>、<code>KnowledgeBaseProvider</code>、<code>KnowledgeSearch</code>、<code>KnowledgeAccess</code>、<code>KnowledgeHit</code>、存储接口</td></tr>
+        <tr><td><code>superagent-storage</code></td><td>L1</td><td>知识库、授权、选择、块、来源、队列、检索日志的 MySQL 实现</td></tr>
+        <tr><td><code>superagent-knowledge</code>（新）</td><td>L3</td><td>知识库注册与选择、内置库实现、MCP 客户端、扇出与合并、预算、<code>knowledge_search</code> 工具、配置与授权接口</td></tr>
+        <tr><td><code>superagent-files</code></td><td>L2</td><td>文件存储、目录（内部用）、标签、<code>DocumentText</code>、内置库的文件来源与可见范围</td></tr>
+        <tr><td><code>superagent-docs</code></td><td>L3</td><td>飞书 / 钉钉文档客户端；代码适配知识库的实现</td></tr>
+        <tr><td><code>superagent-platform</code></td><td>L2</td><td>设置、密钥、连接器、用量</td></tr>
+        <tr><td><code>superagent-web</code> / <code>superagent-ui</code></td><td>L5</td><td>「知识库」设置页、「我的授权」；「知识」检索页（替换文件页）；结果与出处</td></tr>
+        <tr><td>其他模块</td><td>—</td><td>只依赖 core 的接口；内容变化时推送；实现自己的 <code>KnowledgeAccess</code>；不依赖知识模块，没装时是空实现</td></tr>
       </tbody>
     </table></div>
-    <div class="prose"><p>向量和外部解析的调用量按 token / 次数记到发起人或「系统」名下，进用量页；和模型调用一样可查、可限额。</p></div>
+    <div class="note">知识库 provider 是可插拔的：内置库、MCP 客户端、代码适配都实现同一个接口。新增一种外部库不需要改检索核心。</div>
   </section>
 
   <section id="s14">
-    <h2><span class="num">14</span>分期与验收</h2>
-    <ol class="phases">
-      <li><span class="ph">P0</span><div><b>内置一套，按内容找文件</b><span>文件存储与解析（Tika 补 Word/Excel）、MySQL 全文索引、索引队列与补建、<code>knowledge_search</code>、文件索引状态、设置页（只有内置）、共享内核接口。</span></div></li>
-      <li><span class="ph">P1</span><div><b>外部文档进来</b><span>飞书 / 钉钉 / Notion 文档作为来源，定时同步与手动刷新、来源状态、权限复核、引用；可选向量与关键词混合；任务产出、需求等来源接入。</span></div></li>
-      <li><span class="ph">P2</span><div><b>换引擎与外部知识源</b><span>OpenSearch/ES、外部解析、MCP 外部知识源、重排、新会话自动检索注入、资料使用统计、代码图。</span></div></li>
-    </ol>
-    <h3>验收</h3>
+    <h2><span class="num">14</span>权限与多租户</h2>
     <ul class="tight">
-      <li>同一句「找出所有提到 XX 的资料」，能命中文件正文；每条带出处；没有权限的条目不出现。</li>
-      <li>Word/Excel 能解析；文件详情能看到索引状态和最近错误。</li>
-      <li>外部文档同步后能检索；编辑、删除、撤权后结果跟着变；同步失败可见、可重试。</li>
-      <li>索引失败不影响文件保存和任务结束；退避重试；重建有进度。</li>
-      <li>租户隔离和权限用例通过；A 公司查不到 B 公司的块，同公司没权限的人也查不到。</li>
-      <li>检索 p95 在内置引擎下可接受；补建/重建有限速，不打垮数据库或向量接口。</li>
+      <li><b>租户隔离</b>：所有表带 <code>company_id</code>，查询 fail-closed；后台循环在 <code>TenantContext.run</code> 里执行。</li>
+      <li><b>配置权限</b>：只有公司管理员能增删知识库、改应用凭证；Agent / 项目的库选择（收窄）由所有者设置。</li>
+      <li><b>地址校验</b>：外部知识库地址只允许 https；保存前解析所有地址，拒绝回环、私网、链路本地与云元数据；连接时不跟随重定向。</li>
+      <li><b>内置库</b>：SQL 范围键过滤 + 命中后 <code>KnowledgeAccess.canRead</code> 复核；文件 owner、Agent 成员、项目成员；记忆按作用域。</li>
+      <li><b>外部库</b>：必须按人授权（OAuth 或每人自己的 Key）；未授权就跳过并提示去授权；不用服务账号替人查，也不共享别人的凭证。</li>
+      <li><b>检索日志</b>：谁、什么时候、查了什么、用了哪些库、返回哪些 <code>ref</code>，可审计；片段走脱敏。</li>
+      <li><b>授权缺失与不可用分开</b>：没授权是 <code>needs_auth</code>，库挂了是 <code>timeout</code> / <code>error</code>；两者都要说明，不能显示成「没找到」。</li>
+      <li><b>无权限与不存在</b>：没权限是「看不到」，不提示条目是否存在。</li>
     </ul>
   </section>
 
   <section id="s15">
-    <h2><span class="num">15</span>风险与待定</h2>
+    <h2><span class="num">15</span>成本与容量</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>开销</th><th>内置库</th><th>外部库</th></tr></thead>
+      <tbody>
+        <tr><td>建索引</td><td>CPU + 数据库写入；补建按公司限速</td><td>不建索引；不复制内容</td></tr>
+        <tr><td>检索</td><td>一次 SQL</td><td>每次查询一次对方调用；按库超时</td></tr>
+        <tr><td>解析</td><td>Tika，免费</td><td>外部解析按页 / 次计费（可选）</td></tr>
+        <tr><td>存储</td><td>文件本地 / S3 + 块表</td><td>不存；每次实时查询</td></tr>
+        <tr><td>配额</td><td>公司文件配额、索引条数</td><td>每库每天调用上限、超时、每人限额、向量 token 预算</td></tr>
+      </tbody>
+    </table></div>
+    <div class="prose"><p>外部调用按库记次数和耗时，进用量页；和模型调用一样可查、可限额。P0 的检索不做模型调用，成本主要是数据库和外部接口。</p></div>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>分期与验收</h2>
+    <ol class="phases">
+      <li><span class="ph">P0</span><div><b>抽象 + 内置库 + 统一检索 + 检索页</b><span>知识库表与 provider 接口；内置库（文件、解析、索引）；知识库设置页（列表、内置、添加 MCP、测试、按人授权、启用）；默认查所有启用的库；<code>knowledge_search</code> 与 <code>GET /knowledge/search</code>；「知识」检索页替换文件页（无目录树、带最近更新）；权限复核与部分失败。</span></div></li>
+      <li><span class="ph">P1</span><div><b>外部库与选择</b><span>MCP 知识库联调（含按人授权，飞书知识库等）；代码适配（飞书 / 钉钉文档、LightRAG + OpenSearch）；Agent / 项目的库收窄；健康、限额、不可用与未授权提示；记忆事实作为内置来源；结果「沉淀为记忆」。</span></div></li>
+      <li><span class="ph">P2</span><div><b>质量与规模</b><span>内置库的向量与混合检索；重排；检索使用统计；代码图；更多适配器。</span></div></li>
+    </ol>
+    <h3>验收</h3>
+    <ul class="tight">
+      <li>接一个内置库和一个 MCP 库，同一次查询能同时返回两边结果；每条带知识库、出处和链接。</li>
+      <li>把 MCP 库禁用或让它超时：结果里明确列出「这个库不可用」，不会静默用内置库补上，也不会显示成「没找到」。</li>
+      <li>默认一次查所有启用的库；把 Agent / 项目收窄到某个库后，只查那个库；禁用某个库后它不再出现。</li>
+      <li>没有权限的条目不出现在结果里；A 公司查不到 B 公司的库和数据。</li>
+      <li>外部库未授权时，这个库对该用户显示 <code>needs_auth</code> 并给出授权入口；授权后下一次查询出现它的结果；撤销后消失。</li>
+      <li>MCP 知识库点「测试」能完成握手、列出工具并把健康状态写回；重定向、非 https、内网地址都会被拒绝并显示原因。</li>
+      <li>「知识」页只有搜索框、最近更新和结果，没有目录树；文件仍能被检索到并打开。</li>
+      <li>Agent 的 <code>knowledge_search</code> 和记忆的 <code>memory_search</code> 走同一个检索内核；记忆结果和文件结果能一起排序。</li>
+    </ul>
+  </section>
+
+  <section id="s17">
+    <h2><span class="num">17</span>风险与待定</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>问题</th><th>判断</th><th>处理</th></tr></thead>
       <tbody>
-        <tr><td>中文全文的上限</td><td>ngram=2，单字查不到，排序一般</td><td>查询预处理；第二期接 OpenSearch 和向量；安装说明写明不要改 ngram</td></tr>
-        <tr><td>外部文档权限复杂</td><td>文档级协作者、组织可见性各不相同</td><td>同步存范围键，查询按查看人复核；外部源未授权就跳过</td></tr>
-        <tr><td>外部同步的配额与限流</td><td>飞书/钉钉/Notion 都有调用限制</td><td>定时 + 增量 + 退避；每公司限速；状态可见</td></tr>
-        <tr><td>向量成本与效果</td><td>按 token 计费，效果要用评测集判断</td><td>先内置关键词；向量可选；固定 50 条查询做回归</td></tr>
-        <tr><td>索引量</td><td>块表会持续增长</td><td>MySQL 分区 + 保留期；高基数迁 OpenSearch</td></tr>
-        <tr><td>文件删除/回收站</td><td>索引块与正本要一致</td><td>删除即删块；恢复重新入队；以正本为准</td></tr>
-        <tr><td>共享内核接口</td><td>记忆也要用，接口一变两边返工</td><td>先把 <code>KnowledgeSearch</code> 和 <code>KnowledgeAccess</code> 定稳，再写记忆</td></tr>
+        <tr><td>外部库结果格式不一</td><td>标题、片段、链接、时间字段各家不同</td><td>只要求最小字段集；缺的留空；适配器负责映射，核心不猜</td></tr>
+        <tr><td>权限映射</td><td>对方 ACL 和我们的人员体系对不上</td><td>按人授权；用调用人自己的凭证；未授权跳过并提示，不用服务账号兜底</td></tr>
+        <tr><td>扇出延迟</td><td>外部库慢会拖整体</td><td>每库独立超时、并发；超时只丢这一路并列出</td></tr>
+        <tr><td>结果重复与排序</td><td>同一个文档在多个库出现</td><td>按链接 / ref 去重；RRF 合并；同来源最多 2 条</td></tr>
+        <tr><td>外部配额与费用</td><td>每次查询都调对方接口</td><td>按库限额、超时、每人限额、用量页；不做本地同步兜底</td></tr>
+        <tr><td>中文全文的上限</td><td>内置库 ngram=2，单字查不到</td><td>查询预处理；第二期接 OpenSearch 和向量</td></tr>
+        <tr><td>没有文件树的可发现性</td><td>不点目录后，用户可能不知道怎么找</td><td>搜索优先 + 最近更新 + 结果内管理动作；上传仍从聊天 / 任务进入</td></tr>
+        <tr><td>记忆与知识库的边界</td><td>两边都存文本，容易重复</td><td>记忆事实作为内置来源；检索走同一出口；不复制正文</td></tr>
       </tbody>
     </table></div>
-    <div class="note">待定：解析器覆盖面（扫描件/复杂表格）、切块大小与重叠、RRF 权重、外部文档的同步频率、公司公开文件是否要做。这些都留到实现前评审。</div>
+    <div class="note">待定：LightRAG 适配器先接哪种查询模式（local / global / hybrid）；每人填 Key 的存储与过期提醒；公开无授权库的适用范围；记忆结果在检索页是否单独分组。</div>
   </section>
 
   <footer class="doc-foot">
-    <span>OryxWork 文件存储与知识库 · v0.1</span>
+    <span>OryxWork 知识库与检索 · v0.2</span>
     <span>方案阶段 · 部分已实现 · 记忆见另篇<a href="superagent-memory.html">《Agent 记忆》</a></span>
   </footer>
 </div>

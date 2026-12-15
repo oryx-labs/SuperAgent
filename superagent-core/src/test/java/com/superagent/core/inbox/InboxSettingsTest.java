@@ -30,4 +30,33 @@ class InboxSettingsTest {
         assertThat(InboxSettings.blockedReason(Map.of(), "feishu", "hi")).isNull();
         assertThat(InboxSettings.blockedReason(null, "feishu", "hi")).isNull();
     }
+
+    @Test
+    void anOvernightDoNotDisturbWindowDefersToItsEnd() {
+        Map<String, String> all = Map.of(InboxSettings.DND_START, "22:00", InboxSettings.DND_END, "08:00");
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.Instant night = java.time.ZonedDateTime.of(2026, 11, 5, 23, 0, 0, 0, zone).toInstant();
+
+        assertThat(InboxSettings.inDnd(all, night.atZone(zone))).isTrue();
+        assertThat(InboxSettings.nextAllowed(all, night, zone))
+                .isEqualTo(java.time.ZonedDateTime.of(2026, 11, 6, 8, 0, 0, 0, zone).toInstant());
+
+        java.time.Instant noon = java.time.ZonedDateTime.of(2026, 11, 5, 12, 0, 0, 0, zone).toInstant();
+        assertThat(InboxSettings.inDnd(all, noon.atZone(zone))).isFalse();
+        assertThat(InboxSettings.nextAllowed(all, noon, zone)).isEqualTo(noon);
+    }
+
+    @Test
+    void configuredRulesAreParsedWithDefaults() {
+        assertThat(InboxSettings.urgentWords(Map.of())).contains("紧急");
+        assertThat(InboxSettings.urgentWords(Map.of(InboxSettings.URGENT_WORDS, "生产事故")))
+                .containsExactly("生产事故");
+        assertThat(InboxSettings.importantPeople(Map.of(InboxSettings.IMPORTANT_PEOPLE, "Alice, Bob")))
+                .containsExactly("alice", "bob");
+        assertThat(InboxSettings.actionThreshold(Map.of(InboxSettings.ACTION_THRESHOLD, "0.7"))).isEqualTo(0.7);
+        assertThat(InboxSettings.notifyPerHour(Map.of(InboxSettings.NOTIFY_PER_HOUR, "3"))).isEqualTo(3);
+        assertThat(InboxSettings.autoTaskRisk(Map.of())).contains("发送");
+        assertThat(InboxSettings.autoTaskSources(Map.of(InboxSettings.AUTO_TASK_SOURCES, "Feishu")))
+                .containsExactly("feishu");
+    }
 }

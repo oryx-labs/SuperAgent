@@ -6,12 +6,14 @@ import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.agent.AgentStore;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.error.NotFoundException;
+import com.superagent.api.project.ProjectDto;
 import com.superagent.api.project.ProjectRequests;
 import com.superagent.core.file.WorkFile;
 import com.superagent.core.file.WorkFileKind;
 import com.superagent.core.file.WorkFileStore;
 import com.superagent.core.project.ProjectItemKind;
 import com.superagent.core.project.ProjectMemory;
+import com.superagent.core.project.ProjectMemberRole;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
@@ -108,6 +110,30 @@ class ProjectServiceTest {
         assertThat(service.sharesProject("a1", "bob")).isFalse();
         assertThat(service.visibleThroughProject(ProjectItemKind.FILE, "f1", "bob")).isFalse();
         assertThatThrownBy(() -> service.removeMember(pid, "ada", "ada")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theOwnerMakesReviewersAndOnlyOwnerOrReviewerMayMerge() {
+        String pid = service.create("ada", "发布流程", null).id();
+        service.addMembers(pid, "ada", List.of("bob"));
+        service.setMemberRole(pid, "ada", "bob", ProjectMemberRole.REVIEWER);
+
+        assertThat(service.reviewer(pid, "bob")).isTrue();
+        assertThat(service.canMerge(pid, "bob")).isTrue();
+        assertThat(service.canMerge(pid, "ada")).isTrue();   // the owner
+        assertThat(service.canMerge(pid, "cat")).isFalse();  // not a member at all
+        assertThat(service.get(pid, "ada").members())
+                .filteredOn(m -> m.username().equals("bob"))
+                .extracting(ProjectDto.Member::role).containsExactly("reviewer");
+
+        assertThatThrownBy(() -> service.setMemberRole(pid, "bob", "bob", ProjectMemberRole.REVIEWER))
+                .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.setMemberRole(pid, "ada", "cat", ProjectMemberRole.REVIEWER))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        service.setMemberRole(pid, "ada", "bob", ProjectMemberRole.MEMBER);
+        assertThat(service.reviewer(pid, "bob")).isFalse();
+        assertThat(service.canMerge(pid, "bob")).isFalse();
     }
 
     @Test

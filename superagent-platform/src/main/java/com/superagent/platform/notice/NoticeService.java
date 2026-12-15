@@ -12,7 +12,13 @@ import com.superagent.core.inbox.InboxTodoStore;
 import com.superagent.core.notice.Notice;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.notice.NoticeStore;
+import com.superagent.core.notify.NotificationMessage;
+import com.superagent.core.notify.NotificationPublisher;
+import com.superagent.core.notify.NotificationSeverity;
 import com.superagent.core.settings.SystemSettingStore;
+import com.superagent.core.task.AssigneeType;
+import com.superagent.core.task.HumanTaskState;
+import com.superagent.core.task.MergeState;
 import com.superagent.core.task.Task;
 import com.superagent.core.task.TaskStatus;
 import com.superagent.core.task.TaskStore;
@@ -135,6 +141,20 @@ public class NoticeService {
         return n;
     }
 
+    /**
+     * A heads-up from the notification module, which only knows the interface: one item per key, updated in place.
+     * Kept apart from the event listeners so no module has to depend on the to-do page's event vocabulary.
+     */
+    public void raise(String owner, String key, String title, String body, String actor, String linkType, String linkId) {
+        guard(() -> upsert(owner, key, Notice.Kind.NOTICE, title, body, actor, linkType, linkId));
+    }
+
+    /** The thing behind a key no longer matters: the item leaves the page (kept, like a running task's). */
+    public void settle(String owner, String key) {
+        guard(() -> store.findByKey(owner, key).filter(n -> n.state() == Notice.State.OPEN)
+                .ifPresent(n -> save(n.withState(Notice.State.DONE))));
+    }
+
     // --- events → items. A failure here is logged, never thrown: a to-do item must not break the work it reports on. ---
 
     @EventListener
@@ -216,6 +236,56 @@ public class NoticeService {
         });
     }
 
+    /**
+     * A project task handed to a person: it waits on them until they take it, and a refusal or a block goes back to
+     * whoever asked for the work. Two items, one for each side, each moving with the task's human state.
+     */
+    @EventListener
+    public void onHumanTask(NoticeEvents.HumanTaskChanged e) {
+        guard(() -> {
+            String who = name(e.assigneeId(), "对方");
+            String reason = e.reason() == null || e.reason().isBlank() ? "" : e.reason().strip();
+            String askedBy = name(e.owner(), "负责人");
+            if (e.assigneeId() != null) {
+                String key = "human:" + e.taskId();
+                if ("assigned".equals(e.state())) {
+                    upsertIfChanged(e.assigneeId(), key, Notice.Kind.CONFIRM,
+                            "「" + e.title() + "」派给你了，等你接",
+                            "接了就按任务里的说明做；做不了就拒绝，并说明原因。", askedBy, "task", e.taskId());
+                } else {
+                    hideIfOpen(e.assigneeId(), key); // taken, blocked, finished or turned down: no longer waiting on them
+                }
+            }
+            if (e.owner() == null || e.owner().equals(e.assigneeId())) {
+                return;
+            }
+            String told = "human-told:" + e.taskId();
+            switch (e.state()) {
+                case "rejected" -> upsertIfChanged(e.owner(), told, Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」被 " + who + " 拒绝了",
+                        (reason.isEmpty() ? "" : "原因：" + reason + "。") + "可以换个人派，或调整范围后重新派。",
+                        who, "task", e.taskId());
+                case "blocked" -> upsertIfChanged(e.owner(), told, Notice.Kind.CONFIRM,
+                        "「" + e.title() + "」被 " + who + " 标为阻塞",
+                        (reason.isEmpty() ? "" : "原因：" + reason + "。") + "处理好后请他继续，或改派别人。",
+                        who, "task", e.taskId());
+                case "done" -> upsertIfChanged(e.owner(), told, Notice.Kind.DONE,
+                        "「" + e.title() + "」已完成", reason.isEmpty() ? null : reason, who, "task", e.taskId());
+                default -> hideIfOpen(e.owner(), told); // assigned / accepted: nothing to tell the asker
+            }
+        });
+    }
+
+    /** A delivery that stopped for a person: it waits on them until it is merged or sent back. */
+    @EventListener
+    public void onMergeWaiting(NoticeEvents.TaskMergeWaiting e) {
+        guard(() -> upsertIfChanged(e.owner(), "merge:" + e.taskId(), Notice.Kind.CONFIRM,
+                "「" + e.title() + "」等你合并",
+                (e.where() == null || e.where().isBlank() ? "" : "在 " + e.where() + "，")
+                        + "检查和审查都过了，到任务里合并或退回。",
+                "编码任务", "task", e.taskId()));
+    }
+
     @EventListener
     public void onShared(NoticeEvents.AgentShared e) {
         guard(() -> upsert(e.username(), "shared:" + e.agentId(), Notice.Kind.NOTICE,
@@ -234,6 +304,12 @@ public class NoticeService {
     }
 
     private com.superagent.core.user.UserStore users; // null in tests: no one to tell
+    private NotificationPublisher notify; // null in tests: nothing to send outside
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNotificationPublisher(NotificationPublisher notify) {
+        this.notify = notify;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsers(com.superagent.core.user.UserStore users) {
@@ -288,6 +364,16 @@ public class NoticeService {
         }
     }
 
+    /** What to call someone in an item's text: their display name, else their username, else {@code fallback}. */
+    private String name(String userId, String fallback) {
+        if (userId == null || users == null) {
+            return fallback;
+        }
+        return users.findById(userId)
+                .map(u -> u.displayName() == null || u.displayName().isBlank() ? u.username() : u.displayName())
+                .orElse(fallback);
+    }
+
     private Set<String> admins() {
         Set<String> admins = new LinkedHashSet<>();
         if (users != null) {
@@ -333,7 +419,7 @@ public class NoticeService {
      * chat, the task page) or whose status event was missed no longer waits on the user, so it leaves the list.
      */
     private List<Notice> current(String owner) {
-        return store.list(owner, LIST_LIMIT).stream().map(this::settleIfAnswered)
+        return store.list(owner, LIST_LIMIT).stream().map(this::settleIfAnswered).map(this::settleHuman)
                 .filter(n -> n.kind() != Notice.Kind.TRACK).toList();
     }
 
@@ -341,16 +427,44 @@ public class NoticeService {
         if (n.kind() != Notice.Kind.CONFIRM || n.state() != Notice.State.OPEN || !"task".equals(n.linkType())) {
             return n;
         }
-        TaskStatus status = tasks.findTask(n.linkId()).map(Task::status).orElse(null);
-        if (status == null) {
+        Task task = tasks.findTask(n.linkId()).orElse(null);
+        if (task == null) {
             return n; // can't tell: leave it to the user rather than drop it
         }
-        return switch (status) {
+        if (task.assigneeType() == AssigneeType.USER) {
+            return n; // a person's task: its own states are settled below, its status stays pending until they finish
+        }
+        return switch (task.status()) {
             case NEEDS_CONFIRMATION, ERROR -> n;
             case PENDING, RUNNING, WAITING -> save(n.with(Notice.Kind.TRACK, Notice.State.OPEN, n.title(), null, n.actor()));
             case DONE -> save(n.with(Notice.Kind.DONE, Notice.State.DONE, n.title(), "已完成", n.actor()));
             case STOPPED, DELETED -> save(n.withState(Notice.State.IGNORED));
         };
+    }
+
+    /**
+     * A human task's items, checked against the task: one waits on the person only while it is still theirs to take,
+     * one waits on whoever asked only while it is refused or blocked, and a delivery only while it waits to be merged.
+     * The same events can be missed (a restart, another process's write), so what the task says wins.
+     */
+    private Notice settleHuman(Notice n) {
+        if (n.kind() != Notice.Kind.CONFIRM || n.state() != Notice.State.OPEN || !"task".equals(n.linkType())) {
+            return n;
+        }
+        String key = n.key();
+        boolean mine = key.startsWith("human:");
+        boolean told = key.startsWith("human-told:");
+        if (!mine && !told && !key.startsWith("merge:")) {
+            return n;
+        }
+        Task task = tasks.findTask(n.linkId()).orElse(null);
+        if (task == null) {
+            return n;
+        }
+        boolean waits = mine ? n.owner().equals(task.assigneeUserId()) && task.humanState() == HumanTaskState.ASSIGNED
+                : told ? task.humanState() == HumanTaskState.REJECTED || task.humanState() == HumanTaskState.BLOCKED
+                : task.mergeState() == MergeState.PENDING;
+        return waits ? n : save(n.with(Notice.Kind.TRACK, Notice.State.OPEN, n.title(), null, n.actor()));
     }
 
     /** Who started a task: the agent that created it, the scheduled task, or the secretary. */
@@ -392,7 +506,37 @@ public class NoticeService {
                 .map(n -> n.with(kind, Notice.State.OPEN, title, body, actor))
                 .orElseGet(() -> new Notice(UUID.randomUUID().toString(), owner, key, kind, Notice.State.OPEN, title, body,
                         actor, linkType, linkId, Instant.now(), Instant.now()));
-        return save(next);
+        Notice saved = save(next);
+        // The item itself stays here; the notification module may also send it to the company's channels. Keys the
+        // notification module raises (notify:…) and quota (already published there) are left out so nothing doubles.
+        if (notify != null && kind != Notice.Kind.TRACK && !key.startsWith("notify:") && !key.startsWith("quota:")) {
+            notify.publish(NotificationMessage.notice("notice",
+                            kind == Notice.Kind.CONFIRM ? NotificationSeverity.MINOR : NotificationSeverity.INFO,
+                            title, body, "notice:" + owner + ":" + key + ":" + kind.name())
+                    .withRecipient(owner).withInapp(false));
+        }
+        return saved;
+    }
+
+    /**
+     * As {@link #upsert}, but leaves an item the user already settled alone while it still says the same thing: the
+     * sources that report a state over and over (a task still waiting on its person) must not reopen it every time.
+     */
+    private Notice upsertIfChanged(String owner, String key, Notice.Kind kind, String title, String body, String actor,
+                                   String linkType, String linkId) {
+        Optional<Notice> existing = store.findByKey(owner, key);
+        if (existing.isPresent() && existing.get().kind() == kind
+                && Objects.equals(existing.get().title(), title) && Objects.equals(existing.get().body(), body)
+                && Objects.equals(existing.get().actor(), actor)) {
+            return existing.get();
+        }
+        return upsert(owner, key, kind, title, body, actor, linkType, linkId);
+    }
+
+    /** The thing this item is about no longer waits anyway: it leaves the list (kept, like a running task's). */
+    private void hideIfOpen(String owner, String key) {
+        store.findByKey(owner, key).filter(n -> n.state() == Notice.State.OPEN)
+                .ifPresent(n -> save(n.with(Notice.Kind.TRACK, Notice.State.OPEN, n.title(), null, n.actor())));
     }
 
     private Notice save(Notice n) {

@@ -74,5 +74,17 @@ public record TaskDto(
          * Every requirement the task serves, in the order they were linked: prefix fields above take the first.
          * Detail only (empty in lists), like {@code requirementTitle}.
          */
-        java.util.List<RequirementRef> requirements) {
+        java.util.List<RequirementRef> requirements,
+        /** agent or user. */
+        String assigneeType,
+        String assigneeUserId,
+        /** assigned / accepted / blocked / done / rejected; null for agent tasks. */
+        String humanState,
+        /** none / pending / merged / rejected. */
+        String mergeState,
+        String mergedBy,
+        Instant mergedAt,
+        String mergeNote,
+        /** The project it belongs to (for assigning it to a person), or null. */
+        String projectId) {
 }

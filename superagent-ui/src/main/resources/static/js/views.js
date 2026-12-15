@@ -21,6 +21,7 @@ const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
 const placeholderPane = document.querySelector('[data-pane="placeholder"]');
 const automationPane = document.querySelector('[data-pane="automation"]');
 const analyticsPane = document.querySelector('[data-pane="analytics"]');
+const observabilityPane = document.querySelector('[data-pane="observability"]');
 const placeholderText = document.getElementById("placeholderText");
 const placeholderLabels = {
   automation: "placeholder.automation",
@@ -33,13 +34,13 @@ let modelDetailId = null;
 // View state lives in the URL hash (#tasks, #connectors, …) so a refresh or
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
-const KNOWN_VIEWS = new Set(["todo", "chat", "files", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
+const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
   "users", "org", "settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "analytics", "usage",
-  "company-usage", "audit", "computers", "model-prices", "api-keys", "proxy-confirm"]);
+  "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
-const WORKSPACE_VIEWS = new Set(["files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "analytics",
-  "company-usage", "audit", "models", "model-prices", "users", "org", "api-keys"]);
+const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
+const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "knowledge-bases", "workers", "analytics",
+  "company-usage", "audit", "observability", "models", "model-prices", "users", "org", "api-keys"]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -64,7 +65,13 @@ function setDetailHash(view, id) {
 }
 
 function initialView() {
-  const { view } = hashState();
+  const { view, detail } = hashState();
+  if (view === "files") {
+    // Files is found through the Knowledge search now (the folder page stays only for a project's "manage files");
+    // an old file link opens that file there.
+    setDetailHash("knowledge", detail);
+    return "knowledge";
+  }
   if (!KNOWN_VIEWS.has(view)) return DEFAULT_VIEW;
   if (ADMIN_VIEWS.has(view) && !isAdmin && view !== "audit") return DEFAULT_VIEW; // a member may read their own audit
   return view;
@@ -134,15 +141,21 @@ function setView(view) {
   const isSkills = view === "skills";
   const isProjects = view === "projects";
   const isAnalytics = view === "analytics";
+  const isObservability = view === "observability";
   const isUsage = view === "usage" || view === "company-usage"; // one page: mine, or (admins) the company's
   const isAudit = view === "audit";
   const isTodo = view === "todo";
   const isFiles = view === "files";
+  const isKnowledge = view === "knowledge";
+  const isKnowledgeBases = view === "knowledge-bases";
   todoPane.hidden = !isTodo;
   filesPane.hidden = !isFiles;
+  knPane.hidden = !isKnowledge;
+  kbaPane.hidden = !isKnowledgeBases;
   if (!flel.drawer.hidden) closeFile(); // a preview belongs to the page it was opened from
   chatPanes.forEach(p => { p.hidden = !isChat; });
   analyticsPane.hidden = !isAnalytics;
+  if (observabilityPane) observabilityPane.hidden = !isObservability;
   document.querySelector('[data-pane="usage"]').hidden = !isUsage;
   document.querySelector('[data-pane="audit"]').hidden = !isAudit;
   automationPane.hidden = !isAutomation;
@@ -177,7 +190,7 @@ function setView(view) {
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
     || isSettings || isReqSource || isLoginConfig || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isAnalytics || isTodo || isFiles || isUsage || isAudit || isWorkers || isComputers || isApiKeys;
+    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isComputers || isApiKeys;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
   if (isConnectors) loadConnectors().then(() => {
@@ -204,11 +217,14 @@ function setView(view) {
   if (isIntegrations) loadIntegrations();
   if (isOfficeSuites && typeof loadOfficeSuites === "function") loadOfficeSuites();
   if (isFileStorage) loadFileStorage();
+  if (isKnowledge) loadKnowledge().then(() => { if (pendingDetail) openFile(pendingDetail); });
+  if (isKnowledgeBases) loadKnowledgeBases();
   if (isWorkers) loadWorkers();
   if (isComputers) loadMyComputers();
   if (isSkills) loadSkills().then(() => { if (pendingDetail) openSkillDrawer(pendingDetail); });
   if (isProjects) loadProjects().then(() => { if (pendingDetail) openProjectById(pendingDetail); });
   if (isAnalytics) loadAnalytics();
+  if (isObservability && typeof loadObservability === "function") loadObservability();
   if (isUsage) { usScope = view === "company-usage" ? "all" : "me"; loadUsage(); }
   if (isAudit) { renderAuditChrome(); loadAudit(); }
   if (isTodo) loadTodos();
@@ -230,9 +246,9 @@ function setView(view) {
   if (isModels) {
     showModelList();
     startModelPolling();
-    if (pendingDetail) openModelDetail(pendingDetail);
+    if (pendingDetail) openProviderDetail(pendingDetail);
   } else { stopModelPolling(); }
-  if (isModelPrices) mpLoad().then(() => { if (pendingDetail) openModelDetailById(pendingDetail); });
+  if (isModelPrices) mpLoad().then(() => { if (pendingDetail) openPriceDetailById(pendingDetail); });
 }
 
 // The admin sidebar folds down to a narrow strip (open by default); the choice is remembered on this browser.
