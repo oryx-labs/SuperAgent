@@ -695,6 +695,21 @@ function pickedChatEffort() {
   return pickedEffortFor(activeAgent) || null;
 }
 
+// Typing to an agent that runs on one's own computer: its CLI starts now, so the message doesn't wait for it to start
+// (seconds for Qoder). At most once a minute per agent; the server starts nothing where the turn would go otherwise.
+let prewarmed = { agent: null, at: 0 };
+el.input.addEventListener("input", () => {
+  if (!activeAgentId || !el.input.value.trim()) return;
+  if (typeof runOnNow !== "undefined" && runOnNow !== "my_computer") return;
+  const now = Date.now();
+  if (prewarmed.agent === activeAgentId && now - prewarmed.at < 60000) return;
+  prewarmed = { agent: activeAgentId, at: now };
+  fetch("/api/v1/agents/" + encodeURIComponent(activeAgentId) + "/prewarm", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: pickedChatModel(), effort: pickedChatEffort() }),
+  }).catch(() => { /* only a head start */ });
+});
+
 function renderEffort() {
   const m = shownChatModel(activeAgent);
   const levels = (m && m.efforts) || [];

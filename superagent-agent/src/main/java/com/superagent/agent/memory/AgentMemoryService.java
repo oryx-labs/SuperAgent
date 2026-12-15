@@ -169,6 +169,32 @@ public class AgentMemoryService {
         return parts.isEmpty() ? null : String.join("\n\n", parts);
     }
 
+    /**
+     * What was said in the agent's conversation, in its other sessions, since {@code session}'s last turn: the part its
+     * CLI never saw. A shared agent's members each go on in a session on their own computer, so when one comes back the
+     * others' exchanges in between ride along with their message. Null when there were none.
+     */
+    public String missedSince(ChatSession session, java.util.function.Function<String, String> nameOf) {
+        if (session.agentId() == null || session.updatedAt() == null) {
+            return null;
+        }
+        Instant since = session.updatedAt();
+        List<ChatMessage> missed = chats.listSessionsByAgent(session.agentId()).stream()
+                .filter(s -> s.status() != SessionStatus.DELETED && !s.id().equals(session.id())
+                        && s.updatedAt() != null && s.updatedAt().isAfter(since))
+                .flatMap(s -> chats.listMessages(s.id()).stream())
+                .filter(m -> m.createdAt().isAfter(since))
+                .sorted(Comparator.comparing(ChatMessage::createdAt))
+                // Several people speak here: each message says who.
+                .map(m -> m.author() == null || m.content() == null ? m : new ChatMessage(m.id(), m.sessionId(), m.role(),
+                        "[" + nameOf.apply(m.author()) + "]：" + m.content(), m.createdAt(), m.author()))
+                .toList();
+        String transcript = missed.isEmpty() ? "" : AgentMemoryRules.carryOver(missed, zone, recentMessages);
+        return transcript.isBlank() ? null
+                : "## 你上次回复之后，这段对话里还有这些往来（原文，从早到晚；它们跑在别人的会话里，你还没看到）\n"
+                        + transcript + "\n\n## 现在这条消息\n";
+    }
+
     /** Small startup context for interactive chats; full history/files remain available through scoped tools. */
     public String chatContext(Agent agent, Collection<String> exclude) {
         String remembered = chatMemory(agent);

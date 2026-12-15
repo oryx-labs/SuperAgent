@@ -124,6 +124,22 @@ class TokenUsageServiceTest {
      * a company that says those accounts are the employees' own keeps their tokens and puts no money on them.
      */
     @Test
+    void qoderCreditsArePricedAtTheCompanysCreditPrice() {
+        String used = "[{\"model\":\"auto\",\"input\":0,\"cacheRead\":0,\"cacheWrite\":0,\"cacheWrite1h\":0,"
+                + "\"output\":0,\"reasoning\":0,\"credits\":3.6}]";
+        UsageContext run = new UsageContext("cy", UsageContext.SOURCE_CHAT, null, null, "s1", "qoder").onLocalAccount();
+        assertThat(service.record(run, used)).as("no price set: credits kept, no amount").isNull();
+
+        com.superagent.platform.settings.SettingsService settings = mock(com.superagent.platform.settings.SettingsService.class);
+        when(settings.cnyExchangeRate()).thenReturn(new java.math.BigDecimal("7.2"));
+        when(settings.qoderCreditPriceCny()).thenReturn(Optional.of(new java.math.BigDecimal("0.2")));
+        service.setSettings(settings);
+        assertThat(service.record(run, used)).as("3.6 credits × ¥0.2 = ¥0.72 = $0.1").isCloseTo(0.1, within(1e-9));
+        assertThat(rows).extracting(UsageRecord::credits).containsExactly(3.6, 3.6);
+        assertThat(rows).extracting(UsageRecord::model).containsOnly("auto");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void aRunOnAComputersOwnSignInIsTheCompanysUnlessItSaysOtherwise() {
         when(prices.price("Qwen4-Max")).thenReturn(Optional.of(new ModelPriceService.Price(1, 5, null, null, "qwen")));

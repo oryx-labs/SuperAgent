@@ -80,6 +80,14 @@ public class ChatController {
                 auth == null ? null : auth.getName(), request.model(), request.effort());
     }
 
+    /** The sender is typing to this agent: its CLI starts now, so the message doesn't wait for it (see ChatService#prewarm). */
+    @PostMapping(ApiPaths.AGENTS + "/{id}/prewarm")
+    public ApiResponse<Boolean> prewarm(@PathVariable String id, @RequestBody(required = false) com.superagent.api.chat.PrewarmRequest request,
+                                        Authentication auth) {
+        com.superagent.api.chat.PrewarmRequest r = request == null ? new com.superagent.api.chat.PrewarmRequest(null, null) : request;
+        return ApiResponse.ok(chatService.prewarm(id, auth.getName(), r.model(), r.effort()));
+    }
+
     @GetMapping(ApiPaths.SESSIONS + "/{id}/messages/{messageId}/images/{index}")
     public ResponseEntity<byte[]> image(@PathVariable String id, @PathVariable String messageId,
                                         @PathVariable int index, Authentication auth) {

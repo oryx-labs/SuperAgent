@@ -224,14 +224,14 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
                 continue;
             }
             // On an employee's own account their plan prices it (Qoder in its own credits): tokens only, no estimate.
-            Double usd = theirs ? null : cost(u);
+            Double usd = theirs ? null : u.credits() != null ? creditCost(u.credits()) : cost(u);
             // The run's tools and time go on its first model only, so adding records up counts them once.
             store.save(new UsageRecord(UUID.randomUUID().toString(), now, context.user(), context.source(),
                     context.agentId(), context.taskId(), context.sessionId(), context.cli(), u.model(), u.input(),
                     u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(), u.output(), u.reasoning(), u.contextTokens(), usd,
                     theirs ? null : u.cliCostUsd(), context.messageId(), project, context.step(), u.requests(),
                     first ? stats.toolCalls() : 0, first ? stats.durationMs() : 0, stats.outcome(), context.runId(),
-                    theirs ? UsageRecord.LOCAL : usd == null ? UsageRecord.UNPRICED : null));
+                    theirs ? UsageRecord.LOCAL : usd == null ? UsageRecord.UNPRICED : null, u.credits()));
             first = false;
             if (usd != null) {
                 total = (total == null ? 0 : total) + usd;
@@ -265,6 +265,15 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         store.save(new UsageRecord(UUID.randomUUID().toString(), Instant.now(), context.user(), context.source(),
                 context.agentId(), context.taskId(), context.sessionId(), context.cli(), model, 0, 0, 0, 0, 0, 0, 0, usd,
                 null, null, projectOf(context), null, 0, 0, 0, null, context.runId()));
+    }
+
+    /** USD for credits at the company's Qoder credit price (kept in CNY); null until one is set. */
+    Double creditCost(double credits) {
+        if (settings == null) {
+            return null;
+        }
+        return settings.qoderCreditPriceCny()
+                .map(cny -> credits * cny.doubleValue() / settings.cnyExchangeRate().doubleValue()).orElse(null);
     }
 
     /** USD by list price; null when the model has none. */
@@ -379,7 +388,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         java.time.format.DateTimeFormatter at = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(zone);
         StringBuilder csv = new StringBuilder("\uFEFFtime,person,use,agent,task,project,step,cli,model,input,cache_read,"
                 + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
-                + "outcome,message_id,task_id\n");
+                + "outcome,message_id,task_id,credits\n");
         for (UsageRecord r : store.between(user, from, to)) {
             if (UsageContext.SOURCE_GATEWAY.equals(r.source())) {
                 continue; // shadow rows stay in the store for recon; ordinary CSV matches the usage page
@@ -392,7 +401,8 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
                     r.agentId() == null ? "" : agentNames.getOrDefault(r.agentId(), r.agentId()), title, project,
                     nz(r.step()), nz(r.cli()), nz(r.model()), r.input(), r.cacheRead(), r.cacheWrite(), r.output(), r.reasoning(),
                     r.total(), r.costUsd() == null ? "" : r.costUsd(), r.cliCostUsd() == null ? "" : r.cliCostUsd(), r.requests(),
-                    r.toolCalls(), r.contextTokens(), r.durationMs() / 1000, nz(r.outcome()), nz(r.messageId()), nz(r.taskId()));
+                    r.toolCalls(), r.contextTokens(), r.durationMs() / 1000, nz(r.outcome()), nz(r.messageId()), nz(r.taskId()),
+                    r.credits() == null ? "" : r.credits());
             csv.append(cells.stream().map(c -> csvCell(String.valueOf(c))).collect(java.util.stream.Collectors.joining(","))).append('\n');
         }
         return csv.toString();

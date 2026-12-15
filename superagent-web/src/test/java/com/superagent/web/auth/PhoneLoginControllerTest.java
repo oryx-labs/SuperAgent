@@ -104,7 +104,8 @@ class PhoneLoginControllerTest {
             SettingsController.class,
             UserController.class,
             UserIdentityService.class,
-            AppUserDetailsService.class
+            AppUserDetailsService.class,
+            SessionService.class
     })
     static class TestApp {
 
@@ -795,6 +796,48 @@ class PhoneLoginControllerTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("data");
         assertThat(opts2.get("passwordEnabled").asBoolean()).isFalse();
         assertThat(opts2.get("phoneEnabled").asBoolean()).isTrue();
+    }
+
+    /** A company's owner signs in as its admin, and stays signed in: what it was given is what it still holds. */
+    @Test
+    void theOwnerSignsInAsAnAdminAndStaysSignedIn() throws Exception {
+        String org = "owned-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        Instant now = Instant.now();
+        companies.save(new Company(org, "Owned Corp", true, null, now, now).withOwner("u-owner"));
+        TenantContext.run(org, () -> users.save(new User("u-owner", "owner", "Olivia Owner", Set.of("USER"),
+                true, encoder.encode("OwnerPass123!"), null, null, UserSource.LOCAL, now, now, false)));
+
+        MockHttpSession session = passwordLogin(org, "owner", "OwnerPass123!");
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(get("/api/v1/settings/login").session(session)).andExpect(status().isOk());
+        }
+    }
+
+    /** The owner takes an admin's role away: that admin's session ends at once, and signing in again gives what's left. */
+    @Test
+    void aDemotedAdminIsSignedOutAtOnce() throws Exception {
+        String org = "owned-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        Instant now = Instant.now();
+        companies.save(new Company(org, "Owned Corp", true, null, now, now).withOwner("u-owner"));
+        TenantContext.run(org, () -> {
+            users.save(new User("u-owner", "owner", "Olivia Owner", Set.of("ADMIN"),
+                    true, encoder.encode("OwnerPass123!"), null, null, UserSource.LOCAL, now, now, false));
+            users.save(new User("u-second", "second", "Sam Second", Set.of("ADMIN"),
+                    true, encoder.encode("SecondPass123!"), null, null, UserSource.LOCAL, now, now, false));
+        });
+        MockHttpSession owner = passwordLogin(org, "owner", "OwnerPass123!");
+        MockHttpSession second = passwordLogin(org, "second", "SecondPass123!");
+        mvc.perform(get("/api/v1/settings/login").session(second)).andExpect(status().isOk());
+
+        mvc.perform(put("/api/v1/users/u-second").session(owner)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roles\":[\"USER\"]}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/settings/login").session(second)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/settings/login").session(passwordLogin(org, "second", "SecondPass123!")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/settings/login").session(owner)).andExpect(status().isOk());
     }
 
     private MockHttpSession passwordLogin(String org, String username, String password) throws Exception {

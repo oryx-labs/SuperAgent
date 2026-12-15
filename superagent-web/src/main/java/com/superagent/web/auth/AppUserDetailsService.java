@@ -7,7 +7,6 @@ import com.superagent.core.verification.LoginPolicy;
 import com.superagent.platform.tenant.CompanyService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.authentication.LockedException;
@@ -71,9 +70,7 @@ public class AppUserDetailsService implements UserDetailsService {
             // non-local account (phone / SSO / WeChat): cannot sign in with a password
             throw new UsernameNotFoundException("User has no password login: " + username);
         }
-        boolean owner = companies.isOwner(company, u.id());
-        return new TenantUser(u.id(), company, u.username(), u.passwordHash(), u.enabled(),
-                AuthorityUtils.createAuthorityList(authorities(u.roles(), owner)));
+        return TenantUser.of(u, company, companies);
     }
 
     /** Maps bare role names to Spring authorities, always including ROLE_USER. */

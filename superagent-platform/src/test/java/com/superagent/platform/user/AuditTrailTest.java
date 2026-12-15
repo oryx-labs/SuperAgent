@@ -31,6 +31,7 @@ class AuditTrailTest {
 
     private final Map<String, User> users = new LinkedHashMap<>();
     private final List<String> actions = new ArrayList<>();
+    private final List<Object> published = new ArrayList<>();
     private final AuditRecorder recorder =
             (actor, action, targetType, targetId, targetName, detail) -> actions.add(action);
     private final UserService service = new UserService(new FakeUsers(), new BCryptPasswordEncoder(4),
@@ -43,6 +44,7 @@ class AuditTrailTest {
         users.put("admin", new User("admin", "admin", "Admin", Set.of("ADMIN"), true, null, null, null,
                 UserSource.LOCAL, Instant.now(), Instant.now()));
         service.setAudit(recorder);
+        service.setEvents(published::add);
     }
 
     @AfterEach
@@ -62,6 +64,9 @@ class AuditTrailTest {
 
         assertThat(actions).containsExactly("user.create", "user.roles", "user.disable", "user.password.reset",
                 "user.delete");
+        assertThat(published).filteredOn(com.superagent.core.user.RolesChanged.class::isInstance)
+                .as("only the change of roles ends their sessions for it")
+                .containsExactly(new com.superagent.core.user.RolesChanged("acme", bob.id()));
     }
 
     private final class FakeUsers implements UserStore {

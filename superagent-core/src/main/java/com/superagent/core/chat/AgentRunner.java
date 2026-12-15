@@ -51,4 +51,15 @@ public interface AgentRunner {
     default void runChat(AgentRunRequest request, AgentEventSink sink, Cancellation cancellation) {
         run(request, sink, cancellation);
     }
+
+    /**
+     * Starts the CLI a conversation's next turn will run on, before that turn is sent, so it is already up when the
+     * message comes. {@code request} is that turn's, with no prompt yet; {@code release} is called once the CLI no
+     * longer needs what was opened for it (its turn has begun, or it was not started or is gone). False when this
+     * runner keeps no CLI running between turns, or nothing was started.
+     */
+    default boolean prewarmChat(AgentRunRequest request, Runnable release) {
+        release.run();
+        return false;
+    }
 }

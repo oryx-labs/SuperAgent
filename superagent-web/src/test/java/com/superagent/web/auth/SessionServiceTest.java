@@ -54,6 +54,13 @@ class SessionServiceTest {
     }
 
     @Test
+    void aChangeOfRolesSignsOutEveryDevice() {
+        service.onRolesChanged(new com.superagent.core.user.RolesChanged("acme", "u1"));
+        assertThat(registry.getSessionInformation("s1").isExpired()).isTrue();
+        assertThat(registry.getSessionInformation("s2").isExpired()).isTrue();
+    }
+
+    @Test
     void aPasswordChangeSignsOutEveryDevice() {
         service.onPasswordChanged(new PasswordChanged("acme", "u1"));
         assertThat(registry.getSessionInformation("s1").isExpired()).isTrue();

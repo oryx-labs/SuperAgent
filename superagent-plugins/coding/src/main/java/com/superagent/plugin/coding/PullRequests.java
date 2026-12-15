@@ -47,7 +47,11 @@ final class PullRequests {
         return u.getScheme().toLowerCase(java.util.Locale.ROOT) + "://" + u.getHost().toLowerCase(java.util.Locale.ROOT) + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
-    /** Returns the request's address; {@code connector} is what {@link #connectorFor} allowed for this remote. */
+    /**
+     * Returns the request's address; {@code connector} is what {@link #connectorFor} allowed for this remote. One already
+     * open from this branch into {@code base} is the one returned: a delivery whose answer never came back (the network,
+     * a restart) is run again, and the request it opened then must not make this one fail.
+     */
     String open(String connector, String repo, String token, String branch, String base, String title, String body)
             throws IOException {
         String path = Workspace.path(repo);
@@ -56,6 +60,13 @@ final class PullRequests {
     }
 
     private String github(String path, String token, String branch, String base, String title, String body) throws IOException {
+        String owner = path.substring(0, path.indexOf('/'));
+        JsonNode open = send(HttpRequest.newBuilder(URI.create("https://api.github.com/repos/" + path + "/pulls?state=open&head="
+                        + query(owner + ":" + branch) + "&base=" + query(base)))
+                .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json").GET().build());
+        if (open.isArray() && !open.isEmpty()) {
+            return open.get(0).path("html_url").asText();
+        }
         String payload = json.writeValueAsString(Map.of("title", title, "head", branch, "base", base, "body", body));
         JsonNode r = send(HttpRequest.newBuilder(URI.create("https://api.github.com/repos/" + path + "/pulls"))
                 .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json")
@@ -66,6 +77,12 @@ final class PullRequests {
     private String gitlab(String site, String path, String token, String branch, String base, String title, String body)
             throws IOException {
         String project = URLEncoder.encode(path, StandardCharsets.UTF_8);
+        JsonNode open = send(HttpRequest.newBuilder(URI.create(site + "/api/v4/projects/" + project
+                        + "/merge_requests?state=opened&source_branch=" + query(branch) + "&target_branch=" + query(base)))
+                .header("PRIVATE-TOKEN", token).GET().build());
+        if (open.isArray() && !open.isEmpty()) {
+            return open.get(0).path("web_url").asText();
+        }
         String payload = json.writeValueAsString(Map.of("title", title, "source_branch", branch, "target_branch", base,
                 "description", body, "remove_source_branch", true));
         JsonNode r = send(HttpRequest.newBuilder(URI.create(site + "/api/v4/projects/" + project + "/merge_requests"))
@@ -130,6 +147,10 @@ final class PullRequests {
             Thread.currentThread().interrupt();
             return -1;
         }
+    }
+
+    private static String query(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private JsonNode send(HttpRequest request) throws IOException {

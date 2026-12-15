@@ -37,7 +37,7 @@ public final class Tokens {
             return usage;
         }
         return usage.stream().map(u -> new TokenUsage(u.model(), u.input(), u.cacheRead(), u.cacheWrite(),
-                u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd(), contextTokens)).toList();
+                u.cacheWrite1h(), u.output(), u.reasoning(), u.cliCostUsd(), contextTokens, u.requests(), u.credits())).toList();
     }
 
     /**
@@ -51,7 +51,7 @@ public final class Tokens {
         int all = byModel.values().stream().mapToInt(Integer::intValue).sum();
         return usage.stream().map(u -> new TokenUsage(u.model(), u.input(), u.cacheRead(), u.cacheWrite(), u.cacheWrite1h(),
                 u.output(), u.reasoning(), u.cliCostUsd(), u.contextTokens(),
-                usage.size() == 1 ? all : byModel.getOrDefault(u.model(), 0))).toList();
+                usage.size() == 1 ? all : byModel.getOrDefault(u.model(), 0), u.credits())).toList();
     }
 
     public static List<TokenUsage> parse(String json) {

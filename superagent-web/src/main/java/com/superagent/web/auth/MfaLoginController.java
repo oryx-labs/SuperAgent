@@ -17,8 +17,6 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.session.SessionRegistry;
@@ -30,7 +28,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -176,11 +173,7 @@ public class MfaLoginController {
 
     private void signIn(HttpServletRequest request, HttpServletResponse response, HttpSession session,
                         MfaChallenges.Pending pending, User user) {
-        boolean owner = companies.isOwner(pending.companyId(), user.id());
-        List<GrantedAuthority> authorities = AuthorityUtils.createAuthorityList(
-                AppUserDetailsService.authorities(user.roles(), owner));
-        TenantUser principal = new TenantUser(user.id(), pending.companyId(), user.username(),
-                user.passwordHash() == null ? "" : user.passwordHash(), user.enabled(), authorities);
+        TenantUser principal = TenantUser.of(user, pending.companyId(), companies);
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();

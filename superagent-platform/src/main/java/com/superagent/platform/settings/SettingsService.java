@@ -31,6 +31,7 @@ public class SettingsService {
     public static final int DEFAULT_CHAT_TURN_MAX_TOOL_CALLS = 0;
     static final String DISPLAY_CURRENCY = "usage.display-currency";
     static final String CNY_RATE = "usage.cny-rate";
+    static final String QODER_CREDIT_CNY = "usage.qoder-credit-cny";
     public static final String USD = "USD", CNY = "CNY";
     public static final java.math.BigDecimal DEFAULT_CNY_RATE = new java.math.BigDecimal("7.2");
 
@@ -78,7 +79,7 @@ public class SettingsService {
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
                 !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
                 number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA),
-                currency(all), cnyRate(all));
+                currency(all), cnyRate(all), positive(all.get(QODER_CREDIT_CNY)));
     }
 
     /** The currency usage amounts are shown in: USD (the default) or CNY. */
@@ -89,6 +90,27 @@ public class SettingsService {
     /** CNY per USD, for showing amounts in CNY. */
     public java.math.BigDecimal cnyExchangeRate() {
         return cnyRate(store.all());
+    }
+
+    /** CNY one Qoder credit costs the company; empty until an admin sets it. */
+    public java.util.Optional<java.math.BigDecimal> qoderCreditPriceCny() {
+        return java.util.Optional.ofNullable(positive(store.all().get(QODER_CREDIT_CNY)));
+    }
+
+    private static java.math.BigDecimal positive(String saved) {
+        try {
+            java.math.BigDecimal v = trimToNull(saved) == null ? null : new java.math.BigDecimal(saved.strip());
+            return v == null || v.signum() <= 0 ? null : v;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String requireCreditPrice(java.math.BigDecimal value) {
+        if (value.signum() < 0 || value.compareTo(new java.math.BigDecimal("1000")) > 0) {
+            throw new IllegalArgumentException("Qoder 积分单价要在 0 到 1000 元之间（0 表示不设）");
+        }
+        return value.signum() == 0 ? null : value.setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private static String currency(Map<String, String> all) {
@@ -161,6 +183,7 @@ public class SettingsService {
         String shortName = name(request.companyShortName(), 20);
         String currency = request.displayCurrency() == null ? null : requireCurrency(request.displayCurrency());
         java.math.BigDecimal rate = request.cnyExchangeRate() == null ? null : requireRate(request.cnyExchangeRate());
+        String creditPrice = request.qoderCreditPriceCny() == null ? null : requireCreditPrice(request.qoderCreditPriceCny());
 
         store.put(AGENT_DEFAULT_MODEL, model);
         if (request.companyName() != null) {
@@ -199,12 +222,15 @@ public class SettingsService {
         if (rate != null) {
             store.put(CNY_RATE, rate.toPlainString());
         }
+        if (request.qoderCreditPriceCny() != null) {
+            store.put(QODER_CREDIT_CNY, creditPrice); // 0 clears it
+        }
         if (request.codebuddyInternetEnvironment() != null) {
             store.put(CODEBUDDY_INTERNET_ENV, requireCodebuddyInternetEnvironment(request.codebuddyInternetEnvironment()));
         }
         diff(actor, "company", before, AGENT_DEFAULT_MODEL, COMPANY_NAME, COMPANY_SHORT_NAME, BACKUP_MODELS,
                 TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CHAT_TURN_MAX_TOOL_CALLS,
-                DOC_STYLE_ON, DOC_STYLE_SKILL, DISPLAY_CURRENCY, CNY_RATE, CODEBUDDY_INTERNET_ENV);
+                DOC_STYLE_ON, DOC_STYLE_SKILL, DISPLAY_CURRENCY, CNY_RATE, QODER_CREDIT_CNY, CODEBUDDY_INTERNET_ENV);
         return get();
     }
 

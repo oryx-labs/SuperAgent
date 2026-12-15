@@ -151,6 +151,22 @@ class SettingsServiceTest {
         assertThat(service.displayCurrency()).isEqualTo("CNY");
     }
 
+    @Test
+    void theQoderCreditPriceIsKeptUntilClearedWithZero() {
+        assertThat(service.qoderCreditPriceCny()).isEmpty();
+        service.update("admin", creditPrice(new java.math.BigDecimal("0.15")));
+        assertThat(service.get().qoderCreditPriceCny()).isEqualByComparingTo("0.15");
+        service.update("admin", new SystemSettingsDto("claude-opus-5-5", null, null)); // left out: kept
+        assertThat(service.qoderCreditPriceCny()).hasValueSatisfying(v -> assertThat(v).isEqualByComparingTo("0.15"));
+        assertThatThrownBy(() -> service.update("admin", creditPrice(new java.math.BigDecimal("-1")))).hasMessageContaining("积分单价");
+        service.update("admin", creditPrice(java.math.BigDecimal.ZERO));
+        assertThat(service.get().qoderCreditPriceCny()).isNull();
+    }
+
+    private static SystemSettingsDto creditPrice(java.math.BigDecimal cny) {
+        return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, cny);
+    }
+
     private static SystemSettingsDto currency(String code, java.math.BigDecimal rate) {
         return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, code, rate);
     }

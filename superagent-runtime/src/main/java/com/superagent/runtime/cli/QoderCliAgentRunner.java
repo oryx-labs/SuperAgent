@@ -153,6 +153,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
         ClaudeStreamParser claude = new ClaudeStreamParser();
         return new LineParser() {
             private JsonNode usage;
+            private JsonNode modelUsage;
 
             @Override
             public List<Line> parse(String line) {
@@ -161,6 +162,7 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
                         JsonNode root = JSON.readTree(line);
                         if ("result".equals(root.path("type").asText()) && root.path("usage").isObject()) {
                             usage = root.path("usage");
+                            modelUsage = root.path("modelUsage").isObject() ? root.path("modelUsage") : null;
                         }
                     } catch (Exception ignored) {
                         // not JSON: the Claude parser skips it too
@@ -169,13 +171,29 @@ public class QoderCliAgentRunner extends JsonLineCliRunner {
                 return claude.parse(line).map(e -> List.of(new Line(e.type(), e.payload()))).orElse(List.of());
             }
 
+            /**
+             * The CN CLI bills in credits and reports its tokens as 0: its result names each model it ran on (the
+             * model it really used, e.g. "auto", not the one asked for) with that model's credits.
+             */
             @Override
             public List<com.superagent.core.usage.TokenUsage> tokens(String model) {
+                if (modelUsage != null && modelUsage.size() > 0) {
+                    List<com.superagent.core.usage.TokenUsage> out = new java.util.ArrayList<>();
+                    modelUsage.properties().forEach(e -> out.add(byModel(e.getKey(), e.getValue())));
+                    return out;
+                }
                 return usage == null ? List.of()
                         : List.of(new com.superagent.core.usage.TokenUsage(model, Tokens.n(usage, "input_tokens"),
                                 Tokens.n(usage, "cache_read_input_tokens"), Tokens.n(usage, "cache_creation_input_tokens"),
                                 0, Tokens.n(usage, "output_tokens"), 0, null));
             }
         };
+    }
+
+    static com.superagent.core.usage.TokenUsage byModel(String model, JsonNode m) {
+        JsonNode c = m.path("credits");
+        return new com.superagent.core.usage.TokenUsage(model, Tokens.n(m, "inputTokens"), Tokens.n(m, "cacheReadInputTokens"),
+                Tokens.n(m, "cacheCreationInputTokens"), 0, Tokens.n(m, "outputTokens"), 0, null, 0, 0,
+                c.isNumber() && c.asDouble() > 0 ? c.asDouble() : null);
     }
 }

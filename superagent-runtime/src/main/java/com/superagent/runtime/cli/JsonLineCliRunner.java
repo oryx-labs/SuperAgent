@@ -117,6 +117,16 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
     }
 
     @Override
+    public boolean prewarmChat(AgentRunRequest request, Runnable release) {
+        StreamJsonKeptSessions k = streamKept;
+        if (k != null && precondition(request) == null && k.prewarm(request, release)) {
+            return true;
+        }
+        release.run();
+        return false;
+    }
+
+    @Override
     public int closeIdle(String worker) {
         AcpKeptSessions k = kept;
         StreamJsonKeptSessions s = streamKept;

@@ -21,8 +21,12 @@ public final class WorkerLink implements Channel.Receiver {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WorkerLink.class);
 
-    /** How long a start may go unanswered before it counts as never run (the dispatch rule). */
-    static final Duration START_ANSWER = Duration.ofSeconds(10);
+    /**
+     * How long a start may go unanswered before it counts as never run (the dispatch rule). The Worker answers once the
+     * program is started: on an employee's Windows computer that can take well over 10 s (staging files, a virus scan
+     * of the CLI, a busy machine). A Worker that drops the connection fails its starts at once, not after this.
+     */
+    static final Duration START_ANSWER = Duration.ofSeconds(60);
     static final Duration CALL_ANSWER = Duration.ofSeconds(60);
 
     private final String worker;

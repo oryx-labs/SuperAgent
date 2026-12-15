@@ -148,6 +148,10 @@ public class UserService {
         if (existing.enabled() && !updated.enabled()) {
             left(existing.id()); // what was kept for them goes; enabled again, they start afresh
         }
+        if (events != null && !java.util.Objects.equals(existing.roles(), updated.roles())) {
+            // A demoted admin keeps no admin session; a promoted one signs in again to get it.
+            events.publishEvent(new com.superagent.core.user.RolesChanged(TenantContext.require(), existing.id()));
+        }
         return toDto(updated);
     }
 

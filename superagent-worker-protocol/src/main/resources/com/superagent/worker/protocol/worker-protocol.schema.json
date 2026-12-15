@@ -108,7 +108,7 @@
       }
     },
     "procStart": {
-      "description": "Control plane → Worker. Answer within 10 s with proc.accepted or proc.rejected; a second start of the same run is rejected (duplicate), never run again.",
+      "description": "Control plane → Worker. Answer within 60 s with proc.accepted or proc.rejected; a second start of the same run is rejected (duplicate), never run again.",
       "type": "object", "required": ["type", "run", "spec"],
       "properties": { "type": { "const": "proc.start" }, "run": { "$ref": "#/$defs/run" }, "spec": { "$ref": "#/$defs/procSpec" } }
     },

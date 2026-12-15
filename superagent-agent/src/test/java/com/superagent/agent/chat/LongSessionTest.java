@@ -169,6 +169,12 @@ class LongSessionTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> onPcs.resolveModel(agent, "alice"))
                 .as("in the cloud: still the company's models only")
                 .isInstanceOf(com.superagent.core.error.ForbiddenException.class).hasMessageContaining("没有可用的大模型");
+
+        when(locations.forAgent("carl", "a1")).thenReturn("my_computer");
+        when(placement.runnersOnTheirComputer("carl")).thenReturn(List.of());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> onPcs.resolveModel(agent, "carl"))
+                .as("set to his computer, which isn't online: says so, not that the company has no models")
+                .isInstanceOf(com.superagent.worker.hub.MyComputerOfflineException.class).hasMessageContaining("你的电脑不在线");
     }
 
     /**
@@ -194,9 +200,19 @@ class LongSessionTest {
         assertThat(bobs.reason()).isEqualTo(ChatSession.PLACE);
         assertThat(TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "bob")).id()).isEqualTo(bobs.id());
 
+        // Bob talked to it on his computer meanwhile.
+        messages.add(new ChatMessage("b1", bobs.id(), MessageRole.USER, "接口改成分页", Instant.now(), "bob"));
+        messages.add(new ChatMessage("b2", bobs.id(), MessageRole.ASSISTANT, "好的，已改成分页", Instant.now()));
+        sessions.set(sessions.indexOf(bobs), bobs.touched());
+
         ChatSession alices = TenantContext.call("A", () -> chat.sessionForTurn(agent, "opus", false, "alice"));
-        assertThat(alices.workspaceDir()).as("back to the cloud workspace it had").isEqualTo("/tmp/ws");
-        assertThat(alices.id()).isNotIn("old", bobs.id());
+        assertThat(alices.id()).as("back to her own conversation in the cloud, its CLI context intact, not a new one")
+                .isEqualTo("old");
+        assertThat(sessions).hasSize(2);
+        assertThat(memory.missedSince(alices, who -> who.equals("bob") ? "Bob" : who))
+                .as("what Bob and the agent said meanwhile comes with her message")
+                .contains("[Bob]：接口改成分页", "好的，已改成分页");
+        assertThat(memory.missedSince(bobs.touched(), who -> who)).as("nothing new for Bob").isNull();
     }
 
     /** In the cloud every speaker's turn shares the one conversation and its workspace. */
@@ -219,6 +235,32 @@ class LongSessionTest {
     }
 
     /** v0.4 §7: the CLIs on their own computer that run here are theirs to pick there, key or none. */
+    @Test
+    void theClisOnTheirOwnComputerAreOfferedAsTheirOwnModels() {
+        com.superagent.core.chat.AgentRunner qoder = mock(com.superagent.core.chat.AgentRunner.class);
+        when(qoder.type()).thenReturn(AgentType.QODER);
+        when(qoder.runsOnOwnSignIn()).thenReturn(true);
+        ChatService withQoder = new ChatService(store, null, mock(SettingsService.class), null, null, null, null, memory,
+                runLog, List.of(qoder), mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session",
+                "", "Read", false, 1000, false, "");
+        com.superagent.worker.hub.WorkspacePlacement placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.runnersOnTheirComputer("bob")).thenReturn(List.of("claude", "qoder"));
+        when(placement.modelsOnTheirComputer("bob", "qoder")).thenReturn(List.of("GLM-5.4"));
+        withQoder.setPlacement(placement);
+
+        // claude has no runner here; qoder: its account's default, then each model the account there lists.
+        assertThat(withQoder.ownComputerModels("bob")).extracting(m -> m.id()).containsExactly("local:qoder", "local:qoder/GLM-5.4");
+        assertThat(withQoder.ownComputerModels("bob")).allSatisfy(m ->
+                assertThat(m.tier()).isEqualTo(com.superagent.api.provider.ChatModelsDto.OWN_COMPUTER));
+        assertThat(withQoder.ownComputerModels("alice")).isEmpty();
+
+        assertThat(com.superagent.api.provider.ChatModelsDto.localCli("local:qoder/GLM-5.4")).isEqualTo("qoder");
+        assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder/GLM-5.4")).isEqualTo("GLM-5.4");
+        assertThat(com.superagent.api.provider.ChatModelsDto.localModel("local:qoder")).isNull(); // the account's default
+        assertThat(com.superagent.api.provider.ChatModelsDto.localCli("opus")).isNull();
+    }
+
+    /** {@code local:<cli>} is the account's default there; {@code local:<cli>/<model>} one model its account lists. */
     @Test
     void aLocalModelIdNamesItsCliAndModel() {
         assertThat(com.superagent.api.provider.ChatModelsDto.localCli("local:qoder/GLM-5.4")).isEqualTo("qoder");

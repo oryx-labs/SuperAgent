@@ -45,7 +45,23 @@ public record SystemSettingsDto(String agentDefaultModel, String companyName, St
                                  */
                                 String displayCurrency,
                                 /** CNY per USD, used while {@link #displayCurrency} is CNY (default 7.2; null on a save keeps it). */
-                                java.math.BigDecimal cnyExchangeRate) {
+                                java.math.BigDecimal cnyExchangeRate,
+                                /**
+                                 * What one Qoder CN credit costs the company, in CNY: Qoder bills in credits, not
+                                 * tokens. Null = not set (its runs record credits, no amount); on a save null keeps
+                                 * it and 0 clears it.
+                                 */
+                                java.math.BigDecimal qoderCreditPriceCny) {
+
+    public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
+                             java.util.List<String> backupModels, Boolean taskFixedModelsOn,
+                             java.util.List<String> taskFixedModels, String codebuddyInternetEnvironment,
+                             Boolean docStyleOn, String docStyleSkill, Integer chatTurnMaxToolCalls,
+                             Double userMonthlyQuotaUsd, String displayCurrency, java.math.BigDecimal cnyExchangeRate) {
+        this(agentDefaultModel, companyName, companyShortName, publicUrl, backupModels, taskFixedModelsOn,
+                taskFixedModels, codebuddyInternetEnvironment, docStyleOn, docStyleSkill, chatTurnMaxToolCalls,
+                userMonthlyQuotaUsd, displayCurrency, cnyExchangeRate, null);
+    }
 
     public SystemSettingsDto(String agentDefaultModel, String companyName, String companyShortName, String publicUrl,
                              java.util.List<String> backupModels, Boolean taskFixedModelsOn,

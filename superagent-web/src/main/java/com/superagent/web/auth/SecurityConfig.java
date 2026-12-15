@@ -134,7 +134,10 @@ public class SecurityConfig {
                         .logoutUrl("/api/v1/auth/logout")
                         .logoutSuccessHandler((req, res, auth) -> res.setStatus(HttpStatus.OK.value())))
                 // Tracked, not limited: the device list and signing a device out need every session known.
-                .sessionManagement(sm -> sm.maximumSessions(-1).sessionRegistry(sessionRegistry))
+                // A session signed out from elsewhere (disabled, password or roles changed, a device revoked) answers
+                // like any signed-out request: Spring's default is a 200 with a plain-text note the UI can't read.
+                .sessionManagement(sm -> sm.maximumSessions(-1).sessionRegistry(sessionRegistry)
+                        .expiredSessionStrategy(e -> entryPoint().commence(e.getRequest(), e.getResponse(), null)))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint()));
         return http.build();
     }

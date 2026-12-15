@@ -219,6 +219,43 @@ class PersonalWorkerTest {
     }
 
     /**
+     * This server's own Worker stands in for "my computer" only until the employee's own one is online: its CLIs are
+     * never offered as theirs, and once theirs connects a conversation left on the server no longer fits there.
+     */
+    @Test
+    void theServerStandsInForMyComputerOnlyUntilTheirsConnects(@TempDir Path base) {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            WorkerService service = new WorkerService(store, registry);
+            PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
+            service.setPersonal(bindings, personal);
+            WorkspacePlacement placement = new WorkspacePlacement(store, registry);
+            placement.setPersonal(personal);
+            TenantContext.run(company, () -> personal.setAllowed(true));
+            connect(registry, service, service.embeddedCredential().orElseThrow(), base.resolve("server"));
+            String mine = com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER;
+
+            String onServer = TenantContext.call(company, () -> {
+                String ws = placement.place("chats", "s1", "claude", "ada", mine);
+                assertThat(com.superagent.core.workspace.WorkspaceRef.of(ws).worker()).isEqualTo(WorkerService.EMBEDDED);
+                assertThat(placement.fits(ws, mine, "ada")).isTrue();
+                assertThat(placement.theirComputerOnline("ada")).isFalse();
+                assertThat(placement.runnersOnTheirComputer("ada")).as("the server's CLIs are not hers").isEmpty();
+                return ws;
+            });
+
+            String ada = connect(registry, service, TenantContext.call(company, () -> service.newBindingCode("ada").code()),
+                    base.resolve("ada"));
+            TenantContext.run(company, () -> {
+                assertThat(placement.theirComputerOnline("ada")).isTrue();
+                assertThat(placement.fits(onServer, mine, "ada")).as("her computer is here now").isFalse();
+                assertThat(com.superagent.core.workspace.WorkspaceRef.of(placement.place("chats", "s2", "claude", "ada", mine))
+                        .worker()).isEqualTo(ada);
+                assertThat(placement.runnersOnTheirComputer("ada")).contains("claude");
+            });
+        }
+    }
+
+    /**
      * v0.4 §7: a task runs as asked, else where its parent does, else where its owner runs that agent; their own
      * computer only while the company allows it.
      */

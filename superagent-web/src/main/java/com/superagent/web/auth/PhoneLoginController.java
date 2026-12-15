@@ -21,7 +21,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.session.SessionRegistry;
@@ -102,14 +101,7 @@ public class PhoneLoginController {
                     PhoneLoginService.METHOD_PHONE, hasMfa ? MfaChallenges.VERIFY : MfaChallenges.ENROLL);
             return ApiResponse.ok(hasMfa ? Map.of("mfaRequired", true) : Map.of("mfaEnrollRequired", true));
         }
-        boolean owner = companyStore.find(account.companyId())
-                .map(c -> u.id().equals(c.ownerUserId())).orElse(false);
-        List<GrantedAuthority> authorities = AuthorityUtils.createAuthorityList(
-                AppUserDetailsService.authorities(u.roles(), owner));
-        TenantUser principal = new TenantUser(
-                u.id(), account.companyId(), u.username(),
-                u.passwordHash() == null ? "" : u.passwordHash(),
-                u.enabled(), authorities);
+        TenantUser principal = TenantUser.of(u, account.companyId(), companies);
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();

@@ -67,6 +67,11 @@ public class SessionService {
         TenantContext.run(changed.companyId(), () -> revokeAll(changed.userId()));
     }
 
+    @EventListener
+    public void onRolesChanged(com.superagent.core.user.RolesChanged changed) {
+        TenantContext.run(changed.companyId(), () -> revokeAll(changed.userId()));
+    }
+
     private void revokeAll(String userId) {
         directory.of(userId).forEach(d -> expire(d.sessionId()));
     }

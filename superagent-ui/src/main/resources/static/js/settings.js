@@ -114,6 +114,7 @@ const sel = {
   displayCurrency: document.getElementById("sfDisplayCurrency"),
   cnyRate: document.getElementById("sfCnyRate"),
   cnyRateField: document.getElementById("sfCnyRateField"),
+  qoderCredit: document.getElementById("sfQoderCredit"),
   publicUrl: document.getElementById("sfPublicUrl"),
   chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
   inboxQuiet: document.getElementById("sfInboxQuiet"),
@@ -433,14 +434,20 @@ fixedSelect.root.addEventListener("keydown", e => { if (e.key === "Escape" && !f
 function fillDisplayCurrency() {
   sel.displayCurrency.value = systemSettings.displayCurrency === "CNY" ? "CNY" : "USD";
   sel.cnyRate.value = systemSettings.cnyExchangeRate ?? 7.2;
-  sel.cnyRateField.hidden = sel.displayCurrency.value !== "CNY";
+  sel.qoderCredit.value = systemSettings.qoderCreditPriceCny ?? "";
+  showCnyRate();
 }
-sel.displayCurrency.addEventListener("change", () => { sel.cnyRateField.hidden = sel.displayCurrency.value !== "CNY"; });
+// The rate also turns the Qoder credit price (CNY) into USD.
+function showCnyRate() {
+  sel.cnyRateField.hidden = sel.displayCurrency.value !== "CNY" && !(Number(sel.qoderCredit.value) > 0);
+}
+sel.displayCurrency.addEventListener("change", showCnyRate);
+sel.qoderCredit.addEventListener("input", showCnyRate);
 
 sel.form.addEventListener("submit", async e => {
   e.preventDefault();
   sel.status.textContent = "";
-  const cny = sel.displayCurrency.value === "CNY";
+  const cny = sel.displayCurrency.value === "CNY" || Number(sel.qoderCredit.value) > 0;
   const rate = Number(sel.cnyRate.value);
   if (cny && (sel.cnyRate.value.trim() === "" || !(rate > 0))) {
     sel.status.textContent = L("settings.saveFailed") + " " + L("settings.cnyRateInvalid");
@@ -455,7 +462,8 @@ sel.form.addEventListener("submit", async e => {
       companyShortName: sel.companyShortName.value.trim(),
       userMonthlyQuotaUsd: sel.userQuota.value === "" ? null : Number(sel.userQuota.value),
       displayCurrency: sel.displayCurrency.value,
-      cnyExchangeRate: cny ? sel.cnyRate.value.trim() : null, // ignored while USD: the saved rate is kept
+      cnyExchangeRate: cny ? sel.cnyRate.value.trim() : null, // not in use: the saved rate is kept
+      qoderCreditPriceCny: sel.qoderCredit.value.trim() === "" ? 0 : Number(sel.qoderCredit.value), // 0 clears it
       publicUrl: sel.publicUrl.value.trim(), // "" clears it
       backupModels,
       taskFixedModelsOn: fixedSelect.on.checked,

@@ -40,6 +40,26 @@ class TokenCountingTest {
     }
 
     @Test
+    void qoderCnCountsCreditsUnderTheModelItReallyUsed() {
+        // A real qoderclicn 1.1.106 result on its own sign-in: tokens all 0, credits per model it really ran on.
+        JsonLineCliRunner.LineParser qoder = new QoderCliAgentRunner("qoderclicn", 60).newParser();
+        qoder.parse("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"好的\","
+                + "\"total_cost_usd\":0,\"total_credits\":1.3565907408,\"usage\":{\"input_tokens\":0,"
+                + "\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0},"
+                + "\"modelUsage\":{\"auto\":{\"inputTokens\":0,\"outputTokens\":0,\"cacheReadInputTokens\":0,"
+                + "\"cacheCreationInputTokens\":0,\"costUSD\":0,\"credits\":1.3565907408}}}");
+        assertThat(qoder.tokens("default")).singleElement().satisfies(u -> {
+            assertThat(u.model()).isEqualTo("auto");
+            assertThat(u.credits()).isEqualTo(1.3565907408);
+            assertThat(u.nothingUsed()).isFalse(); // no tokens, but credits spent: kept
+        });
+
+        JsonLineCliRunner.LineParser older = new QoderCliAgentRunner("qoderclicn", 60).newParser();
+        older.parse("{\"type\":\"result\",\"result\":\"ok\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}");
+        assertThat(older.tokens("Qwen4-Max")).containsExactly(new TokenUsage("Qwen4-Max", 10, 0, 0, 0, 2, 0, null));
+    }
+
+    @Test
     void qwenDeepSeekAndKimiCountTheirOwnWay(@TempDir Path home) throws Exception {
         // Qwen Code: input is the whole prompt, cache reads included.
         JsonLineCliRunner.LineParser qwen = new QwenCliAgentRunner("qwen", 60).newParser();

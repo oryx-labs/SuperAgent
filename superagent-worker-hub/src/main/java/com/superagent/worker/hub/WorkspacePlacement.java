@@ -167,11 +167,9 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
      * can run there on their own sign-in, whether or not the company has a key for it.
      */
     public List<String> runnersOnTheirComputer(String user) {
-        List<Worker> mine = theirs(user, null);
-        if (mine.isEmpty()) {
-            mine = localWorker(null).map(List::of).orElseGet(List::of);
-        }
-        return runnersOn(mine);
+        // Only their own computers: this server's CLIs are signed in as whoever runs the server, not as this employee,
+        // and a run with one of them would be refused (its workspace is on no one's own computer).
+        return runnersOn(theirs(user, null));
     }
 
     private static List<String> runnersOn(List<Worker> theirs) {
@@ -197,7 +195,13 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
                 && !Boolean.TRUE.equals(registry.lastBeat(w.id()).map(com.superagent.worker.protocol.Message.Heartbeat::idle).orElse(null));
     }
 
-    private static String notOnline(String cli) {
+    /** Whether {@code user} has a computer of their own online that takes work now. */
+    public boolean theirComputerOnline(String user) {
+        return user != null && !theirs(user, null).isEmpty();
+    }
+
+    /** The message for a run set to the employee's own computer when none of theirs is online. */
+    public static String notOnline(String cli) {
         return "你的电脑不在线" + (cli == null ? "" : "（或没装 " + cli + "）") + "：打开电脑上的 Worker，或改到云端执行";
     }
 
@@ -434,7 +438,9 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
             return !mine;
         }
         if (WorkerService.EMBEDDED.equals(w.get().id())) {
-            return mine && localAllowed();
+            // This server stands in for their computer only while none of theirs is online, as place() picks it: once
+            // one is, their work moves there.
+            return mine && localAllowed() && (user == null || TenantContext.current().isEmpty() || theirs(user, null).isEmpty());
         }
         if (!w.get().personal()) {
             return !mine;

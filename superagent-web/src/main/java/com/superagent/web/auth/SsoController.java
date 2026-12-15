@@ -18,8 +18,6 @@ import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.session.SessionRegistry;
@@ -141,11 +139,7 @@ public class SsoController {
     /** The session is the same one a password sign-in makes: same principal, same device entry, same audit. */
     private void signIn(HttpServletRequest request, HttpServletResponse response, String companyId, User user,
                         String provider) throws IOException {
-        boolean owner = companies.isOwner(companyId, user.id());
-        List<GrantedAuthority> authorities = AuthorityUtils.createAuthorityList(
-                AppUserDetailsService.authorities(user.roles(), owner));
-        TenantUser principal = new TenantUser(user.id(), companyId, user.username(),
-                user.passwordHash() == null ? "" : user.passwordHash(), user.enabled(), authorities);
+        TenantUser principal = TenantUser.of(user, companyId, companies);
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();
