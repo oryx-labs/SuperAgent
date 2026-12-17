@@ -4,8 +4,6 @@ import com.superagent.core.task.TaskModelChoice;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -45,8 +43,6 @@ class TaskModelChoiceStoreTest {
     }
 
     private static JdbcTaskModelChoiceStore store() {
-        return new JdbcTaskModelChoiceStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:choice-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),
-                JdbcTaskModelChoiceStore.MYSQL_DDL);
+        return new JdbcTaskModelChoiceStore(PgTestDb.fresh("choice"));
     }
 }

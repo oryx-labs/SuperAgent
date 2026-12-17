@@ -3,11 +3,16 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.timing.TurnTiming;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+
 /** ClickHouse turn timings: {@code ReplacingMergeTree(finished_at)}; writes are inserts, reads use FINAL. */
 public class ClickHouseTurnTimingStore extends AbstractJdbcTurnTimingStore {
 
     public ClickHouseTurnTimingStore(JdbcTemplate jdbc) {
-        super(jdbc, """
+        super(jdbc);
+        jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS turn_timing (
                   company_id String, message_id String, session_id String, label String,
                   started_at DateTime64(3, 'UTC'), finished_at DateTime64(3, 'UTC'),
@@ -22,6 +27,17 @@ public class ClickHouseTurnTimingStore extends AbstractJdbcTurnTimingStore {
     @Override
     protected String readFinal() {
         return " FINAL";
+    }
+
+    @Override
+    protected Object timeParam(Instant instant) {
+        return instant == null ? null : java.time.LocalDateTime.ofInstant(instant, java.time.ZoneOffset.UTC);
+    }
+
+    @Override
+    protected Instant readTime(ResultSet rs, String column) throws SQLException {
+        java.time.LocalDateTime t = rs.getObject(column, java.time.LocalDateTime.class);
+        return t == null ? null : t.toInstant(java.time.ZoneOffset.UTC);
     }
 
     @Override

@@ -18,12 +18,17 @@ public final class NotifyRequests {
     }
 
     public record Route(String name, String kind, String source, String minSeverity, Map<String, String> labels,
-                        Boolean enabled, List<String> channelIds, Integer repeatMinutes, Integer groupMinutes) {
+                        Boolean enabled, List<String> channelIds, Integer repeatMinutes, Integer groupMinutes,
+                        List<String> recipients) {
     }
 
     public record Silence(String source, Map<String, String> labels, Integer minutes, String reason) {
     }
 
     public record Detector(Boolean enabled, String thresholdJson, Integer intervalSeconds) {
+    }
+
+    /** A push address for inbound alerts: its name, and whether it still accepts pushes. */
+    public record Inbound(String name, Boolean disabled) {
     }
 }

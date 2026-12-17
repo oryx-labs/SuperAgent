@@ -37,7 +37,7 @@ Design documents (HTML, open in a browser): [core thesis](docs/prd/superagent-co
 
 Each [release](https://github.com/oryx-labs/SuperAgent/releases) has a Docker image and a tarball.
 
-**Docker** — one container, with its own MySQL, Java, Node.js, ffmpeg and the agent CLIs inside:
+**Docker** — one container, with its own PostgreSQL, Java, Node.js, ffmpeg and the agent CLIs inside:
 
 ```bash
 docker run -d --name superagent -p 18080:18080 \
@@ -47,14 +47,14 @@ docker run -d --name superagent -p 18080:18080 \
 
 Or with compose (the same, plus an optional external database): `cp docker/.env.example docker/.env`, then
 `docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`. The database, its account and its
-password are created on the first start under `/app/data/mysql`; set `SUPERAGENT_STORAGE_MYSQL_URL` to use a MySQL
-of your own instead.
+password are created on the first start under `/app/data/pg`; set `SUPERAGENT_STORAGE_PG_URL` to use a PostgreSQL
+of your own instead (16+, with pgvector; pg_bigm for indexed Chinese search, optional).
 
-**Tarball** (Java 21+ and MySQL 8; install ffmpeg and the agent CLIs on each machine that runs a Worker, this one included: the **Workers** page shows what each has):
+**Tarball** (Java 21+ and PostgreSQL 16+ with pgvector — pg_bigm optional for indexed Chinese search; install ffmpeg and the agent CLIs on each machine that runs a Worker, this one included: the **Workers** page shows what each has):
 
 ```bash
 tar -xzf superagent-<version>.tar.gz && cd superagent-<version>
-# set SUPERAGENT_STORAGE_MYSQL_URL / _USERNAME / _PASSWORD in config/superagent.env
+# set SUPERAGENT_STORAGE_PG_URL / _USERNAME / _PASSWORD in config/superagent.env
 bin/superagent-start.sh          # "force" restarts; bin/superagent-stop.sh stops
 ```
 

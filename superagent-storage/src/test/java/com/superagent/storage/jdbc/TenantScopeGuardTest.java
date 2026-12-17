@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -14,62 +15,50 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Keeps every table company-scoped: its DDL has a {@code company_id} column, and the store that owns it reads the
- * current company from {@code TenantContext}. Only {@link #GLOBAL} tables are exempt.
+ * Keeps the schema company-scoped: every table in the company scripts has a {@code company_id}, and only the
+ * platform's own tables live outside them.
  */
 class TenantScopeGuardTest {
 
-    /**
-     * The platform's own: the companies, and the shared Workers with the token they register with (no company's).
-     * {@code verification_code} is issued before a company is known (sign-in), so it is not company-scoped on purpose.
-     * {@code knowledge_ft_stopword} is InnoDB's empty stopword list for the knowledge full-text index: its one
-     * {@code value} column is fixed by MySQL, and it holds no company's data.
-     */
-    private static final Set<String> GLOBAL = Set.of("company", "worker", "worker_registration_token", "verification_code",
-            "knowledge_ft_stopword");
+    /** The platform's own, in {@code platform/V2}: no company policy, because the caller has no session. */
+    private static final Set<String> PLATFORM = Set.of("company", "verification_code", "worker",
+            "worker_registration_token", "notification_inbound_token");
 
-    private static final Pattern DDL = Pattern.compile("CREATE TABLE IF NOT EXISTS (?:\\w+\\.)?(\\w+)\\s*\\((.*?)\\)\\s*(ENGINE|$)",
-            Pattern.DOTALL);
+    private static final Pattern DDL = Pattern.compile("CREATE TABLE (\\w+)\\s*\\((.*?)\\n\\);", Pattern.DOTALL);
 
     @Test
-    void everyTableIsScopedByCompany() throws IOException {
+    void everyCompanyTableCarriesItsCompany() throws IOException {
         Set<String> unscoped = new TreeSet<>();
-        Set<String> scopedWithoutContext = new TreeSet<>();
-        try (Stream<Path> files = Files.walk(Path.of("src/main/java"))) {
-            for (Path f : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-                String src = Files.readString(f);
-                Matcher m = DDL.matcher(src);
-                while (m.find()) {
-                    String table = m.group(1);
-                    if (GLOBAL.contains(table)) {
-                        continue;
-                    }
-                    if (!m.group(2).contains("company_id")) {
-                        unscoped.add(table);
-                    } else if (!usesTenantContext(f, src)) {
-                        scopedWithoutContext.add(table + " (" + f.getFileName() + ")");
-                    }
+        Set<String> tables = new TreeSet<>();
+        for (Path f : scripts("company")) {
+            Matcher m = DDL.matcher(Files.readString(f));
+            while (m.find()) {
+                tables.add(m.group(1));
+                if (!m.group(2).contains("company_id")) {
+                    unscoped.add(m.group(1));
                 }
             }
         }
-        assertThat(unscoped).as("tables without company_id").isEmpty();
-        assertThat(scopedWithoutContext).as("company-scoped tables whose store never reads TenantContext").isEmpty();
+        assertThat(tables).hasSizeGreaterThan(100);
+        assertThat(unscoped).isEmpty();
     }
 
-    private static boolean readsCompany(String src) {
-        return src.contains("TenantContext.require()") || src.contains("TenantSchema.company()");
+    @Test
+    void onlyThePlatformsOwnTablesLiveOutsideTheCompanyScripts() throws IOException {
+        Set<String> platform = new TreeSet<>();
+        for (Path f : scripts("platform")) {
+            Matcher m = DDL.matcher(Files.readString(f));
+            while (m.find()) {
+                platform.add(m.group(1));
+            }
+        }
+        assertThat(platform).isEqualTo(new TreeSet<>(PLATFORM));
     }
 
-    /** The DDL may sit in a Mysql (or, for analytics tables, ClickHouse) subclass while the queries live in its Abstract base. */
-    private static boolean usesTenantContext(Path f, String src) throws IOException {
-        if (readsCompany(src)) {
-            return true;
+    private static List<Path> scripts(String set) throws IOException {
+        Path dir = Path.of("src/main/resources/db/migration", set);
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.filter(p -> p.toString().endsWith(".sql")).sorted().toList();
         }
-        Matcher base = Pattern.compile("extends (AbstractJdbc\\w+)").matcher(src);
-        if (base.find()) {
-            Path parent = f.resolveSibling(base.group(1) + ".java");
-            return Files.exists(parent) && readsCompany(Files.readString(parent));
-        }
-        return false;
     }
 }

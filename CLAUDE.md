@@ -75,7 +75,7 @@ L2  superagent-platform      administration: users, system settings, model provi
 L1  superagent-plugin-api   the contract with plugins: TaskKindPlugin / TaskHarness / SubtaskKind, HarnessHost, CheckProvider, ReviewerProvider, BuiltInSkills
 L1  superagent-runtime       driving the coding-agent CLIs (Claude Code, Codex, DeepSeek, Kimi, Qwen; GLM via Claude Code), per-turn MCP grants, image attachments
 L1  superagent-worker-remote the control plane side of the Worker protocol: ProcessLauncher / WorkspaceFiles carried out on a Worker
-L1  superagent-storage       JDBC implementations of the core store interfaces: MySQL; ClickHouse optional for analytics data only
+L1  superagent-storage       JDBC implementations of the core store interfaces: PostgreSQL; ClickHouse optional for analytics data only
 L0  superagent-worker-protocol the Worker protocol: messages as records, their JSON Schema and samples (Jackson only, not core)
 L0  superagent-api           request/response DTOs and API paths
 L0  superagent-core          domain records, store interfaces, error base types, small shared utilities

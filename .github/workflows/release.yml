@@ -159,12 +159,12 @@ jobs:
           cat > notes.md <<EOF
           ## Install
 
-          **Tarball** (Java 21+, MySQL 8):
+          **Tarball** (Java 21+, PostgreSQL 16+ with pgvector):
 
           \`\`\`bash
           curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/superagent-${VERSION}.tar.gz
           tar -xzf superagent-${VERSION}.tar.gz && cd superagent-${VERSION}
-          # set the admin password and MySQL in config/superagent.env, then:
+          # set the PostgreSQL connection in config/superagent.env, then:
           bin/superagent-start.sh
           \`\`\`
 
@@ -174,7 +174,7 @@ jobs:
           docker pull ${IMAGE}:${VERSION}
           \`\`\`
 
-          With MySQL, use [docker/docker-compose.yml](https://github.com/${GITHUB_REPOSITORY}/blob/v${VERSION}/docker/docker-compose.yml).
+          With an external PostgreSQL, use [docker/docker-compose.yml](https://github.com/${GITHUB_REPOSITORY}/blob/v${VERSION}/docker/docker-compose.yml).
           EOF
           flags=()
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi

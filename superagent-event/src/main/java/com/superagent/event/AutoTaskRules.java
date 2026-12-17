@@ -70,8 +70,12 @@ public class AutoTaskRules {
         if (settings == null || cluster == null || e.priority() == EventPriority.IGNORE) {
             return null;
         }
-        if (!EventCluster.USER.equals(cluster.scope())) {
-            return null; // a project's events are the project's to advance, not this rule's
+        boolean project = EventCluster.PROJECT.equals(cluster.scope());
+        if (project && (cluster.projectId() == null || cluster.projectId().isBlank())) {
+            return null;
+        }
+        if (!project && !EventCluster.USER.equals(cluster.scope())) {
+            return null;
         }
         var all = settings.all();
         if (InboxSettings.autoTaskMode(all) == null) {
@@ -96,14 +100,20 @@ public class AutoTaskRules {
             return null; // this conversation already has its proposal or task
         }
         Instant now = clock.get();
-        long today = todos.list(e.owner()).stream()
-                .filter(t -> t.title() != null && t.title().startsWith(PREFIX))
-                .filter(t -> t.createdAt() != null && !t.createdAt().isBefore(startOfDay(now)))
-                .count();
-        if (today >= InboxSettings.autoTaskMax(all)) {
-            return null;
+        if (project) {
+            if (projectProposalsToday(cluster.projectId(), now) >= InboxSettings.autoTaskProjectMax(all)) {
+                return null; // one project cannot flood its owner's page either
+            }
+        } else {
+            long today = todos.list(e.owner()).stream()
+                    .filter(t -> t.title() != null && t.title().startsWith(PREFIX))
+                    .filter(t -> t.createdAt() != null && !t.createdAt().isBefore(startOfDay(now)))
+                    .count();
+            if (today >= InboxSettings.autoTaskMax(all)) {
+                return null;
+            }
         }
-        if ("create".equals(InboxSettings.autoTaskMode(all)) && tasks != null
+        if (!project && "create".equals(InboxSettings.autoTaskMode(all)) && tasks != null
                 && verifier != null && verifier.trusted(e.source(), e.senderId())
                 && !risky(InboxSettings.autoTaskRisk(all), e.text())) {
             return createTask(e, cluster, keyword, now);
@@ -114,9 +124,21 @@ public class AutoTaskRules {
                 InboxTodo.TodoStatus.OPEN, null, now, now);
         todos.save(todo);
         decisions.add(EventDecision.of(cluster.id(), "decide", "propose", 0.6,
-                "命中自动提议任务关键词：" + keyword, EventDecision.BY_RULE, now));
+                (project ? "项目会话，只提议；" : "") + "命中自动提议任务关键词：" + keyword,
+                EventDecision.BY_RULE, now));
         clusters.save(cluster.withState(EventCluster.State.WAITING_HUMAN, now));
         return todo;
+    }
+
+    /** How many proposals this project already has today, across all its conversations. */
+    private long projectProposalsToday(String projectId, Instant now) {
+        Instant start = startOfDay(now);
+        return clusters.byProject(projectId, 200).stream()
+                .mapToLong(c -> decisions.byCluster(c.id(), 200).stream()
+                        .filter(d -> "propose".equals(d.action()) || "task".equals(d.action()))
+                        .filter(d -> d.createdAt() != null && !d.createdAt().isBefore(start))
+                        .count())
+                .sum();
     }
 
     private static String matchedKeyword(List<String> keywords, String text) {

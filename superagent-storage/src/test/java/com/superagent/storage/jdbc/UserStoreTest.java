@@ -6,8 +6,6 @@ import com.superagent.core.user.UserSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.Set;
@@ -25,8 +23,7 @@ class UserStoreTest {
 
     @Test
     void usersStayInTheirCompanyAndUsernamesAreGloballyUnique() {
-        MysqlUserStore store = new MysqlUserStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:user-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgUserStore store = new PgUserStore(PgTestDb.fresh("user"));
         store.save(user("u1", "ada", "+8613800001001"));
         store.save(new User("u1", "ada", "Ada L.", Set.of("USER"), true, null, "+8613800001001", null, UserSource.LOCAL, Instant.now(), Instant.now())); // update in place
         assertThat(store.findById("u1")).hasValueSatisfying(u -> assertThat(u.displayName()).isEqualTo("Ada L."));
@@ -45,5 +42,8 @@ class UserStoreTest {
             assertThat(u.displayName()).isEqualTo("Ada L.");
         });
         assertThat(store.findByUsername("ada")).hasValueSatisfying(u -> assertThat(u.id()).isEqualTo("u1"));
+        // Usernames compare regardless of case, as they did before: ADA is ada, and can't be taken twice.
+        assertThat(store.findByUsername("ADA")).hasValueSatisfying(u -> assertThat(u.username()).isEqualTo("ada"));
+        assertThatThrownBy(() -> store.save(user("u9", "Ada", "+8613800001009"))).isInstanceOf(DuplicateKeyException.class);
     }
 }

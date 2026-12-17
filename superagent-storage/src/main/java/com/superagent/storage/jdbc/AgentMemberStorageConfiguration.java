@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link AgentMemberStore} onto MySQL. */
+/** Wires the JDBC {@link AgentMemberStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class AgentMemberStorageConfiguration {
 
     @Bean
-    AgentMemberStore mysqlAgentMemberStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlAgentMemberStore(jdbc);
+    AgentMemberStore pgAgentMemberStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgAgentMemberStore(jdbc);
     }
 }

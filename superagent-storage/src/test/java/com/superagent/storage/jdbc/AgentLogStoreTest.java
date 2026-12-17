@@ -4,8 +4,6 @@ import com.superagent.core.agent.AgentLogEntry;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -13,14 +11,13 @@ import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The run log through H2 in MySQL mode: newest first, filtered by category, and both retention rules. */
+/** The run log on PostgreSQL: newest first, filtered by category, and both retention rules. */
 @ExtendWith(InCompany.class)
 class AgentLogStoreTest {
 
     @Test
     void listsNewestFirstAndPrunesByAgeAndPerAgentCap() {
-        MysqlAgentLogStore store = new MysqlAgentLogStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:agentlog-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgAgentLogStore store = new PgAgentLogStore(PgTestDb.fresh("agentlog"));
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         store.append(new AgentLogEntry("old", "a1", "alice", now.minus(Duration.ofDays(40)), "info", "turn", "ancient", null));
         for (int i = 0; i < 5; i++) {

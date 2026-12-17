@@ -78,8 +78,58 @@ public class ObsAlertDetectors {
         costRise(s, now);
         taskCost(s, now);
         failureRate(s, now);
+        qualityRegression(s, now);
         latency(s, now);
         providers(s, now);
+    }
+
+    /** A kind of work's cost must have moved at least this much for a quality drop to be linked to it. */
+    static final double COST_MOVED = 0.10;
+
+    /**
+     * The last day against the week before, per kind of work: success down while what a success costs moved. A cheaper
+     * run that fails more is the shape of a saving that went too far, so the two are read together, not separately.
+     */
+    private void qualityRegression(ObsCompanySettings s, Instant now) {
+        if (s.alertQualityDrop() <= 0) {
+            return;
+        }
+        Instant dayAgo = now.minus(Duration.ofDays(1));
+        Map<String, ObsStatsStore.FlowBaselineRow> baseline =
+                byFlow(stats.flowBaseline(now.minus(Duration.ofDays(8)), dayAgo));
+        for (var e : byFlow(stats.flowBaseline(dayAgo, now)).entrySet()) {
+            String flow = e.getKey();
+            ObsStatsStore.FlowBaselineRow recent = e.getValue();
+            ObsStatsStore.FlowBaselineRow before = baseline.get(flow);
+            String fingerprint = "obs:quality-cost:" + flow;
+            if (before == null || recent.traces() < s.alertMinTraces() || before.traces() < s.alertMinTraces()) {
+                continue;
+            }
+            double recentSuccess = (double) recent.done() / recent.traces();
+            double beforeSuccess = (double) before.done() / before.traces();
+            double drop = beforeSuccess - recentSuccess;
+            double recentPer = recent.done() == 0 ? recent.costUsd() : recent.costUsd() / recent.done();
+            double beforePer = before.done() == 0 ? before.costUsd() : before.costUsd() / before.done();
+            double change = beforePer <= 0 ? 0 : (recentPer - beforePer) / beforePer;
+            // Points, with a hair of tolerance: 40/40 − 36/40 lands just under 0.1 in binary floating point.
+            if (drop + 1e-9 >= s.alertQualityDrop() && Math.abs(change) >= COST_MOVED) {
+                publisher.publish(NotificationMessage.alert("observability", NotificationSeverity.MAJOR,
+                        String.format(Locale.ROOT, "「%s」成功率从 %.0f%% 降到 %.0f%%，同时每成功任务成本%s %.0f%%",
+                                flow, beforeSuccess * 100, recentSuccess * 100, change < 0 ? "下降" : "上升",
+                                Math.abs(change) * 100),
+                        String.format(Locale.ROOT, "最近 24 小时 %d 条、每成功 $%.2f；前 7 天 %d 条、每成功 $%.2f。"
+                                        + "到「可观测 → 模型」的基线校准看升档与返工，确认省下来的钱是不是质量换来的。",
+                                recent.traces(), recentPer, before.traces(), beforePer), fingerprint));
+            } else {
+                publisher.resolve(fingerprint, "「" + flow + "」的成功率已回到基线附近。");
+            }
+        }
+    }
+
+    private static Map<String, ObsStatsStore.FlowBaselineRow> byFlow(java.util.List<ObsStatsStore.FlowBaselineRow> rows) {
+        Map<String, ObsStatsStore.FlowBaselineRow> out = new TreeMap<>();
+        rows.forEach(r -> out.put(r.flow(), r));
+        return out;
     }
 
     private void costAmount(ObsCompanySettings s, Instant now) {

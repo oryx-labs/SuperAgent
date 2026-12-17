@@ -352,14 +352,14 @@ class TaskServiceTest {
         AtomicInteger turn = new AtomicInteger();
         // Turn 0 asks for confirmation; turn 1 (the resume) completes.
         AgentRunner runner = new FakeRunner(() ->
-                turn.getAndIncrement() == 0 ? "NEEDS_CONFIRMATION: 用哪个数据库？" : "已按 MySQL 完成。");
+                turn.getAndIncrement() == 0 ? "NEEDS_CONFIRMATION: 用哪个数据库？" : "已按 PostgreSQL 完成。");
         TaskService service = service(runner, tasks);
 
         String id = service.create(brief("Ambiguous task")).id();
         await().atMost(Duration.ofSeconds(5)).until(() ->
                 tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("NEEDS_CONFIRMATION"));
 
-        service.sendMessage(id, "tester", "用 MySQL");
+        service.sendMessage(id, "tester", "用 PostgreSQL");
         await().atMost(Duration.ofSeconds(5)).until(() ->
                 tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
 
@@ -379,12 +379,12 @@ class TaskServiceTest {
         assertThat(card.mine()).isTrue();
         assertThat(card.question().text()).isEqualTo("用哪个数据库？");
         assertThat(service.cards(List.of(id), "someone")).isEmpty(); // not theirs, and in no project of theirs
-        assertThatThrownBy(() -> service.reply(id, "someone", card.question().id(), "MySQL", List.of(), List.of()))
+        assertThatThrownBy(() -> service.reply(id, "someone", card.question().id(), "PostgreSQL", List.of(), List.of()))
                 .isInstanceOf(TaskNotFoundException.class);
-        assertThatThrownBy(() -> service.reply(id, "tester", "an-older-question", "MySQL", List.of(), List.of()))
+        assertThatThrownBy(() -> service.reply(id, "tester", "an-older-question", "PostgreSQL", List.of(), List.of()))
                 .isInstanceOf(TaskQuestionChangedException.class).hasMessageContaining("已经更新");
 
-        service.reply(id, "tester", card.question().id(), "用 MySQL", List.of(), List.of());
+        service.reply(id, "tester", card.question().id(), "用 PostgreSQL", List.of(), List.of());
         assertThatThrownBy(() -> service.reply(id, "tester", card.question().id(), "用 Postgres", List.of(), List.of()))
                 .isInstanceOf(TaskQuestionChangedException.class).hasMessageContaining("已经回复过");
         awaitStatus(tasks, id, "DONE");
@@ -449,8 +449,8 @@ class TaskServiceTest {
         assertThat(waiting.question().text()).isEqualTo("用哪个数据库？");
         assertThat(service.retryStronger(id, "tester", waiting.question().id(), "继续", "x")).isFalse(); // no flow to send round
 
-        service.answerFor(id, "tester", waiting.question().id(), "用 MySQL", "SuperAgent 替你回答了");
-        assertThatThrownBy(() -> service.answerFor(id, "tester", waiting.question().id(), "用 MySQL", "again"))
+        service.answerFor(id, "tester", waiting.question().id(), "用 PostgreSQL", "SuperAgent 替你回答了");
+        assertThatThrownBy(() -> service.answerFor(id, "tester", waiting.question().id(), "用 PostgreSQL", "again"))
                 .isInstanceOf(TaskQuestionChangedException.class);
         awaitStatus(tasks, id, "DONE");
         assertThat(service.waitingTasks()).noneMatch(w -> w.task().id().equals(id));
@@ -1038,7 +1038,7 @@ class TaskServiceTest {
         awaitStatus(tasks, c, "DONE");
         assertThat(calls.get(3).sessionId()).isNotEqualTo(shared);
 
-        service.sendMessage(b, "tester", "mysql");                            // B's reply continues in the shared session
+        service.sendMessage(b, "tester", "postgres");                            // B's reply continues in the shared session
         awaitStatus(tasks, b, "DONE");
         assertThat(calls.get(4).sessionId()).isEqualTo(shared);
     }
@@ -1971,7 +1971,7 @@ class TaskServiceTest {
 
         assertThat(prompts.stream().filter(p -> p.contains("项目里的活"))).isNotEmpty().allMatch(p -> p.contains("金额两位小数"));
         assertThat(prompts.stream().filter(p -> p.contains("项目外的活"))).isNotEmpty().noneMatch(p -> p.contains("项目共同上下文"));
-        assertThat(TaskService.withToolRules("做事", true)).contains("【交付规则】", "【沉淀规则】", "【省调用规则】", "agent_memory_write");
+        assertThat(TaskService.withToolRules("做事", true)).contains("【交付规则】", "【沉淀规则】", "【省调用规则】", "memory_write");
         assertThat(TaskService.withToolRules("做事", false)).isEqualTo("做事");
 
     }

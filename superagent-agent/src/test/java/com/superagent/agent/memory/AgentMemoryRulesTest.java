@@ -47,17 +47,44 @@ class AgentMemoryRulesTest {
     }
 
     @Test
-    void nothingWorthKeepingLeavesMemoryAloneAndOnlyAMemoryDocumentIsEverSaved() {
-        assertThat(AgentMemoryRules.parse("NO_CHANGE").kind()).isEqualTo(AgentMemoryRules.Outcome.Kind.NO_CHANGE);
-        assertThat(AgentMemoryRules.parse("  NO_CHANGE。 ").kind()).isEqualTo(AgentMemoryRules.Outcome.Kind.NO_CHANGE);
+    void theModelChangesFactsOneOperationPerLine() {
+        assertThat(AgentMemoryRules.parseOps("NONE")).isEmpty();
+        assertThat(AgentMemoryRules.parseOps("  NONE。 ")).isEmpty();
 
-        AgentMemoryRules.Outcome fenced = AgentMemoryRules.parse("```markdown\n# Ada 的记忆\n## 关于用户\n- 偏好简洁\n```");
-        assertThat(fenced.kind()).isEqualTo(AgentMemoryRules.Outcome.Kind.UPDATED);
-        assertThat(fenced.memory()).startsWith("# Ada 的记忆").contains("- 偏好简洁").doesNotContain("```");
+        var ops = AgentMemoryRules.parseOps("""
+                ```
+                ADD|用户偏好|回答简短
+                UPDATE|f1|项目理解|看板项目给 B 客户
+                DELETE|f2
+                """);
+        assertThat(ops).extracting(AgentMemoryRules.Op::kind).containsExactly(
+                AgentMemoryRules.Op.Kind.ADD, AgentMemoryRules.Op.Kind.UPDATE, AgentMemoryRules.Op.Kind.DELETE);
+        assertThat(ops.get(0).category()).isEqualTo("用户偏好");
+        assertThat(ops.get(0).text()).isEqualTo("回答简短");
+        assertThat(ops.get(1).factId()).isEqualTo("f1");
+        assertThat(ops.get(2).factId()).isEqualTo("f2");
 
-        // An apology, an error or a chatty preamble must never replace the memory file.
-        assertThat(AgentMemoryRules.parse("抱歉，我无法完成这个请求。").kind()).isEqualTo(AgentMemoryRules.Outcome.Kind.INVALID);
-        assertThat(AgentMemoryRules.parse("").kind()).isEqualTo(AgentMemoryRules.Outcome.Kind.INVALID);
+        // Bullets are tolerated, a line without a verb is dropped, and nothing but chatter is off protocol.
+        assertThat(AgentMemoryRules.parseOps("- ADD|踩过的坑|x")).hasSize(1);
+        assertThat(AgentMemoryRules.parseOps("ADD|项目理解|y")).hasSize(1);
+        // A chatty answer must never be taken for a change (the caller then retries later).
+        assertThat(AgentMemoryRules.parseOps("抱歉，我无法完成这个请求。")).isNull();
+        assertThat(AgentMemoryRules.parseOps("")).isNull();
+    }
+
+    @Test
+    void thePromptListsFactsWithTheirIdsAndProtectsWhatAPersonWrote() {
+        Instant now = Instant.parse("2026-11-05T02:00:00Z");
+        var facts = List.of(
+                new com.superagent.core.memory.MemoryFact("f1", com.superagent.core.memory.MemoryScope.AGENT, "a1",
+                        "用户偏好", "回答用中文", com.superagent.core.memory.MemoryFact.Status.ACTIVE, null, 1.0,
+                        true, "alice", null, now, now, null, 0),
+                new com.superagent.core.memory.MemoryFact("f2", com.superagent.core.memory.MemoryScope.AGENT, "a1",
+                        "项目理解", "看板项目给 A 客户", com.superagent.core.memory.MemoryFact.Status.ACTIVE, null, 0.7,
+                        false, "model", null, now, now, null, 0));
+        String prompt = AgentMemoryRules.factsPrompt("Ada", facts, "[...] 对话");
+        assertThat(prompt).contains("f1｜用户偏好｜人写｜回答用中文", "f2｜项目理解｜整理｜看板项目给 A 客户",
+                "不要 UPDATE 也不要 DELETE", "ADD|类别|内容", "NONE");
     }
 
     @Test

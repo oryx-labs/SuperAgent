@@ -59,7 +59,8 @@ class NotifyDispatcherTest {
         };
         NotifyProperties props = new NotifyProperties();
         service = new NotifyService(store, List.of(webhook),
-                new NotifySecrets(new SecretCipher("", dir.resolve("secret.key").toString())), users, props);
+                new NotifySecrets(new SecretCipher("", dir.resolve("secret.key").toString())), users,
+                mock(com.superagent.core.org.OrgStore.class), props);
         dispatcher = new NotifyDispatcher(service, store, props, mock(CompanyStore.class));
     }
 

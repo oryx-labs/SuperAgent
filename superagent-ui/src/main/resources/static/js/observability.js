@@ -7,8 +7,19 @@ let obsTab = "overview";
 let obsDays = 7;
 
 const obsFetch = path => fetch(OBS + path).then(kbJson);
+/** Token counts in tables, digits grouped; the prefix cache table is about magnitudes, not exact pennies. */
+const obsTok = n => Number(n || 0).toLocaleString();
 const obsMoney = v => "$" + Number(v || 0).toFixed(4);
 const obsMs = v => v == null || v === 0 ? "—" : v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.round(v) + "ms";
+/** Longer stretches, for time spent on Workers: hours or minutes, not thousands of seconds. */
+const obsHm = v => v == null || v === 0 ? "—" : v >= 3600000 ? (v / 3600000).toFixed(1) + "h"
+  : v >= 60000 ? Math.round(v / 60000) + "m" : obsMs(v);
+/** Stored bytes, in the unit storage is sold in: GB (10^9), then TB past 1000. */
+const obsGb = v => {
+  const gb = Number(v || 0) / 1e9;
+  if (gb <= 0) return "—";
+  return gb >= 1000 ? (gb / 1000).toFixed(2) + " TB" : gb >= 1 ? gb.toFixed(2) + " GB" : (gb * 1000).toFixed(0) + " MB";
+};
 const obsPct = v => ((v || 0) * 100).toFixed(1) + "%";
 
 function obsRangeQuery() {
@@ -152,6 +163,9 @@ function obsLoadInsights(query) {
   obsFetch("/breakdown" + query + "&by=" + by).then(obsRenderBreakdown).catch(() => {});
   obsFetch("/trend?days=" + Math.max(30, obsDays)).then(obsRenderTrend).catch(() => {});
   obsFetch("/routing" + query).then(obsRenderRouting).catch(() => {});
+  obsFetch("/flows" + query).then(obsRenderFlows).catch(() => {});
+  obsFetch("/baseline" + query).then(obsRenderBaseline).catch(() => {});
+  obsFetch("/cache" + query).then(obsRenderCache).catch(() => {});
   obsFetch("/quality/breakdown" + query).then(obsRenderQualityBreakdown).catch(() => {});
   obsFetch("/costs/insights" + query).then(obsRenderCostInsights).catch(() => {});
 }
@@ -183,6 +197,47 @@ function obsRenderRouting(d) {
   }
 }
 
+function obsRenderFlows(rows) {
+  obsFill("obsFlows", [L("obs.flow"), L("obs.routedBy"), L("obs.tracesLabel"), L("obs.done"), L("obs.failed"),
+    L("obs.cost"), L("obs.p95")],
+    (rows || []).map(r => [r.flow, L("obs.by." + r.routing, {}) || r.routing, r.traces, r.done, r.failed,
+      obsMoney(r.costUsd), obsMs(r.p95Ms)]));
+}
+
+function obsRenderCache(rows) {
+  obsFill("obsCache", [L("obs.model"), L("obs.calls"), L("obs.cacheReuse"), L("obs.cacheRead"),
+    L("obs.cacheWrite"), L("obs.cacheInput")],
+    (rows || []).map(r => [r.model, r.calls, obsPct(r.reuseRate), obsTok(r.cacheRead),
+      obsTok(r.cacheWrite), obsTok(r.input)]));
+}
+
+function obsRenderBaseline(b) {
+  if (!b) return;
+  obsFill("obsBaseline", [L("obs.flow"), L("obs.tracesLabel"), L("obs.successRate"), L("obs.perSuccess"),
+    L("obs.escalated"), L("obs.reworkShort"), L("obs.p95"), L("obs.advice"), L("obs.suggested")],
+    (b.rows || []).map(r => [r.flow, r.tasks, obsPct(r.successRate), obsMoney(r.perSuccessUsd),
+      obsPct(r.escalatedShare), obsPct(r.reworkShare), obsMs(r.p95Ms),
+      (r.advice || []).map(a => L("obs.advice." + a)).join(" · ") || L("obs.advice.none"),
+      obsSuggestion(r)]));
+  const rv = b.review || {};
+  obsFill("obsReview", [L("obs.reviewRounds"), L("obs.value")], [
+    [L("obs.reviewTasks"), rv.tasks || 0],
+    [L("obs.reviewMedian"), rv.medianRounds || 0],
+    [L("obs.reviewP95"), rv.p95Rounds || 0],
+    [L("obs.reviewSuggested"), rv.suggestedRounds ? L("obs.reviewSuggestedHint", { n: rv.suggestedRounds })
+      : L("obs.advice.none")],
+  ]);
+}
+
+/** The settings this kind of work's numbers point at: a starting tier, a round cap, a spend cap. */
+function obsSuggestion(r) {
+  const parts = [];
+  if (r.suggestedTier) parts.push(L("obs.suggestedTier", { tier: L("obs.tier." + r.suggestedTier) }));
+  if (r.suggestedRounds) parts.push(L("obs.reviewSuggestedHint", { n: r.suggestedRounds }));
+  if (r.suggestedCapUsd) parts.push(L("obs.suggestedCap", { usd: obsMoney(r.suggestedCapUsd) }));
+  return parts.join(" · ") || "—";
+}
+
 function obsRenderQualityBreakdown(rows) {
   obsFill("obsQualityBreakdown", [L("obs.flow"), L("obs.model"), L("obs.type"), L("obs.count"), L("obs.rate")],
     (rows || []).map(r => [r.flow, r.model, L("obs.quality." + r.type, {}) || r.type, r.count, obsPct(r.rate)]));
@@ -195,7 +250,17 @@ function obsRenderCostInsights(c) {
     obsCard(obsMoney(c.wasteUsd), L("obs.waste"), L("obs.wasteHint", { failed: obsMoney(c.failedRunUsd), errors: obsMoney(c.errorCallUsd) })),
     obsCard(obsMoney(c.costPerSuccessUsd), L("obs.perSuccess"), L("obs.perSuccessHint", { n: c.successes })),
     obsCard(obsMoney(c.medianTaskUsd), L("obs.median")),
+    obsCard(obsHm(c.workerMs), L("obs.worker"), L("obs.workerHint", { runs: c.workerRuns || 0, spans: c.workerSpans || 0 })),
   );
+  const total = Number(c.totalUsd || 0);
+  obsFill("obsPools", [L("obs.pool"), L("obs.calls"), L("obs.cost"), L("obs.share")],
+    (c.pools || []).map(p => [L("obs.pool." + p.pool) || p.pool, p.calls, obsMoney(p.costUsd),
+      total > 0 ? Math.round(p.costUsd * 100 / total) + "%" : "—"]));
+  obsFill("obsResources", [L("obs.resource"), L("obs.amount"), L("obs.estimated")], [
+    [L("obs.resource.storage"), obsGb(c.storageBytes), c.storageUsd > 0 ? obsMoney(c.storageUsd) + L("obs.perMonth") : L("obs.unpriced")],
+    [L("obs.resource.external"), L("obs.externalHint", { mcp: c.externalMcp || 0, http: c.externalHttp || 0 }),
+      c.externalUsd > 0 ? obsMoney(c.externalUsd) : L("obs.unpriced")],
+  ]);
   obsFill("obsAnomalies", [L("obs.task"), L("obs.cost"), L("obs.timesMedian"), ""],
     (c.anomalies || []).map(a => {
       const open = document.createElement("button");
@@ -232,11 +297,54 @@ function obsRenderSlo(s) {
 
 async function obsLoadExperiments() {
   try {
-    const [rows, config] = await Promise.all([
+    const [rows, config, verdicts] = await Promise.all([
       obsFetch("/experiments" + obsRangeQuery()), obsFetch("/experiment"),
+      obsFetch("/experiments/verdict" + obsRangeQuery()).catch(() => []),
     ]);
     obsRenderExperimentConfig(config);
     obsRenderExperiments(rows);
+    obsRenderExperimentVerdicts(verdicts);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+/** The cohorts' verdict, and the one action that closes an experiment: turning it off. */
+function obsRenderExperimentVerdicts(verdicts) {
+  obsFill("obsExpVerdicts", [L("obs.exp.key"), L("obs.exp.verdict"), L("obs.exp.a"), L("obs.exp.b"), ""],
+    (verdicts || []).map(v => {
+      const side = (model, per, err) => (model || "—") + " · " + obsMoney(per) + " · " + obsPct(err);
+      const reason = ((v.reasons || [])[0]) || "";
+      const reasonText = reason ? L("obs.exp.reason." + reason) : "";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "link-btn";
+      close.textContent = L("obs.exp.close");
+      close.disabled = v.verdict === "INSUFFICIENT";
+      close.addEventListener("click", () => obsCloseExperiment());
+      const action = document.createElement("span");
+      action.append(close);
+      if (v.winnerModel) {
+        const hint = document.createElement("span");
+        hint.className = "obs-muted";
+        hint.textContent = " " + L("obs.exp.winnerHint", { model: v.winnerModel });
+        action.append(hint);
+      }
+      return [v.experiment, L("obs.exp.verdict." + v.verdict) + (reasonText ? " · " + reasonText : ""),
+        side(v.aModel, v.aPerSuccessUsd, v.aErrorRate), side(v.bModel, v.bPerSuccessUsd, v.bErrorRate), action];
+    }));
+}
+
+/** Ends the running experiment: switched off, its models kept for the record. */
+async function obsCloseExperiment() {
+  try {
+    const c = await obsFetch("/experiment");
+    await fetch(OBS + "/experiment", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: c.key, enabled: false, modelA: c.modelA, modelB: c.modelB, shareB: c.shareB }),
+    }).then(kbJson);
+    showToast(L("obs.exp.closed"));
+    await obsLoadExperiments();
   } catch (e) {
     showToast(e.message, true);
   }
@@ -444,6 +552,9 @@ async function obsLoadSettings() {
     obsVal("obsSetHeaderNames").textContent = names.length ? L("obs.set.savedHeaders", { names: names.join(", ") }) : "";
     obsVal("obsSetDetail").value = s.detailRetentionDays;
     obsVal("obsSetRollup").value = s.rollupRetentionDays;
+    obsVal("obsSetStoragePrice").value = s.costStorageGbMonthUsd || 0;
+    obsVal("obsSetExternalPrice").value = s.costExternalCallUsd || 0;
+    obsVal("obsSetQualityDrop").value = Math.round((s.alertQualityDrop || 0) * 100);
     obsVal("obsSloName").value = slo.name || "";
     obsVal("obsSloWindow").value = slo.windowDays;
     obsVal("obsSloTarget").value = Math.round(slo.targetSuccessRate * 1000) / 10;
@@ -484,6 +595,9 @@ async function obsSaveSettings() {
       otlpHeaders: headers,
       detailRetentionDays: Number(obsVal("obsSetDetail").value || 30),
       rollupRetentionDays: Number(obsVal("obsSetRollup").value || 396),
+      costStorageGbMonthUsd: Number(obsVal("obsSetStoragePrice").value || 0),
+      costExternalCallUsd: Number(obsVal("obsSetExternalPrice").value || 0),
+      alertQualityDrop: Number(obsVal("obsSetQualityDrop").value || 0) / 100,
     });
     await put("/slo", {
       name: obsVal("obsSloName").value.trim(),

@@ -6,21 +6,19 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Round-trips skills and bindings through H2 in MySQL mode. */
+/** Round-trips skills and bindings on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class SkillStoreTest {
 
     @Test
     void upsertsSkillsAndReplacesBindings() {
-        MysqlSkillStore store = new MysqlSkillStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:skill-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgSkillStore store = new PgSkillStore(PgTestDb.fresh("skill"));
         Instant now = Instant.now();
         Skill s = new Skill("s1", "写作", "写文章时", "写作", "短句", "team:技术中心", true, false, "ada", "ada", now, now);
         store.save(s);

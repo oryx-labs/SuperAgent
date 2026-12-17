@@ -145,12 +145,36 @@ class AutoTaskRulesTest {
     }
 
     @Test
-    void projectEventsAreNotTurnedIntoPersonalTasks() {
-        values.put(InboxSettings.AUTO_TASK, "propose");
+    void projectEventsBecomeProposalsButNeverDirectTasks() {
+        values.put(InboxSettings.AUTO_TASK, "create");
+        SenderVerifier verifier = org.mockito.Mockito.mock(SenderVerifier.class);
+        org.mockito.Mockito.when(verifier.trusted("feishu", "u1")).thenReturn(true);
+        rules.setVerifier(verifier);
+        rules.setTasks(org.mockito.Mockito.mock(com.superagent.task.TaskService.class));
         EventCluster project = EventCluster.open("p1", EventCluster.PROJECT, "proj-1", "proj", "项目群", NOW);
         clusterStore.save(project);
 
-        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快出报价单"), project)).isNull();
+        InboxTodo todo = rules.maybePropose(message(EventPriority.P0, "请尽快出报价单"), project);
+
+        assertThat(todo).isNotNull();
+        assertThat(todo.status()).isEqualTo(InboxTodo.TodoStatus.OPEN);
+        assertThat(todo.taskId()).isNull();
+    }
+
+    @Test
+    void projectsHaveTheirOwnDailyQuota() {
+        values.put(InboxSettings.AUTO_TASK, "propose");
+        values.put(InboxSettings.AUTO_TASK_PROJECT_MAX, "1");
+        EventCluster first = EventCluster.open("p1", EventCluster.PROJECT, "proj-1", "proj", "项目群", NOW);
+        EventCluster second = EventCluster.open("p2", EventCluster.PROJECT, "proj-1", "proj", "另一个项目群", NOW);
+        EventCluster other = EventCluster.open("p3", EventCluster.PROJECT, "proj-2", "proj2", "另一个项目", NOW);
+        clusterStore.save(first);
+        clusterStore.save(second);
+        clusterStore.save(other);
+
+        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快出报价单"), first)).isNotNull();
+        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快确认方案"), second)).isNull();
+        assertThat(rules.maybePropose(message(EventPriority.P0, "请尽快确认方案"), other)).isNotNull();
     }
 
     @Test

@@ -3,7 +3,7 @@ package com.superagent.core.project;
 import java.util.List;
 import java.util.Optional;
 
-/** A project's repositories, brief and memory: what its agents share. */
+/** A project's repositories and brief: what its agents share. Its memory is facts in the shared memory model. */
 public interface ProjectContextStore {
 
     /** The project's repositories in their order. */
@@ -18,13 +18,4 @@ public interface ProjectContextStore {
 
     /** Inserts or replaces by project. */
     void saveBrief(ProjectBrief brief);
-
-    /** Live entries, newest first. */
-    List<ProjectMemory> memories(String projectId);
-
-    /** A live entry. */
-    Optional<ProjectMemory> memory(String id);
-
-    /** Inserts or replaces by id; a deleted entry is kept with its flag set. */
-    void saveMemory(ProjectMemory memory);
 }

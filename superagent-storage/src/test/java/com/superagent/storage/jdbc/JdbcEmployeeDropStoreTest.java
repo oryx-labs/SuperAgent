@@ -3,7 +3,6 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -15,9 +14,8 @@ class JdbcEmployeeDropStoreTest {
 
     @Test
     void thoseWhoLeftSinceATimeInTheirCompany() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:drop-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        JdbcEmployeeDropStore store = new JdbcEmployeeDropStore(jdbc, JdbcEmployeeDropStore.MYSQL_DDL);
+        JdbcTemplate jdbc = PgTestDb.fresh("drop");
+        JdbcEmployeeDropStore store = new JdbcEmployeeDropStore(jdbc);
         Instant t = Instant.parse("2026-12-05T10:00:00Z");
 
         TenantContext.run("acme", () -> {

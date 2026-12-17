@@ -10,7 +10,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -21,8 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConnectorStoreTest {
 
     private static JdbcTemplate h2() {
-        return new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:connector-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        return PgTestDb.fresh("connector");
     }
 
     private static Connector github(String name) {
@@ -33,7 +31,7 @@ class ConnectorStoreTest {
 
     @Test
     void connectorsAreKeptPerCompany() {
-        MysqlConnectorStore store = new MysqlConnectorStore(h2());
+        PgConnectorStore store = new PgConnectorStore(h2());
         store.save(github("GitHub"));
         TenantContext.run(InCompany.OTHER, () -> {
             assertThat(store.listConnectors()).isEmpty();
@@ -48,7 +46,7 @@ class ConnectorStoreTest {
 
     @Test
     void credentialsAreKeptPerCompany() {
-        MysqlConnectorCredentialStore store = new MysqlConnectorCredentialStore(h2());
+        PgConnectorCredentialStore store = new PgConnectorCredentialStore(h2());
         store.save(new ConnectorCredential("github", "ada", "v1:acme", "ada@acme", Instant.now()));
         TenantContext.run(InCompany.OTHER, () -> {
             assertThat(store.list("github")).isEmpty();

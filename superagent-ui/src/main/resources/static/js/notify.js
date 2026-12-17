@@ -93,9 +93,9 @@ function nfTypeChanged() {
   const mcp = type === "mcp_tool";
   document.getElementById("nfTargetField").hidden = email || mcp;
   document.getElementById("nfPlatformField").hidden = type !== "im_bot";
-  document.getElementById("nfSecretField").hidden = email || mcp || type === "sms";
+  document.getElementById("nfSecretField").hidden = email || mcp || type === "sms" || type === "alertmanager";
   document.getElementById("nfTemplateField").hidden = type !== "sms";
-  document.getElementById("nfHeadersField").hidden = type !== "webhook";
+  document.getElementById("nfHeadersField").hidden = type !== "webhook" && type !== "alertmanager";
   document.getElementById("nfEmailFields").hidden = !email;
   document.getElementById("nfMcpFields").hidden = !mcp;
 }
@@ -115,6 +115,9 @@ async function nfAddChannel() {
     if (secret) config.secret = secret;
   } else if (type === "webhook") {
     if (secret) config.secret = secret;
+    const headers = document.getElementById("nfChannelHeaders").value.trim();
+    if (headers) config.headers = headers;
+  } else if (type === "alertmanager") {
     const headers = document.getElementById("nfChannelHeaders").value.trim();
     if (headers) config.headers = headers;
   } else if (type === "sms") {
@@ -187,6 +190,7 @@ function nfRenderRoutes(list) {
     Object.entries(r.labels || {}).forEach(([k, v]) => bits.push(k + "=" + v));
     if (r.repeatMinutes > 0) bits.push(L("nf.repeatEvery", { n: r.repeatMinutes }));
     if (r.groupMinutes > 0) bits.push(L("nf.groupEvery", { n: r.groupMinutes }));
+    if ((r.recipients || []).length) bits.push(L("nf.toWhom", { who: r.recipients.join("、") }));
     const channels = (r.channelIds || []).map(id => names[id] || id).join("、") || L("nf.allChannels");
     const actions = document.createElement("td");
     actions.className = "nf-actions";
@@ -235,7 +239,9 @@ async function nfAddRoute() {
       channelIds,
       repeatMinutes: Number(document.getElementById("nfRouteRepeat").value || 0),
       groupMinutes: Number(document.getElementById("nfRouteGroup").value || 0),
+      recipients: document.getElementById("nfRouteRecipients").value.split(",").map(s => s.trim()).filter(Boolean),
     });
+    document.getElementById("nfRouteRecipients").value = "";
     await nfLoad();
   } catch (e) {
     showToast(e.message, true);
@@ -401,6 +407,56 @@ async function nfAddSilence() {
   }
 }
 
+// ---------- inbound alerts ----------
+function nfRenderInbound(list) {
+  const box = document.getElementById("nfInboundTokens");
+  box.replaceChildren();
+  if (!list || !list.length) {
+    box.append(nfEl("p", "field-hint", L("nf.noInbound")));
+    return;
+  }
+  list.forEach(t => {
+    const row = nfEl("div", "nf-silence");
+    const used = t.lastUsedAt ? L("nf.lastUsed", { time: new Date(t.lastUsedAt).toLocaleString() }) : "";
+    row.append(nfEl("span", null, t.name + (t.disabled ? " · " + L("nf.disabled") : "")
+      + (used ? " · " + used : "")));
+    row.append(nfButton(t.disabled ? L("nf.enable") : L("nf.disable"), "link-btn link-btn--muted", async () => {
+      try {
+        await nfCall("/inbound/" + encodeURIComponent(t.id), "PUT", { name: t.name, disabled: !t.disabled });
+        await nfLoad();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }));
+    row.append(nfButton(L("common.delete"), "link-btn link-btn--muted", async () => {
+      if (!window.confirm(L("nf.inboundDeleteConfirm", { name: t.name }))) return;
+      try {
+        await nfCall("/inbound/" + encodeURIComponent(t.id), "DELETE");
+        await nfLoad();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }));
+    box.append(row);
+  });
+}
+
+async function nfAddInbound() {
+  try {
+    const created = await nfCall("/inbound", "POST", {
+      name: document.getElementById("nfInboundName").value.trim(),
+    });
+    document.getElementById("nfInboundName").value = "";
+    const url = location.origin + "/api/v1/alerts/inbound/" + created.secret;
+    const box = document.getElementById("nfInboundSecret");
+    box.hidden = false;
+    box.textContent = L("nf.inboundSecret", { url });
+    await nfLoad();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
 // ---------- load ----------
 async function nfLoadConnectors() {
   try {
@@ -415,13 +471,14 @@ async function nfLoadConnectors() {
 async function nfLoad() {
   await nfLoadConnectors();
   try {
-    const [channels, routes, detectors, silences] = await Promise.all([
-      nfCall("/channels"), nfCall("/routes"), nfCall("/detectors"), nfCall("/silences"),
+    const [channels, routes, detectors, silences, inbound] = await Promise.all([
+      nfCall("/channels"), nfCall("/routes"), nfCall("/detectors"), nfCall("/silences"), nfCall("/inbound"),
     ]);
     nfRenderChannels(channels);
     nfRenderRoutes(routes);
     nfRenderDetectors(detectors);
     nfRenderSilences(silences);
+    nfRenderInbound(inbound);
   } catch (e) {
     showToast(e.message, true);
   }
@@ -435,6 +492,7 @@ document.getElementById("nfRefresh").addEventListener("click", nfLoadRecords);
 document.getElementById("nfFilterKind").addEventListener("change", nfLoadRecords);
 document.getElementById("nfFilterStatus").addEventListener("change", nfLoadRecords);
 document.getElementById("nfSilenceAdd").addEventListener("click", nfAddSilence);
+document.getElementById("nfInboundAdd").addEventListener("click", nfAddInbound);
 nfTypeChanged();
 
 // A refresh can land straight on this tab (the hash remembers it); views.js may run before this file.

@@ -283,7 +283,7 @@ class TokenUsageServiceTest {
     void projectLookupFailureStillRecordsUsageWithoutProject() {
         when(prices.price("m")).thenReturn(Optional.of(new ModelPriceService.Price(1, 1, null, null, "x")));
         com.superagent.core.project.ProjectAccess access = mock(com.superagent.core.project.ProjectAccess.class);
-        when(access.projectOfTask("t1")).thenThrow(new RuntimeException("mysql down"));
+        when(access.projectOfTask("t1")).thenThrow(new RuntimeException("database down"));
         service.setProjects(access);
 
         Double usd = service.record(new UsageContext("ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "claude"),

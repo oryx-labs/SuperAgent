@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Persistence SPI for chat state, implemented on MySQL in {@code superagent-storage}.
+ * Persistence SPI for chat state, implemented on PostgreSQL in {@code superagent-storage}.
  * All methods are expected to be thread-safe.
  *
  * <p>The model is append-heavy: messages and events are only ever added, while

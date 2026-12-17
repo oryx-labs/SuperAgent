@@ -30,7 +30,7 @@ let usScope = "me"; // "all" on the admin's company page (set by setView)
 let usKind = "agents";
 let usLast = null; // the summary on screen
 const US_SOURCES = ["task", "chat", "superagent", "superagent_background", "model_choice", "memory", "file_tags",
-  "task_tags", "session_handoff", "transcribe", "requirement", "gateway"];
+  "task_tags", "session_handoff", "transcribe", "requirement", "gateway", "knowledge", "knowledge_query"];
 
 const usNum = n => Number(n || 0).toLocaleString();
 /** Tokens in tables, in 万 (w): 1,074,193,564 → 107,419w; under 10,000 as they are. */

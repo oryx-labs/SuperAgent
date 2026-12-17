@@ -17,6 +17,23 @@ Object.assign(api, {
   updateInboxSettings: body => fetch("/api/v1/settings/inbox", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
+  getMediaSettings: () => fetch("/api/v1/media/transcribe-settings").then(kbJson),
+  putMediaSettings: body => fetch("/api/v1/media/transcribe-settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  companyMemory: () => fetch("/api/v1/company/memory").then(r => r.json()),
+  addCompanyMemoryFact: body => fetch("/api/v1/company/memory/facts", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()),
+  updateCompanyMemoryFact: (id, body) => fetch("/api/v1/company/memory/facts/" + encodeURIComponent(id), {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()),
+  deleteCompanyMemoryFact: id => fetch("/api/v1/company/memory/facts/" + encodeURIComponent(id),
+    { method: "DELETE" }).then(r => r.json()),
+  companyInsights: () => fetch("/api/v1/company/memory/insights").then(r => r.json()),
+  promoteCompanyInsight: text => fetch("/api/v1/company/memory/insights/promote", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+  }).then(r => r.json()),
 });
 
 const listOf = value => (value || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -42,9 +59,19 @@ async function renderInboxSuggestions() {
     apply.className = "link-btn";
     apply.textContent = L("settings.inboxSuggestionApply");
     apply.addEventListener("click", () => {
-      const values = listOf(sel.inboxBlockedSources.value);
-      if (!values.includes(s.value)) values.push(s.value);
-      sel.inboxBlockedSources.value = values.join(", ");
+      if (s.kind === "keyword") {
+        const words = listOf(sel.inboxBlockedKeywords.value);
+        if (!words.includes(s.value)) words.push(s.value);
+        sel.inboxBlockedKeywords.value = words.join(", ");
+      } else if (s.kind === "dnd") {
+        const [start, end] = String(s.value).split("-");
+        sel.inboxDndStart.value = start || "";
+        sel.inboxDndEnd.value = end || "";
+      } else {
+        const values = listOf(sel.inboxBlockedSources.value);
+        if (!values.includes(s.value)) values.push(s.value);
+        sel.inboxBlockedSources.value = values.join(", ");
+      }
       apply.disabled = true;
       apply.textContent = L("settings.inboxSuggestionApplied");
     });
@@ -160,10 +187,25 @@ const sel = {
   inboxAutoTaskCreate: document.getElementById("sfInboxAutoTaskCreate"),
   inboxAutoTaskKeywords: document.getElementById("sfInboxAutoTaskKeywords"),
   inboxAutoTaskMax: document.getElementById("sfInboxAutoTaskMax"),
+  inboxAutoTaskProjectMax: document.getElementById("sfInboxAutoTaskProjectMax"),
+  inboxImportantPeople: document.getElementById("sfInboxImportantPeople"),
+  inboxUrgentWords: document.getElementById("sfInboxUrgentWords"),
+  inboxDndStart: document.getElementById("sfInboxDndStart"),
+  inboxDndEnd: document.getElementById("sfInboxDndEnd"),
+  inboxNotifyPerHour: document.getElementById("sfInboxNotifyPerHour"),
+  inboxActionThreshold: document.getElementById("sfInboxActionThreshold"),
+  inboxModelDecide: document.getElementById("sfInboxModelDecide"),
+  inboxModelDecideMax: document.getElementById("sfInboxModelDecideMax"),
+  inboxModelDecideModel: document.getElementById("sfInboxModelDecideModel"),
+  inboxSemanticMerge: document.getElementById("sfInboxSemanticMerge"),
+  inboxMergeWindowDays: document.getElementById("sfInboxMergeWindowDays"),
   inboxSuggestions: document.getElementById("sfInboxSuggestions"),
   inboxSuggestionList: document.getElementById("sfInboxSuggestionList"),
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
+  mediaAuto: document.getElementById("sfMediaAuto"),
+  mediaMaxMinutes: document.getElementById("sfMediaMaxMinutes"),
+  mediaSave: document.getElementById("sfMediaSave"),
   missing: document.getElementById("sfAgentModelMissing"),
   filtered: document.getElementById("sfAgentModelFiltered"),
   status: document.getElementById("sfStatus"),
@@ -184,6 +226,7 @@ function showSettingsTab(tab) {
   document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
   document.getElementById("settingsActions").hidden = tab === "notify";
   if (tab === "notify" && typeof nfLoad === "function") nfLoad();
+  if (tab === "memory") cmemLoad();
 }
 settingsTabs.addEventListener("click", e => {
   const b = e.target.closest("[data-settings-tab]");
@@ -209,6 +252,7 @@ async function loadSettingsForm() {
   fillDisplayCurrency();
   sel.publicUrl.value = systemSettings.publicUrl || "";
   loadPluginSettings();
+  loadMediaSettings();
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
@@ -225,6 +269,18 @@ async function loadSettingsForm() {
     sel.inboxAutoTaskCreate.checked = s.autoTaskCreate === true;
     sel.inboxAutoTaskKeywords.value = (s.autoTaskKeywords || []).join(", ");
     sel.inboxAutoTaskMax.value = s.autoTaskMax || 5;
+    sel.inboxAutoTaskProjectMax.value = s.autoTaskProjectMax || 5;
+    sel.inboxImportantPeople.value = (s.importantPeople || []).join(", ");
+    sel.inboxUrgentWords.value = (s.urgentWords || []).join(", ");
+    sel.inboxDndStart.value = s.dndStart || "";
+    sel.inboxDndEnd.value = s.dndEnd || "";
+    sel.inboxNotifyPerHour.value = s.notifyPerHour ?? 0;
+    sel.inboxActionThreshold.value = s.actionThreshold ?? 0;
+    sel.inboxModelDecide.checked = s.modelDecide === true;
+    sel.inboxModelDecideMax.value = s.modelDecideMax ?? 100;
+    sel.inboxModelDecideModel.value = s.modelDecideModel || "";
+    sel.inboxSemanticMerge.checked = s.semanticMerge !== false;
+    sel.inboxMergeWindowDays.value = s.mergeWindowDays ?? 7;
     renderInboxSuggestions();
   } catch (e) { /* keep the defaults */ }
 
@@ -525,6 +581,18 @@ sel.form.addEventListener("submit", async e => {
       autoTaskCreate: sel.inboxAutoTaskCreate.checked,
       autoTaskKeywords: listOf(sel.inboxAutoTaskKeywords.value),
       autoTaskMax: Number(sel.inboxAutoTaskMax.value) || 5,
+      autoTaskProjectMax: Number(sel.inboxAutoTaskProjectMax.value) || 5,
+      importantPeople: listOf(sel.inboxImportantPeople.value),
+      urgentWords: listOf(sel.inboxUrgentWords.value),
+      dndStart: sel.inboxDndStart.value || "",
+      dndEnd: sel.inboxDndEnd.value || "",
+      notifyPerHour: Number(sel.inboxNotifyPerHour.value) || 0,
+      actionThreshold: sel.inboxActionThreshold.value === "" ? 0 : Number(sel.inboxActionThreshold.value),
+      modelDecide: sel.inboxModelDecide.checked,
+      modelDecideMax: Number(sel.inboxModelDecideMax.value) || 0,
+      modelDecideModel: sel.inboxModelDecideModel.value.trim(),
+      semanticMerge: sel.inboxSemanticMerge.checked,
+      mergeWindowDays: Number(sel.inboxMergeWindowDays.value) || 7,
     });
     if (inbox && inbox.data) {
       sel.inboxQuiet.value = inbox.data.quietMinutes;
@@ -554,8 +622,30 @@ sel.form.addEventListener("submit", async e => {
   }
 });
 
-// ---------- the company logo ----------
-// Applied the moment it's chosen (no Save needed); the sign-in page and the top left both show it.
+// ---------- voice transcription: on demand or automatic on arrival, and the length cap ----------
+async function loadMediaSettings() {
+  try {
+    const s = await api.getMediaSettings();
+    sel.mediaAuto.checked = !!s.autoChannel;
+    sel.mediaMaxMinutes.value = s.maxMinutes;
+  } catch (e) { showToast(e.message, true); }
+}
+
+sel.mediaSave.addEventListener("click", async () => {
+  sel.mediaSave.disabled = true;
+  try {
+    const s = await api.putMediaSettings({
+      autoChannel: sel.mediaAuto.checked,
+      maxMinutes: Number(sel.mediaMaxMinutes.value),
+    });
+    sel.mediaAuto.checked = !!s.autoChannel;
+    sel.mediaMaxMinutes.value = s.maxMinutes;
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.mediaSave.disabled = false; }
+});
+
+// ---------- the company logo ----------// Applied the moment it's chosen (no Save needed); the sign-in page and the top left both show it.
 Object.assign(api, {
   hasLogo: () => fetch("/api/v1/settings/logo").then(kbJson),
   setLogo: data => fetch("/api/v1/settings/logo", {
@@ -797,3 +887,166 @@ async function saveOrgSuite() {
 }
 document.getElementById("sfSuite").addEventListener("change", saveOrgSuite);
 document.getElementById("sfSuiteAuto").addEventListener("change", saveOrgSuite);
+
+// ---------- company memory (admin) ----------
+// What every agent of the company is told at the start of each new conversation. Administrators curate it here;
+// every member's agents read it (and it shows up in their memory_search).
+const cmemEl = {
+  meta: document.getElementById("cmemMeta"),
+  view: document.getElementById("cmemFacts"),
+  form: document.getElementById("cmemForm"),
+  category: document.getElementById("cmemCategory"),
+  text: document.getElementById("cmemText"),
+  add: document.getElementById("cmemAdd"),
+  cancel: document.getElementById("cmemCancel"),
+};
+let cmemState = null;
+let cmemEditing = null;
+let cmemInsights = [];
+
+async function cmemLoad() {
+  let state;
+  try { state = await api.companyMemory(); } catch (e) { showToast(e.message, true); return; }
+  cmemState = state;
+  try { cmemInsights = (await api.companyInsights()) || []; } catch (e) { cmemInsights = []; }
+  cmemRender();
+  cmemRenderInsights();
+}
+
+/** Facts several agents or projects learned on their own, each adoptable into company memory in one click. */
+function cmemRenderInsights() {
+  const box = document.getElementById("cmemInsights");
+  const list = document.getElementById("cmemInsightList");
+  if (!box || !list) return;
+  box.hidden = !cmemInsights.length;
+  list.innerHTML = "";
+  cmemInsights.forEach(i => {
+    const li = document.createElement("li");
+    li.className = "mem-fact";
+    const text = document.createElement("p");
+    text.className = "mem-fact__text";
+    text.textContent = i.text;
+    const meta = document.createElement("span");
+    meta.className = "mem-fact__meta";
+    const names = (i.sources || []).map(s => s.name || s.id);
+    meta.textContent = [i.category, L("cmem.insightsSeen", { list: names.join("、") })]
+            .filter(Boolean).join(" · ");
+    const actions = document.createElement("span");
+    actions.className = "mem-fact__actions";
+    const adopt = document.createElement("button");
+    adopt.type = "button";
+    adopt.className = "btn btn--sm";
+    adopt.textContent = L("cmem.promote");
+    adopt.addEventListener("click", () => cmemPromote(i));
+    actions.appendChild(adopt);
+    li.append(text, meta, actions);
+    list.appendChild(li);
+  });
+}
+
+async function cmemPromote(insight) {
+  let state;
+  try { state = await api.promoteCompanyInsight(insight.text); } catch (e) { showToast(e.message, true); return; }
+  cmemState = state;
+  try { cmemInsights = (await api.companyInsights()) || []; } catch (e) { cmemInsights = []; }
+  showToast(L("cmem.promoted"), false);
+  cmemRender();
+  cmemRenderInsights();
+}
+
+function cmemRender() {
+  const s = cmemState || { facts: [] };
+  const facts = s.facts || [];
+  cmemEl.meta.textContent = [s.updatedAt ? L("cmem.updated", { time: formatDateTime(s.updatedAt) }) : "",
+    facts.length ? L("cmem.count", { n: facts.length }) : ""].filter(Boolean).join(" · ");
+  cmemEl.add.hidden = !cmemEl.form.hidden;
+  cmemEl.view.innerHTML = "";
+  if (!facts.length) {
+    const p = document.createElement("p");
+    p.className = "kb-empty";
+    p.textContent = L("cmem.empty");
+    cmemEl.view.appendChild(p);
+    return;
+  }
+  const groups = new Map();
+  facts.forEach(f => {
+    const key = f.category || L("mem.other");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  });
+  groups.forEach((list, category) => {
+    const box = document.createElement("section");
+    box.className = "mem-cat";
+    const h = document.createElement("h4");
+    h.className = "mem-cat__title";
+    h.textContent = category;
+    box.appendChild(h);
+    const ul = document.createElement("ul");
+    ul.className = "mem-cat__list";
+    list.forEach(f => {
+      const li = document.createElement("li");
+      li.className = "mem-fact";
+      const text = document.createElement("p");
+      text.className = "mem-fact__text";
+      text.textContent = f.text;
+      const meta = document.createElement("span");
+      meta.className = "mem-fact__meta";
+      meta.textContent = [f.useCount ? L("mem.used", { n: f.useCount }) : "",
+        f.updatedAt ? formatDateTime(f.updatedAt) : ""].filter(Boolean).join(" · ");
+      const actions = document.createElement("span");
+      actions.className = "mem-fact__actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn link-btn btn--sm";
+      edit.textContent = L("common.edit");
+      edit.addEventListener("click", () => cmemForm(f));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn link-btn link-btn--danger btn--sm";
+      del.textContent = L("common.delete");
+      del.addEventListener("click", () => cmemDelete(f));
+      actions.append(edit, del);
+      li.append(text, meta, actions);
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    cmemEl.view.appendChild(box);
+  });
+}
+
+function cmemForm(fact) {
+  cmemEditing = fact || null;
+  cmemEl.category.value = fact ? fact.category : "";
+  cmemEl.text.value = fact ? fact.text : "";
+  cmemEl.form.hidden = false;
+  cmemEl.add.hidden = true;
+  cmemEl.text.focus();
+}
+
+async function cmemSave() {
+  const body = { category: cmemEl.category.value.trim(), text: cmemEl.text.value.trim() };
+  let state;
+  try {
+    state = cmemEditing
+      ? await api.updateCompanyMemoryFact(cmemEditing.id, body)
+      : await api.addCompanyMemoryFact(body);
+  } catch (e) { showToast(e.message, true); return; }
+  cmemState = state;
+  cmemEditing = null;
+  cmemEl.form.hidden = true;
+  showToast(L("cmem.saved"), false);
+  cmemRender();
+}
+
+async function cmemDelete(fact) {
+  if (!window.confirm(L("cmem.deleteConfirm", { text: fact.text }))) return;
+  let state;
+  try { state = await api.deleteCompanyMemoryFact(fact.id); } catch (e) { showToast(e.message, true); return; }
+  cmemState = state;
+  showToast(L("cmem.deleted"), false);
+  cmemRender();
+}
+
+cmemEl.add.addEventListener("click", () => cmemForm(null));
+cmemEl.cancel.addEventListener("click", () => { cmemEditing = null; cmemEl.form.hidden = true; cmemRender(); });
+cmemEl.form.addEventListener("submit", e => { e.preventDefault(); cmemSave(); });

@@ -10,7 +10,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -23,9 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(InCompany.class)
 class TaskStoreTest {
 
-    private static JdbcTemplate h2() {
-        return new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:task-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+    private static JdbcTemplate db() {
+        return PgTestDb.fresh("task");
     }
 
     private static Task task(String id, String title) {
@@ -39,7 +37,7 @@ class TaskStoreTest {
 
     @Test
     void tasksAreInvisibleAndUntouchableFromAnotherCompany() {
-        MysqlTaskStore store = new MysqlTaskStore(h2());
+        PgTaskStore store = new PgTaskStore(db());
         store.save(task("t1", "ours"));
 
         TenantContext.run(InCompany.OTHER, () -> {
@@ -54,7 +52,7 @@ class TaskStoreTest {
 
     @Test
     void eachCompanyNumbersItsTasksFromOneAndNeverReusesANumber() {
-        MysqlTaskStore store = new MysqlTaskStore(h2());
+        PgTaskStore store = new PgTaskStore(db());
         for (String id : List.of("a", "b", "c")) {
             store.save(task(id, id));
             store.assignNumber(id);
@@ -74,25 +72,8 @@ class TaskStoreTest {
     }
 
     @Test
-    void tasksMadeBeforeNumberingAreNumberedInTheOrderTheyWereCreated() {
-        JdbcTemplate db = h2();
-        MysqlTaskStore before = new MysqlTaskStore(db);
-        Instant t0 = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        before.save(task("late", "late", t0.plusSeconds(60)));
-        before.save(task("early", "early", t0));
-        db.update("UPDATE task SET seq = NULL");
-
-        MysqlTaskStore after = new MysqlTaskStore(db); // starting up again numbers what has none
-        after.save(task("new", "new"));
-        after.assignNumber("new");
-
-        assertThat(after.numbers()).containsOnly(java.util.Map.entry("early", 1L), java.util.Map.entry("late", 2L),
-                java.util.Map.entry("new", 3L));
-    }
-
-    @Test
     void runStateIsPerCompany() {
-        MysqlTaskRunStateStore store = new MysqlTaskRunStateStore(h2());
+        PgTaskRunStateStore store = new PgTaskRunStateStore(db());
         store.save(TaskRunState.initial("t1", "s1"));
 
         TenantContext.run(InCompany.OTHER, () -> {
@@ -112,7 +93,7 @@ class TaskStoreTest {
 
     @Test
     void linksArePerCompany() {
-        JdbcTaskLinkStore store = new JdbcTaskLinkStore(h2(), JdbcTaskLinkStore.MYSQL_DDL);
+        JdbcTaskLinkStore store = new JdbcTaskLinkStore(db());
         store.save(new TaskLink("t2", "t1", null, Instant.now()));
 
         TenantContext.run(InCompany.OTHER, () -> {
@@ -129,7 +110,7 @@ class TaskStoreTest {
 
     @Test
     void tagsArePerCompany() {
-        JdbcTaskTagStore store = new JdbcTaskTagStore(h2(), JdbcTaskTagStore.MYSQL_DDL);
+        JdbcTaskTagStore store = new JdbcTaskTagStore(db());
         store.set("t1", List.of("weekly"));
 
         TenantContext.run(InCompany.OTHER, () -> {

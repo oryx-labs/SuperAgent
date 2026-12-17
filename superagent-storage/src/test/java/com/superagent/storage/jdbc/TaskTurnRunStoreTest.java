@@ -4,8 +4,6 @@ import com.superagent.core.task.TaskTurnRun;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -18,9 +16,7 @@ class TaskTurnRunStoreTest {
     /** One per task: a later turn's replaces it; found by its key too, in its own company only; gone when deleted. */
     @Test
     void aTasksRunningTurnIsKeptUntilDeletedInItsCompanyOnly() {
-        JdbcTaskTurnRunStore store = new JdbcTaskTurnRunStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:turn-run-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),
-                JdbcTaskTurnRunStore.MYSQL_DDL);
+        JdbcTaskTurnRunStore store = new JdbcTaskTurnRunStore(PgTestDb.fresh("turn-run"));
         Instant at = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         store.save(new TaskTurnRun("t1", "m1", "m1.1", "w1", null, "s1", "h-mcp", null, at));
         store.save(new TaskTurnRun("t1", "m2", "m2.1", "w1", "review", "s1", "h-mcp2", "h-gw", at));

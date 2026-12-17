@@ -5,7 +5,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -17,7 +16,7 @@ class TurnTimingStoreTest {
 
     @Test
     void keepsEveryStageAndTheToolsPerSession() {
-        MysqlTurnTimingStore store = store();
+        PgTurnTimingStore store = store();
         Instant t = Instant.parse("2026-11-07T10:00:00Z");
         store.save(new TurnTiming("s1", "m1", "prd", t, t.plusMillis(9_000), 100, 3_000, 2_000, 2_500, 1_000, 300, 100, 2,
                 List.of(new TurnTiming.ToolTime("Bash", 2, 2_000), new TurnTiming.ToolTime("mcp__superagent__file_write", 1, 500))));
@@ -35,7 +34,7 @@ class TurnTimingStoreTest {
 
     @Test
     void timingsArePerCompany() {
-        MysqlTurnTimingStore store = store();
+        PgTurnTimingStore store = store();
         Instant t = Instant.parse("2026-11-07T10:00:00Z");
         store.save(new TurnTiming("s1", "m1", "ours", t, t.plusMillis(1_000), 0, 0, 0, 0, 0, 0, 0, 1, List.of()));
 
@@ -48,27 +47,8 @@ class TurnTimingStoreTest {
     }
 
     /** A table from before dispatch was told apart gets the column; its rows read 0, new ones keep it. */
-    @Test
-    void anOlderTableGetsTheDispatchStage() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:timing-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        jdbc.execute("CREATE TABLE turn_timing (company_id VARCHAR(64) NOT NULL, message_id VARCHAR(64) NOT NULL, "
-                + "session_id VARCHAR(64) NOT NULL, label VARCHAR(32) NOT NULL DEFAULT '', started_at DATETIME(3) NOT NULL, "
-                + "finished_at DATETIME(3) NOT NULL, prep_ms BIGINT NOT NULL, startup_ms BIGINT NOT NULL, model_ms BIGINT NOT NULL, "
-                + "tools_ms BIGINT NOT NULL, output_ms BIGINT NOT NULL, retry_ms BIGINT NOT NULL, save_ms BIGINT NOT NULL, "
-                + "attempts INT NOT NULL, tools TEXT, PRIMARY KEY (company_id, message_id))");
-        jdbc.update("INSERT INTO turn_timing VALUES (?, 'old', 's1', '', '2026-11-07 10:00:00', '2026-11-07 10:00:01', "
-                + "0, 900, 0, 0, 100, 0, 0, 1, '')", TenantContext.require());
-        MysqlTurnTimingStore store = new MysqlTurnTimingStore(jdbc);
-        Instant t = Instant.parse("2026-11-07T11:00:00Z");
-        store.save(new TurnTiming("s1", "new", null, t, t.plusMillis(1_000), 0, 820, 0, 0, 100, 0, 0, 1, List.of(), 80));
 
-        assertThat(store.forSessions(List.of("s1"))).extracting(TurnTiming::messageId, TurnTiming::dispatchMs)
-                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("old", 0L), org.assertj.core.groups.Tuple.tuple("new", 80L));
-    }
-
-    private static MysqlTurnTimingStore store() {
-        return new MysqlTurnTimingStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:timing-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private static PgTurnTimingStore store() {
+        return new PgTurnTimingStore(PgTestDb.fresh("timing"));
     }
 }

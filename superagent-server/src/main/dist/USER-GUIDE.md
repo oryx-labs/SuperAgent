@@ -13,7 +13,7 @@ This guide covers Windows and Linux, installed on your own computer for your own
 | You need | Version | What for | Check with |
 | --- | --- | --- | --- |
 | Java | 21 or later | Runs SuperAgent | `java -version` |
-| MySQL | 8.0 or later | Stores the data | Any client can connect |
+| PostgreSQL | 16 or later with the `vector` extension (`pg_bigm` optional) | Stores the data | Creates tables; not a superuser |
 | Git | Any recent version | Coding tasks | `git --version` |
 | Node.js | 20 or later | Runs Claude Code / Codex | `node --version` |
 | Claude Code, Codex or Qoder CN | Latest | The AI that does the work; install at least one | `claude --version` / `codex --version` / `qoderclicn --version` |
@@ -59,9 +59,16 @@ Qoder CN works differently: **SuperAgent doesn't use the Qoder sign-in on this c
 
 Usage counts against the account that created the token; on the enterprise edition that is your own seat and quota.
 
-### Prepare MySQL
+### Prepare PostgreSQL
 
-All you need is an account that can create databases (root, for example). You don't need to create the `superagent` database: the first start creates it.
+Install PostgreSQL 16+ (pgvector included) and create the database and extensions once:
+
+```bash
+createdb -U postgres superagent
+psql -U postgres -d superagent -c "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_bigm;"
+```
+
+The tables are created by the app on first start. Give it an account that is not a superuser: a superuser would bypass the row-level security that keeps companies apart.
 
 ---
 
@@ -70,14 +77,14 @@ All you need is an account that can create databases (root, for example). You do
 ### Windows
 
 1. Unzip `superagent-<version>-windows.zip`, for example to `D:\superagent`. Avoid non-English characters in the path.
-2. Open `config\superagent.env` in Notepad and fill in your MySQL account and password:
+2. Open `config\superagent.env` in Notepad and fill in your PostgreSQL account and password:
 
    ```
-   SUPERAGENT_STORAGE_MYSQL_USERNAME=root
-   SUPERAGENT_STORAGE_MYSQL_PASSWORD=your-password
+   SUPERAGENT_STORAGE_PG_USERNAME=superagent
+   SUPERAGENT_STORAGE_PG_PASSWORD=your-password
    ```
 
-   If MySQL is on another machine or another port than 3306, also change the host and port in `SUPERAGENT_STORAGE_MYSQL_URL`.
+   If PostgreSQL is on another machine or another port than 5432, also change the host and port in `SUPERAGENT_STORAGE_PG_URL`.
 3. Double-click `bin\superagent-start.cmd`. Once it has started, your browser opens http://127.0.0.1:18080
 
 To stop it, double-click `bin\superagent-stop.cmd`.
@@ -87,7 +94,7 @@ To stop it, double-click `bin\superagent-stop.cmd`.
 ```bash
 tar -xzf superagent-<version>.tar.gz
 cd superagent-<version>
-vi config/superagent.env          # fill in the MySQL account and password, as above
+vi config/superagent.env          # fill in the PostgreSQL account and password, as above
 bin/superagent-start.sh           # start; prints the address once it is up
 bin/superagent-stop.sh            # stop
 ```
@@ -209,7 +216,7 @@ Anything else you write is taken as feedback and handed to the developer. Note t
 | Logs | `logs/superagent.log` (the app's log), `logs/console.out` (startup output) |
 | Restart | Windows: `bin\superagent-start.cmd force`; Linux: `bin/superagent-start.sh force` |
 | Upgrade | Stop it; replace `libs/superagent.jar` with the new version's; keep `config/` and `data/`; start it |
-| Back up | The `superagent` database in MySQL, plus the whole `data/` folder (its `secret.key` decrypts the stored keys; without it they can't be read) |
+| Back up | The `superagent` database in PostgreSQL, plus the whole `data/` folder (its `secret.key` decrypts the stored keys; without it they can't be read) |
 | Uninstall | Stop it and delete the install folder; drop the `superagent` database when you no longer need the data |
 
 **On Windows, stopping ends the process.** Tasks running at that moment carry on after the next start. Stop it while no task is running when you can.
@@ -221,8 +228,8 @@ Anything else you write is taken as feedback and handed to the developer. Note t
 **Start fails: Java not found, or the wrong version**
 Install Java 21, or set `JAVA_HOME` in `config/superagent.env` to your Java 21 folder.
 
-**Start fails with a MySQL error in the log (Access denied / Communications link failure)**
-Check the account, password, host and port in `config/superagent.env`, and that MySQL is running.
+**Start fails with a PostgreSQL error in the log (password authentication failed / Connection refused)**
+Check the account, password, host and port in `config/superagent.env`, and that PostgreSQL is running.
 
 **Port 18080 is already in use**
 Change `SERVER_PORT` in `config/superagent.env` and start again.

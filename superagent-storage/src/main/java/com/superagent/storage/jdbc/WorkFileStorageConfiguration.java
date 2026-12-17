@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link WorkFileStore} onto MySQL. */
+/** Wires the JDBC {@link WorkFileStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class WorkFileStorageConfiguration {
 
     @Bean
-    WorkFileStore mysqlWorkFileStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlWorkFileStore(jdbc);
+    WorkFileStore pgWorkFileStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgWorkFileStore(jdbc);
     }
 }

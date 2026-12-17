@@ -32,9 +32,11 @@ import java.util.Locale;
 public class NotifyController {
 
     private final NotifyService notify;
+    private final com.superagent.notify.AlertInboundService inbound;
 
-    public NotifyController(NotifyService notify) {
+    public NotifyController(NotifyService notify, com.superagent.notify.AlertInboundService inbound) {
         this.notify = notify;
+        this.inbound = inbound;
     }
 
     // --- records ---
@@ -156,6 +158,33 @@ public class NotifyController {
         return ApiResponse.ok(notify.saveDetector(key, request));
     }
 
+    // --- inbound alert tokens ---
+
+    @GetMapping(ApiPaths.NOTIFICATIONS + "/inbound")
+    public ApiResponse<List<com.superagent.api.notify.InboundTokenDto>> inboundTokens() {
+        return ApiResponse.ok(inbound.list().stream().map(NotifyController::inbound).toList());
+    }
+
+    /** The token itself is in this response only; the page shows it once and never reads it back. */
+    @PostMapping(ApiPaths.NOTIFICATIONS + "/inbound")
+    public ApiResponse<NewInbound> createInbound(@RequestBody NotifyRequests.Inbound request, Authentication auth) {
+        com.superagent.notify.AlertInboundService.NewToken created =
+                inbound.create(request.name(), auth.getName());
+        return ApiResponse.ok(new NewInbound(inbound(created.token()), created.secret()));
+    }
+
+    @PutMapping(ApiPaths.NOTIFICATIONS + "/inbound/{id}")
+    public ApiResponse<com.superagent.api.notify.InboundTokenDto> updateInbound(
+            @PathVariable String id, @RequestBody NotifyRequests.Inbound request) {
+        return ApiResponse.ok(inbound(inbound.update(id, request.name(), request.disabled())));
+    }
+
+    @DeleteMapping(ApiPaths.NOTIFICATIONS + "/inbound/{id}")
+    public ApiResponse<Void> deleteInbound(@PathVariable String id) {
+        inbound.delete(id);
+        return ApiResponse.empty();
+    }
+
     private static <E extends Enum<E>> E enumValue(String value, Class<E> type) {
         return value == null || value.isBlank() ? null
                 : Enum.valueOf(type, value.strip().toUpperCase(Locale.ROOT));
@@ -163,5 +192,15 @@ public class NotifyController {
 
     /** A test send's outcome: {@code ok}, or the channel's refusal. */
     public record TestResult(boolean ok, String error) {
+    }
+
+    /** A new inbound address: {@code secret} is the push URL's token, shown this once. */
+    public record NewInbound(com.superagent.api.notify.InboundTokenDto token, String secret) {
+    }
+
+    private static com.superagent.api.notify.InboundTokenDto inbound(
+            com.superagent.notify.AlertInboundService.TokenView v) {
+        return new com.superagent.api.notify.InboundTokenDto(v.id(), v.name(), v.disabled(), v.createdBy(),
+                v.createdAt(), v.lastUsedAt());
     }
 }

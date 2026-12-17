@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.3</div>
     <h1>自主推进</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>任务自动推进、其他工作项（待办 / 事件簇 / 需求，第一版只提醒）已实现（第 0 节）· 项目 SuperAgent 待做</dd></div>
+      <div><dt>状态</dt><dd>任务自动推进、其他工作项（待办 / 事件簇 / 需求，第一版只提醒）已实现（第 0 节）· 项目 SuperAgent 第一版（每日推进汇报：等待的需求与卡住 / 失败的任务汇总到项目所有者待办）已实现；规划类动作（建 Agent、拆任务、改范围）待做</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>分拣产出任务之后：个人 SuperAgent 与项目 SuperAgent 如何推进工作、何时自动、何时停下来让人确认</dd></div>
       <div><dt>前提</dt><dd>接《事件分拣与任务沉淀》：事件已成簇、已建任务/需求/待办；本方案只消费这些工作项</dd></div>
@@ -399,7 +399,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>其他工作项（已实现，第一版）。</b>待办、个人事件簇、需求也进了同一个推进循环，但这一版只做低风险的「提醒」：待办一天多没动、个人事件簇在「等你」状态几个小时没动静、需求在等你批准 / 确认做完 / 决定卡住怎么办，各提醒一次；同一个等待一天只提醒一次，换一天才再提醒。提醒写到本人待办页对应的条目上，<code>advancement_run</code> 记一条 <code>REMIND</code>。不自动完成待办、不替人建任务、不改需求状态——这些改变本人拥有的东西，留给本人。</p>
       <p><b>还没做</b>：</p>
       <ul>
-        <li>项目 SuperAgent。</li>
+        <li>项目 SuperAgent 的规划类动作：把需求 / 事件转成任务并排依赖、创建项目内 Agent 派活、协调并行任务与合并冲突、改需求范围（改范围必须所有者确认）。</li>
       </ul>
     </div>
   </section>
@@ -428,7 +428,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>在任务详情里怎么体现。</b>任务记录里多一条系统行，说明替你做了什么、依据是什么；换模型的那次任务会重新排队，并从停下的那一步续跑。对应到待办页，这个任务的那条通知正文是「等待你确认后继续」，被交回本人的会再跟一行「SuperAgent 没有替你处理：……」，等满 4 小时追加一次提醒。每次代处理同时写进代我确认记录和 SuperAgent 运行日志，推进明细落在 <code>advancement_run</code>。</p>
       <p><b>节奏与上限。</b>每家公司每 20 秒看一轮（<code>superagent.advancement.tick-seconds</code>），每轮最多处理 5 个任务；同一任务同一时间只有一个推进者（5 分钟租约）；每个任务最多代处理 6 次，每人每天最多 50 次；整个机制可以关掉（<code>superagent.advancement.enabled</code>）。</p>
       <p><b>一键全停与推进记录（已实现）。</b>个人设置 →「代我确认」面板的底部是「一键全停」：点一下把本人的全局规则和项目里单独开的规则都关掉（规则里的勾选项保留，上面的开关随即显示为关），不影响正在跑的任务；全局规则可在上面的开关重新打开，项目规则要到那个项目的设置里再开。同一处的「推进记录」展开后按时间倒序列出最近 30 条——工作项类型、动作（代答 / 代确认 / 换更强模型 / 提醒 / 交回本人）、原因和时间，数据来自 <code>GET /api/v1/advancement/runs</code>。两者都放在个人设置里，因为都是本人对自己分身的控制和查看，不涉及公司其他成员。</p>
-      <p><b>还没做。</b>项目 SuperAgent；其他工作项目前只提醒，不含自动完成待办、替人建任务或改需求状态。</p>
+      <p><b>还没做。</b>项目 SuperAgent 的规划类动作（建 Agent、拆任务、改范围）；其他工作项目前只提醒，不含自动完成待办、替人建任务或改需求状态。</p>
     </div>
 
     <h3>2.2 怎么验证</h3>
@@ -568,7 +568,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s9">
     <h2><span class="num">9</span>项目 AI 管理者</h2>
     <div class="stack-text prose">
-      <p>项目 SuperAgent 代表项目所有者推进整个项目（后续开发项，结构先定）：</p>
+      <p>项目 SuperAgent 代表项目所有者推进整个项目（第一版：每日推进汇报已实现；规划类动作待做）：</p>
       <ul>
         <li><b>接需求</b>：把项目的事件/需求转成可执行的任务，拆好、排好依赖。</li>
         <li><b>派活</b>：按需要创建项目内的 Agent，把任务交给它们；人只提供信息与确认。</li>
@@ -578,6 +578,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <li><b>汇报</b>：定期给所有者一份「做了什么、卡在哪、下一步、要不要你拍板」。</li>
       </ul>
       <p><b>两道闸</b>：执行（重试、催、跟进、汇总）可以自动；规划（拆任务、改范围、加人、对外）必须所有者确认。件数护栏按项目算。</p>
+      <p><b>第一版（已实现）：每日推进汇报。</b>每个项目一天最多一条，写在所有者待办页：汇总在等人拍板的需求（批准 / 确认做完 / 卡住）和卡住、失败或很久没动静的任务（运行中超过 6 小时没有更新），点开直达项目；归档项目与没有等待事项的项目不报。推进记录里类型是 <code>PROJECT</code>、动作是 <code>REMIND</code>。只汇报、不执行，规划类动作仍留给所有者。</p>
     </div>
   </section>
 

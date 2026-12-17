@@ -113,6 +113,24 @@ public class ModelPriceService implements ModelRouter {
     private static final Duration COOL_DOWN = Duration.ofMinutes(10);
 
     private final ProviderService providers;
+    private ModelPriceWatch watch; // null in tests: no snapshot to compare with
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPriceWatch(ModelPriceWatch watch) {
+        this.watch = watch;
+    }
+
+    /** Every price this company now pays was just rewritten: compare it with the reading before. */
+    private void comparePrices() {
+        if (watch == null) {
+            return;
+        }
+        try {
+            watch.compare(this);
+        } catch (RuntimeException e) {
+            log.warn("could not compare the new model prices with the last reading: {}", e.getMessage());
+        }
+    }
     private final SystemSettingStore store;
     private com.superagent.platform.apikey.ApiKeyService apiKeys;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -340,6 +358,32 @@ public class ModelPriceService implements ModelRouter {
                 .map(f -> new Price(f.input(), f.output(), f.cacheRead(), f.cacheWrite(), "reference:" + canonical));
     }
 
+    /** Each model's release as the catalogue lists it, so a new version is noticed and its profile re-checked. */
+    public Map<String, String> releases() {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        store.all().forEach((key, value) -> {
+            if (!key.startsWith(FACT) || value == null || value.isBlank()) {
+                return;
+            }
+            String[] parts = value.split("\\|", -1);
+            if (parts.length >= 3 && !parts[2].isBlank()) {
+                out.put(key.substring(FACT.length()), parts[2]);
+            }
+        });
+        return out;
+    }
+
+    /** Every model with a price right now: what the price watch compares its last reading with. */    public Map<String, Price> currentPrices() {
+        Map<String, Price> out = new java.util.LinkedHashMap<>();
+        for (ModelPricesDto.Model m : overview().models()) {
+            if (m.input() == null || m.output() == null) {
+                continue;
+            }
+            out.put(m.id(), new Price(m.input(), m.output(), m.cacheRead(), m.cacheWrite(), m.source()));
+        }
+        return out;
+    }
+
     @Override
     public Optional<ModelChoice> cheapest() {
         return candidates().stream().filter(Candidate::priced).findFirst()
@@ -463,6 +507,7 @@ public class ModelPriceService implements ModelRouter {
         ModelCatalog fresh = download();
         if (fresh != null) {
             saveFacts(fresh);
+            comparePrices();
         }
     }
 
@@ -765,6 +810,7 @@ public class ModelPriceService implements ModelRouter {
         }
         store.put(MANUAL + id, input + "|" + output + "||manual|" + (cacheRead == null ? "" : cacheRead) + "|"
                 + (cacheWrite == null ? "" : cacheWrite));
+        comparePrices();
         return overview();
     }
 

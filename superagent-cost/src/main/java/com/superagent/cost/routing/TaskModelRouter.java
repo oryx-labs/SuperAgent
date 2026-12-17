@@ -75,6 +75,190 @@ public class TaskModelRouter implements TaskModelSelector {
         this.experiments = experiments;
     }
 
+    private com.superagent.cost.ModelCapabilities capabilities; // null in tests: no profile excludes anything
+    private com.superagent.core.file.WorkFileStore files; // null in tests: no attachments to read
+    private com.superagent.core.settings.SystemSettingStore weights; // null in tests: the default weighting
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setWeights(com.superagent.core.settings.SystemSettingStore weights) {
+        this.weights = weights;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCapabilities(com.superagent.cost.ModelCapabilities capabilities) {
+        this.capabilities = capabilities;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setFiles(com.superagent.core.file.WorkFileStore files) {
+        this.files = files;
+    }
+
+    /** Below this score a model is taken off the pool for that kind of work; no profile means no opinion. */
+    static final double MIN_SCORE = 0.5;
+    /** How much ability counts against price when both are known: 0.6 ability, 0.4 price unless the company says otherwise. */
+    public static final double DEFAULT_ABILITY_WEIGHT = 0.6;
+    static final String ABILITY_WEIGHT_KEY = "route.ability-weight";
+
+    /** The company's own ability-vs-price weighting; a missing or unreadable value falls back to 0.6. */
+    public double abilityWeight() {
+        if (weights == null) {
+            return DEFAULT_ABILITY_WEIGHT;
+        }
+        String value = weights.all().get(ABILITY_WEIGHT_KEY);
+        if (value == null || value.isBlank()) {
+            return DEFAULT_ABILITY_WEIGHT;
+        }
+        try {
+            return Math.max(0, Math.min(1, Double.parseDouble(value.strip())));
+        } catch (NumberFormatException e) {
+            return DEFAULT_ABILITY_WEIGHT;
+        }
+    }
+
+    /** Saves the weighting for this company; a value outside 0..1 is refused. */
+    public double saveAbilityWeight(double weight) {
+        if (weight < 0 || weight > 1) {
+            throw new IllegalArgumentException("权重要在 0 到 1 之间");
+        }
+        if (weights != null) {
+            weights.put(ABILITY_WEIGHT_KEY, String.valueOf(weight));
+        }
+        return weight;
+    }
+
+    /** What the router knows about a task before choosing: its difficulty, the tags it needs and its modalities. */
+    record TaskProfile(String difficulty, java.util.Set<String> tags, java.util.Set<String> modalities) {
+    }
+
+    /**
+     * The profile from what is already known: the work type names a tag, the task's own files say which modalities it
+     * needs (an image attachment means vision), and the judge may add tags and a modality it saw in the work.
+     */
+    TaskProfile profile(Task task, String difficulty, java.util.Set<String> judgedTags, String judgedModality) {
+        java.util.Set<String> tags = new java.util.LinkedHashSet<>();
+        String flowTag = requiredTag(task);
+        if (flowTag != null) {
+            tags.add(flowTag);
+        }
+        if (judgedTags != null) {
+            judgedTags.stream().filter(com.superagent.core.routing.ModelCapability.TAGS::contains).forEach(tags::add);
+        }
+        java.util.Set<String> modalities = new java.util.LinkedHashSet<>();
+        modalities.add("text");
+        if (files != null) {
+            modalities.addAll(files.modalitiesOfTask(task.id()));
+        }
+        if (judgedModality != null && com.superagent.core.routing.ModelCapability.MODALITIES.contains(judgedModality)) {
+            modalities.add(judgedModality);
+        }
+        return new TaskProfile(difficulty, tags, modalities);
+    }
+
+    /** Whether the company rated any model for what this task needs; without data the judge's own pick stands. */
+    boolean rated(List<Candidate> pool, TaskProfile profile) {
+        if (capabilities == null || profile.tags().isEmpty()) {
+            return false;
+        }
+        return pool.stream().anyMatch(c -> capabilities.get(c.id())
+                .map(cap -> profile.tags().stream().anyMatch(tag -> cap.scores().containsKey(tag))).orElse(false));
+    }
+
+    /** A model's ability at what the task needs: the mean of its scores on those tags; unknown is neutral 0.5. */
+    double ability(Candidate c, TaskProfile profile) {
+        if (capabilities == null || profile.tags().isEmpty()) {
+            return 0.5;
+        }
+        var cap = capabilities.get(c.id()).orElse(null);
+        if (cap == null) {
+            return 0.5;
+        }
+        double sum = 0;
+        int n = 0;
+        for (String tag : profile.tags()) {
+            Double v = cap.scores().get(tag);
+            if (v != null) {
+                sum += v;
+                n++;
+            }
+        }
+        return n == 0 ? 0.5 : sum / n;
+    }
+
+    /**
+     * The three signals in one number: ability at the task's tags (0.6) and price against the rest of the pool (0.4),
+     * so a much cheaper model that is nearly as good wins, and a much dearer one has to be much better. Ties go to the
+     * cheaper, then the higher tier, then the id — the same inputs always pick the same model.
+     */
+    Candidate scored(List<Candidate> pool, TaskProfile profile) {
+        double cheapest = pool.stream().mapToDouble(Candidate::blended).min().orElse(0);
+        double dearest = pool.stream().mapToDouble(Candidate::blended).max().orElse(0);
+        double weight = abilityWeight();
+        java.util.function.ToDoubleFunction<Candidate> total = c -> {
+            double price = dearest <= cheapest ? 1 : 1 - (c.blended() - cheapest) / (dearest - cheapest);
+            return weight * ability(c, profile) + (1 - weight) * price;
+        };
+        return pool.stream().min(Comparator
+                .comparingDouble((Candidate c) -> -total.applyAsDouble(c))
+                .thenComparingDouble(Candidate::blended)
+                .thenComparingInt(Candidate::rank)
+                .thenComparing(Candidate::id)).orElse(null);
+    }
+
+    /** The pick in words: what was rated and how the ranked models compare. */
+    String scoredReason(List<Candidate> pool, TaskProfile profile, Candidate pick) {
+        StringBuilder sb = new StringBuilder();
+        pool.stream()
+                .sorted(Comparator.comparingDouble((Candidate c) -> -ability(c, profile)).thenComparingDouble(Candidate::blended))
+                .limit(3)
+                .forEach(c -> sb.append(sb.length() == 0 ? "" : "、").append(c.id())
+                        .append(' ').append(Math.round(ability(c, profile) * 100) / 100.0)
+                        .append(" $").append(String.format(Locale.ROOT, "%.2f", c.blended())));
+        return "按画像（难度 " + profile.difficulty() + "、标签 " + String.join("/", profile.tags()) + "、模态 "
+                + String.join("/", profile.modalities()) + "）打分：能力占六成、价格占四成，前几名 " + sb + "，选中 " + pick.id() + "。";
+    }
+
+    /** The tag a task is rated on, when its flow names one the profiles use (coding, writing…); null otherwise. */
+    static String requiredTag(Task task) {
+        String flow = task.flow();
+        return flow != null && com.superagent.core.routing.ModelCapability.TAGS.contains(flow) ? flow : null;
+    }
+
+    /** The profile before the judge has spoken: the work type's tag and what the task's own files need. */
+    TaskProfile preProfile(Task task) {
+        return profile(task, null, null, null);
+    }
+
+    /**
+     * The models tasks may use, minus those the company's own profile rules out: a model rated below the bar at this
+     * kind of work, or one that doesn't take a modality the task needs. What was left out goes into {@code excluded},
+     * so the choice shows why a model wasn't considered instead of it silently disappearing.
+     */
+    List<Candidate> usable(TaskProfile profile, List<Candidate> pool, List<String> excluded) {
+        if (capabilities == null) {
+            return pool;
+        }
+        String tag = profile.tags().stream().findFirst().orElse(null);
+        return pool.stream().filter(c -> {
+            var cap = capabilities.get(c.id()).orElse(null);
+            if (cap == null) {
+                return true;
+            }
+            for (String modality : profile.modalities()) {
+                if (!cap.modalities().contains(modality)) {
+                    excluded.add(c.id() + "（不支持 " + modality + "）");
+                    return false;
+                }
+            }
+            Double score = tag == null ? null : cap.scores().get(tag);
+            if (score != null && score < MIN_SCORE) {
+                excluded.add(c.id() + "（" + tag + " " + score + " 低于 " + MIN_SCORE + "）");
+                return false;
+            }
+            return true;
+        }).toList();
+    }
+
     public TaskModelRouter(ModelPriceService prices, SettingsService settings, ModelCall call) {
         this.prices = prices;
         this.settings = settings;
@@ -84,6 +268,17 @@ public class TaskModelRouter implements TaskModelSelector {
     @Override
     public boolean enabled() {
         return true;
+    }
+
+    /** Bumped when the choosing rules change; the tier of each task model is hashed in, so a tier move shows too. */
+    static final String RULES = "r2";
+
+    @Override
+    public String rulesVersion() {
+        StringBuilder sb = new StringBuilder(RULES);
+        prices.candidates().stream().filter(Candidate::forTasks).forEach(c ->
+                sb.append('|').append(c.id()).append(':').append(c.tier()));
+        return RULES + "-" + Integer.toHexString(sb.toString().hashCode());
     }
 
     @Override
@@ -100,7 +295,8 @@ public class TaskModelRouter implements TaskModelSelector {
             return Optional.of(fixedStart(task, fixed, "不判断难度，"));
         }
         List<Candidate> all = prices.candidates();
-        List<Candidate> forTasks = all.stream().filter(Candidate::forTasks).toList();
+        List<String> excluded = new ArrayList<>();
+        List<Candidate> forTasks = usable(preProfile(task), all.stream().filter(Candidate::forTasks).toList(), excluded);
         if (forTasks.isEmpty()) {
             return Optional.empty();
         }
@@ -108,7 +304,7 @@ public class TaskModelRouter implements TaskModelSelector {
         if (experiment.isPresent()) {
             return experiment;
         }
-        String listed = describe(forTasks);
+        String listed = listed(forTasks, excluded);
         Candidate fallback = defaultFor(forTasks);
         List<String> problems = new ArrayList<>();
         for (Candidate judge : judges(all)) {
@@ -174,7 +370,9 @@ public class TaskModelRouter implements TaskModelSelector {
         if (!fixed.isEmpty()) {
             return Optional.of(fixedNext(task, fixed, failure));
         }
-        List<Candidate> forTasks = prices.candidates().stream().filter(Candidate::forTasks).toList();
+        List<String> excluded = new ArrayList<>();
+        List<Candidate> forTasks = usable(preProfile(task), prices.candidates().stream().filter(Candidate::forTasks).toList(),
+                excluded);
         Candidate top = defaultFor(forTasks);
         if (top == null || top.id().equals(task.model())) {
             return Optional.empty(); // already on the default model: nothing further up to try
@@ -202,7 +400,9 @@ public class TaskModelRouter implements TaskModelSelector {
         if (!fixed.isEmpty()) {
             return Optional.of(fixedStart(task, fixed, "拆子任务的任务也不另选更强的模型，"));
         }
-        List<Candidate> forTasks = prices.candidates().stream().filter(Candidate::forTasks).toList();
+        List<String> excluded = new ArrayList<>();
+        List<Candidate> forTasks = usable(preProfile(task), prices.candidates().stream().filter(Candidate::forTasks).toList(),
+                excluded);
         Optional<TaskModelChoice> experiment = experiment(task, forTasks);
         if (experiment.isPresent()) {
             return experiment;
@@ -212,7 +412,7 @@ public class TaskModelRouter implements TaskModelSelector {
             return Optional.empty();
         }
         return Optional.of(new TaskModelChoice(task.id(), 0, TaskModelChoice.BY_DEFAULT, "hard", top.tier(), top.id(), top.cli(),
-                null, describe(forTasks), "拆子任务的任务：拆分和最后汇总决定整体质量，不按难度省钱，直接用"
+                null, listed(forTasks, excluded), "拆子任务的任务：拆分和最后汇总决定整体质量，不按难度省钱，直接用"
                 + (top.id().equals(defaultModel()) ? "默认模型 " : "最贵的 ") + top.id() + "；子任务各自按难度选最便宜够用的模型。",
                 Instant.now()));
     }
@@ -220,8 +420,12 @@ public class TaskModelRouter implements TaskModelSelector {
     @Override
     public Optional<TaskModelChoice> reviewer(Task task, ReviewPurpose purpose, java.util.Set<String> runnableClis) {
         List<String> fixed = settings.taskFixedModels();
-        List<Candidate> pool = (fixed.isEmpty() ? prices.candidates().stream().filter(Candidate::forTasks).toList() : usable(fixed))
-                .stream().filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
+        List<String> excluded = new ArrayList<>();
+        List<Candidate> base = fixed.isEmpty()
+                ? usable(preProfile(task), prices.candidates().stream().filter(Candidate::forTasks).toList(), excluded)
+                : usable(fixed);
+        List<Candidate> pool = base.stream()
+                .filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
         String within = fixed.isEmpty() ? "用于任务的模型" : "固定模型";
         String own = task.model();
         String doer = purpose == ReviewPurpose.REVIEW ? "开发" : "执行";
@@ -270,8 +474,12 @@ public class TaskModelRouter implements TaskModelSelector {
     @Override
     public Optional<TaskModelChoice> planner(Task task, java.util.Set<String> runnableClis) {
         List<String> fixed = settings.taskFixedModels();
-        List<Candidate> pool = (fixed.isEmpty() ? prices.candidates().stream().filter(Candidate::forTasks).toList() : usable(fixed))
-                .stream().filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
+        List<String> excluded = new ArrayList<>();
+        List<Candidate> base = fixed.isEmpty()
+                ? usable(preProfile(task), prices.candidates().stream().filter(Candidate::forTasks).toList(), excluded)
+                : usable(fixed);
+        List<Candidate> pool = base.stream()
+                .filter(c -> runnableClis == null || runnableClis.contains(c.cli())).toList();
         Candidate own = pool.stream().filter(c -> c.id().equals(task.model())).findFirst().orElse(null);
         // Standard tier: good enough to read code and write a checkable spec, and cheap — the cheapest such model that
         // is cheaper than the task's own (below it, the spec gets sloppy and the developer pays for it twice).
@@ -417,7 +625,8 @@ public class TaskModelRouter implements TaskModelSelector {
                 3. 只能选列表里的模型，写它的完整 id。
 
                 只输出一个 JSON，不要别的内容：
-                {"difficulty": "easy|medium|hard", "model": "<模型 id>", "reason": "<一两句话：难在哪里、为什么这个模型够用又便宜>"}
+                {"difficulty": "easy|medium|hard", "tags": ["coding|writing|reasoning|chinese|speed|tools"],
+                 "modality": "text|vision", "model": "<模型 id>", "reason": "<一两句话：难在哪里、为什么这个模型够用又便宜>"}
                 """.formatted(task.title(), kind, clip(brief, BRIEF_CHARS), listed);
     }
 
@@ -434,7 +643,17 @@ public class TaskModelRouter implements TaskModelSelector {
         }
         String reason = node.path("reason").asText("").strip();
         String named = node.path("model").asText("").strip();
-        Candidate pick = forTasks.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
+        java.util.Set<String> judgedTags = new java.util.LinkedHashSet<>();
+        node.path("tags").forEach(n -> judgedTags.add(n.asText("").strip().toLowerCase(Locale.ROOT)));
+        TaskProfile profile = profile(task, difficulty, judgedTags, node.path("modality").asText("").strip().toLowerCase(Locale.ROOT));
+        Candidate pick;
+        if (rated(forTasks, profile)) {
+            // The company rated these models: the pick is a function of the profile and the prices, not of the judge's taste.
+            pick = scored(forTasks, profile);
+            reason = scoredReason(forTasks, profile, pick);
+        } else {
+            pick = forTasks.stream().filter(c -> c.id().equals(named)).findFirst().orElse(null);
+        }
         if (pick == null) {
             List<Candidate> tier = tierFor(forTasks, DIFFICULTIES.indexOf(difficulty));
             pick = tier.isEmpty() ? fallback : tier.get(0);
@@ -483,6 +702,11 @@ public class TaskModelRouter implements TaskModelSelector {
     }
 
     /** The models tasks may use, by tier (basic first), each tier cheapest first. */
+    /** The pool as the judge sees it, with what the company's profiles kept out. */
+    static String listed(List<Candidate> pool, List<String> excluded) {
+        return describe(pool) + (excluded.isEmpty() ? "" : "；已排除 " + String.join("，", excluded));
+    }
+
     static String describe(List<Candidate> candidates) {
         StringBuilder sb = new StringBuilder();
         for (int r = 0; r < ModelPriceService.TIERS.size(); r++) {

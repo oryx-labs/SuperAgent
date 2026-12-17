@@ -211,6 +211,9 @@ function todoActions(n) {
   const read = [L("todo.markRead"), () => api.noticeAction(n.id, "done")];
   switch (n.kind) {
     case "confirm":
+      if (n.linkType === "project") {
+        return [[L("todo.openProject"), () => openProjectById(n.linkId), true], ignore];
+      }
       if (n.linkType === "requirement") {
         const [projectId, key] = String(n.linkId).split("|");
         return [[L("rq.open"), () => rqOpenIn(projectId, key), true], ignore];
@@ -238,6 +241,9 @@ function todoActions(n) {
     case "done":
       return [[L("todo.viewResult"), async () => { await api.noticeAction(n.id, "done"); openTaskFromTodo(n.linkId); }, true], read];
     default:
+      if (n.linkType === "project") {
+        return [[L("todo.openProject"), () => openProjectById(n.linkId), true], read];
+      }
       if (n.linkType === "proxyconfirm") {
         return [[L("pc.revoke"), async () => {
           try { await api.proxyRevoke(n.linkId); } catch (e) { showToast(e.message, true); return; }

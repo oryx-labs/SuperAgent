@@ -146,4 +146,149 @@ class TranscriberTest {
                 .allSatisfy(p -> assertThat(p.ok()).isFalse());
         assertThat(called).isEmpty();
     }
+
+    @Test
+    void theCheapestWorkingModelIsPickedAndTimingsNeedWhisperOne() {
+        Transcriber t = new Transcriber(credentials, (c, f, r) -> {
+            throw new AssertionError("not called");
+        }, null);
+        t.setSpeechProbes(speechProbes());
+
+        assertThat(t.pickModel(false)).as("plain text: gpt-4o-mini-transcribe at $0.003/min").isEqualTo("gpt-4o-mini-transcribe");
+        assertThat(t.pickModel(true)).as("timings: only whisper-1 gives them").isEqualTo("whisper-1");
+    }
+
+    @Test
+    void audioLongerThanTheLimitIsCutAndReportedTruncated() throws Exception {
+        when(credentials.current("codex")).thenReturn(first);
+        Path big = tmp.resolve("long.mp3");
+        try (var f = new java.io.RandomAccessFile(big.toFile(), "rw")) {
+            f.setLength(26L * 1024 * 1024); // sparse: nothing is written
+        }
+        List<Path> sent = new ArrayList<>();
+        Ffmpeg fake = new Ffmpeg("/nowhere/ffmpeg") {
+            @Override List<String> split(com.superagent.core.workspace.WorkspaceRef ws, String input, String dir, int seconds)
+                    throws java.io.IOException {
+                Path there = Files.createDirectories(Path.of(ws.root()).resolve(dir));
+                Files.write(there.resolve("part000.mp3"), new byte[]{1});
+                Files.write(there.resolve("part001.mp3"), new byte[]{2});
+                return List.of(dir + "/part000.mp3", dir + "/part001.mp3");
+            }
+        };
+        Transcriber t = new Transcriber(credentials, (c, f, r) -> {
+            sent.add(f.getFileName());
+            return OpenAiTranscriptions.parse("{\"duration\": 60, \"segments\": [{\"start\": 0, \"end\": 60, \"text\": \"段\"}]}");
+        }, fake);
+        t.setMediaSettings(mediaSettings(1)); // one minute
+
+        Transcriber.Result r = t.transcribe(big, null, null);
+
+        assertThat(sent).extracting(Path::toString).containsExactly("part000.mp3");
+        assertThat(r.truncated()).isTrue();
+    }
+
+    @Test
+    void aSingleLongFileIsCutAtTheLimitToo() throws Exception {
+        when(credentials.current("codex")).thenReturn(first);
+        Transcriber t = new Transcriber(credentials, (c, f, r) -> OpenAiTranscriptions.parse(
+                "{\"duration\": 90.5, \"segments\": [{\"start\": 0, \"end\": 3.2, \"text\": \"甲\"},"
+                        + " {\"start\": 3.2, \"end\": 65.25, \"text\": \"乙\"}]}"), null);
+        t.setMediaSettings(mediaSettings(1));
+        Path audio = Files.write(tmp.resolve("a.mp3"), new byte[]{1});
+
+        Transcriber.Result r = t.transcribe(audio, null, null);
+
+        assertThat(r.truncated()).isTrue();
+        assertThat(r.segments()).extracting(Transcriber.Segment::end).containsExactly(3.2, 60.0);
+    }
+
+    private static MediaSettings mediaSettings(int maxMinutes) {
+        java.util.Map<String, String> values = new java.util.HashMap<>();
+        com.superagent.core.settings.SystemSettingStore store =
+                new com.superagent.core.settings.SystemSettingStore() {
+                    @Override
+                    public java.util.Map<String, String> all() {
+                        return java.util.Map.copyOf(values);
+                    }
+
+                    @Override
+                    public void put(String key, String value) {
+                        values.put(key, value);
+                    }
+                };
+        MediaSettings s = new MediaSettings(store);
+        s.save(new MediaSettings.Settings(false, maxMinutes));
+        return s;
+    }
+
+    private static com.superagent.platform.provider.SpeechProbes speechProbes() {
+        java.util.Map<String, String> values = new java.util.HashMap<>();
+        com.superagent.core.settings.SystemSettingStore store =
+                new com.superagent.core.settings.SystemSettingStore() {
+                    @Override
+                    public java.util.Map<String, String> all() {
+                        return java.util.Map.copyOf(values);
+                    }
+
+                    @Override
+                    public void put(String key, String value) {
+                        values.put(key, value);
+                    }
+                };
+        com.superagent.core.media.SpeechEngine engine = new com.superagent.core.media.SpeechEngine() {
+            @Override
+            public String id() {
+                return "openai";
+            }
+
+            @Override
+            public String provider() {
+                return null; // key-less in this test: probed by any check
+            }
+
+            @Override
+            public List<Probe> probe() {
+                return List.of(new Probe("whisper-1", true, true, null),
+                        new Probe("gpt-4o-transcribe", false, true, null),
+                        new Probe("gpt-4o-mini-transcribe", false, true, null));
+            }
+
+            @Override
+            public com.superagent.core.media.Transcript transcribe(String model, Path file, String prompt,
+                                                                   String language, UsageContext paying) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        org.springframework.beans.factory.ObjectProvider<com.superagent.core.media.SpeechEngine> provider =
+                new org.springframework.beans.factory.ObjectProvider<>() {
+                    @Override
+                    public java.util.stream.Stream<com.superagent.core.media.SpeechEngine> stream() {
+                        return java.util.stream.Stream.of(engine);
+                    }
+
+                    @Override
+                    public com.superagent.core.media.SpeechEngine getObject(Object... args) {
+                        return engine;
+                    }
+
+                    @Override
+                    public com.superagent.core.media.SpeechEngine getObject() {
+                        return engine;
+                    }
+
+                    @Override
+                    public com.superagent.core.media.SpeechEngine getIfAvailable() {
+                        return engine;
+                    }
+
+                    @Override
+                    public com.superagent.core.media.SpeechEngine getIfUnique() {
+                        return engine;
+                    }
+                };
+        com.superagent.platform.provider.SpeechProbes probes =
+                new com.superagent.platform.provider.SpeechProbes(store, provider);
+        probes.check("any", java.time.Duration.ofHours(1));
+        return probes;
+    }
 }

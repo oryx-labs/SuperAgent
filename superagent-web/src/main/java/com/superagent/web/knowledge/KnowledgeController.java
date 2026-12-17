@@ -4,12 +4,17 @@ import com.superagent.agent.AgentService;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.knowledge.AuthorizeKnowledgeBaseRequest;
+import com.superagent.api.knowledge.DocSyncDto;
+import com.superagent.api.knowledge.DocSyncSpacesDto;
 import com.superagent.api.knowledge.KnowledgeAdapterDto;
 import com.superagent.api.knowledge.CreateKnowledgeBaseRequest;
 import com.superagent.api.knowledge.KnowledgeAuthDto;
 import com.superagent.api.knowledge.KnowledgeBaseDto;
 import com.superagent.api.knowledge.KnowledgeBaseSummaryDto;
+import com.superagent.api.knowledge.KnowledgeEmbeddingDto;
+import com.superagent.api.knowledge.KnowledgeRetrievalRowDto;
 import com.superagent.api.knowledge.KnowledgeSearchResultDto;
+import com.superagent.api.knowledge.KnowledgeSearchSettingsDto;
 import com.superagent.api.knowledge.KnowledgeSelectionDto;
 import com.superagent.api.knowledge.UpdateKnowledgeBaseRequest;
 import com.superagent.core.error.ForbiddenException;
@@ -17,12 +22,20 @@ import com.superagent.core.knowledge.KnowledgeSearch;
 import com.superagent.core.knowledge.KnowledgeSearchQuery;
 import com.superagent.core.knowledge.KnowledgeSearchResult;
 import com.superagent.core.knowledge.KnowledgeSelection;
+import com.superagent.core.usage.UsageContext;
+import com.superagent.core.usage.UsageRecord;
+import com.superagent.core.usage.UsageStore;
 import com.superagent.knowledge.KnowledgeBaseService;
+import com.superagent.knowledge.KnowledgeEmbeddingService;
 import com.superagent.knowledge.KnowledgeOAuthException;
 import com.superagent.knowledge.KnowledgeOAuthService;
+import com.superagent.knowledge.ExternalDocSync;
+import com.superagent.knowledge.KnowledgeRetrievalStats;
+import com.superagent.knowledge.KnowledgeSearchSettings;
 import com.superagent.project.ProjectService;
 import com.superagent.web.integration.AppUrl;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -39,23 +52,57 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Knowledge bases: configuration, per-person authorisation, and the one search behind the search page. */
 @RestController
 public class KnowledgeController {
 
     private final KnowledgeBaseService bases;
+    private final KnowledgeEmbeddingService embeddings;
     private final KnowledgeSearch search;
     private final AgentService agents;
     private final ProjectService projects;
     private final KnowledgeOAuthService oauth;
     private final AppUrl appUrl;
+    /** Optional: how many searches found anything, and what their embeddings cost — read together. */
+    private KnowledgeRetrievalStats retrieval;
+    private UsageStore usage;
+    private KnowledgeSearchSettings searchSettings;
+    private ExternalDocSync docSync;
 
-    public KnowledgeController(KnowledgeBaseService bases, KnowledgeSearch search, AgentService agents,
-                               ProjectService projects, KnowledgeOAuthService oauth, AppUrl appUrl) {
+    @Autowired(required = false)
+    void setRetrievalStats(KnowledgeRetrievalStats retrieval) {
+        this.retrieval = retrieval;
+    }
+
+    @Autowired(required = false)
+    void setUsage(UsageStore usage) {
+        this.usage = usage;
+    }
+
+    @Autowired(required = false)
+    void setSearchSettings(KnowledgeSearchSettings searchSettings) {
+        this.searchSettings = searchSettings;
+    }
+
+    @Autowired(required = false)
+    void setDocSync(ExternalDocSync docSync) {
+        this.docSync = docSync;
+    }
+
+    public KnowledgeController(KnowledgeBaseService bases, KnowledgeEmbeddingService embeddings,
+                               KnowledgeSearch search, AgentService agents, ProjectService projects,
+                               KnowledgeOAuthService oauth, AppUrl appUrl) {
         this.bases = bases;
+        this.embeddings = embeddings;
         this.search = search;
         this.agents = agents;
         this.projects = projects;
@@ -63,7 +110,87 @@ public class KnowledgeController {
         this.appUrl = appUrl;
     }
 
-    @GetMapping(ApiPaths.KNOWLEDGE + "/selection")
+    /** Searches and how many found anything, beside what the query embeddings cost that day. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/retrieval")
+    public ApiResponse<List<KnowledgeRetrievalRowDto>> retrieval(@RequestParam(defaultValue = "30") int days) {
+        if (retrieval == null) {
+            return ApiResponse.ok(List.of());
+        }
+        int window = Math.max(1, Math.min(days, 90));
+        Map<LocalDate, Double> costs = new HashMap<>();
+        if (usage != null) {
+            Instant to = Instant.now();
+            Instant from = to.minus(Duration.ofDays(window));
+            for (UsageRecord r : usage.between(null, from, to)) {
+                if (!UsageContext.SOURCE_KNOWLEDGE_QUERY.equals(r.source())) {
+                    continue;
+                }
+                costs.merge(LocalDate.ofInstant(r.at(), ZoneOffset.UTC),
+                        r.costUsd() == null ? 0 : r.costUsd(), Double::sum);
+            }
+        }
+        return ApiResponse.ok(retrieval.days(window).stream()
+                .map(d -> new KnowledgeRetrievalRowDto(d.day().toString(), d.searches(), d.found(), d.hits(),
+                        d.hitRate(), costs.getOrDefault(d.day(), 0.0)))
+                .toList());
+    }
+
+    /** Vector usage and the caps on hits, snippet length and searches per round. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/search-settings")
+    public ApiResponse<KnowledgeSearchSettingsDto> searchSettings() {
+        return ApiResponse.ok(dto(currentSettings()));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(ApiPaths.KNOWLEDGE + "/search-settings")
+    public ApiResponse<KnowledgeSearchSettingsDto> saveSearchSettings(@RequestBody KnowledgeSearchSettingsDto request) {
+        if (searchSettings == null) {
+            return ApiResponse.ok(dto(KnowledgeSearchSettings.DEFAULTS));
+        }
+        return ApiResponse.ok(dto(searchSettings.save(new KnowledgeSearchSettings.Settings(request.vectorMode(),
+                request.maxHits(), request.snippetChars(), request.maxPerRound()))));
+    }
+
+    private KnowledgeSearchSettings.Settings currentSettings() {
+        return searchSettings == null ? KnowledgeSearchSettings.DEFAULTS : searchSettings.current();
+    }
+
+    private static KnowledgeSearchSettingsDto dto(KnowledgeSearchSettings.Settings s) {
+        return new KnowledgeSearchSettingsDto(s.vectorMode(), s.maxHits(), s.snippetChars(), s.maxPerRound());
+    }
+
+    /** External document spaces synced into the built-in base: what is synced, and how each space's last run went. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/doc-sync")
+    public ApiResponse<DocSyncDto> docSync() {
+        return ApiResponse.ok(docSync == null ? new DocSyncDto(List.of(), List.of()) : docSync.current());
+    }
+
+    /** Spaces the signed-in administrator may pick, as their own authorisation sees them. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/doc-sync/spaces")
+    public ApiResponse<List<DocSyncSpacesDto>> docSyncSpaces(Authentication auth) {
+        return ApiResponse.ok(docSync == null ? List.of() : docSync.spaces(auth.getName()));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(ApiPaths.KNOWLEDGE + "/doc-sync")
+    public ApiResponse<DocSyncDto> saveDocSync(@RequestBody DocSyncDto.SaveRequest request, Authentication auth) {
+        if (docSync == null) {
+            return ApiResponse.ok(new DocSyncDto(List.of(), List.of()));
+        }
+        return ApiResponse.ok(docSync.save(request == null ? List.of() : request.targets(), auth.getName()));
+    }
+
+    /** Runs one pass now instead of waiting for the schedule. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping(ApiPaths.KNOWLEDGE + "/doc-sync/run")
+    public ApiResponse<DocSyncDto> runDocSync() {
+        return ApiResponse.ok(docSync == null ? new DocSyncDto(List.of(), List.of()) : docSync.runNow());
+    }
+
     public ApiResponse<KnowledgeSelectionDto> selection(@RequestParam String scopeType, @RequestParam String scopeId,
                                                         Authentication auth) {
         requireOwner(scopeType, scopeId, auth.getName());
@@ -102,6 +229,27 @@ public class KnowledgeController {
     @GetMapping(ApiPaths.KNOWLEDGE + "/bases/available")
     public ApiResponse<List<KnowledgeBaseSummaryDto>> available() {
         return ApiResponse.ok(bases.available());
+    }
+
+    /** The company's embedding model for the built-in base's vectors (never the key). */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/embedding")
+    public ApiResponse<KnowledgeEmbeddingDto> embedding() {
+        return ApiResponse.ok(view());
+    }
+
+    /** Saves the embedding model; without one the built-in base is searched by text only. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(ApiPaths.KNOWLEDGE + "/embedding")
+    public ApiResponse<KnowledgeEmbeddingDto> setEmbedding(@RequestBody KnowledgeEmbeddingDto.Set request) {
+        embeddings.save(request.url(), request.model(), request.dim(), request.key());
+        return ApiResponse.ok(view());
+    }
+
+    private KnowledgeEmbeddingDto view() {
+        return embeddings.config()
+                .map(c -> new KnowledgeEmbeddingDto(true, c.url(), c.model(), c.dim(), bases.textIndexed()))
+                .orElseGet(() -> new KnowledgeEmbeddingDto(false, null, null, null, bases.textIndexed()));
     }
 
     @PreAuthorize("hasRole('ADMIN')")

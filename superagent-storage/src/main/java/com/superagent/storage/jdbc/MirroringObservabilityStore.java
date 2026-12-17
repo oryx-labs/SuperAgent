@@ -20,7 +20,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * MySQL stays the source of truth and the query path; traces, spans, model calls and quality signals are also written
+ * PostgreSQL stays the source of truth and the query path; traces, spans, model calls and quality signals are also written
  * to ClickHouse when the optional analytics backend is on. A mirror failure never fails the write that matters.
  */
 class MirroringObservabilityStore implements ObservabilityStore {

@@ -119,6 +119,7 @@ public class McpController {
                 tools.add(t);
             }
         }));
+        sortTools(tools);
         if (grant.kind() == McpGrants.Kind.CHAT || (grant.kind() == McpGrants.Kind.SUPER && grant.sessionId() != null)) {
             String serialized = tools.toString();
             log.info("chat MCP tool baseline: count={}, bytes={}, cl100k_tokens={} (platform MCP only)",
@@ -141,6 +142,15 @@ public class McpController {
         }
         result.set("tools", tools);
         return result;
+    }
+
+    /** The tools in name order: the same grant must serialize to the same bytes, or every run starts a new cache. */
+    private static void sortTools(ArrayNode tools) {
+        List<JsonNode> sorted = new java.util.ArrayList<>();
+        tools.forEach(sorted::add);
+        sorted.sort(java.util.Comparator.comparing(t -> t.path("name").asText("")));
+        tools.removeAll();
+        sorted.forEach(tools::add);
     }
 
     private ObjectNode callTool(McpGrants.Grant grant, JsonNode params) {

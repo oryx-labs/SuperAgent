@@ -4,7 +4,6 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.worker.WorkerPreferenceStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -16,8 +15,7 @@ class JdbcWorkerPreferenceStoreTest {
 
     @Test
     void anEmployeesPreferredWorkerIsReplacedAndKeptPerCompany() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:pref-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcTemplate jdbc = PgTestDb.fresh("pref");
         JdbcWorkerPreferenceStore store = new JdbcWorkerPreferenceStore(jdbc);
         String cloud = WorkerPreferenceStore.CLOUD;
 

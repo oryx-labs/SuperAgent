@@ -3,8 +3,6 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -13,9 +11,7 @@ class CompanyStoreTest {
 
     @Test
     void savesAndReplacesCompanies() {
-        JdbcCompanyStore store = new JdbcCompanyStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:company-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),
-                JdbcCompanyStore.MYSQL_DDL);
+        JdbcCompanyStore store = new JdbcCompanyStore(PgTestDb.fresh("company"));
         Company acme = store.save(new Company("acme", "Acme", true, null, null, null));
         store.save(new Company("beta", "Beta", true, null, null, null));
         store.save(new Company("acme", "Acme Ltd", false, "v1:key", null, null, null, "u-owner",
@@ -29,21 +25,6 @@ class CompanyStoreTest {
             assertThat(c.ownerUserId()).isEqualTo("u-owner");
         });
         assertThat(store.find("nope")).isEmpty();
-    }
-
-    @Test
-    void aCompanyTableFromBeforeLimitsGetsTheirColumnsAndKeepsItsRows() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:company-old-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        jdbc.execute("CREATE TABLE company (id VARCHAR(64) NOT NULL PRIMARY KEY, name VARCHAR(255) NOT NULL, "
-                + "enabled BOOLEAN NOT NULL, data_key_cipher TEXT, created_at DATETIME(3) NOT NULL, updated_at DATETIME(3) NOT NULL)");
-        jdbc.update("INSERT INTO company VALUES ('default', 'Default', TRUE, 'v1:key', NOW(), NOW())");
-
-        JdbcCompanyStore store = new JdbcCompanyStore(jdbc, JdbcCompanyStore.MYSQL_DDL);
-        assertThat(store.find("default")).hasValueSatisfying(c -> {
-            assertThat(c.dataKeyCipher()).isEqualTo("v1:key");
-            assertThat(c.maxUsers()).isNull();
-        });
     }
 
     @Test

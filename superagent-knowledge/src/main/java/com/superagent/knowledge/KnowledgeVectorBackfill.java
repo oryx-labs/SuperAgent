@@ -1,0 +1,87 @@
+package com.superagent.knowledge;
+
+import com.superagent.core.knowledge.KnowledgeChunk;
+import com.superagent.core.knowledge.KnowledgeChunkStore;
+import com.superagent.core.knowledge.KnowledgeChunkStore.ChunkVector;
+import com.superagent.core.tenant.Company;
+import com.superagent.core.usage.UsageContext;
+import com.superagent.core.usage.UsageRecorder;
+import com.superagent.core.tenant.CompanyStore;
+import com.superagent.core.tenant.TenantContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Fills in vectors that indexing could not compute (no model yet, the endpoint failed, a model change), one batch
+ * per company per run. Runs only where a company has an embedding model configured; companies without one cost
+ * nothing.
+ */
+@Component
+public class KnowledgeVectorBackfill {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeVectorBackfill.class);
+    static final int BATCH = 32;
+
+    private final CompanyStore companies;
+    private final KnowledgeChunkStore chunks;
+    private final KnowledgeEmbeddingService embeddings;
+    private final UsageRecorder usage;
+    private KnowledgeSearchSettings settings; // optional: vectors off means nothing to backfill
+
+    public KnowledgeVectorBackfill(CompanyStore companies, KnowledgeChunkStore chunks,
+                                   KnowledgeEmbeddingService embeddings, UsageRecorder usage) {
+        this.companies = companies;
+        this.chunks = chunks;
+        this.embeddings = embeddings;
+        this.usage = usage;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSearchSettings(KnowledgeSearchSettings settings) {
+        this.settings = settings;
+    }
+
+    @Scheduled(fixedDelayString = "${superagent.knowledge.vector-backfill-ms:600000}",
+            initialDelayString = "${superagent.knowledge.vector-backfill-initial-ms:120000}")
+    public void run() {
+        for (Company company : companies.list()) {
+            try {
+                TenantContext.run(company.id(), this::oneBatch);
+            } catch (RuntimeException e) {
+                log.warn("company {}: knowledge vectors left for the next run: {}", company.id(), e.getMessage());
+            }
+        }
+    }
+
+    /** One batch for the current company; a no-op when it has no embedding model or nothing is missing. */
+    void oneBatch() {
+        if (settings != null && KnowledgeSearchSettings.OFF.equals(settings.current().vectorMode())) {
+            return;
+        }
+        KnowledgeEmbeddingService.Config config = embeddings.config().orElse(null);
+        if (config == null) {
+            return;
+        }
+        List<KnowledgeChunk> missing = chunks.missingVectors(config.model(), BATCH);
+        if (missing.isEmpty()) {
+            return;
+        }
+        KnowledgeEmbeddingService.EmbeddingResult embedded =
+                embeddings.embedAll(missing.stream().map(KnowledgeChunk::text).toList());
+        List<ChunkVector> out = new ArrayList<>(missing.size());
+        for (int i = 0; i < missing.size(); i++) {
+            out.add(new ChunkVector(missing.get(i).id(), config.model(), config.dim(), embedded.vectors().get(i)));
+        }
+        chunks.saveVectors(out);
+        if (embedded.tokens() > 0) {
+            usage.record(new UsageContext(null, UsageContext.SOURCE_KNOWLEDGE, null, null, null, null),
+                    "[{\"model\":\"" + config.model().replace("\\", "\\\\").replace("\"", "\\\"")
+                            + "\",\"input\":" + embedded.tokens() + "}]");
+        }
+    }
+}

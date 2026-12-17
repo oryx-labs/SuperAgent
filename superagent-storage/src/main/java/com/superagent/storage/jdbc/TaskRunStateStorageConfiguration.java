@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class TaskRunStateStorageConfiguration {
 
     @Bean
-    TaskRunStateStore mysqlTaskRunStateStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlTaskRunStateStore(jdbc);
+    TaskRunStateStore pgTaskRunStateStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgTaskRunStateStore(jdbc);
     }
 }

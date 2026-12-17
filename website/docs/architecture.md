@@ -54,7 +54,7 @@ Every model call goes through the gateway in the control plane, which keeps Oryx
 | Deployment | What it looks like |
 | --- | --- |
 | **One machine** | Control plane, Worker and sandboxes on one machine with docker compose. The layers keep their boundaries, so growing needs no change to the architecture. |
-| **Many machines** | Two or more control-plane instances share MySQL and object storage; each machine runs one Worker. |
+| **Many machines** | Two or more control-plane instances share PostgreSQL and object storage; each machine runs one Worker. |
 | **SaaS and self-hosted** | The same source code. Self-hosted is one company and can use the Docker runtime; SaaS mixes companies on shared machines and uses microVM or gVisor. |
 
 The full technical document, with modules, key designs and data flows, is in the repository at `docs/prd/superagent-architecture.html`.

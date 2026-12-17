@@ -4,41 +4,28 @@ import com.superagent.core.task.TaskLink;
 import com.superagent.core.task.TaskLinkStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-/** JDBC task links on MySQL: one row per task, written once. */
+/** Task links ({@code task_link}): a task's parent and the task it continues from; written once. */
 public class JdbcTaskLinkStore implements TaskLinkStore {
 
-    static final String MYSQL_DDL = """
-            CREATE TABLE IF NOT EXISTS task_link (
-              company_id     VARCHAR(64) NOT NULL,
-              task_id        VARCHAR(64) NOT NULL,
-              parent_id      VARCHAR(64),
-              continues_from VARCHAR(64),
-              created_at     DATETIME(3) NOT NULL,
-              PRIMARY KEY (company_id, task_id),
-              KEY idx_task_link_parent (company_id, parent_id),
-              KEY idx_task_link_from (company_id, continues_from)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """;
 
 
     private static final String SELECT = "SELECT task_id, parent_id, continues_from, created_at FROM task_link";
 
     private final JdbcTemplate jdbc;
 
-    public JdbcTaskLinkStore(JdbcTemplate jdbc, String ddl) {
+    public JdbcTaskLinkStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        TenantSchema.create(jdbc, ddl);
     }
 
     @Override
     public void save(TaskLink l) {
         jdbc.update("INSERT INTO task_link (company_id, task_id, parent_id, continues_from, created_at) VALUES (?, ?, ?, ?, ?)",
-                TenantSchema.company(), l.taskId(), l.parentId(), l.continuesFrom(), Timestamp.from(l.createdAt() == null ? Instant.now() : l.createdAt()));
+                TenantSchema.company(), l.taskId(), l.parentId(), l.continuesFrom(),
+                PgTime.ts(l.createdAt() == null ? Instant.now() : l.createdAt()));
     }
 
     @Override
@@ -64,6 +51,6 @@ public class JdbcTaskLinkStore implements TaskLinkStore {
     }
 
     private static TaskLink link(java.sql.ResultSet rs) throws java.sql.SQLException {
-        return new TaskLink(rs.getString(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant());
+        return new TaskLink(rs.getString(1), rs.getString(2), rs.getString(3), PgTime.instant(rs, "created_at"));
     }
 }

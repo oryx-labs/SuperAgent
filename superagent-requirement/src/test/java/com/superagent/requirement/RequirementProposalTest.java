@@ -29,13 +29,13 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.requirement.mapping.MappingException;
-import com.superagent.storage.jdbc.MysqlRequirementStore;
-import com.superagent.storage.jdbc.MysqlRequirementTrailStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgRequirementStore;
+import com.superagent.storage.jdbc.PgRequirementTrailStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -58,7 +58,7 @@ class RequirementProposalTest {
 
     private RequirementService service;
     private JdbcTemplate jdbc;
-    private MysqlRequirementTrailStore trail;
+    private PgRequirementTrailStore trail;
     private FakeExternal external;
     private MemConfigs configs;
     private Map<String, Task> taskRows;
@@ -66,10 +66,9 @@ class RequirementProposalTest {
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:proposal-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlRequirementStore store = new MysqlRequirementStore(jdbc);
-        trail = new MysqlRequirementTrailStore(jdbc);
+        jdbc = PgTestDb.fresh("proposal");
+        PgRequirementStore store = new PgRequirementStore(jdbc);
+        trail = new PgRequirementTrailStore(jdbc);
         taskRows = new HashMap<>();
         external = new FakeExternal();
         configs = new MemConfigs();
@@ -209,7 +208,7 @@ class RequirementProposalTest {
     // --- fixtures ---
 
     private void bound() {
-        new MysqlRequirementStore(jdbc).saveBinding(new RequirementSource.SourceBinding("p1", "PAY", "Payments"));
+        new PgRequirementStore(jdbc).saveBinding(new RequirementSource.SourceBinding("p1", "PAY", "Payments"));
     }
 
     private Requirement propose(String title, String description, List<String> tags) {

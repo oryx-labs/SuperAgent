@@ -5,8 +5,6 @@ import com.superagent.core.user.IdentityAlreadyBoundException;
 import com.superagent.core.user.UserIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -16,9 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ExtendWith(InCompany.class)
 class UserIdentityStoreTest {
 
-    private static MysqlUserIdentityStore store() {
-        return new MysqlUserIdentityStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:identity-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private static PgUserIdentityStore store() {
+        return new PgUserIdentityStore(PgTestDb.fresh("identity"));
     }
 
     private static UserIdentity identity(String userId, String provider, String externalId) {
@@ -28,7 +25,7 @@ class UserIdentityStoreTest {
 
     @Test
     void findsTheEmployeeAndNeverAnotherCompanys() {
-        MysqlUserIdentityStore store = store();
+        PgUserIdentityStore store = store();
         store.save(identity("u1", "wecom", "wx-1"));
 
         assertThat(store.find("wecom", "wx-1")).hasValueSatisfying(i -> assertThat(i.userId()).isEqualTo("u1"));
@@ -46,7 +43,7 @@ class UserIdentityStoreTest {
 
     @Test
     void refusesDuplicateBindings() {
-        MysqlUserIdentityStore store = store();
+        PgUserIdentityStore store = store();
         store.save(identity("u1", "wecom", "wx-1"));
 
         assertThatThrownBy(() -> store.save(identity("u2", "wecom", "wx-1")))
@@ -60,7 +57,7 @@ class UserIdentityStoreTest {
 
     @Test
     void unbindingRemovesTheLookup() {
-        MysqlUserIdentityStore store = store();
+        PgUserIdentityStore store = store();
         store.save(identity("u1", "wecom", "wx-1"));
         store.save(identity("u2", "oidc", "sub-2"));
 

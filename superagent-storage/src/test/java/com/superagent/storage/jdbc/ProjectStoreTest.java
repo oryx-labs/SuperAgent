@@ -3,7 +3,6 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.file.ProjectFolder;
 import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectBrief;
-import com.superagent.core.project.ProjectMemory;
 import com.superagent.core.project.ProjectRepo;
 import com.superagent.core.project.ProjectItemKind;
 import com.superagent.core.project.ProjectMember;
@@ -12,23 +11,21 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Projects, their members, and what is in them, through H2 in MySQL mode. */
+/** Projects, their members, and what is in them, on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class ProjectStoreTest {
 
     @Test
     void projectsKeepMembersAndItemsMoveBetweenThem() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:project-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlProjectStore projects = new MysqlProjectStore(jdbc);
-        MysqlProjectItemStore items = new MysqlProjectItemStore(jdbc);
+        JdbcTemplate jdbc = PgTestDb.fresh("project");
+        PgProjectStore projects = new PgProjectStore(jdbc);
+        PgProjectItemStore items = new PgProjectItemStore(jdbc);
         Instant now = Instant.now();
 
         Project p = new Project("p1", "看板", null, "ada", ProjectStatus.ACTIVE, now, now, null);
@@ -75,8 +72,7 @@ class ProjectStoreTest {
 
     @Test
     void eachMemberKeepsTheirOwnPathForARepository() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:repopath-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcTemplate jdbc = PgTestDb.fresh("repopath");
         JdbcProjectRepoPathStore paths = new JdbcProjectRepoPathStore(jdbc);
         TenantContext.run("acme", () -> {
             paths.set("p1", "r1", "ada", " /home/ada/api ");
@@ -94,10 +90,9 @@ class ProjectStoreTest {
 
     @Test
     void contextAndSharedFoldersStayInTheirCompany() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:projctx-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlProjectContextStore context = new MysqlProjectContextStore(jdbc);
-        MysqlProjectFolderStore folders = new MysqlProjectFolderStore(jdbc);
+        JdbcTemplate jdbc = PgTestDb.fresh("projctx");
+        PgProjectContextStore context = new PgProjectContextStore(jdbc);
+        PgProjectFolderStore folders = new PgProjectFolderStore(jdbc);
         Instant now = Instant.now();
 
         context.saveRepo(new ProjectRepo("r2", "p1", "web", "git@x:web.git", "main", "pr", null, 1, now, now));
@@ -110,12 +105,6 @@ class ProjectStoreTest {
         });
         context.saveBrief(new ProjectBrief("p1", "上线看板", null, null, null, "ada", now, "a1", null, "t1"));
         assertThat(context.brief("p1")).get().satisfies(b -> assertThat(b.taskId()).isEqualTo("t1"));
-        ProjectMemory m = new ProjectMemory("m1", "p1", "用 UTC", "时间一律存 UTC", "a1", "s1", null, "ada", "ada", false, now, now);
-        context.saveMemory(m);
-        assertThat(context.memory("m1")).get().satisfies(x -> assertThat(x.agentId()).isEqualTo("a1"));
-        context.saveMemory(m.asDeleted("bob"));
-        assertThat(context.memories("p1")).isEmpty();
-        context.saveMemory(new ProjectMemory("m2", "p1", "坑", null, null, null, "t1", "bob", "bob", false, now, now));
 
         folders.save(new ProjectFolder("f1", "p1", "设计", null, false, now, now));
         folders.place("p1", "file1", "f1", "user");
@@ -128,7 +117,6 @@ class ProjectStoreTest {
         TenantContext.run(InCompany.OTHER, () -> {
             assertThat(context.repos("p1")).isEmpty();
             assertThat(context.brief("p1")).isEmpty();
-            assertThat(context.memories("p1")).isEmpty();
             assertThat(folders.list("p1")).isEmpty();
             assertThat(folders.placements("p1")).isEmpty();
             assertThat(folders.projectsOfFile("file1")).isEmpty();

@@ -109,6 +109,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/wecom/callback/**").permitAll() // signature-checked per company
                         .requestMatchers(ApiPaths.CHANNELS + "/**").permitAll() // each channel checks its own signature
                         .requestMatchers(ApiPaths.NOTIFICATIONS + "/ack/**").permitAll() // the random delivery id is the proof
+                        .requestMatchers(ApiPaths.ALERT_INBOUND + "/**").permitAll() // the token in the path names the company
                         .requestMatchers(ApiPaths.ORG_SYNC_CALLBACK + "/**").permitAll() // verified per provider and company
                         // External callers: gated by the automation's own X-Automation-Token in AutomationService.
                         .requestMatchers(HttpMethod.POST, "/api/v1/automations/*/trigger").permitAll()

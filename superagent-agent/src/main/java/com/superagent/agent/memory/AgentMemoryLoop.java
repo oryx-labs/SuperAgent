@@ -9,6 +9,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -33,6 +34,7 @@ public class AgentMemoryLoop {
     });
 
     private final CompanyService companies;
+    private volatile long lastCleanup; // process-wide: the loop visits every company each tick
 
     public AgentMemoryLoop(CompanyService companies, AgentMemoryService service,
                            @Value("${superagent.memory.enabled:true}") boolean enabled,
@@ -71,6 +73,26 @@ public class AgentMemoryLoop {
             // A scheduled executor silently stops after an uncaught exception; keep the job alive.
             log.warn("agent memory tick failed (will retry): {}", e.getMessage(), e);
         }
+        cleanupIfDue();
+    }
+
+    /** Once a day, per company: superseded / unused facts past their retention go, and their summaries follow. */
+    private void cleanupIfDue() {
+        long now = System.currentTimeMillis();
+        if (now - lastCleanup < Duration.ofDays(1).toMillis()) {
+            return;
+        }
+        lastCleanup = now;
+        companies.forEach(() -> {
+            try {
+                int[] done = service.cleanup();
+                if (done[0] > 0) {
+                    log.info("memory cleanup: dropped {} facts, regenerated {} summaries", done[0], done[1]);
+                }
+            } catch (RuntimeException e) {
+                log.warn("memory cleanup failed (will retry tomorrow): {}", e.getMessage());
+            }
+        });
     }
 
     @PreDestroy

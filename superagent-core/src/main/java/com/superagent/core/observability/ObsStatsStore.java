@@ -37,6 +37,10 @@ public interface ObsStatsStore {
     record TaskCost(String traceId, String title, double costUsd) {
     }
 
+    /** Model cost by what it ran for: a run's kind ({@code TASK}, {@code CHAT}…) or {@code OTHER} when it has no trace. */
+    record PoolRow(String pool, int calls, double costUsd) {
+    }
+
     record Latency(int count, long p50Ms, long p95Ms, long p99Ms) {
     }
 
@@ -49,9 +53,46 @@ public interface ObsStatsStore {
     /** The {@code limit} slices with the highest cost (then most runs). */
     List<GroupRow> groups(Instant from, Instant to, Dimension dimension, int limit);
 
+    /** Runs by kind of work and how the model was chosen ({@code routing} null when it was not recorded). */
+    record FlowRoutingRow(String flow, String routing, int traces, int done, int failed, double costUsd, long p95Ms) {
+    }
+
+    /** Runs that went to a Worker and how long they spent there; the spans are sampled, so the time is scaled. */
+    record WorkerTime(int runs, int spans, long ms) {
+    }
+
+    /** Calls to services outside the platform: MCP tools and outbound HTTP; sampled spans scaled back up. */
+    record ExternalCalls(int mcp, int http) {
+        public int total() {
+            return mcp + http;
+        }
+    }
+
+    List<FlowRoutingRow> flowRouting(Instant from, Instant to);
+
+    /** One kind of work's runs over the range: the numbers a default is calibrated against. */
+    record FlowBaselineRow(String flow, int traces, int done, int failed, int escalated, double costUsd, long p95Ms,
+                           double p95TaskCostUsd) {
+    }
+
+    List<FlowBaselineRow> flowBaseline(Instant from, Instant to);
+
+    WorkerTime workerTime(Instant from, Instant to);
+
+    ExternalCalls externalCalls(Instant from, Instant to);
+
     List<QualityRow> quality(Instant from, Instant to, boolean byWork);
 
     CostSplit costSplit(Instant from, Instant to);
+
+    /** Model cost per pool, dearest first. */
+    List<PoolRow> pools(Instant from, Instant to);
+
+    /** What the prompt cache did per model: read, written, and the plain input beside it; {@code reuseRate} = read/(in+read). */
+    record CacheRow(String model, int calls, long input, long cacheRead, long cacheWrite, double reuseRate) {
+    }
+
+    List<CacheRow> cacheStats(Instant from, Instant to);
 
     /** Tasks costing at least {@code atLeast}, dearest first. */
     List<TaskCost> costlyTasks(Instant from, Instant to, double atLeast, int limit);

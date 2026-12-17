@@ -5,24 +5,22 @@ import com.superagent.core.inbox.EventDecision;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Round-trips clusters, their decisions and their links through H2 in MySQL mode. */
+/** Round-trips clusters, their decisions and their links on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class EventClusterStoreTest {
 
     @Test
     void clustersDecisionsAndLinksRoundTrip() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:clusters-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlEventClusterStore clusters = new MysqlEventClusterStore(jdbc);
-        MysqlEventDecisionStore decisions = new MysqlEventDecisionStore(jdbc);
-        MysqlEventLinkStore links = new MysqlEventLinkStore(jdbc);
+        JdbcTemplate jdbc = PgTestDb.fresh("clusters");
+        PgEventClusterStore clusters = new PgEventClusterStore(jdbc);
+        PgEventDecisionStore decisions = new PgEventDecisionStore(jdbc);
+        PgEventLinkStore links = new PgEventLinkStore(jdbc);
 
         Instant now = Instant.now();
         EventCluster cluster = EventCluster.open("user|ada|feishu:c1", EventCluster.USER, "ada", null, "上线了吗", now);

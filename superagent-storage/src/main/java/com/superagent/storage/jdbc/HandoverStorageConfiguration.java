@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link HandoverRecordStore} onto MySQL. */
+/** Wires the JDBC {@link HandoverRecordStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class HandoverStorageConfiguration {
 
     @Bean
-    HandoverRecordStore mysqlHandoverRecordStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlHandoverRecordStore(jdbc);
+    HandoverRecordStore pgHandoverRecordStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgHandoverRecordStore(jdbc);
     }
 }

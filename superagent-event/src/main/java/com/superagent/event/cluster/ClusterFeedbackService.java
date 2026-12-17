@@ -81,6 +81,11 @@ public class ClusterFeedbackService {
             links.link(into.id(), "message", message);
             links.unlink(from.id(), "message", message);
         }
+        // Conversations that had merged into the source follow it to the target.
+        for (String alias : links.targets(from.id(), "alias")) {
+            links.link(into.id(), "alias", alias);
+            links.unlink(from.id(), "alias", alias);
+        }
         Instant now = Instant.now();
         decisions.add(EventDecision.of(into.id(), FEEDBACK, MERGE, 1.0,
                 "合并了「" + from.title() + "」的 " + messages.size() + " 条消息", EventDecision.BY_HUMAN, now));

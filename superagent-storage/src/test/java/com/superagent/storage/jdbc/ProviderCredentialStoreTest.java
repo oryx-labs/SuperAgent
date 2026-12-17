@@ -5,7 +5,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -23,8 +22,7 @@ class ProviderCredentialStoreTest {
 
     @Test
     void listsAPoolInPriorityOrderAndForgetsDeletedEntries() {
-        MysqlProviderCredentialStore store = new MysqlProviderCredentialStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:cred-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgProviderCredentialStore store = new PgProviderCredentialStore(PgTestDb.fresh("cred"));
         store.save(cred("backup", "claude", 2));
         store.save(cred("main", "claude", 1));
         store.save(cred("other", "codex", 1));

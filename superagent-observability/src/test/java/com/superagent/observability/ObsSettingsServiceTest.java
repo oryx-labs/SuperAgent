@@ -60,6 +60,22 @@ class ObsSettingsServiceTest {
     }
 
     @Test
+    void resourcePricesAreKeptAndNegativeOnesBecomeUnpriced(@TempDir Path dir) {
+        ObsSettingsService service = service(dir);
+        service.update("admin", new ObsCompanySettings(0, 0, 0, 0, 0, 0, 0, false, "", null, 0, 0, 0.08, 0.002),
+                null);
+
+        ObsCompanySettings read = service.current();
+        assertThat(read.costStorageGbMonthUsd()).isEqualTo(0.08);
+        assertThat(read.costExternalCallUsd()).isEqualTo(0.002);
+
+        service.update("admin", new ObsCompanySettings(0, 0, 0, 0, 0, 0, 0, false, "", null, 0, 0, -1, -1), null);
+
+        assertThat(service.current().costStorageGbMonthUsd()).isZero();
+        assertThat(service.current().costExternalCallUsd()).isZero();
+    }
+
+    @Test
     void anInternalCollectorIsRefusedAndNothingIsSaved(@TempDir Path dir) {
         ObsSettingsService service = service(dir);
         ObsCompanySettings internal = new ObsCompanySettings(0, 0, 0, 0, 0, 0, 0, true, "http://127.0.0.1:4318/v1/traces",

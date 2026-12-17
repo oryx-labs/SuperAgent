@@ -5,7 +5,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -13,12 +12,11 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The built-in knowledge index on H2 (MySQL mode): no FULLTEXT there, so this is the LIKE path every word must pass. */
+/** The built-in knowledge index on PostgreSQL: every word must pass the match, unindexed without pg_bigm. */
 @ExtendWith(InCompany.class)
 class KnowledgeChunkStoreTest {
 
-    private final MysqlKnowledgeChunkStore store = new MysqlKnowledgeChunkStore(new JdbcTemplate(new DriverManagerDataSource(
-            "jdbc:h2:mem:chunks-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private final PgKnowledgeChunkStore store = new PgKnowledgeChunkStore(PgTestDb.fresh("chunks"));
 
     private static KnowledgeChunk chunk(String id, String text, String owner) {
         return new KnowledgeChunk(id, "builtin", "file", "f-" + id, 0, "标题 " + id, null, text, owner, null, null,
@@ -51,7 +49,7 @@ class KnowledgeChunkStoreTest {
 
     @Test
     void theQueryIsReadAsWords() {
-        assertThat(MysqlKnowledgeChunkStore.words(" Deploy  \"部署\" (备份)* ")).containsExactly("deploy", "部署", "备份");
-        assertThat(MysqlKnowledgeChunkStore.likePattern("50%_a!")).isEqualTo("%50!%!_a!!%");
+        assertThat(PgKnowledgeChunkStore.words(" Deploy  \"部署\" (备份)* ")).containsExactly("deploy", "部署", "备份");
+        assertThat(PgKnowledgeChunkStore.likePattern("50%_a!")).isEqualTo("%50!%!_a!!%");
     }
 }

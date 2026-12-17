@@ -5,6 +5,7 @@ import com.superagent.core.channel.ChannelAttachmentStore;
 import com.superagent.core.file.WorkFile;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.files.FileService;
+import com.superagent.media.MediaSettings;
 import com.superagent.media.Transcriber;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,8 @@ public class ChannelMediaService {
     private final FileService files;
     /** Voice messages are transcribed when the company has a speech key; null elsewhere. */
     private Transcriber transcriber;
+    /** On demand by default: channel voice messages are transcribed only after an agent asks (audio_transcribe). */
+    private MediaSettings mediaSettings;
 
     public ChannelMediaService(ChannelAttachmentStore attachments, FileService files) {
         this.attachments = attachments;
@@ -36,6 +39,11 @@ public class ChannelMediaService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTranscriber(Transcriber transcriber) {
         this.transcriber = transcriber;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMediaSettings(MediaSettings mediaSettings) {
+        this.mediaSettings = mediaSettings;
     }
 
     public ChannelAttachment save(String owner, String channel, String messageId, String externalKey,
@@ -72,7 +80,8 @@ public class ChannelMediaService {
 
     /** A voice message's words, kept as a derived result on the attachment; other files pass through. */
     private ChannelAttachment transcribe(ChannelAttachment attachment, byte[] bytes) {
-        if (transcriber == null || !ChannelAttachment.SAVED.equals(attachment.status())
+        boolean auto = mediaSettings != null && mediaSettings.current().autoChannel();
+        if (!auto || transcriber == null || !ChannelAttachment.SAVED.equals(attachment.status())
                 || attachment.mimeType() == null || !attachment.mimeType().startsWith("audio/")) {
             return attachment;
         }

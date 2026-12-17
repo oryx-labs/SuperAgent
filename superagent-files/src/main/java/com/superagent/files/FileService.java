@@ -854,6 +854,15 @@ public class FileService implements com.superagent.core.file.FileContents {
         this.projects = projects;
     }
 
+    /** Whether {@code user} may see the file: what {@link #visible} throws for, as a question (memory sources use it). */
+    public boolean canRead(String id, String user) {
+        return store.find(id).filter(x -> !x.deleted())
+                .map(f -> user != null && (user.equals(f.owner()) || (f.agentId() != null && canAccessAgent(f.agentId(), user))
+                        || (projects != null && projects.visibleThroughProject(
+                                com.superagent.core.project.ProjectItemKind.FILE, id, user))))
+                .orElse(false);
+    }
+
     private WorkFile visible(String id, String user) {
         WorkFile f = store.find(id).filter(x -> !x.deleted()).orElseThrow(() -> new WorkFileNotFoundException(id));
         boolean ok = user != null && (user.equals(f.owner()) || (f.agentId() != null && canAccessAgent(f.agentId(), user))

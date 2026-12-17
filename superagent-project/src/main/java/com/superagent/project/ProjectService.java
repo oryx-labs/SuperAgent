@@ -20,7 +20,13 @@ import com.superagent.core.project.ProjectItemStore;
 import com.superagent.core.project.ProjectLeads;
 import com.superagent.core.project.ProjectMember;
 import com.superagent.core.project.ProjectMemberRole;
-import com.superagent.core.project.ProjectMemory;
+import com.superagent.core.memory.MemoryEvent;
+import com.superagent.core.memory.MemoryEventStore;
+import com.superagent.core.memory.MemoryFact;
+import com.superagent.core.memory.MemoryFactStore;
+import com.superagent.core.memory.MemoryScope;
+import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.knowledge.KnowledgeSearchQuery;
 import com.superagent.core.project.ProjectRepo;
 import com.superagent.core.project.ProjectStatus;
 import com.superagent.core.project.ProjectStore;
@@ -56,11 +62,15 @@ public class ProjectService implements ProjectAccess {
     private static final Logger log = LoggerFactory.getLogger(ProjectService.class);
     static final int NAME_MAX = 80;
     static final int TEXT_MAX = 4000;
-    static final int MEMORY_MAX = 2000;
+    /** A project memory entry is one fact: a short title (its category) and one line of text. */
+    static final int MEMORY_TITLE_MAX = MemoryFact.MAX_CATEGORY;
+    static final int MEMORY_MAX = MemoryFact.MAX_TEXT;
 
     private final ProjectStore store;
     private final ProjectItemStore items;
     private final ProjectContextStore context;
+    private final MemoryFactStore factStore;
+    private final MemoryEventStore eventStore;
     private final ProjectFolderStore folders;
     private final WorkFileStore files;
     private final AgentStore agents;
@@ -73,6 +83,20 @@ public class ProjectService implements ProjectAccess {
     }
 
     // Department visibility: a project with departments can be read by the people in them.
+    private com.superagent.core.memory.MemorySourceAccess sourceAccess = com.superagent.core.memory.MemorySourceAccess.OPEN;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSourceAccess(com.superagent.core.memory.MemorySourceAccess sourceAccess) {
+        this.sourceAccess = sourceAccess;
+    }
+
+    private KnowledgeIndex knowledgeIndex; // null without the knowledge module: project facts then aren't searchable
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKnowledgeIndex(KnowledgeIndex knowledgeIndex) {
+        this.knowledgeIndex = knowledgeIndex;
+    }
+
     private com.superagent.core.project.ProjectDepartmentStore visibility;
     private com.superagent.core.org.OrgStore org; // null in tests: no department lookup
 
@@ -95,10 +119,13 @@ public class ProjectService implements ProjectAccess {
     }
 
     public ProjectService(ProjectStore store, ProjectItemStore items, ProjectContextStore context, ProjectFolderStore folders,
-                          WorkFileStore files, AgentStore agents, UserStore users) {
+                          WorkFileStore files, AgentStore agents, UserStore users, MemoryFactStore factStore,
+                          MemoryEventStore eventStore) {
         this.store = store;
         this.items = items;
         this.context = context;
+        this.factStore = factStore;
+        this.eventStore = eventStore;
         this.folders = folders;
         this.files = files;
         this.agents = agents;
@@ -407,46 +434,53 @@ public class ProjectService implements ProjectAccess {
 
     // --- memory ---
 
+    /** The project's memory: facts in the shared memory model, one line each (its title is the fact's category). */
     public List<ProjectMemoryDto> memories(String id, String user) {
         requireMember(id, user);
-        return context.memories(id).stream().map(this::toDto).toList();
+        return factStore.list(MemoryScope.PROJECT, id, true).stream()
+                .filter(f -> sourceAccess.canRead(f.sourceRef(), user))
+                .map(this::toDto).toList();
     }
 
-    /** A member writes an entry themselves. */
+    /** A member writes an entry themselves; the model never rewrites what a person wrote. */
     public ProjectMemoryDto addMemory(String id, String user, ProjectRequests.Memory m) {
         requireWritable(requireMember(id, user));
-        return toDto(writeMemory(id, null, null, null, user, m.title(), m.content()));
+        return toDto(writeMemory(id, null, null, null, user, m.title(), m.content(), true));
     }
 
     public ProjectMemoryDto updateMemory(String id, String memoryId, String user, ProjectRequests.Memory m) {
         requireWritable(requireMember(id, user));
-        ProjectMemory e = memoryIn(id, memoryId);
-        ProjectMemory next = e.edited(required(m.title(), "请填写标题", 120), limit(blank(m.content()), MEMORY_MAX, "内容"), user);
-        context.saveMemory(next);
+        MemoryFact e = memoryIn(id, memoryId);
+        Instant now = Instant.now();
+        MemoryFact next = e.withText(memoryTitle(m.title()), memoryText(m.content(), true), user, now)
+                .withPinned(true, user, now);
+        saveFact(next, MemoryEvent.Action.UPDATE, e.text(), user);
         return toDto(next);
     }
 
     public void deleteMemory(String id, String memoryId, String user) {
         requireWritable(requireMember(id, user));
-        context.saveMemory(memoryIn(id, memoryId).asDeleted(user));
+        MemoryFact e = memoryIn(id, memoryId);
+        saveFact(e.withStatus(MemoryFact.Status.DELETED, user, Instant.now()), MemoryEvent.Action.DELETE, e.text(), user);
     }
 
     /**
      * An agent writes to (or, with {@code memoryId}, revises an entry of) the memory of the project it's working in:
-     * the task's project, else its own. Records which agent, which conversation or task, and who set it off.
+     * the task's project, else its own. Its source (the conversation or task) is recorded on the fact.
      */
-    public ProjectMemory writeMemoryAsAgent(String agentId, String taskId, String sessionId, String initiator, String memoryId,
-                                            String title, String content) {
+    public MemoryFact writeMemoryAsAgent(String agentId, String taskId, String sessionId, String initiator, String memoryId,
+                                          String title, String content) {
         Project p = projectOfRun(agentId, taskId).flatMap(store::find)
                 .orElseThrow(() -> new IllegalArgumentException("你不在任何项目里，没有项目记忆可写"));
         requireWritable(p);
         if (memoryId != null) {
-            ProjectMemory e = memoryIn(p.id(), memoryId);
-            ProjectMemory next = e.edited(required(title, "请填写标题", 120), limit(blank(content), MEMORY_MAX, "内容"), initiator);
-            context.saveMemory(next);
+            MemoryFact e = memoryIn(p.id(), memoryId);
+            Instant now = Instant.now();
+            MemoryFact next = e.withText(memoryTitle(title), memoryText(content, true), initiator, now);
+            saveFact(next, MemoryEvent.Action.UPDATE, e.text(), initiator);
             return next;
         }
-        return writeMemory(p.id(), agentId, sessionId, taskId, initiator, title, content);
+        return writeMemory(p.id(), agentId, sessionId, taskId, initiator, title, content, false);
     }
 
     /** The full shared context of the project this run is in, or one memory entry in full; for the read tool. */
@@ -454,24 +488,67 @@ public class ProjectService implements ProjectAccess {
         Project p = projectOfRun(agentId, taskId).flatMap(store::find)
                 .orElseThrow(() -> new IllegalArgumentException("你不在任何项目里，没有项目上下文"));
         if (memoryId != null) {
-            ProjectMemory m = memoryIn(p.id(), memoryId);
-            return "【" + m.title() + "】\n" + (m.content() == null ? "" : m.content());
+            MemoryFact m = memoryIn(p.id(), memoryId);
+            return "【" + m.category() + "】\n" + m.text();
         }
         return buildContext(p, Integer.MAX_VALUE);
     }
 
-    private ProjectMemory writeMemory(String projectId, String agentId, String sessionId, String taskId, String by,
-                                      String title, String content) {
+    private MemoryFact writeMemory(String projectId, String agentId, String sessionId, String taskId, String by,
+                                   String title, String content, boolean pinned) {
         Instant now = Instant.now();
-        ProjectMemory m = new ProjectMemory(UUID.randomUUID().toString(), projectId, required(title, "请填写标题", 120),
-                limit(blank(content), MEMORY_MAX, "内容"), agentId, sessionId, taskId, by, by, false, now, now);
-        context.saveMemory(m);
+        MemoryFact m = new MemoryFact(UUID.randomUUID().toString(), MemoryScope.PROJECT, projectId,
+                memoryTitle(title), memoryText(content, false), MemoryFact.Status.ACTIVE, sourceRef(sessionId, taskId),
+                pinned ? 1.0 : 0.7, pinned, by, null, now, now, null, 0);
+        saveFact(m, MemoryEvent.Action.ADD, null, by);
         return m;
     }
 
-    private ProjectMemory memoryIn(String projectId, String memoryId) {
-        return context.memory(memoryId).filter(m -> m.projectId().equals(projectId))
+    private static String sourceRef(String sessionId, String taskId) {
+        return taskId != null ? "task:" + taskId : sessionId != null ? "chat:" + sessionId : null;
+    }
+
+    private static String memoryTitle(String title) {
+        return required(title, "请填写标题", MEMORY_TITLE_MAX);
+    }
+
+    private static String memoryText(String content, boolean required) {
+        String text = blank(content);
+        if (text == null) {
+            if (required) {
+                throw new IllegalArgumentException("请填写内容");
+            }
+            return "";
+        }
+        return limit(text, MEMORY_MAX, "内容");
+    }
+
+    private MemoryFact memoryIn(String projectId, String memoryId) {
+        return factStore.find(memoryId)
+                .filter(m -> m.scope() == MemoryScope.PROJECT && m.scopeId().equals(projectId)
+                        && m.status() != MemoryFact.Status.DELETED)
                 .orElseThrow(() -> new IllegalArgumentException("没有这条项目记忆"));
+    }
+
+    /** Stores the fact, keeps the knowledge index in step, and records who did what. */
+    private void saveFact(MemoryFact fact, MemoryEvent.Action action, String before, String actor) {
+        factStore.save(fact);
+        if (knowledgeIndex != null) {
+            try {
+                if (fact.status() == MemoryFact.Status.ACTIVE) {
+                    knowledgeIndex.changedPieces(KnowledgeSearchQuery.MEMORY_FACT, fact.id(), "项目记忆",
+                            List.of(new KnowledgeIndex.Piece(fact.category(), fact.text())), null, null,
+                            fact.scopeId(), fact.updatedAt());
+                } else {
+                    knowledgeIndex.removed(KnowledgeSearchQuery.MEMORY_FACT, fact.id());
+                }
+            } catch (RuntimeException e) {
+                // The memory itself is saved; only its search copy is behind.
+                log.warn("project memory {} not indexed: {}", fact.id(), e.getMessage());
+            }
+        }
+        eventStore.append(new MemoryEvent(UUID.randomUUID().toString(), MemoryScope.PROJECT, fact.scopeId(),
+                fact.id(), action, before, fact.text(), actor, null, Instant.now()));
     }
 
     /** The project file migration: files recorded in a project before shared folders existed go to its root. */
@@ -650,7 +727,7 @@ public class ProjectService implements ProjectAccess {
             entries.add(new ProjectContextBuilder.FileEntry(f.id(), f.name(), note));
         }));
         return ProjectContextBuilder.build(p.name(), context.brief(p.id()).orElse(null), entries, context.repos(p.id()),
-                context.memories(p.id()), max);
+                factStore.list(MemoryScope.PROJECT, p.id(), true), max);
     }
 
     private static String folderPath(ProjectFolder f, Map<String, ProjectFolder> byId) {
@@ -784,10 +861,9 @@ public class ProjectService implements ProjectAccess {
         return agentId == null ? null : agents.find(agentId).map(Agent::name).orElse(null);
     }
 
-    private ProjectMemoryDto toDto(ProjectMemory m) {
-        String agentName = m.agentId() == null ? null : agents.find(m.agentId()).map(Agent::name).orElse(null);
-        return new ProjectMemoryDto(m.id(), m.title(), m.content(), m.agentId(), agentName, m.sessionId(), m.taskId(),
-                m.createdBy(), m.createdBy() == null ? null : displayName(m.createdBy()), m.updatedBy(), m.createdAt(), m.updatedAt());
+    private ProjectMemoryDto toDto(MemoryFact m) {
+        return new ProjectMemoryDto(m.id(), m.category(), m.text(), m.sourceRef(), m.createdBy(),
+                m.createdBy() == null ? null : displayName(m.createdBy()), m.pinned(), m.createdAt(), m.updatedAt());
     }
 
     private String displayName(String userId) {

@@ -40,6 +40,18 @@ public class KnowledgeSearchService implements KnowledgeSearch {
     private final KnowledgeCredentialService credentials;
     private final KnowledgeAdapters adapters;
     private ProjectAccess projects; // optional: resolves an Agent's project for the project narrowing
+    private KnowledgeRetrievalStats retrieval; // optional: keeps how often a search found anything
+    private KnowledgeSearchSettings settings; // optional: caps hits and snippet length; defaults when absent
+
+    @Autowired(required = false)
+    void setRetrievalStats(KnowledgeRetrievalStats retrieval) {
+        this.retrieval = retrieval;
+    }
+
+    @Autowired(required = false)
+    void setSearchSettings(KnowledgeSearchSettings settings) {
+        this.settings = settings;
+    }
 
     public KnowledgeSearchService(KnowledgeBaseStore bases, BuiltinKnowledgeSearcher builtin, McpKnowledgeClient mcp,
                                   KnowledgeCredentialService credentials, KnowledgeAdapters adapters) {
@@ -57,6 +69,12 @@ public class KnowledgeSearchService implements KnowledgeSearch {
 
     @Override
     public KnowledgeSearchResult search(KnowledgeSearchQuery query) {
+        KnowledgeSearchSettings.Settings limits = settings == null ? KnowledgeSearchSettings.DEFAULTS : settings.current();
+        int cappedLimit = Math.min(query.limit(), limits.maxHits());
+        if (cappedLimit != query.limit()) {
+            query = new KnowledgeSearchQuery(query.query(), query.bases(), query.types(), query.owner(),
+                    query.agentId(), query.projectId(), cappedLimit, query.ownMemory());
+        }
         List<KnowledgeBase> all = bases();
         List<String> narrowed = query.ownMemory() ? List.of() : narrowing(query);
         List<String> wanted;
@@ -119,8 +137,23 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         List<KnowledgeHit> merged = best.values().stream()
                 .sorted(Comparator.comparingDouble(KnowledgeHit::score).reversed())
                 .limit(query.limit())
+                .map(h -> truncate(h, limits.snippetChars()))
                 .toList();
+        if (retrieval != null) {
+            retrieval.record(merged.size());
+        }
         return new KnowledgeSearchResult(merged, queried, unavailable);
+    }
+
+    /** No base's snippet may be longer than the configured cap; the tail is cut with an ellipsis. */
+    private static KnowledgeHit truncate(KnowledgeHit h, int maxChars) {
+        String snippet = h.snippet() == null ? "" : h.snippet();
+        if (snippet.length() <= maxChars) {
+            return h;
+        }
+        String cut = snippet.substring(0, Math.max(0, maxChars - 1)) + "…";
+        return new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), h.title(), h.locator(), cut, h.url(),
+                h.updatedAt(), h.score());
     }
 
     /** The Agent's own narrowing wins; otherwise its project's (or the queried project's); empty = no narrowing. */

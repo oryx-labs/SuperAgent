@@ -83,7 +83,7 @@ Mermaid 预览：用 jsdom（不是真浏览器）加载真实 `index.html` 和�
 
 ## 两篇真实文档
 
-用 `RealRunDriver`（只在 `-Dsa.real=research|design` 时跑）把真实的 `ArticleHarness` 和 4 个内置文体包接上 Claude Code CLI：作者和架构评审用默认模型，复核员和实现者用 sonnet，每个评审一个新会话；在本仓库上各跑一次。和平台实际运行不同的地方：用户的回答（确认需求、确认提纲）由驱动代答，没有人看提纲；作者用 Write 工具写稿而不是 `file_write`；没有 MySQL、没有任务页。
+用 `RealRunDriver`（只在 `-Dsa.real=research|design` 时跑）把真实的 `ArticleHarness` 和 4 个内置文体包接上 Claude Code CLI：作者和架构评审用默认模型，复核员和实现者用 sonnet，每个评审一个新会话；在本仓库上各跑一次。和平台实际运行不同的地方：用户的回答（确认需求、确认提纲）由驱动代答，没有人看提纲；作者用 Write 工具写稿而不是 `file_write`；没有 PostgreSQL、没有任务页。
 
 | | 技术调研 | 技术方案 |
 |---|---|---|

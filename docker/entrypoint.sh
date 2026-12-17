@@ -2,9 +2,9 @@
 # Runs SuperAgent in the foreground (the container's main process), with its embedded Worker: the release's config/ overrides the jar's
 # defaults, relative paths such as ./data resolve against /app, and the log goes to stdout as well as logs/.
 #
-# The image carries its own MySQL, so `docker run` alone is a working install: on the first start the entrypoint
-# makes the data directory, the `superagent` database and its account, then starts the server against it. Point
-# SUPERAGENT_STORAGE_MYSQL_URL at another database (or set SUPERAGENT_EMBEDDED_DB=0) to use that one instead.
+# The image carries its own PostgreSQL, so `docker run` alone is a working install: on the first start the entrypoint
+# makes the cluster, the `superagent` database and its account, then starts the server against it. Point
+# SUPERAGENT_STORAGE_PG_URL at another database (or set SUPERAGENT_EMBEDDED_DB=0) to use that one instead.
 set -e
 cd /app
 # "worker": this container is a Worker for a control plane elsewhere (SUPERAGENT_CONTROL_URL, SUPERAGENT_WORKER_TOKEN),
@@ -20,7 +20,7 @@ export SUPERAGENT_WORKER_BINARY="${SUPERAGENT_WORKER_BINARY:-/app/libs/superagen
 log() { echo "[entrypoint] $*"; }
 
 runs_on_external_db() {
-  [ -n "${SUPERAGENT_STORAGE_MYSQL_URL:-}" ] || [ "${SUPERAGENT_EMBEDDED_DB:-1}" = "0" ]
+  [ -n "${SUPERAGENT_STORAGE_PG_URL:-}" ] || [ "${SUPERAGENT_EMBEDDED_DB:-1}" = "0" ]
 }
 
 # 32 hex characters from the kernel, no external tool needed.
@@ -30,77 +30,66 @@ random_hex() {
 
 # The embedded database: started before the server, stopped with it.
 if ! runs_on_external_db; then
-  # sbin is not on every PATH; the server and its clients are called by their own paths.
-  MYSQLD=/usr/sbin/mysqld
-  MYSQL=/usr/bin/mysql
-  MYSQLADMIN=/usr/bin/mysqladmin
-  DATADIR=/app/data/mysql
-  SOCKET="$DATADIR/mysqld.sock"
-  ENV_FILE=/app/data/mysql.env
+  PGBIN=/usr/lib/postgresql/16/bin
+  DATADIR=/app/data/pg
+  ENV_FILE=/app/data/pg.env
   mkdir -p "$DATADIR" /app/logs
 
   if [ ! -f "$ENV_FILE" ]; then
     # Generated once, kept with the data it belongs to; only this container can read it.
     umask 077
-    printf 'MYSQL_PASSWORD=%s\n' "$(random_hex)" > "$ENV_FILE"
+    printf 'PG_PASSWORD=%s\n' "$(random_hex)" > "$ENV_FILE"
   fi
   # shellcheck disable=SC1090 # a file this entrypoint wrote
   . "$ENV_FILE"
-  : "${MYSQL_PASSWORD:?no password in the embedded database password file}"
+  : "${PG_PASSWORD:?no password in the embedded database password file}"
 
-  if [ ! -d "$DATADIR/mysql" ]; then
+  if [ ! -f "$DATADIR/PG_VERSION" ]; then
     log "first start: making the database in $DATADIR"
-    "$MYSQLD" --initialize-insecure --datadir="$DATADIR" --character-set-server=utf8mb4 \
-      --collation-server=utf8mb4_unicode_ci 2>> /app/logs/mysql.err \
-      || { log "the database could not be initialized:"; tail -n 40 /app/logs/mysql.err; exit 1; }
+    "$PGBIN/initdb" -D "$DATADIR" --username=postgres --auth-local=trust --auth-host=scram-sha-256 \
+      --encoding=UTF8 --locale=C.UTF-8 > /app/logs/postgres-init.log 2>&1 \
+      || { log "the database could not be initialized:"; tail -n 40 /app/logs/postgres-init.log; exit 1; }
   fi
 
   log "starting the database"
-  "$MYSQLD" --datadir="$DATADIR" --socket="$SOCKET" --pid-file="$DATADIR/mysqld.pid" \
-    --bind-address=127.0.0.1 --port=3306 --skip-name-resolve --mysqlx=OFF --secure-file-priv=NULL \
-    --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci \
-    --log-error=/app/logs/mysql.err &
-  MYSQLD_PID=$!
+  "$PGBIN/pg_ctl" -D "$DATADIR" -l /app/logs/postgres.log \
+    -o "-p 5432 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$DATADIR" start -w -t 60 \
+    || { log "the database did not come up:"; tail -n 40 /app/logs/postgres.log; exit 1; }
 
   stop_db() {
-    # shellcheck disable=SC2086 # MYSQL_PID may be empty before mysqld is up
-    kill -TERM $MYSQLD_PID 2>/dev/null || true
-    wait $MYSQLD_PID 2>/dev/null || true
+    "$PGBIN/pg_ctl" -D "$DATADIR" -m fast stop > /dev/null 2>&1 || true
   }
 
-  ready=""
-  i=0
-  while [ $i -lt 90 ]; do
-    if "$MYSQLADMIN" --socket="$SOCKET" --user=root ping > /dev/null 2>&1; then ready=1; break; fi
-    if ! kill -0 "$MYSQLD_PID" 2>/dev/null; then break; fi
-    i=$((i + 1))
-    sleep 1
-  done
-  if [ -z "$ready" ]; then
-    log "the database did not come up:"
-    tail -n 40 /app/logs/mysql.err
-    stop_db
-    exit 1
+  # Idempotent: the role, the database and the extensions exist after the first start; later starts only confirm
+  # them. The application role is not a superuser, so row-level security applies to it; the extensions are created
+  # by the cluster's own superuser (postgres, socket-only).
+  "$PGBIN/psql" -h "$DATADIR" -U postgres -d postgres -v ON_ERROR_STOP=1 > /dev/null <<SQL
+DO \$\$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'superagent') THEN
+    CREATE ROLE superagent LOGIN PASSWORD '${PG_PASSWORD}';
+  ELSE
+    ALTER ROLE superagent PASSWORD '${PG_PASSWORD}';
+  END IF;
+END
+\$\$;
+SQL
+  if [ -z "$("$PGBIN/psql" -h "$DATADIR" -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'superagent'")" ]; then
+    "$PGBIN/psql" -h "$DATADIR" -U postgres -d postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE superagent OWNER superagent" > /dev/null
   fi
-
-  # Idempotent: the database and its account exist after the first start; later starts only confirm them.
-  # The root account stays socket-only and bind-address keeps 3306 inside this container.
-  "$MYSQL" --socket="$SOCKET" --user=root <<SQL
-CREATE DATABASE IF NOT EXISTS superagent CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'superagent'@'127.0.0.1' IDENTIFIED BY '${MYSQL_PASSWORD}';
-GRANT ALL PRIVILEGES ON superagent.* TO 'superagent'@'127.0.0.1';
-FLUSH PRIVILEGES;
+  "$PGBIN/psql" -h "$DATADIR" -U postgres -d superagent -v ON_ERROR_STOP=1 > /dev/null <<'SQL'
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_bigm;
 SQL
 
-  export SUPERAGENT_STORAGE_MYSQL_URL="${SUPERAGENT_STORAGE_MYSQL_URL:-jdbc:mysql://127.0.0.1:3306/superagent?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}"
-  export SUPERAGENT_STORAGE_MYSQL_USERNAME="${SUPERAGENT_STORAGE_MYSQL_USERNAME:-superagent}"
-  export SUPERAGENT_STORAGE_MYSQL_PASSWORD="${SUPERAGENT_STORAGE_MYSQL_PASSWORD:-$MYSQL_PASSWORD}"
+  export SUPERAGENT_STORAGE_PG_URL="${SUPERAGENT_STORAGE_PG_URL:-jdbc:postgresql://127.0.0.1:5432/superagent}"
+  export SUPERAGENT_STORAGE_PG_USERNAME="${SUPERAGENT_STORAGE_PG_USERNAME:-superagent}"
+  export SUPERAGENT_STORAGE_PG_PASSWORD="${SUPERAGENT_STORAGE_PG_PASSWORD:-$PG_PASSWORD}"
 
   stop_all() {
     log "stopping"
-    # shellcheck disable=SC2086
     [ -n "${APP_PID:-}" ] && kill -TERM "$APP_PID" 2>/dev/null || true
-    # shellcheck disable=SC2086
     [ -n "${APP_PID:-}" ] && wait "$APP_PID" 2>/dev/null || true
     stop_db
     exit 0

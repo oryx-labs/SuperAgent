@@ -11,6 +11,10 @@ import java.util.Map;
  * {@code repeatMinutes} is how long a still-firing alert may go without telling the same channel again.
  * {@code groupMinutes}: gather everything for one channel into a single digest at the end of each window
  * (0 = send each one as it happens).
+ * {@code recipients}: who a person-addressed channel (in-app, SMS, mail) tells, when this route takes the
+ * notification outside the default. Entries are {@code ADMIN}, {@code OWNER} (the notification's own recipient),
+ * {@code USER:<id>} or {@code DEPT:<departmentId>} (that department's manager). Empty keeps the default: the
+ * recipient, or the company's administrators.
  */
 public record NotificationRoute(
         String id,
@@ -23,17 +27,26 @@ public record NotificationRoute(
         List<String> channelIds,
         int repeatMinutes,
         int groupMinutes,
+        List<String> recipients,
         Instant createdAt) {
 
     public NotificationRoute(String id, String name, NotificationKind kind, String source,
                              NotificationSeverity minSeverity, Map<String, String> labels, boolean enabled,
+                             List<String> channelIds, int repeatMinutes, int groupMinutes, Instant createdAt) {
+        this(id, name, kind, source, minSeverity, labels, enabled, channelIds, repeatMinutes, groupMinutes,
+                List.of(), createdAt);
+    }
+
+    public NotificationRoute(String id, String name, NotificationKind kind, String source,
+                             NotificationSeverity minSeverity, Map<String, String> labels, boolean enabled,
                              List<String> channelIds, int repeatMinutes, Instant createdAt) {
-        this(id, name, kind, source, minSeverity, labels, enabled, channelIds, repeatMinutes, 0, createdAt);
+        this(id, name, kind, source, minSeverity, labels, enabled, channelIds, repeatMinutes, 0, List.of(), createdAt);
     }
 
     public NotificationRoute {
         labels = labels == null ? Map.of() : Map.copyOf(labels);
         channelIds = channelIds == null ? List.of() : List.copyOf(channelIds);
+        recipients = recipients == null ? List.of() : List.copyOf(recipients);
         minSeverity = minSeverity == null ? NotificationSeverity.INFO : minSeverity;
         groupMinutes = Math.max(0, groupMinutes);
     }

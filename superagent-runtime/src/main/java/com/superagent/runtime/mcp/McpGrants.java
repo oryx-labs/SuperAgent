@@ -155,9 +155,10 @@ public class McpGrants {
     /** Audio and video (media.TranscribeMcpTools), for chats and tasks. */
     public static final List<String> MEDIA_TOOLS = List.of("mcp__superagent__audio_transcribe");
 
-    /** The project's shared context (project.ProjectMcpTools) and the agent's own memory (agent.AgentMemoryMcpTools). */
+    /** The project's shared context (project.ProjectMcpTools) and the agent's memory (agent.AgentMemoryMcpTools). */
     public static final List<String> SETTLE_TOOLS = List.of("mcp__superagent__project_context_read",
-            "mcp__superagent__project_memory_write", "mcp__superagent__project_update", "mcp__superagent__agent_memory_write");
+            "mcp__superagent__project_memory_write", "mcp__superagent__project_update",
+            "mcp__superagent__memory_write", "mcp__superagent__memory_forget", "mcp__superagent__memory_search");
 
     /** Agents handing work to one another (orchestrator.AgentHandoffMcpTools): chats only, never tasks. */
     public static final List<String> HANDOFF_TOOLS = List.of("mcp__superagent__agent_list", "mcp__superagent__agent_handoff");
@@ -189,7 +190,7 @@ public class McpGrants {
      * The project half comes with the project's context, so an agent outside a project never sees it.
      */
     public static final String SETTLE_HINT = "【沉淀规则】读完资料、完成调研或定下约定后，主动把理解沉淀下来，不用先问用户："
-            + "以后对你有用的（项目理解、用户偏好、工作约定、踩过的坑）用 agent_memory_write 记进你自己的记忆；"
+            + "以后对你有用的（项目理解、用户偏好、工作约定、踩过的坑）用 memory_write 记进你自己的记忆；"
             + "在对话里，用户对你的职责或做事方式有了明确的新要求，用 agent_update 更新你的人设。"
             + "写完在回复里用一两句话说明改了什么。闲聊和一次性的问答不用沉淀。";
 

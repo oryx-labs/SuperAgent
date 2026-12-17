@@ -4,8 +4,6 @@ import com.superagent.core.task.TaskDependency;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -16,9 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TaskDependencyStoreTest {
 
     private static JdbcTaskDependencyStore store() {
-        return new JdbcTaskDependencyStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:dep-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),
-                JdbcTaskDependencyStore.MYSQL_DDL);
+        return new JdbcTaskDependencyStore(PgTestDb.fresh("dep"));
     }
 
     @Test

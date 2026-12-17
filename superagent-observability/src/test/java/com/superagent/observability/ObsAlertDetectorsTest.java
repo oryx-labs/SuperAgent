@@ -73,6 +73,46 @@ class ObsAlertDetectorsTest {
         return new ObsCompanySettings(0, 0, 0, 0, 20, latency, provider, false, "", Map.of(), 30, 396);
     }
 
+    /** Alerts off except the linked quality drop. */
+    private static ObsCompanySettings linked(double drop) {
+        return new ObsCompanySettings(0, 0, 0, 0, 20, 0, 0, false, "", Map.of(), 30, 396, 0, 0, drop);
+    }
+
+    @Test
+    void aQualityDropWhileWhatASuccessCostsMovesIsOneLinkedAlert() {
+        when(settings.current()).thenReturn(linked(0.10));
+        // The week before: 40 of 40 done at $3 each; the last day: 36 of 40 done at $2 each.
+        when(stats.flowBaseline(any(), any())).thenReturn(
+                List.of(new com.superagent.core.observability.ObsStatsStore.FlowBaselineRow("coding", 40, 40, 0, 0,
+                        120, 1_000, 6.0)),
+                List.of(new com.superagent.core.observability.ObsStatsStore.FlowBaselineRow("coding", 40, 36, 4, 0,
+                        72, 1_000, 4.0)));
+
+        TenantContext.run("acme", detectors::evaluate);
+
+        ArgumentCaptor<NotificationMessage> sent = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(publisher).publish(sent.capture());
+        assertThat(sent.getValue().toString())
+                .contains("成功率从 100% 降到 90%", "下降 33%");
+        assertThat(sent.getValue().fingerprint()).isEqualTo("obs:quality-cost:coding");
+    }
+
+    @Test
+    void aQualityDropOnItsOwnIsNotLinkedToCost() {
+        when(settings.current()).thenReturn(linked(0.10));
+        // Both sides cost $3 a success: the drop is real, but nothing about cost changed.
+        when(stats.flowBaseline(any(), any())).thenReturn(
+                List.of(new com.superagent.core.observability.ObsStatsStore.FlowBaselineRow("coding", 40, 40, 0, 0,
+                        120, 1_000, 6.0)),
+                List.of(new com.superagent.core.observability.ObsStatsStore.FlowBaselineRow("coding", 40, 36, 4, 0,
+                        108, 1_000, 6.0)));
+
+        TenantContext.run("acme", detectors::evaluate);
+
+        verify(publisher, never()).publish(any());
+        verify(publisher).resolve(eq("obs:quality-cost:coding"), anyString());
+    }
+
     private static ObsSummaryDto summary(int traces, long p95) {
         Instant now = Instant.now();
         return new ObsSummaryDto(now, now, traces, traces, 0, 0, 1, 0, 0, 0, p95, false, 0);

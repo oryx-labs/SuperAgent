@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link FileFolderStore} onto MySQL. */
+/** Wires the JDBC {@link FileFolderStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class FileFolderStorageConfiguration {
 
     @Bean
-    FileFolderStore mysqlFileFolderStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlFileFolderStore(jdbc);
+    FileFolderStore pgFileFolderStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgFileFolderStore(jdbc);
     }
 }

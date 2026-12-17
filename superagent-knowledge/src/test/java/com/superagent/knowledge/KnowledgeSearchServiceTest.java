@@ -8,6 +8,8 @@ import com.superagent.core.knowledge.KnowledgeBaseKind;
 import com.superagent.core.knowledge.KnowledgeBaseStore;
 import com.superagent.core.knowledge.KnowledgeChunk;
 import com.superagent.core.knowledge.KnowledgeChunkStore;
+import com.superagent.core.knowledge.KnowledgeChunkStore.ChunkVector;
+import com.superagent.core.knowledge.KnowledgeChunkStore.VectorHit;
 import com.superagent.core.knowledge.KnowledgeHit;
 import com.superagent.core.knowledge.KnowledgeSearchQuery;
 import com.superagent.core.knowledge.KnowledgeSearchResult;
@@ -107,6 +109,18 @@ class KnowledgeSearchServiceTest {
                     .limit(limit)
                     .toList();
         }
+
+        public void saveVectors(List<ChunkVector> vectors) {
+        }
+
+        public List<VectorHit> searchVector(float[] query, String model, int dim, String owner, String agentId,
+                                            String projectId, int limit) {
+            return List.of();
+        }
+
+        public List<KnowledgeChunk> missingVectors(String model, int limit) {
+            return List.of();
+        }
     }
 
     private final McpKnowledgeClient mcp = mock(McpKnowledgeClient.class);
@@ -119,7 +133,7 @@ class KnowledgeSearchServiceTest {
 
     private KnowledgeSearchService service(Bases bases, Chunks chunks, boolean authorised) {
         when(credentials.canSearch(any(), any())).thenReturn(authorised);
-        return new KnowledgeSearchService(bases, new BuiltinKnowledgeSearcher(chunks), mcp, credentials,
+        return new KnowledgeSearchService(bases, new BuiltinKnowledgeSearcher(chunks, Embeddings.none()), mcp, credentials,
                 new KnowledgeAdapters(List.of(rag)));
     }
 
@@ -295,5 +309,30 @@ class KnowledgeSearchServiceTest {
 
         assertThat(result.unavailable()).singleElement()
                 .satisfies(u -> assertThat(u.reason()).isEqualTo("error"));
+    }
+
+    @Test
+    void hitsAndSnippetsAreCappedByTheSearchSettings() throws Exception {
+        Bases bases = new Bases();
+        bases.save(KnowledgeBase.builtin(NOW));
+        Chunks chunks = new Chunks();
+        String longText = "部署".repeat(100);
+        for (int i = 0; i < 5; i++) {
+            chunks.rows.add(new KnowledgeChunk("c" + i, KnowledgeBase.BUILTIN_ID, "file", "f" + i, 0, "部署手册",
+                    "第 " + i + " 页", longText, "ada", null, null, NOW));
+        }
+        KnowledgeSearchSettings settings = new KnowledgeSearchSettings(Embeddings.settings());
+        settings.save(new KnowledgeSearchSettings.Settings("off", 2, 80, 10));
+        KnowledgeSearchService service = service(bases, chunks);
+        service.setSearchSettings(settings);
+
+        KnowledgeSearchResult result = service.search(new KnowledgeSearchQuery("部署", List.of(), List.of(), "ada",
+                null, null, 10));
+
+        assertThat(result.hits()).hasSize(2);
+        assertThat(result.hits()).allSatisfy(h -> {
+            assertThat(h.snippet()).hasSizeLessThanOrEqualTo(80);
+            assertThat(h.snippet()).endsWith("…");
+        });
     }
 }

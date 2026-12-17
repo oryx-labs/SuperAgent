@@ -12,7 +12,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -20,19 +19,18 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Trace, span, model-call and quality detail through H2 in MySQL mode. */
+/** Trace, span, model-call and quality detail on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class ObservabilityStoreTest {
 
-    private static MysqlObservabilityStore store() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:obs-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        return new MysqlObservabilityStore(jdbc);
+    private static PgObservabilityStore store() {
+        JdbcTemplate jdbc = PgTestDb.fresh("obs");
+        return new PgObservabilityStore(jdbc);
     }
 
     @Test
     void oneTraceKeepsItsSpansCallsAndSignals() {
-        MysqlObservabilityStore store = store();
+        PgObservabilityStore store = store();
         Instant now = Instant.now();
         store.saveTrace(trace("task:t1", ObsStatus.RUNNING, now));
         store.saveSpan(span("s1", "task:t1", ObsKind.QUEUE, now, now.plusSeconds(2), ObsStatus.OK));
@@ -59,7 +57,7 @@ class ObservabilityStoreTest {
 
     @Test
     void oldRollupsAreRemovedOnlyForThisCompany() {
-        MysqlObservabilityStore store = store();
+        PgObservabilityStore store = store();
         Instant now = Instant.now();
         store.saveCostRollup(new com.superagent.core.observability.CostRollup(now.minus(400, ChronoUnit.DAYS), "DAY",
                 "claude", 1, 1.0, 10, 20));
@@ -76,7 +74,7 @@ class ObservabilityStoreTest {
 
     @Test
     void sloIsStoredPerCompany() {
-        MysqlObservabilityStore store = store();
+        PgObservabilityStore store = store();
         store.saveSlo(new ObsSlo("发布 SLO", 30, 0.99, 60_000, true));
 
         assertThat(store.findSlo()).get().satisfies(s -> {
@@ -91,7 +89,7 @@ class ObservabilityStoreTest {
 
     @Test
     void rangeQueriesAndRetentionUseTheRangeNotTheWholeTable() {
-        MysqlObservabilityStore store = store();
+        PgObservabilityStore store = store();
         Instant now = Instant.now();
         store.saveTrace(trace("task:old", ObsStatus.OK, now.minus(10, ChronoUnit.DAYS)));
         store.saveTrace(trace("task:fresh", ObsStatus.OK, now));

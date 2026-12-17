@@ -210,7 +210,7 @@ public final class GenreSeeds {
                     说明：task 模块里有 14 处按公司过滤。
 
                     ### E3 | 数字 | 列表查询 420 ms
-                    环境：MySQL 8.0.36，本机，1 万条记录，第 3 次运行的中位数
+                    环境：PostgreSQL 16，本机，1 万条记录，第 3 次运行的中位数
                     来源：E2
 
                     ### E4 | 文档 | Mermaid 官方文档 | 版本 11.17.0 | https://mermaid.js.org/syntax/flowchart.html
@@ -235,7 +235,7 @@ public final class GenreSeeds {
 
                     ## 好和坏
                     坏：「根据调研，该方案性能较好。」
-                    好（技术调研）：「该方案在 1 万条记录上列表查询 85 ms（E3，MySQL 8.0.36，本机，第 3 次中位数）。」
+                    好（技术调研）：「该方案在 1 万条记录上列表查询 85 ms（E3，PostgreSQL 16，本机，第 3 次中位数）。」
                     好（技术方案）：「在本机 1 万条任务记录上，加索引后列表查询从 420 毫秒降到 85 毫秒。」
                     """));
 

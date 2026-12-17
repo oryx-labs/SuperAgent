@@ -40,6 +40,10 @@ public record UsageContext(String user, String source, String agentId, String ta
     public static final String SOURCE_REQUIREMENT = "requirement";
     public static final String SOURCE_TRANSCRIBE = "transcribe";
     public static final String SOURCE_SESSION_HANDOFF = "session_handoff";
+    /** Embeddings computed for the built-in knowledge index; booked to the company, not to a person. */
+    public static final String SOURCE_KNOWLEDGE = "knowledge";
+    /** The embedding of a search query: booked to whoever searched, so retrieval cost has an owner. */
+    public static final String SOURCE_KNOWLEDGE_QUERY = "knowledge_query";
     /** Model-gateway settlement projection (#34); used when report mode is GATEWAY_PRIMARY. */
     public static final String SOURCE_GATEWAY = "gateway";
 

@@ -18,6 +18,9 @@ public record EventDecision(
         Instant createdAt) {
 
     public static final String TRIAGE = "triage";
+    /** A message joined a cluster about the same thing, from another conversation. */
+    public static final String AGGREGATE = "aggregate";
+    public static final String MERGE = "merge";
     public static final String IGNORE = "ignore";
     public static final String RECORD = "record";
     public static final String NOTIFY = "notify";

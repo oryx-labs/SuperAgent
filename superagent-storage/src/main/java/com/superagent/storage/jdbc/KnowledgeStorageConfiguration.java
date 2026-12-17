@@ -7,17 +7,17 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC knowledge stores onto MySQL. */
+/** Wires the JDBC knowledge stores onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class KnowledgeStorageConfiguration {
 
     @Bean
-    KnowledgeBaseStore mysqlKnowledgeBaseStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlKnowledgeBaseStore(jdbc);
+    KnowledgeBaseStore pgKnowledgeBaseStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgKnowledgeBaseStore(jdbc);
     }
 
     @Bean
-    KnowledgeChunkStore mysqlKnowledgeChunkStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlKnowledgeChunkStore(jdbc);
+    KnowledgeChunkStore pgKnowledgeChunkStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgKnowledgeChunkStore(jdbc);
     }
 }

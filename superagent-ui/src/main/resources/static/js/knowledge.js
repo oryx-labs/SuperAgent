@@ -24,6 +24,21 @@ Object.assign(api, {
   }).then(kbJson),
   kbaDelete: id => fetch("/api/v1/knowledge/bases/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
   kbaTest: id => kbPost("/api/v1/knowledge/bases/" + encodeURIComponent(id) + "/test", {}),
+  kbaRetrieval: days => fetch("/api/v1/knowledge/retrieval?days=" + (days || 30)).then(kbJson),
+  kbaSearchSettings: () => fetch("/api/v1/knowledge/search-settings").then(kbJson),
+  kbaSearchSettingsSave: body => fetch("/api/v1/knowledge/search-settings", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  kbaDocSync: () => fetch("/api/v1/knowledge/doc-sync").then(kbJson),
+  kbaDocSyncSpaces: () => fetch("/api/v1/knowledge/doc-sync/spaces").then(kbJson),
+  kbaDocSyncSave: targets => fetch("/api/v1/knowledge/doc-sync", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targets }),
+  }).then(kbJson),
+  kbaDocSyncRun: () => fetch("/api/v1/knowledge/doc-sync/run", { method: "POST" }).then(kbJson),
+  kbaEmbedding: () => fetch("/api/v1/knowledge/embedding").then(kbJson),
+  kbaEmbeddingSave: body => fetch("/api/v1/knowledge/embedding", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
 });
 
 const knPane = document.querySelector('[data-pane="knowledge"]');
@@ -186,13 +201,6 @@ function knGroups(hits) {
 const knFileId = h => (h.base === "builtin" && h.type === "file" && /^file:/.test(h.ref || ""))
   ? h.ref.slice(5).replace(/#\d+$/, "") : null;
 
-/** A memory fact from the built-in base: "memory_fact:<agentId>#<n>", opened in that agent's memory drawer. */
-const knMemoryAgent = h => {
-  if (h.base !== "builtin" || h.type !== "memory_fact" || !/^memory_fact:/.test(h.ref || "")) return null;
-  const id = h.ref.slice("memory_fact:".length).replace(/#\d+$/, "");
-  return (agents || []).find(a => a.id === id) || null;
-};
-
 function knResult(group, q) {
   const h = group.lead;
   const li = document.createElement("li");
@@ -204,13 +212,11 @@ function knResult(group, q) {
   title.className = "kn-hit__title";
   title.textContent = h.title || L("kn.untitled");
   const fileId = knFileId(h);
-  const memoryOf = knMemoryAgent(h);
   const open = () => {
     if (fileId) openFile(fileId);
-    else if (memoryOf) openMemory(memoryOf);
     else if (h.url && /^https?:\/\//i.test(h.url)) window.open(h.url, "_blank", "noopener,noreferrer");
   };
-  title.disabled = !fileId && !memoryOf && !(h.url && /^https?:\/\//i.test(h.url));
+  title.disabled = !fileId && !(h.url && /^https?:\/\//i.test(h.url));
   title.addEventListener("click", open);
   const badge = document.createElement("span");
   badge.className = "pill pill--method";
@@ -424,6 +430,24 @@ const kbaEl = {
   clientId: document.getElementById("kbaClientId"),
   clientSecret: document.getElementById("kbaClientSecret"),
   scopes: document.getElementById("kbaScopes"),
+  embUrl: document.getElementById("kbaEmbUrl"),
+  embModel: document.getElementById("kbaEmbModel"),
+  embDim: document.getElementById("kbaEmbDim"),
+  embKey: document.getElementById("kbaEmbKey"),
+  embStatus: document.getElementById("kbaEmbStatus"),
+  textIndex: document.getElementById("kbaTextIndex"),
+  embSave: document.getElementById("kbaEmbSave"),
+  retrievalBox: document.getElementById("kbaRetrievalBox"),
+  limVector: document.getElementById("kbaLimVector"),
+  limMaxHits: document.getElementById("kbaLimMaxHits"),
+  limSnippet: document.getElementById("kbaLimSnippet"),
+  limPerRound: document.getElementById("kbaLimPerRound"),
+  limSave: document.getElementById("kbaLimSave"),
+  syncSpaces: document.getElementById("kbaSyncSpaces"),
+  syncTargets: document.getElementById("kbaSyncTargets"),
+  syncLoad: document.getElementById("kbaSyncLoad"),
+  syncSave: document.getElementById("kbaSyncSave"),
+  syncRun: document.getElementById("kbaSyncRun"),
 };
 let kbaAdapterList = []; // KnowledgeAdapterDto, loaded with the list
 /** The form follows the choice: an adapter picker, an address only when needed, no way in for connector adapters. */
@@ -445,10 +469,187 @@ let kbaList = [];
 let kbaEditing = null; // KnowledgeBaseDto being changed; null while adding
 
 async function loadKnowledgeBases() {
-  try { [kbaList, kbaAdapterList] = await Promise.all([api.kbaList(), api.kbaAdapters()]); }
-  catch (e) { showToast(e.message, true); return; }
+  try {
+    [kbaList, kbaAdapterList] = await Promise.all([api.kbaList(), api.kbaAdapters()]);
+    renderEmbedding(await api.kbaEmbedding());
+  } catch (e) { showToast(e.message, true); return; }
   renderKnowledgeBases();
+  loadRetrieval();
+  loadSearchSettings();
+  loadDocSync();
 }
+
+let kbaDocSyncNow = { sources: [], targets: [] };
+
+async function loadDocSync() {
+  try { kbaDocSyncNow = await api.kbaDocSync(); } catch (e) { showToast(e.message, true); }
+  renderDocSyncTargets();
+}
+
+function renderDocSyncTargets() {
+  const rows = kbaDocSyncNow.targets || [];
+  if (!rows.length) {
+    kbaEl.syncTargets.textContent = L("kb2.syncEmpty");
+    return;
+  }
+  const table = document.createElement("table");
+  table.className = "ctable";
+  const head = document.createElement("tr");
+  [L("kb2.syncColSpace"), L("kb2.syncColSource"), L("kb2.syncColDocs"), L("kb2.syncColLast"), L("kb2.syncColState")]
+    .forEach(h => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
+  table.createTHead().appendChild(head);
+  const body = table.createTBody();
+  rows.forEach(t => {
+    const tr = document.createElement("tr");
+    const state = t.lastError
+      ? L("kb2.syncFailed", { n: t.failures, err: t.lastError })
+        + (t.nextAt ? " · " + L("kb2.syncNext", { at: formatDateTime(new Date(t.nextAt).toISOString()) }) : "")
+      : L("kb2.syncOk");
+    [t.name || t.space || L("kb2.syncRoot"), t.sourceLabel || t.source, String(t.docs || 0),
+      t.lastSyncAt ? formatDateTime(new Date(t.lastSyncAt).toISOString()) : "—", state]
+      .forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    body.appendChild(tr);
+  });
+  kbaEl.syncTargets.replaceChildren(table);
+}
+
+kbaEl.syncLoad.addEventListener("click", async () => {
+  let groups;
+  try { groups = await api.kbaDocSyncSpaces(); } catch (e) { showToast(e.message, true); return; }
+  const picked = new Set((kbaDocSyncNow.targets || []).map(t => t.source + "|" + t.space));
+  const box = document.createElement("div");
+  (groups || []).forEach(g => {
+    const title = document.createElement("div");
+    title.className = "kn-hit__meta";
+    title.textContent = g.label + (g.error ? " · " + g.error : "");
+    box.appendChild(title);
+    (g.spaces || []).forEach(s => {
+      const label = document.createElement("label");
+      label.className = "check-field";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = picked.has(g.source + "|" + s.id);
+      cb.dataset.source = g.source;
+      cb.dataset.space = s.id;
+      cb.dataset.name = s.name;
+      const span = document.createElement("span");
+      span.textContent = s.name;
+      label.append(cb, span);
+      box.appendChild(label);
+    });
+  });
+  kbaEl.syncSpaces.replaceChildren(box);
+});
+
+kbaEl.syncSave.addEventListener("click", async () => {
+  const targets = [...kbaEl.syncSpaces.querySelectorAll("input[type=checkbox]:checked")].map(cb => ({
+    source: cb.dataset.source, space: cb.dataset.space, name: cb.dataset.name,
+  }));
+  kbaEl.syncSave.disabled = true;
+  try {
+    kbaDocSyncNow = await api.kbaDocSyncSave(targets);
+    kbaEl.syncSpaces.replaceChildren();
+    renderDocSyncTargets();
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.syncSave.disabled = false; }
+});
+
+kbaEl.syncRun.addEventListener("click", async () => {
+  kbaEl.syncRun.disabled = true;
+  try {
+    kbaDocSyncNow = await api.kbaDocSyncRun();
+    renderDocSyncTargets();
+    showToast(L("kb2.syncRan"));
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.syncRun.disabled = false; }
+});
+
+/** When vectors are used, and the caps on hits, snippet length and searches per agent round. */
+async function loadSearchSettings() {
+  try { renderSearchSettings(await api.kbaSearchSettings()); } catch (e) { showToast(e.message, true); }
+}
+
+function renderSearchSettings(s) {
+  kbaEl.limVector.value = s.vectorMode || "auto";
+  kbaEl.limMaxHits.value = s.maxHits;
+  kbaEl.limSnippet.value = s.snippetChars;
+  kbaEl.limPerRound.value = s.maxPerRound;
+}
+
+kbaEl.limSave.addEventListener("click", async () => {
+  kbaEl.limSave.disabled = true;
+  try {
+    renderSearchSettings(await api.kbaSearchSettingsSave({
+      vectorMode: kbaEl.limVector.value,
+      maxHits: Number(kbaEl.limMaxHits.value),
+      snippetChars: Number(kbaEl.limSnippet.value),
+      maxPerRound: Number(kbaEl.limPerRound.value),
+    }));
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.limSave.disabled = false; }
+});
+
+/**
+ * Searches, how many found anything, and what the query embeddings cost, by day. A day with searches but no hits is
+ * usually a query problem (the words the person used are not the words in the documents), not a saving.
+ */
+async function loadRetrieval() {
+  let rows;
+  try { rows = await api.kbaRetrieval(14); } catch (e) { kbaEl.retrievalBox.textContent = e.message; return; }
+  if (!rows || !rows.length) {
+    kbaEl.retrievalBox.textContent = L("kb2.retEmpty");
+    return;
+  }
+  const money = v => "$" + Number(v || 0).toFixed(4);
+  const table = document.createElement("table");
+  table.className = "ctable";
+  const head = document.createElement("tr");
+  [L("kb2.retDay"), L("kb2.retSearches"), L("kb2.retFound"), L("kb2.retHits"), L("kb2.retCost")]
+    .forEach(h => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
+  table.createTHead().appendChild(head);
+  const body = table.createTBody();
+  rows.slice().reverse().forEach(r => {
+    const tr = document.createElement("tr");
+    const cells = [
+      r.day,
+      String(r.searches),
+      r.searches > 0 ? Math.round(r.hitRate * 100) + "%" : "—",
+      String(r.hits),
+      r.queryCostUsd > 0 ? money(r.queryCostUsd) : L("kb2.retFree"),
+    ];
+    cells.forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    body.appendChild(tr);
+  });
+  kbaEl.retrievalBox.replaceChildren(table);
+}
+
+/** The company's embedding model (never the key) and whether the text index is really indexed. */
+function renderEmbedding(e) {
+  kbaEl.embUrl.value = e.url || "";
+  kbaEl.embModel.value = e.model || "";
+  kbaEl.embDim.value = e.dim || "";
+  kbaEl.embStatus.textContent = e.configured
+    ? L("kb2.embOn", { model: e.model, dim: e.dim })
+    : L("kb2.embOff");
+  kbaEl.textIndex.textContent = e.textIndexed ? L("kb2.embTextIndexed") : L("kb2.embTextLike");
+}
+
+kbaEl.embSave.addEventListener("click", async () => {
+  kbaEl.embSave.disabled = true;
+  try {
+    renderEmbedding(await api.kbaEmbeddingSave({
+      url: kbaEl.embUrl.value.trim(),
+      model: kbaEl.embModel.value.trim(),
+      dim: kbaEl.embDim.value ? Number(kbaEl.embDim.value) : null,
+      key: kbaEl.embKey.value,
+    }));
+    kbaEl.embKey.value = "";
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.embSave.disabled = false; }
+});
 
 function renderKnowledgeBases() {
   kbaEl.rows.replaceChildren(...kbaList.map(b => {

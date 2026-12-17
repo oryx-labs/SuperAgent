@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link TaskAgentStore} onto MySQL. */
+/** Wires the JDBC {@link TaskAgentStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class TaskAgentStorageConfiguration {
 
     @Bean
-    TaskAgentStore mysqlTaskAgentStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlTaskAgentStore(jdbc);
+    TaskAgentStore pgTaskAgentStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgTaskAgentStore(jdbc);
     }
 }

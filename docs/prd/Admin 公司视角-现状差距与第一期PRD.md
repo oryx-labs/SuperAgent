@@ -96,12 +96,12 @@
 | 任务 | 模块与文件 | 依赖 |
 |---|---|---|
 | T1 用量聚合 | core `UsageStore`；storage `JdbcUsageStore` | 无 |
-| T2 预算服务 | core `budget/*`；storage `MysqlBudgetStore`；platform `BudgetService`、`QuotaService` | T1 |
+| T2 预算服务 | core `budget/*`；storage `PgBudgetStore`；platform `BudgetService`、`QuotaService` | T1 |
 | T3 执行挂钩 | agent `ChatService`；task `TaskService`；cost `TaskModelRouter`（开工前查他人改动） | T2 |
 | T4 预算提醒 | platform `BudgetAlerts` | T2 |
 | T5 预算接口页面 | api、web `BudgetController`、ui `budgets.js`、`usage.js`、`views.js`、`index.html`、`i18n.js`、`app.css` | T2 |
 | T6 admin 骨架 | 根 `pom.xml`、`superagent-admin/pom.xml`、web/server pom；`CLAUDE.md` 模块表待用户确认 | 无 |
-| T7 交接服务 | core `handover/*`；storage `MysqlHandoverStore`；admin `HandoverService`；agent/task/files/skills/project 各加转移方法 | T6 |
+| T7 交接服务 | core `handover/*`；storage `PgHandoverStore`；admin `HandoverService`；agent/task/files/skills/project 各加转移方法 | T6 |
 | T8 强制交接与页面 | platform `UserService`；web `UserController`、`HandoverController`；ui `handover.js` | T7 |
 | T9 看板服务 | core `WorkFileStore`；admin `CompanyDashboardService`；web `DashboardController` | T1、T6 |
 | T10 看板页面 | ui `dashboard.js`、`usage.js`、`views.js`、`index.html`、`i18n.js`、`app.css` | T9 |

@@ -4,8 +4,6 @@ import com.superagent.core.task.TaskOrigin;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,7 +12,7 @@ class TaskAgentStoreTest {
 
     @Test
     void listsAnAgentsTasksNewestFirstAndRelinkIsIdempotent() {
-        MysqlTaskAgentStore store = store();
+        PgTaskAgentStore store = store();
         store.link("t1", "dev");
         store.link("t2", "dev");
         store.link("t3", "ops", "s1", "m1"); // set off from a chat reply
@@ -31,7 +29,7 @@ class TaskAgentStoreTest {
 
     @Test
     void linksArePerCompany() {
-        MysqlTaskAgentStore store = store();
+        PgTaskAgentStore store = store();
         store.link("t1", "dev");
 
         TenantContext.run(InCompany.OTHER, () -> {
@@ -44,8 +42,7 @@ class TaskAgentStoreTest {
         assertThat(store.originsForAgent("dev")).extracting(TaskOrigin::taskId).containsExactly("t1");
     }
 
-    private static MysqlTaskAgentStore store() {
-        return new MysqlTaskAgentStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:taskagent-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private static PgTaskAgentStore store() {
+        return new PgTaskAgentStore(PgTestDb.fresh("taskagent"));
     }
 }

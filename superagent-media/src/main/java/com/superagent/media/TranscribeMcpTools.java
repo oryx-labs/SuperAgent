@@ -45,7 +45,8 @@ public class TranscribeMcpTools implements McpToolProvider {
     public List<ObjectNode> tools() {
         return List.of(tool("audio_transcribe",
                 "把「文件」里的一个音频或视频转成文字：带时间码的 SRT 字幕，或纯文本逐字稿。要做字幕、会议纪要、听录音内容时用它，"
-                        + "不要自己找或安装语音识别工具。工作区里的录音先用 file_push 交进「文件」，再用它的 id。长音频要几分钟，按时长计费（约每分钟 $0.006）。"
+                        + "不要自己找或安装语音识别工具。工作区里的录音先用 file_push 交进「文件」，再用它的 id。长音频要几分钟，按时长计费"
+                        + "（纯文本会选最便宜的可用听写模型，约每分钟 $0.003；SRT 需要时间码，用 whisper-1，约 $0.006）。"
                         + "结果存进「文件」，返回它的 id 和开头几段；转写是机器识别，专有名词可能有错，要结合资料校对后再交付。",
                 props(req("file_id", "string", "音频或视频的文件 id（消息或任务说明里给的，或用 file_find 查到的）"),
                         opt("format", "string", "srt = 带时间码的字幕（默认）；text = 纯文本逐字稿"),
@@ -65,7 +66,7 @@ public class TranscribeMcpTools implements McpToolProvider {
             Transcriber.Result r = transcriber.transcribeStored(media.name(), media.resource().getInputStream(),
                     language(strOrNull(args, "language")),
                     new UsageContext(owner, UsageContext.SOURCE_TRANSCRIBE, grant.agentId(), grant.taskId(),
-                            grant.sessionId(), Transcriber.PROVIDER));
+                            grant.sessionId(), Transcriber.PROVIDER), srt);
             String content = srt ? r.srt() : r.text();
             if (content.isBlank()) {
                 return McpToolResult.ok("转写完成，但没有识别出任何语音（时长 " + minutes(r.seconds()) + "）。可能是静音、纯音乐或语言没认出来。");
@@ -75,7 +76,8 @@ public class TranscribeMcpTools implements McpToolProvider {
             String out = (dot <= 0 ? source : source.substring(0, dot)) + (srt ? ".srt" : ".txt");
             var saved = files.writeText(files.forRun(grant, owner), out, content, null, null);
             List<String> lines = content.lines().limit(PREVIEW_LINES).toList();
-            return McpToolResult.ok("已转写 " + minutes(r.seconds()) + "（" + r.segments().size() + " 段），存进了「文件」："
+            String cut = r.truncated() ? "（音频超过单次转写时长上限，只转写了前面部分）" : "";
+            return McpToolResult.ok("已转写 " + minutes(r.seconds()) + cut + "（" + r.segments().size() + " 段），存进了「文件」："
                     + saved.name() + "（id: " + saved.id() + "）" + String.format(Locale.ROOT, "，费用约 $%.3f。", r.usd())
                     + "完整内容用 file_read 读，或 file_pull 取到工作区。开头几段：\n" + String.join("\n", lines));
         } catch (IllegalArgumentException | IllegalStateException e) {

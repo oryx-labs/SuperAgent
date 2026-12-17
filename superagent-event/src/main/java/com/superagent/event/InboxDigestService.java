@@ -33,6 +33,9 @@ public class InboxDigestService {
     private final java.util.function.Supplier<Instant> clock;
     /** Names projects in the personal digest; null in tests, where the id stands in for the name. */
     private com.superagent.core.project.ProjectStore projects;
+    /** Sends a reply the person typed in the digest; null in tests, where nothing is sent. Resolved lazily: the
+     * outbox's senders depend on the inbox, which depends on this service. */
+    private org.springframework.beans.factory.ObjectProvider<com.superagent.event.channel.ChannelOutboxService> outboxProvider;
 
     /** The clock-taking constructor is for tests, so name the one Spring builds. */
     @Autowired
@@ -49,6 +52,46 @@ public class InboxDigestService {
     @Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectStore projects) {
         this.projects = projects;
+    }
+
+    @Autowired(required = false)
+    void setOutbox(org.springframework.beans.factory.ObjectProvider<com.superagent.event.channel.ChannelOutboxService> outbox) {
+        this.outboxProvider = outbox;
+    }
+
+    /** What a reply became: the queued message and its state. */
+    public record Reply(String id, String status) {
+    }
+
+    /**
+     * A reply the person typed in the digest, sent back into the conversation the message came from, as that person.
+     * It is a passive reply (they started it), so it does not wait for approval — but their own channel account must
+     * be authorized, and the message must be theirs and from a channel that can carry a reply.
+     */
+    public Reply reply(String owner, String eventId, String text) {
+        InboxEvent e = events.findEvent(eventId)
+                .filter(x -> owner != null && owner.equals(x.owner()))
+                .orElseThrow(() -> new com.superagent.core.error.NotFoundException("没有这条消息"));
+        String body = text == null ? "" : text.strip();
+        if (body.isEmpty() || body.length() > 1000) {
+            throw new IllegalArgumentException("回复内容要在 1 到 1000 字之间");
+        }
+        List<String> reachable = List.of(com.superagent.core.inbox.EventSource.FEISHU,
+                com.superagent.core.inbox.EventSource.DINGTALK, com.superagent.core.inbox.EventSource.WECOM,
+                com.superagent.core.inbox.EventSource.SLACK, com.superagent.core.inbox.EventSource.QQ_BOT);
+        if (!reachable.contains(e.source())) {
+            throw new IllegalArgumentException("这个来源不能直接在简报里回复");
+        }
+        com.superagent.event.channel.ChannelOutboxService outbox =
+                outboxProvider == null ? null : outboxProvider.getIfAvailable();
+        if (outbox == null) {
+            throw new IllegalStateException("出站渠道不可用");
+        }
+        var message = outbox.enqueue(owner, e.source(), body,
+                com.superagent.core.channel.ChannelSendOrigin.PASSIVE_REPLY, true,
+                "reply:" + e.id() + ":" + Integer.toHexString(body.hashCode()), "text",
+                com.superagent.core.channel.ChannelOutboxMessage.EMPLOYEE, null, e.externalId());
+        return new Reply(message.id(), message.status());
     }
 
     public InboxDigestDto compose(String owner) {

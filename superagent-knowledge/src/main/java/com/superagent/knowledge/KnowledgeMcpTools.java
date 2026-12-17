@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** {@code knowledge_search}: the one retrieval tool every run gets, over every enabled knowledge base. */
@@ -27,10 +28,24 @@ public class KnowledgeMcpTools implements McpToolProvider {
 
     private final KnowledgeSearch search;
     private final TaskAgentStore taskAgents;
+    private KnowledgeSearchSettings settings; // optional: caps searches per turn; defaults when absent
+    /** Searches made in a turn, keyed by its MCP grant token; tokens are per turn, so the map is bounded by use. */
+    private final Map<String, Integer> perTurn = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                    return size() > 1024;
+                }
+            });
 
     public KnowledgeMcpTools(KnowledgeSearch search, TaskAgentStore taskAgents) {
         this.search = search;
         this.taskAgents = taskAgents;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSearchSettings(KnowledgeSearchSettings settings) {
+        this.settings = settings;
     }
 
     /** The agent the run is for: a chat's own, or the one that set the task off (so its narrowing applies there too). */
@@ -64,6 +79,15 @@ public class KnowledgeMcpTools implements McpToolProvider {
             throw new McpToolException("未知工具：" + name);
         }
         String owner = McpTools.requireOwner(grant, "知识检索");
+        int maxPerRound = (settings == null ? KnowledgeSearchSettings.DEFAULTS : settings.current()).maxPerRound();
+        int used;
+        synchronized (perTurn) {
+            used = perTurn.getOrDefault(grant.token(), 0) + 1;
+            perTurn.put(grant.token(), used);
+        }
+        if (used > maxPerRound) {
+            throw new McpToolException("本轮知识检索已达上限（" + maxPerRound + " 次）。请根据已有结果作答，整理好问题后再试。");
+        }
         String query = McpTools.require(args, "query");
         KnowledgeSearchResult result = search.search(new KnowledgeSearchQuery(query,
                 csv(McpTools.str(args, "bases")), csv(McpTools.str(args, "types")), owner, agentOf(grant), null,

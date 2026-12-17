@@ -28,6 +28,13 @@ class PluginBoundaryTest {
     private static final Pattern PLUGIN_NAMES = Pattern.compile("\"coding\"|\"complex\"|com\\.superagent\\.plugin\\.(coding|complex|writing)"
             + "|\\b(CodingHarness|CodingState|ComplexTasks|WritingChecks|WritingSkills|WritingReviewers|GenrePack|ArticleChecks)\\b");
 
+    /**
+     * The one place the core may name a kind of work: {@code ModelCapability.TAGS} is the vocabulary every model profile
+     * is rated on, and the router matches a task's flow name against it. Those words are capabilities there, not
+     * references to a plugin; anywhere else in the core they still count as one.
+     */
+    private static final Pattern CAPABILITY_VOCABULARY = Pattern.compile("\\bTAGS\\s*=\\s*List\\.of\\(");
+
     /** What a plugin's main code may import from the platform. */
     private static final Pattern ALLOWED = Pattern.compile("com\\.superagent\\.(core|api|runtime|plugin)\\b.*");
     private static final Pattern IMPORT = Pattern.compile("^import (?:static )?(com\\.superagent\\.[\\w.]+)", Pattern.MULTILINE);
@@ -99,7 +106,8 @@ class PluginBoundaryTest {
         String[] lines = Files.readString(f).split("\n", -1);
         for (int n = 0; n < lines.length; n++) {
             Matcher m = PLUGIN_NAMES.matcher(lines[n]);
-            if (m.find()) {
+            if (m.find() && !(f.toString().endsWith("ModelCapability.java")
+                    && CAPABILITY_VOCABULARY.matcher(lines[n]).find())) {
                 found.add(ROOT.relativize(f) + ":" + (n + 1) + " " + m.group());
             }
         }

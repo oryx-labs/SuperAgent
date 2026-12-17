@@ -3,31 +3,30 @@ package com.superagent.observability;
 import com.superagent.core.observability.ObsModelCall;
 import com.superagent.core.observability.ObsStatus;
 import com.superagent.core.observability.ObsTrace;
-import com.superagent.storage.jdbc.MysqlObsExperimentStore;
-import com.superagent.storage.jdbc.MysqlObsStatsStore;
-import com.superagent.storage.jdbc.MysqlObservabilityStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgObsExperimentStore;
+import com.superagent.storage.jdbc.PgObsStatsStore;
+import com.superagent.storage.jdbc.PgObservabilityStore;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
-/** The real observability stores on a fresh in-memory H2 (MySQL mode), for service tests that run down to SQL. */
+/** The real observability stores on a fresh PostgreSQL database, for service tests that run down to SQL. */
 final class ObsH2 {
 
     static final String COMPANY = "acme";
 
-    final MysqlObservabilityStore detail;
-    final MysqlObsStatsStore stats;
-    final MysqlObsExperimentStore experiments;
+    final PgObservabilityStore detail;
+    final PgObsStatsStore stats;
+    final PgObsExperimentStore experiments;
 
     ObsH2() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:obs-svc-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        detail = new MysqlObservabilityStore(jdbc);
-        stats = new MysqlObsStatsStore(jdbc);
-        experiments = new MysqlObsExperimentStore(jdbc);
+        JdbcTemplate jdbc = PgTestDb.fresh("obssvc");
+        detail = new PgObservabilityStore(jdbc);
+        stats = new PgObsStatsStore(jdbc);
+        experiments = new PgObsExperimentStore(jdbc);
     }
 
     static ObsTrace task(String id, String user, ObsStatus status, Instant start, long ms, Map<String, Object> summary) {

@@ -5,22 +5,19 @@ import com.superagent.core.agent.SuperAgentWorkEvent;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Round-trips a SuperAgent's work record and its events through H2 in MySQL mode. */
+/** Round-trips a SuperAgent's work record and its events on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class SuperAgentWorkStoreTest {
 
     @Test
     void keepsOneRowPerTaskScopedToItsOwnerAndEventsInOrder() {
-        MysqlSuperAgentWorkStore store = new MysqlSuperAgentWorkStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:sawork-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgSuperAgentWorkStore store = new PgSuperAgentWorkStore(PgTestDb.fresh("sawork"));
         Instant t = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         SuperAgentWork w = new SuperAgentWork("t1", "alice", "p1", "Tidy the docs", "a1", "Writer",
                 SuperAgentWork.RUNNING, null, t, null, t);

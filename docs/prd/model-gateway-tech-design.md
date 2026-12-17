@@ -256,7 +256,7 @@ superagent.gateway.max-body-bytes=${SUPERAGENT_GATEWAY_MAX_BODY:52428800}
 - **存量运行零改动**：`RunCredential` 的 record 形状不变，11 个 runner 的 `environment()` / `buildCommand()` / 临时配置文件全部不改；只变值的来源。这是本方案控制改动面的关键。
 - **升级后行为不变**：开关默认 `false`，走原来的 `CredentialService.toRun()`（`CredentialService.java:226-229`）。
 - **旧数据**：不回填 `token_usage`；`gateway_call` 从上线时刻起新增。对齐 `docs/prd/token-usage-per-turn.md:3`。
-- **DDL**：内联 Java + `TenantSchema.create()`；新表从零建，不会触发 `TenantSchema.java:29-36` 的 DROP 分支。新增列如需演进，用 `MysqlAgentStore.java:46-52` 的 `ensureColumn` 方式。
+- **DDL**：Flyway 脚本（`db/migration/company`）；新表加到基线或新脚本，表结构只由 Flyway 管理，代码里不再建表或补列。
 - **计费双轨**：G3 起 `gateway_call` 与 `token_usage` 并行写、只对账不切换；G4 通过开关把主账切到网关，CLI 计量保留为 fallback。切主前必须完成差异分布基线。
 - **回滚**：各阶段可分别 revert；开关是最后一道、也是最快的回滚手段。
 - **协议字段**：三种上游的流式 usage 事件名与字段名，G0 探针前一律标 `[待核实]`，不写进代码常量。

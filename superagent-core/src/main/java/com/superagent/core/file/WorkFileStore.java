@@ -34,4 +34,14 @@ public interface WorkFileStore {
 
     /** Live files per {@link WorkFile#storage()} (the storage channel their content is in). */
     Map<String, Long> countByStorage();
+
+    /** Bytes of the live files whose content this platform stores; linked files (a URL) have none. */
+    default long storedBytes() {
+        return 0;
+    }
+
+    /** The modalities a task's attached files need (text, vision…): what the router must not hand to a text-only model. */
+    default java.util.Set<String> modalitiesOfTask(String taskId) {
+        return java.util.Set.of();
+    }
 }

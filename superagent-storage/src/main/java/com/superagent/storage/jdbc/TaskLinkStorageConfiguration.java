@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link TaskLinkStore} onto MySQL. */
+/** Wires the JDBC {@link TaskLinkStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class TaskLinkStorageConfiguration {
 
     @Bean
-    TaskLinkStore mysqlTaskLinkStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new JdbcTaskLinkStore(jdbc, JdbcTaskLinkStore.MYSQL_DDL);
+    TaskLinkStore pgTaskLinkStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new JdbcTaskLinkStore(jdbc);
     }
 }

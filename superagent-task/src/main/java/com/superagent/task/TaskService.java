@@ -508,6 +508,19 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private record QueuedRun(String taskId, String prompt, boolean wrapBrief, String sessionId) {
     }
 
+    private com.superagent.core.memory.TaskMemoryHook memoryHook; // null: task memory stays with the task
+    private com.superagent.core.memory.MemoryFactStore memoryFacts; // null in tests: no task memory to read
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMemoryFacts(com.superagent.core.memory.MemoryFactStore memoryFacts) {
+        this.memoryFacts = memoryFacts;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMemoryHook(com.superagent.core.memory.TaskMemoryHook memoryHook) {
+        this.memoryHook = memoryHook;
+    }
+
     public TaskService(
             TaskStore tasks,
             TaskPhaseStore phaseStore,
@@ -863,6 +876,19 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
         }
         return new com.superagent.api.timing.TaskTimingDto(task.createdAt(), end, open, out);
+    }
+
+    /** What the task remembers: the facts its agent wrote (promoted ones flagged), for anyone who may see the task. */
+    public java.util.List<com.superagent.api.task.TaskMemoryDto> memory(String id, String user) {
+        Task t = requireVisible(id, user);
+        if (memoryFacts == null) {
+            return java.util.List.of();
+        }
+        return memoryFacts.list(com.superagent.core.memory.MemoryScope.TASK, t.id(), false).stream()
+                .map(f -> new com.superagent.api.task.TaskMemoryDto(f.id(), f.category(), f.text(), f.sourceRef(),
+                        f.pinned(), f.status() != com.superagent.core.memory.MemoryFact.Status.ACTIVE, f.createdAt(),
+                        f.updatedAt()))
+                .toList();
     }
 
     public TaskDetailDto detail(String id, String owner) {
@@ -1817,9 +1843,18 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     }
 
     private void recordChoice(com.superagent.core.task.TaskModelChoice choice) {
-        if (choices != null) {
-            choices.save(choice.withSeq(choices.list(choice.taskId()).size() + 1));
+        if (choices == null) {
+            return;
         }
+        com.superagent.core.task.TaskModelChoice c = choice;
+        if (c.rulesVersion() == null && selector != null) {
+            try {
+                c = c.withRulesVersion(selector.rulesVersion()); // which rules decided it, for comparing changes
+            } catch (RuntimeException e) {
+                log.warn("could not read the routing rules version: {}", e.getMessage());
+            }
+        }
+        choices.save(c.withSeq(choices.list(c.taskId()).size() + 1));
     }
 
     /** The decisions about which model runs this task, oldest first. */
@@ -1827,6 +1862,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         requireVisible(id, owner);
         return choices == null ? List.of() : choices.list(id).stream().map(c -> new com.superagent.api.task.TaskModelChoiceDto(
                 c.seq(), c.by(), c.difficulty(), c.tier(), c.model(), c.cli(), c.judge(), c.candidates(), c.reasoning(),
+                c.rulesVersion(),
                 c.createdAt())).toList();
     }
 
@@ -1994,6 +2030,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         Task done = t.finished(TaskStatus.DONE, 100, note == null || note.isBlank() ? null : note)
                 .withHumanState(HumanTaskState.DONE);
+        if (memoryHook != null) {
+            memoryHook.taskFinished(t.id());
+        }
         return toDto(tasks.save(done));
     }
 
@@ -4234,6 +4273,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 .add(turnCost == null ? BigDecimal.ZERO : turnCost);
         tasks.save(next.withSpend(spend));
         log.info("task {} -> {} ({}%), spend={}{}", task.id(), status, next.progress(), spend, repeated ? " (same question)" : "");
+        if (status == TaskStatus.DONE && memoryHook != null) {
+            // What the task learned that will still matter later goes into the memory of the agent that ran it.
+            memoryHook.taskFinished(task.id());
+        }
         TaskRunState run = runStates.find(task.id()).orElse(null);
         int attempts = run == null ? 1 : run.attemptCount();
         // Failing the same way twice in a row means a retry can't fix it (the repository, the environment, the
@@ -4443,6 +4486,11 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      * As {@link #require}, but also for members of the project the task was made in: they can see every task in it.
      * What they may do to one: {@link #requireCollaborator} (carry it on) and {@link #requireStopper} (stop, delete).
      */
+    /** Whether {@code user} may see the task (its creator, or a member of the project it was made in). */
+    public boolean canView(String id, String user) {
+        return visible(id, user).isPresent();
+    }
+
     private Task requireVisible(String id, String user) {
         return visible(id, user).orElseThrow(() -> new TaskNotFoundException(id));
     }

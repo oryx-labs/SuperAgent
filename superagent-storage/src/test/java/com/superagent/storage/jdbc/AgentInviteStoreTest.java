@@ -4,8 +4,6 @@ import com.superagent.core.agent.AgentInvite;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -17,8 +15,7 @@ class AgentInviteStoreTest {
 
     @Test
     void savesUpdatesAndListsNewestFirst() {
-        MysqlAgentInviteStore store = new MysqlAgentInviteStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:invite-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgAgentInviteStore store = new PgAgentInviteStore(PgTestDb.fresh("invite"));
         Instant t = Instant.parse("2026-11-06T10:00:00Z");
         AgentInvite first = new AgentInvite("i1", "a1", "ada", List.of("bob", "carl"), "s1", "m1",
                 AgentInvite.Status.PENDING, t, t);

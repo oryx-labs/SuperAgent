@@ -5,6 +5,7 @@ import com.superagent.api.ApiResponse;
 import com.superagent.api.observability.ObsExperimentAssignDto;
 import com.superagent.api.observability.ObsExperimentConfigDto;
 import com.superagent.api.observability.ObsExperimentRowDto;
+import com.superagent.api.observability.ObsExperimentVerdictDto;
 import com.superagent.core.observability.ObsExperimentConfig;
 import com.superagent.observability.ObsExperimentService;
 import com.superagent.observability.ObsQueryService;
@@ -52,6 +53,14 @@ public class ObsExperimentController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
         return ApiResponse.ok(query.experiments(from, to));
+    }
+
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.OBSERVABILITY + "/experiments/verdict")
+    public ApiResponse<List<ObsExperimentVerdictDto>> verdicts(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
+        return ApiResponse.ok(experiments.verdicts(query.experiments(from, to)));
     }
 
     private static ObsExperimentConfigDto dto(ObsExperimentConfig c) {

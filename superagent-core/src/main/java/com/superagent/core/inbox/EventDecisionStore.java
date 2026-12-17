@@ -14,4 +14,9 @@ public interface EventDecisionStore {
     default int deleteByCluster(String clusterId) {
         return 0;
     }
+
+    /** How many decisions since {@code since} were made by {@code by} (for a spending cap); 0 when not counted. */
+    default int countSince(java.time.Instant since, String by) {
+        return 0;
+    }
 }

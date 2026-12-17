@@ -11,6 +11,11 @@ public interface TaskModelSelector {
 
     boolean enabled();
 
+    /** The routing rule set and tier boundaries in force now; null when this selector keeps no such version. */
+    default String rulesVersion() {
+        return null;
+    }
+
     /** Runnable, enabled models open to tasks; null means this selector does not provide an allowlist. */
     default java.util.List<ModelOption> taskModels() { return null; }
 

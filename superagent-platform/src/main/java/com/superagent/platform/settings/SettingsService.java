@@ -296,7 +296,19 @@ public class SettingsService {
                 com.superagent.core.inbox.InboxSettings.clusterRetentionDays(all,
                         com.superagent.core.inbox.InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS),
                 com.superagent.core.inbox.InboxSettings.notificationRetentionDays(all,
-                        com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS));
+                        com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS),
+                csvList(all, com.superagent.core.inbox.InboxSettings.IMPORTANT_PEOPLE),
+                csvList(all, com.superagent.core.inbox.InboxSettings.URGENT_WORDS),
+                trimToNull(all.get(com.superagent.core.inbox.InboxSettings.DND_START)),
+                trimToNull(all.get(com.superagent.core.inbox.InboxSettings.DND_END)),
+                com.superagent.core.inbox.InboxSettings.actionThreshold(all),
+                com.superagent.core.inbox.InboxSettings.notifyPerHour(all),
+                com.superagent.core.inbox.InboxSettings.modelDecide(all),
+                com.superagent.core.inbox.InboxSettings.modelDecideMax(all),
+                com.superagent.core.inbox.InboxSettings.modelDecideModel(all),
+                com.superagent.core.inbox.InboxSettings.semanticMerge(all),
+                com.superagent.core.inbox.InboxSettings.mergeWindowDays(all),
+                com.superagent.core.inbox.InboxSettings.autoTaskProjectMax(all));
     }
 
     /**
@@ -360,6 +372,64 @@ public class SettingsService {
                 throw new IllegalArgumentException("通知保留天数要在 0 到 3650 之间（0 表示永久保留）");
             }
             store.put(com.superagent.core.inbox.InboxSettings.NOTIFICATION_RETENTION_DAYS, String.valueOf(days));
+        }
+        if (request.importantPeople() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.IMPORTANT_PEOPLE, joined(request.importantPeople()));
+        }
+        if (request.urgentWords() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.URGENT_WORDS, joined(request.urgentWords()));
+        }
+        if (request.dndStart() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.DND_START,
+                    com.superagent.core.inbox.InboxSettings.checkDigestTime(request.dndStart()));
+        }
+        if (request.dndEnd() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.DND_END,
+                    com.superagent.core.inbox.InboxSettings.checkDigestTime(request.dndEnd()));
+        }
+        if (request.actionThreshold() != null) {
+            double v = request.actionThreshold();
+            if (v < 0 || v > 1) {
+                throw new IllegalArgumentException("动作门槛要在 0 到 1 之间（0 表示不设门槛）");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.ACTION_THRESHOLD, String.valueOf(v));
+        }
+        if (request.notifyPerHour() != null) {
+            int cap = request.notifyPerHour();
+            if (cap < 0 || cap > 500) {
+                throw new IllegalArgumentException("每小时通知上限要在 0 到 500 之间（0 表示不限）");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.NOTIFY_PER_HOUR, String.valueOf(cap));
+        }
+        if (request.modelDecide() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.MODEL_DECIDE, String.valueOf(request.modelDecide()));
+        }
+        if (request.modelDecideMax() != null) {
+            int max = request.modelDecideMax();
+            if (max < 0 || max > 10_000) {
+                throw new IllegalArgumentException("每天最多模型判断次数要在 0 到 10000 之间（0 表示不限）");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.MODEL_DECIDE_MAX, String.valueOf(max));
+        }
+        if (request.modelDecideModel() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.MODEL_DECIDE_MODEL, request.modelDecideModel().strip());
+        }
+        if (request.semanticMerge() != null) {
+            store.put(com.superagent.core.inbox.InboxSettings.SEMANTIC_MERGE, String.valueOf(request.semanticMerge()));
+        }
+        if (request.mergeWindowDays() != null) {
+            int days = request.mergeWindowDays();
+            if (days < 1 || days > 90) {
+                throw new IllegalArgumentException("跨会话合并的回看天数要在 1 到 90 之间");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.MERGE_WINDOW_DAYS, String.valueOf(days));
+        }
+        if (request.autoTaskProjectMax() != null) {
+            int max = request.autoTaskProjectMax();
+            if (max < 1 || max > 50) {
+                throw new IllegalArgumentException("每个项目每天最多提议数量要在 1 到 50 之间");
+            }
+            store.put(com.superagent.core.inbox.InboxSettings.AUTO_TASK_PROJECT_MAX, String.valueOf(max));
         }
         diff(actor, "inbox", before, com.superagent.core.inbox.InboxSettings.QUIET_MINUTES,
                 com.superagent.core.inbox.InboxSettings.DIGEST_TIME, com.superagent.core.inbox.InboxSettings.UPGRADE_NOTIFY,

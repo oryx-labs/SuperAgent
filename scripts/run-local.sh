@@ -22,10 +22,10 @@ RUN_DIR="${RUN_DIR:-$ROOT/run}"
 KEEP="${KEEP:-3}"
 
 cd "$ROOT"
-# The development database from scripts/dev-mysql.sh, when there is one (variables already set win)
+# The development database settings from docker/.env.dev, when there is one (variables already set win)
 if [ -f docker/.env.dev ]; then
   while IFS='=' read -r key value; do
-    [[ "$key" =~ ^SUPERAGENT_STORAGE_MYSQL_ ]] && [ -z "${!key:-}" ] && export "$key=$value"
+    [[ "$key" =~ ^SUPERAGENT_STORAGE_PG_ ]] && [ -z "${!key:-}" ] && export "$key=$value"
   done < docker/.env.dev
 fi
 if [ "${SKIP_BUILD:-0}" != "1" ]; then

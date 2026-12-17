@@ -11,15 +11,15 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.UserStore;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
-import com.superagent.storage.jdbc.MysqlProjectContextStore;
-import com.superagent.storage.jdbc.MysqlProjectFolderStore;
-import com.superagent.storage.jdbc.MysqlProjectItemStore;
-import com.superagent.storage.jdbc.MysqlProjectStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgProjectContextStore;
+import com.superagent.storage.jdbc.PgProjectFolderStore;
+import com.superagent.storage.jdbc.PgProjectItemStore;
+import com.superagent.storage.jdbc.PgProjectStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -40,8 +40,7 @@ class ProjectMcpToolsTest {
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:projmcp-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcTemplate jdbc = PgTestDb.fresh("projmcp");
         AgentStore agents = mock(AgentStore.class);
         Instant now = Instant.now();
         for (String id : new String[]{"a1", "a2"}) {
@@ -50,8 +49,10 @@ class ProjectMcpToolsTest {
         }
         UserStore users = mock(UserStore.class);
         when(users.findById(anyString())).thenReturn(Optional.empty());
-        projects = new ProjectService(new MysqlProjectStore(jdbc), new MysqlProjectItemStore(jdbc), new MysqlProjectContextStore(jdbc),
-                new MysqlProjectFolderStore(jdbc), mock(WorkFileStore.class), agents, users);
+        projects = new ProjectService(new PgProjectStore(jdbc), new PgProjectItemStore(jdbc), new PgProjectContextStore(jdbc),
+                new PgProjectFolderStore(jdbc), mock(WorkFileStore.class), agents, users,
+                new com.superagent.storage.jdbc.PgMemoryFactStore(jdbc),
+                new com.superagent.storage.jdbc.PgMemoryEventStore(jdbc));
         org.springframework.beans.factory.support.StaticListableBeanFactory beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("leads", (com.superagent.core.project.ProjectLeads) (owner, name) -> "a1"); // a1 leads every project
         projects.setLeads(beans.getBeanProvider(com.superagent.core.project.ProjectLeads.class));
@@ -87,11 +88,13 @@ class ProjectMcpToolsTest {
         tools.call(task, "project_memory_write", args("title", "测试用 H2"));
 
         assertThat(projects.memories(pid, "ada")).satisfiesExactlyInAnyOrder(
-                m -> assertThat(m).extracting("title", "agentId", "sessionId", "taskId", "createdBy")
-                        .containsExactly("接口统一返回 ApiResponse", "a1", "s1", null, "ada"),
-                m -> assertThat(m).extracting("title", "taskId", "createdBy").containsExactly("测试用 H2", "t1", "bob"));
+                m -> assertThat(m).extracting("title", "sourceRef", "createdBy")
+                        .containsExactly("接口统一返回 ApiResponse", "chat:s1", "ada"),
+                m -> assertThat(m).extracting("title", "sourceRef", "createdBy")
+                        .containsExactly("测试用 H2", "task:t1", "bob"));
 
-        String mid = projects.memories(pid, "ada").stream().filter(m -> m.agentId() != null).findFirst().orElseThrow().id();
+        String mid = projects.memories(pid, "ada").stream().filter(m -> "chat:s1".equals(m.sourceRef()))
+                .findFirst().orElseThrow().id();
         tools.call(chat("a1"), "project_memory_write", args("memory_id", mid, "title", "接口统一返回 ApiResponse", "content", "包括错误"));
         assertThat(tools.call(chat("a1"), "project_context_read", args("memory_id", mid)).text()).contains("包括错误");
         assertThat(tools.call(task, "project_context_read", args()).text()).contains("看板", "测试用 H2");

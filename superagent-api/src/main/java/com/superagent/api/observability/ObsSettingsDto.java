@@ -20,5 +20,8 @@ public record ObsSettingsDto(
         List<String> otlpHeaderNames,
         Map<String, String> otlpHeaders,
         int detailRetentionDays,
-        int rollupRetentionDays) {
+        int rollupRetentionDays,
+        double costStorageGbMonthUsd,
+        double costExternalCallUsd,
+        double alertQualityDrop) {
 }

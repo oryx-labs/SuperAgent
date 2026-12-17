@@ -16,5 +16,6 @@ public record RouteDto(
         List<String> channelIds,
         int repeatMinutes,
         int groupMinutes,
+        List<String> recipients,
         Instant createdAt) {
 }

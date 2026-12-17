@@ -17,7 +17,7 @@ class SecretSafetyTest {
         SecretRedactor r = new SecretRedactor(List.of("my-own-pool-key-123456"));
         String env = """
                 ANTHROPIC_API_KEY=my-own-pool-key-123456
-                SUPERAGENT_STORAGE_MYSQL_PASSWORD=Xk29fjq0Lw
+                SUPERAGENT_STORAGE_PG_PASSWORD=Xk29fjq0Lw
                 SUPERAGENT_SECRET_KEY=q83JdksA0wm2+Lr9vQ==
                 DEEPSEEK_API_KEY=sk-4f9a8b7c6d5e4f3a2b1c0d9e
                 Authorization: Bearer abcDEF123456ghiJKL
@@ -40,7 +40,7 @@ class SecretSafetyTest {
     @Test
     void aChildProcessGetsOnlyTheAllowlist() {
         ProcessBuilder pb = new ProcessBuilder("true");
-        pb.environment().put("SUPERAGENT_STORAGE_MYSQL_PASSWORD", "x");
+        pb.environment().put("SUPERAGENT_STORAGE_PG_PASSWORD", "x");
         pb.environment().put("DEEPSEEK_API_KEY", "x");
         pb.environment().put("JAVA_HOME", "/jdk");
         pb.environment().put("PATH", "/bin");
@@ -50,6 +50,6 @@ class SecretSafetyTest {
         ChildEnvironment.limit(pb, "JAVA_HOME");
 
         assertThat(pb.environment()).containsKeys("PATH", "LC_ALL", "HTTPS_PROXY", "JAVA_HOME")
-                .doesNotContainKeys("SUPERAGENT_STORAGE_MYSQL_PASSWORD", "DEEPSEEK_API_KEY");
+                .doesNotContainKeys("SUPERAGENT_STORAGE_PG_PASSWORD", "DEEPSEEK_API_KEY");
     }
 }

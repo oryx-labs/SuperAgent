@@ -12,42 +12,42 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link NotificationLogStore} onto MySQL. */
+/** Wires the JDBC {@link NotificationLogStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class NotificationStorageConfiguration {
 
     @Bean
-    NotificationLogStore mysqlNotificationLogStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlNotificationLogStore(jdbc);
+    NotificationLogStore pgNotificationLogStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgNotificationLogStore(jdbc);
     }
 
     @Bean
-    ChannelOutboxStore mysqlChannelOutboxStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlChannelOutboxStore(jdbc);
+    ChannelOutboxStore pgChannelOutboxStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgChannelOutboxStore(jdbc);
     }
 
     @Bean
-    ChannelAttachmentStore mysqlChannelAttachmentStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlChannelAttachmentStore(jdbc);
+    ChannelAttachmentStore pgChannelAttachmentStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgChannelAttachmentStore(jdbc);
     }
 
     @Bean
-    ChannelBindAttemptStore mysqlChannelBindAttemptStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlChannelBindAttemptStore(jdbc);
+    ChannelBindAttemptStore pgChannelBindAttemptStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgChannelBindAttemptStore(jdbc);
     }
 
     @Bean
-    ChannelLeaseStore mysqlChannelLeaseStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlChannelLeaseStore(jdbc);
+    ChannelLeaseStore pgChannelLeaseStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgChannelLeaseStore(jdbc);
     }
 
     @Bean
-    ChannelChatBindingStore mysqlChannelChatBindingStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlChannelChatBindingStore(jdbc);
+    ChannelChatBindingStore pgChannelChatBindingStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgChannelChatBindingStore(jdbc);
     }
 
     @Bean
-    EmployeeChannelIdentityStore mysqlEmployeeChannelIdentityStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlEmployeeChannelIdentityStore(jdbc);
+    EmployeeChannelIdentityStore pgEmployeeChannelIdentityStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgEmployeeChannelIdentityStore(jdbc);
     }
 }

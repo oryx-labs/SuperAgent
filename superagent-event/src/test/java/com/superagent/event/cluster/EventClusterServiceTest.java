@@ -76,6 +76,39 @@ class EventClusterServiceTest {
         assertThat(cluster.title()).isEqualTo("[无文本消息]");
     }
 
+    @Test
+    void aConversationThatMergedOnceKeepsJoiningTheSameCluster() {
+        service.setMerger(new ClusterMerger(clusters, provider(null)) {
+            @Override
+            public Optional<Match> target(InboxEvent e, Instant at) {
+                if (e.text() != null && e.text().contains("星河项目")) {
+                    return clusters.byOwner(e.owner(), 10).stream()
+                            .filter(c -> c.title().contains("星河项目"))
+                            .findFirst()
+                            .map(c -> new Match(c, Set.of("星河项目")));
+                }
+                return Optional.empty();
+            }
+        });
+        EventCluster first = service.observe(msg("m1", "ada", "c1", null, EventPriority.P1, "「星河项目」上线时间确认"));
+        EventCluster merged = service.observe(msg("m2", "ada", "c2", null, EventPriority.P1, "「星河项目」这边等回复"));
+        EventCluster followUp = service.observe(msg("m3", "ada", "c2", null, EventPriority.P2, "好的，明天给答复"));
+
+        assertThat(merged.id()).isEqualTo(first.id());
+        assertThat(followUp.id()).isEqualTo(first.id()); // no named thing this time: the conversation remembers
+        assertThat(clusters.byKey).hasSize(1);
+        assertThat(links.targets(first.id(), "alias")).containsExactly("user|ada|feishu:c2");
+    }
+
+    private static org.springframework.beans.factory.ObjectProvider<com.superagent.core.settings.SystemSettingStore>
+            provider(com.superagent.core.settings.SystemSettingStore store) {
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.superagent.core.settings.SystemSettingStore> p =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.when(p.getIfAvailable()).thenReturn(store);
+        return p;
+    }
+
     private static InboxEvent msg(String id, String owner, String chatId, String threadId, EventPriority priority,
                                   String text) {
         Instant now = Instant.now();
@@ -135,6 +168,12 @@ class EventClusterServiceTest {
             String prefix = clusterId + "|" + linkType + "|";
             return rows.stream().filter(r -> r.startsWith(prefix))
                     .map(r -> r.substring(prefix.length())).toList();
+        }
+
+        @Override public Optional<String> clusterOf(String linkType, String target) {
+            String suffix = "|" + linkType + "|" + target;
+            return rows.stream().filter(r -> r.endsWith(suffix))
+                    .map(r -> r.substring(0, r.indexOf('|'))).findFirst();
         }
     }
 }

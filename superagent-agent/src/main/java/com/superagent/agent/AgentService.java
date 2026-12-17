@@ -397,31 +397,60 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
 
     /** Members may read the agent's memory; only its owner changes it. */
     public AgentMemoryDto memory(String id, String user) {
-        Agent agent = requireViewer(id, user);
-        com.superagent.core.agent.AgentMemoryState w = memory.lastAgentWrite(agent);
-        AgentMemoryDto.AgentWrite write = w == null ? null : new AgentMemoryDto.AgentWrite(w.writtenBy(),
-                w.writtenBy() == null ? null : displayName(w.writtenBy()), w.writtenSession(), w.writtenTask(), w.writtenAt());
+        return memoryView(requireViewer(id, user), user);
+    }
+
+    private AgentMemoryDto memoryView(Agent agent, String user) {
+        List<AgentMemoryDto.Fact> facts = memory.facts(agent, user).stream()
+                .map(f -> new AgentMemoryDto.Fact(f.id(), f.category(), f.text(), f.sourceRef(), f.confidence(),
+                        f.pinned(), f.createdBy(), f.createdAt(), f.updatedAt(), f.useCount(), f.lastUsedAt()))
+                .toList();
         return new AgentMemoryDto(memory.read(agent), memory.updatedAt(agent), Objects.equals(agent.owner(), user),
-                memory.distilling(agent.id()), memory.agentSections(agent), write);
+                memory.distilling(agent.id()), facts);
     }
 
-    /** The agent writes a category of its own memory in a run {@code user} set off (who must be able to see it). */
-    public String writeOwnMemory(Agent agent, String user, String category, String content, boolean replace,
-                                 String sessionId, String taskId) {
-        return memory.writeSection(agent, category, content, replace, user, sessionId, taskId);
+    /** The agent writes a fact of its own memory in a run {@code user} set off (who must be able to see it). */
+    public com.superagent.core.memory.MemoryFact writeOwnMemory(Agent agent, String user, String category,
+                                                                String text, String sourceRef) {
+        return memory.addByAgent(agent, user, category, text, sourceRef);
     }
 
-    public AgentMemoryDto editMemory(String id, String user, String text) {
+    /** The agent writes a fact about the running task, for whoever set the run off. */
+    public com.superagent.core.memory.MemoryFact writeTaskMemory(Agent agent, String user, String taskId, String category,
+                                                                 String text, String sourceRef) {
+        return memory.addTaskFact(agent, taskId, user, category, text, sourceRef);
+    }
+
+    /** Only the owner may edit the agent's memory. */
+    public AgentMemoryDto addFact(String id, String user, String category, String text) {
         Agent agent = require(id, user);
-        memory.edit(agent, text, user);
-        return memory(id, user);
+        memory.addByPerson(agent, user, category, text);
+        return memoryView(agent, user);
+    }
+
+    public AgentMemoryDto updateFact(String id, String user, String factId, String category, String text) {
+        Agent agent = require(id, user);
+        memory.updateByPerson(agent, user, factId, category, text);
+        return memoryView(agent, user);
+    }
+
+    public AgentMemoryDto deleteFact(String id, String user, String factId) {
+        Agent agent = require(id, user);
+        memory.deleteByPerson(agent, user, factId);
+        return memoryView(agent, user);
+    }
+
+    /** The agent's own memory facts matching {@code query}, as {@code memory_search} returns them. */
+    public List<com.superagent.core.knowledge.KnowledgeHit> searchMemory(Agent agent, String user, String query,
+                                                                         int limit) {
+        return memory.search(agent, user, query, limit);
     }
 
     /** Folds the conversation not in memory yet into it now, in the background. */
     public AgentMemoryDto distillMemory(String id, String user) {
         Agent agent = require(id, user);
         memory.distillNow(agent);
-        return memory(id, user);
+        return memoryView(agent, user);
     }
 
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no projects

@@ -108,7 +108,7 @@ public class WritingSkills implements BuiltInSkills {
 
                     ## 好和坏
                     坏：「方案 B 性能更好，可扩展性强，社区活跃，是更优选择。」
-                    好：「方案 B 在 `superagent-task` 的 1 万条任务记录上，列表查询从 420 ms 降到 85 ms（`EXPLAIN` 走了索引，E7，MySQL 8.0.36 本机）；社区活跃度没有量，不作为依据。」
+                    好：「方案 B 在 `superagent-task` 的 1 万条任务记录上，列表查询从 420 ms 降到 85 ms（`EXPLAIN` 走了索引，E7，PostgreSQL 16 本机）；社区活跃度没有量，不作为依据。」
                     """),
             pack(DESIGN, "写技术方案、设计文档、RFC 时使用：概述、背景现状、目标、方案调研和选型、整体架构、核心设计、验收方案、风险。", """
                     ---

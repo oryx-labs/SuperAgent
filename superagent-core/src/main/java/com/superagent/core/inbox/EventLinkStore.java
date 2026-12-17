@@ -14,6 +14,14 @@ public interface EventLinkStore {
     /** Targets of one kind, oldest first. */
     List<String> targets(String clusterId, String linkType);
 
+    /**
+     * The cluster a target of this kind points at, when it points to one (a conversation that merged into a cluster
+     * remembers it here). Empty when none does.
+     */
+    default java.util.Optional<String> clusterOf(String linkType, String target) {
+        return java.util.Optional.empty();
+    }
+
     /** Drops everything linked to a cluster, when the cluster itself is removed by retention. */
     default int deleteByCluster(String clusterId) {
         return 0;

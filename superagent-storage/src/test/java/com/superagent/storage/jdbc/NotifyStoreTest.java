@@ -15,7 +15,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -23,19 +22,18 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Notifications and their delivery bookkeeping, through H2 in MySQL mode. */
+/** Notifications and their delivery bookkeeping, on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class NotifyStoreTest {
 
-    private static MysqlNotifyStore store() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:notify-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        return new MysqlNotifyStore(jdbc);
+    private static PgNotifyStore store() {
+        JdbcTemplate jdbc = PgTestDb.fresh("notify");
+        return new PgNotifyStore(jdbc);
     }
 
     @Test
     void oneFingerprintKeepsOneFiringAlertWithItsCount() {
-        MysqlNotifyStore store = store();
+        PgNotifyStore store = store();
         Instant now = Instant.now();
         Notification first = notification("n1", "fp", NotificationStatus.FIRING, now);
         store.saveNotification(first);
@@ -54,7 +52,7 @@ class NotifyStoreTest {
 
     @Test
     void deliveryIsUniquePerNotificationChannelAndTarget() {
-        MysqlNotifyStore store = store();
+        PgNotifyStore store = store();
         Instant now = Instant.now();
         store.saveNotification(notification("n1", "fp", NotificationStatus.FIRING, now));
         NotificationDelivery delivery = new NotificationDelivery("d1", "n1", "c1", "u1", DeliveryState.PENDING, 0,
@@ -82,7 +80,7 @@ class NotifyStoreTest {
 
     @Test
     void channelsRoutesSilencesAndDetectorsRoundTripAndStayInTheirCompany() {
-        MysqlNotifyStore store = store();
+        PgNotifyStore store = store();
         Instant now = Instant.now();
         store.saveChannel(new ChannelInstance("c1", ChannelType.WEBHOOK, "运维", "https://example.com", true, "v2:x",
                 NotificationSeverity.MINOR, 2, now, "boom", now));
@@ -110,7 +108,7 @@ class NotifyStoreTest {
 
     @Test
     void notificationsOlderThanTheRetentionWindowGoWithTheirDeliveries() {
-        MysqlNotifyStore store = store();
+        PgNotifyStore store = store();
         Instant now = Instant.now();
         store.saveNotification(notification("old", "fp-old", NotificationStatus.RESOLVED, now.minusSeconds(200L * 86_400)));
         store.saveNotification(notification("fresh", "fp-fresh", NotificationStatus.FIRING, now));

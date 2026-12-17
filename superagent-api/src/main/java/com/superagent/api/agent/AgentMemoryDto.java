@@ -4,14 +4,14 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * An agent's long-term memory as its side panel shows it. {@code memory} is Markdown in {@code ## category} sections
- * (null = nothing yet); {@code canEdit} only for the agent's owner; {@code distilling} while a run is folding new
- * conversation in. {@code agentSections}: categories the agent wrote itself; {@code agentWrite}: its last such write.
+ * An agent's long-term memory as its side panel shows it: the summary a fresh session is injected with (null =
+ * nothing yet) and the facts behind it. {@code canEdit} only for the agent's owner; {@code distilling} while a run is
+ * folding new conversation in. A {@code pinned} fact was written by a person, so distilling never rewrites it.
  */
-public record AgentMemoryDto(String memory, Instant updatedAt, boolean canEdit, boolean distilling,
-                             List<String> agentSections, AgentWrite agentWrite) {
+public record AgentMemoryDto(String summary, Instant updatedAt, boolean canEdit, boolean distilling,
+                             List<Fact> facts) {
 
-    /** For whom ({@code by}), in which conversation or task, and when the agent last wrote its memory. */
-    public record AgentWrite(String by, String byName, String sessionId, String taskId, Instant at) {
+    public record Fact(String id, String category, String text, String sourceRef, double confidence, boolean pinned,
+                       String createdBy, Instant createdAt, Instant updatedAt, int useCount, Instant lastUsedAt) {
     }
 }

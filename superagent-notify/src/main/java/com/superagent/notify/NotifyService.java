@@ -22,6 +22,8 @@ import com.superagent.core.notify.NotificationSeverity;
 import com.superagent.core.notify.NotificationSilence;
 import com.superagent.core.notify.NotificationStatus;
 import com.superagent.core.notify.NotificationStore;
+import com.superagent.core.org.Department;
+import com.superagent.core.org.OrgStore;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import org.slf4j.Logger;
@@ -33,6 +35,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,15 +59,17 @@ public class NotifyService implements NotificationPublisher {
     private final Map<ChannelType, NotifyChannel> adapters;
     private final NotifySecrets secrets;
     private final UserStore users;
+    private final com.superagent.core.org.OrgStore org;
     private final NotifyProperties props;
 
     public NotifyService(NotificationStore store, List<NotifyChannel> channels, NotifySecrets secrets,
-                         UserStore users, NotifyProperties props) {
+                         UserStore users, com.superagent.core.org.OrgStore org, NotifyProperties props) {
         this.store = store;
         this.adapters = new EnumMap<>(ChannelType.class);
         channels.forEach(c -> adapters.put(c.type(), c));
         this.secrets = secrets;
         this.users = users;
+        this.org = org;
         this.props = props;
     }
 
@@ -212,8 +217,13 @@ public class NotifyService implements NotificationPublisher {
         List<ChannelInstance> chosen;
         List<NotificationRoute> routes = routesFor(n);
         if (routes.isEmpty()) {
-            chosen = all.stream().filter(ChannelInstance::enabled)
-                    .filter(c -> c.type() != ChannelType.INAPP || n.inapp()).toList();
+            // Alerts reach every enabled channel before anyone configures a route, so they work out of the box.
+            // Notices are information: they stay in the product until an administrator adds a route that takes them
+            // outside (the to-do page keeps its own item, so in-app delivery is added below only when asked for).
+            chosen = n.kind() == NotificationKind.NOTICE
+                    ? List.of()
+                    : all.stream().filter(ChannelInstance::enabled)
+                            .filter(c -> c.type() != ChannelType.INAPP || n.inapp()).toList();
         } else {
             Set<String> ids = new HashSet<>();
             routes.forEach(r -> ids.addAll(r.channelIds()));
@@ -247,17 +257,52 @@ public class NotifyService implements NotificationPublisher {
 
     private List<String> targets(Notification n, ChannelInstance channel) {
         return switch (channel.type()) {
-            case INAPP, SMS -> {
-                List<String> people = new ArrayList<>();
-                if (n.recipient() != null && !n.recipient().isBlank()) {
-                    people.add(n.recipient());
-                } else {
-                    people.addAll(admins());
+            case INAPP, SMS, EMAIL -> {
+                List<String> people = recipientsFor(n);
+                if (people.isEmpty() && channel.type() == ChannelType.EMAIL) {
+                    yield List.of(""); // its own default recipients
                 }
                 yield people;
             }
             default -> List.of("");
         };
+    }
+
+    /**
+     * Who the matched routes name, in order. A route may say {@code ADMIN}, {@code OWNER} (the notification's own
+     * recipient), {@code USER:<id>} or {@code DEPT:<id>} (that department's manager). With none named, the
+     * notification's recipient, or the company's administrators.
+     */
+    private List<String> recipientsFor(Notification n) {
+        List<String> specs = routesFor(n).stream().flatMap(r -> r.recipients().stream()).toList();
+        if (specs.isEmpty()) {
+            return n.recipient() == null || n.recipient().isBlank() ? admins() : List.of(n.recipient());
+        }
+        Set<String> out = new LinkedHashSet<>();
+        for (String spec : specs) {
+            String s = spec == null ? "" : spec.strip();
+            if (s.equalsIgnoreCase("ADMIN") || s.equalsIgnoreCase("ADMINS")) {
+                out.addAll(admins());
+            } else if (s.equalsIgnoreCase("OWNER") || s.equalsIgnoreCase("RECIPIENT")) {
+                if (n.recipient() != null && !n.recipient().isBlank()) {
+                    out.add(n.recipient());
+                }
+            } else if (s.regionMatches(true, 0, "USER:", 0, 5)) {
+                String id = s.substring(5).strip();
+                if (!id.isEmpty()) {
+                    out.add(id);
+                }
+            } else if (s.regionMatches(true, 0, "DEPT:", 0, 5)) {
+                String dept = s.substring(5).strip();
+                if (!dept.isEmpty() && org != null) {
+                    org.department(dept).map(Department::managerUserId)
+                            .filter(m -> m != null && !m.isBlank()).ifPresent(out::add);
+                }
+            } else if (!s.isEmpty()) {
+                out.add(s); // a plain user id
+            }
+        }
+        return List.copyOf(out);
     }
 
     private NotificationSilence activeSilence(Notification n) {
@@ -388,6 +433,7 @@ public class NotifyService implements NotificationPublisher {
                 request.enabled() == null || request.enabled(), request.channelIds(),
                 request.repeatMinutes() == null ? 0 : Math.max(0, request.repeatMinutes()),
                 request.groupMinutes() == null ? 0 : Math.max(0, request.groupMinutes()),
+                request.recipients(),
                 existing == null ? Instant.now() : existing.createdAt());
         store.saveRoute(saved);
         return toDto(saved);
@@ -488,7 +534,7 @@ public class NotifyService implements NotificationPublisher {
     private static RouteDto toDto(NotificationRoute r) {
         return new RouteDto(r.id(), r.name(), r.kind() == null ? null : r.kind().name().toLowerCase(Locale.ROOT),
                 r.source(), r.minSeverity().name().toLowerCase(Locale.ROOT), r.labels(), r.enabled(),
-                r.channelIds(), r.repeatMinutes(), r.groupMinutes(), r.createdAt());
+                r.channelIds(), r.repeatMinutes(), r.groupMinutes(), r.recipients(), r.createdAt());
     }
 
     private static SilenceDto toDto(NotificationSilence s) {

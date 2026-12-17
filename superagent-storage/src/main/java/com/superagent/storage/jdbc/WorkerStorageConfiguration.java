@@ -6,27 +6,27 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link WorkerStore} and employees' preferred Workers onto MySQL. */
+/** Wires the JDBC {@link WorkerStore} and employees' preferred Workers onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class WorkerStorageConfiguration {
 
     @Bean
-    WorkerStore mysqlWorkerStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+    WorkerStore pgWorkerStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new JdbcWorkerStore(jdbc);
     }
 
     @Bean
-    com.superagent.core.worker.WorkerBindingStore mysqlWorkerBindingStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+    com.superagent.core.worker.WorkerBindingStore pgWorkerBindingStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new JdbcWorkerBindingStore(jdbc);
     }
 
     @Bean
-    com.superagent.core.worker.WorkerPreferenceStore mysqlWorkerPreferenceStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+    com.superagent.core.worker.WorkerPreferenceStore pgWorkerPreferenceStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new JdbcWorkerPreferenceStore(jdbc);
     }
 
     @Bean
-    com.superagent.core.worker.RunLocationStore mysqlRunLocationStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+    com.superagent.core.worker.RunLocationStore pgRunLocationStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new JdbcRunLocationStore(jdbc);
     }
 }

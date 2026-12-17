@@ -8,22 +8,22 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the requirement stores onto MySQL. */
+/** Wires the requirement stores onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class RequirementStorageConfiguration {
 
     @Bean
-    RequirementStore mysqlRequirementStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlRequirementStore(jdbc);
+    RequirementStore pgRequirementStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgRequirementStore(jdbc);
     }
 
     @Bean
-    RequirementTrailStore mysqlRequirementTrailStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlRequirementTrailStore(jdbc);
+    RequirementTrailStore pgRequirementTrailStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgRequirementTrailStore(jdbc);
     }
 
     @Bean
-    RequirementSourceConfigStore mysqlRequirementSourceConfigStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlRequirementSourceConfigStore(jdbc);
+    RequirementSourceConfigStore pgRequirementSourceConfigStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgRequirementSourceConfigStore(jdbc);
     }
 }

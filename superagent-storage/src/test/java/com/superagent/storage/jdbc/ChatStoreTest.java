@@ -10,21 +10,18 @@ import com.superagent.core.chat.SessionStatus;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Sessions, messages and events stay within their company, through H2 in MySQL mode. */
+/** Sessions, messages and events stay within their company, on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class ChatStoreTest {
 
     @Test
     void anotherCompanyNeitherSeesNorChangesAConversation() {
-        MysqlChatStore store = new MysqlChatStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:chat-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgChatStore store = new PgChatStore(PgTestDb.fresh("chat"));
         Instant now = Instant.now();
         ChatSession session = new ChatSession("s1", "mine", AgentType.CLAUDE, null, "/w", "a1", SessionStatus.ACTIVE, now, now);
         store.createSession(session);
@@ -48,8 +45,7 @@ class ChatStoreTest {
 
     @Test
     void aSessionKeepsItsModelReasonAndRestarts() {
-        MysqlChatStore store = new MysqlChatStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:chat-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgChatStore store = new PgChatStore(PgTestDb.fresh("chat"));
         Instant now = Instant.now();
         store.createSession(new ChatSession("s1", "t", AgentType.CLAUDE, "c1", "/w", "a1", SessionStatus.ACTIVE, now, now,
                 "opus", ChatSession.MODEL_DOWN, 0));

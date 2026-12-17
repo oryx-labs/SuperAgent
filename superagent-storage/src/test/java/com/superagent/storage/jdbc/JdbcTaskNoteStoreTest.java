@@ -3,7 +3,6 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -13,9 +12,8 @@ class JdbcTaskNoteStoreTest {
 
     @Test
     void aNoteOfTheSameNameReplacesTheLastAndStaysInItsCompany() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:note-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        JdbcTaskNoteStore store = new JdbcTaskNoteStore(jdbc, JdbcTaskNoteStore.MYSQL_DDL);
+        JdbcTemplate jdbc = PgTestDb.fresh("note");
+        JdbcTaskNoteStore store = new JdbcTaskNoteStore(jdbc);
 
         TenantContext.run("acme", () -> {
             store.put("t1", "资料", "第一版");

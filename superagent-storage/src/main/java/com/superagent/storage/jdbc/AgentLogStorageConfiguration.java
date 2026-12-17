@@ -8,18 +8,18 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Wires the JDBC {@link AgentLogStore} onto MySQL, or onto ClickHouse when {@code superagent.storage.analytics=clickhouse}
+ * Wires the JDBC {@link AgentLogStore} onto PostgreSQL, or onto ClickHouse when {@code superagent.storage.analytics=clickhouse}
  * (the run log is analytics data: append-only and high-volume).
  */
 @Configuration(proxyBeanMethods = false)
 public class AgentLogStorageConfiguration {
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnProperty(name = "superagent.storage.analytics", havingValue = "mysql", matchIfMissing = true)
-    static class Mysql {
+    @ConditionalOnProperty(name = "superagent.storage.analytics", havingValue = "pg", matchIfMissing = true)
+    static class Postgres {
         @Bean
-        AgentLogStore mysqlAgentLogStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-            return new MysqlAgentLogStore(jdbc);
+        AgentLogStore pgAgentLogStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+            return new PgAgentLogStore(jdbc);
         }
     }
 

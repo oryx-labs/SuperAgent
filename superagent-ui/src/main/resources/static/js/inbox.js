@@ -17,6 +17,9 @@ Object.assign(api, {
   ibDigestIgnore: id => fetch("/api/v1/inbox/digest/items/" + encodeURIComponent(id) + "/ignore", {
     method: "POST",
   }).then(kbJson),
+  ibDigestReply: (id, text) => fetch("/api/v1/inbox/digest/items/" + encodeURIComponent(id) + "/reply", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+  }).then(kbJson),
 });
 
 const IB_SOURCES = { feishu: "ib.source.feishu", dingtalk: "ib.source.dingtalk", wecom: "ib.source.wecom" };
@@ -182,7 +185,41 @@ function renderDigest() {
           ignore.disabled = false;
         }
       });
-      row.append(text, todo, ignore);
+      const reply = document.createElement("button");
+      reply.type = "button";
+      reply.className = "link-btn";
+      reply.textContent = L("ib.digestReply");
+      const replyBox = document.createElement("span");
+      replyBox.className = "ib-digest__reply";
+      replyBox.hidden = true;
+      const replyInput = document.createElement("input");
+      replyInput.maxLength = 1000;
+      replyInput.placeholder = L("ib.digestReplyPh");
+      const replySend = document.createElement("button");
+      replySend.type = "button";
+      replySend.className = "link-btn";
+      replySend.textContent = L("ib.digestReplySend");
+      reply.addEventListener("click", () => {
+        replyBox.hidden = !replyBox.hidden;
+        if (!replyBox.hidden) replyInput.focus();
+      });
+      replySend.addEventListener("click", async () => {
+        const answer = replyInput.value.trim();
+        if (!answer) return;
+        replySend.disabled = true;
+        try {
+          await api.ibDigestReply(m.id, answer);
+          showToast(L("ib.digestReplyDone"));
+          replyInput.value = "";
+          replyBox.hidden = true;
+        } catch (e) {
+          showToast(e.message, true);
+        } finally {
+          replySend.disabled = false;
+        }
+      });
+      replyBox.append(replyInput, replySend);
+      row.append(text, todo, ignore, reply, replyBox);
       body.appendChild(row);
     });
   }

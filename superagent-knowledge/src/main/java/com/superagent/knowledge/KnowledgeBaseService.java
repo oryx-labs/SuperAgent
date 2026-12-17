@@ -37,6 +37,17 @@ public class KnowledgeBaseService {
     private final KnowledgeCredentialService credentials;
     private final SecretCipher cipher;
     private final KnowledgeAdapters adapters;
+    private com.superagent.core.knowledge.KnowledgeChunkStore chunks; // optional: only the built-in index reports this
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChunks(com.superagent.core.knowledge.KnowledgeChunkStore chunks) {
+        this.chunks = chunks;
+    }
+
+    /** Whether the built-in text search uses its 2-gram index; the administration page says so when it can't. */
+    public boolean textIndexed() {
+        return chunks != null && chunks.indexedTextSearch();
+    }
 
     public KnowledgeBaseService(KnowledgeBaseStore store, KnowledgeMcpTester tester,
                                 KnowledgeCredentialService credentials, SecretCipher cipher, KnowledgeAdapters adapters) {

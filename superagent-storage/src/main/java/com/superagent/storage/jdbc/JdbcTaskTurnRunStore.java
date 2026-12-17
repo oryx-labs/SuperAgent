@@ -5,50 +5,33 @@ import com.superagent.core.task.TaskTurnRunStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
-import java.sql.Timestamp;
 import java.util.Optional;
 
-/** JDBC task turns running on Workers, on MySQL: one row per task while its turn runs. */
+/** A task's turn running on a Worker ({@code task_turn_run}): one row per task while its turn runs. */
 public class JdbcTaskTurnRunStore implements TaskTurnRunStore {
 
-    static final String MYSQL_DDL = """
-            CREATE TABLE IF NOT EXISTS task_turn_run (
-              company_id   VARCHAR(64)  NOT NULL,
-              task_id      VARCHAR(64)  NOT NULL,
-              message_id   VARCHAR(64)  NOT NULL,
-              run_key      VARCHAR(128) NOT NULL,
-              worker       VARCHAR(64)  NOT NULL,
-              step         VARCHAR(128),
-              session_id   VARCHAR(64),
-              mcp_hash     CHAR(64),
-              gateway_hash CHAR(64),
-              started_at   DATETIME(3)  NOT NULL,
-              PRIMARY KEY (company_id, task_id),
-              KEY idx_task_turn_run_key (company_id, run_key)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """;
 
     private static final RowMapper<TaskTurnRun> ROW = (rs, i) -> new TaskTurnRun(rs.getString("task_id"),
             rs.getString("message_id"), rs.getString("run_key"), rs.getString("worker"), rs.getString("step"),
             rs.getString("session_id"), rs.getString("mcp_hash"), rs.getString("gateway_hash"),
-            rs.getTimestamp("started_at").toInstant());
+            PgTime.instant(rs, "started_at"));
 
     private final JdbcTemplate jdbc;
 
-    public JdbcTaskTurnRunStore(JdbcTemplate jdbc, String ddl) {
+    public JdbcTaskTurnRunStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        TenantSchema.create(jdbc, ddl);
     }
 
     @Override
     public void save(TaskTurnRun r) {
         jdbc.update("INSERT INTO task_turn_run (company_id, task_id, message_id, run_key, worker, step, session_id, mcp_hash, "
-                        + "gateway_hash, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE "
-                        + "message_id = VALUES(message_id), run_key = VALUES(run_key), worker = VALUES(worker), step = VALUES(step), "
-                        + "session_id = VALUES(session_id), mcp_hash = VALUES(mcp_hash), gateway_hash = VALUES(gateway_hash), "
-                        + "started_at = VALUES(started_at)",
+                        + "gateway_hash, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (company_id, task_id) "
+                        + "DO UPDATE SET message_id = EXCLUDED.message_id, run_key = EXCLUDED.run_key, "
+                        + "worker = EXCLUDED.worker, step = EXCLUDED.step, session_id = EXCLUDED.session_id, "
+                        + "mcp_hash = EXCLUDED.mcp_hash, gateway_hash = EXCLUDED.gateway_hash, "
+                        + "started_at = EXCLUDED.started_at",
                 TenantSchema.company(), r.taskId(), r.messageId(), r.runKey(), r.worker(), r.step(), r.sessionId(),
-                r.mcpTokenHash(), r.gatewayTokenHash(), Timestamp.from(r.startedAt()));
+                r.mcpTokenHash(), r.gatewayTokenHash(), PgTime.ts(r.startedAt()));
     }
 
     @Override

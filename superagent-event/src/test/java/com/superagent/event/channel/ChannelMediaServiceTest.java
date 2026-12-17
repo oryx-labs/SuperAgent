@@ -110,9 +110,10 @@ class ChannelMediaServiceTest {
     }
 
     @Test
-    void aVoiceMessageIsTranscribedOntoTheAttachment() throws Exception {
+    void aVoiceMessageIsTranscribedOntoTheAttachmentOnlyWhenAutoIsOn() throws Exception {
         savesAs("file-1");
         media.setTranscriber(transcriber);
+        media.setMediaSettings(mediaSettings(true));
         when(transcriber.transcribeStored(anyString(), any(InputStream.class), isNull(), any(UsageContext.class)))
                 .thenReturn(new Transcriber.Result(
                         List.of(new Transcriber.Segment(0, 1, "明天发版")), 1.0, 0.0));
@@ -121,6 +122,38 @@ class ChannelMediaServiceTest {
 
         assertThat(a.transcript()).contains("明天发版");
         assertThat(rows.get("feishu/m5/key-5").transcript()).contains("明天发版");
+    }
+
+    @Test
+    void byDefaultVoiceMessagesAreLeftForOnDemandTranscription() throws Exception {
+        savesAs("file-1");
+        media.setTranscriber(transcriber);
+        media.setMediaSettings(mediaSettings(false));
+
+        ChannelAttachment a = media.save("u1", "feishu", "m5b", "key-5b", "语音.amr", "audio/amr", new byte[8]);
+
+        assertThat(a.transcript()).isNull();
+        verify(transcriber, never()).transcribeStored(anyString(), any(InputStream.class), isNull(),
+                any(UsageContext.class));
+    }
+
+    private static com.superagent.media.MediaSettings mediaSettings(boolean autoChannel) {
+        java.util.Map<String, String> values = new java.util.HashMap<>();
+        com.superagent.core.settings.SystemSettingStore store =
+                new com.superagent.core.settings.SystemSettingStore() {
+                    @Override
+                    public java.util.Map<String, String> all() {
+                        return java.util.Map.copyOf(values);
+                    }
+
+                    @Override
+                    public void put(String key, String value) {
+                        values.put(key, value);
+                    }
+                };
+        com.superagent.media.MediaSettings s = new com.superagent.media.MediaSettings(store);
+        s.save(new com.superagent.media.MediaSettings.Settings(autoChannel, 60));
+        return s;
     }
 
     @Test

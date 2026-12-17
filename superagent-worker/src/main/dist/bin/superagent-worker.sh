@@ -14,7 +14,7 @@ cd "$APP_HOME" || exit 1
 mkdir -p "$APP_HOME/logs" "$APP_HOME/data"
 
 # KEY=value lines (comments and blank lines skipped; quotes around a value removed), read as text rather than run, so a
-# value may hold & or ? (a MySQL URL does). An empty value sets nothing, and values already in the environment win.
+# value may hold & or ? (a database URL does). An empty value sets nothing, and values already in the environment win.
 load_env() {
   local line key value from_file=" "
   [ -f "$1" ] || return 0

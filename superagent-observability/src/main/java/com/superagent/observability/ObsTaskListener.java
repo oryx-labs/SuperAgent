@@ -43,8 +43,14 @@ public class ObsTaskListener {
     /** A task is announced as pending more than once (created, then admitted); its queue time is one span. */
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
 
+    private com.superagent.core.task.TaskModelChoiceStore choices; // null in tests: no routing label
     private com.superagent.core.task.TaskAgentStore taskAgents; // null in tests
     private com.superagent.core.project.ProjectAccess projects; // null in tests
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChoices(com.superagent.core.task.TaskModelChoiceStore choices) {
+        this.choices = choices;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTaskAgents(com.superagent.core.task.TaskAgentStore taskAgents) {
@@ -200,6 +206,10 @@ public class ObsTaskListener {
         if (task != null && task.model() != null) {
             summary.put("model", task.model());
         }
+        String routing = routingBy(e.taskId());
+        if (routing != null) {
+            summary.put("routing", routing);
+        }
         if (task != null && task.spend() != null) {
             summary.put("costUsd", task.spend().doubleValue());
         }
@@ -208,6 +218,20 @@ public class ObsTaskListener {
         }
         if (handle != null) {
             handle.end(status, summary);
+        }
+    }
+
+    /** Who picked the model it ran on: the last decision that was not a reviewer's (a reviewer does not run it). */
+    private String routingBy(String taskId) {
+        if (choices == null) {
+            return null;
+        }
+        try {
+            return choices.list(taskId).stream()
+                    .filter(c -> !com.superagent.core.task.TaskModelChoice.BY_REVIEWER.equals(c.by()))
+                    .reduce((a, b) -> b).map(com.superagent.core.task.TaskModelChoice::by).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

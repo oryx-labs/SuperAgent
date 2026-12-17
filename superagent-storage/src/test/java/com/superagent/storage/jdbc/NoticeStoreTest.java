@@ -5,7 +5,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -16,8 +15,7 @@ class NoticeStoreTest {
 
     @Test
     void upsertsByIdFindsByKeyAndHidesTrackingRows() {
-        MysqlNoticeStore store = new MysqlNoticeStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:notice-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgNoticeStore store = new PgNoticeStore(PgTestDb.fresh("notice"));
         Instant t = Instant.now();
         Notice track = new Notice("n1", "ada", "task:t1", Notice.Kind.TRACK, Notice.State.OPEN, "写周报", null, "写手",
                 "task", "t1", t, t);

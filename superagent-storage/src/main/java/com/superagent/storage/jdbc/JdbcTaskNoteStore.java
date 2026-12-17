@@ -3,38 +3,26 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.task.TaskNoteStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** JDBC task notes on MySQL: one row per task and note name. */
+/** A task's named notes ({@code task_note}): one row per task and name. */
 public class JdbcTaskNoteStore implements TaskNoteStore {
 
-    static final String MYSQL_DDL = """
-            CREATE TABLE IF NOT EXISTS task_note (
-              company_id VARCHAR(64)  NOT NULL,
-              task_id    VARCHAR(64)  NOT NULL,
-              name       VARCHAR(128) NOT NULL,
-              content    MEDIUMTEXT   NOT NULL,
-              created_at DATETIME(3)  NOT NULL,
-              updated_at DATETIME(3)  NOT NULL,
-              PRIMARY KEY (company_id, task_id, name)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """;
 
     private final JdbcTemplate jdbc;
 
-    public JdbcTaskNoteStore(JdbcTemplate jdbc, String ddl) {
+    public JdbcTaskNoteStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        TenantSchema.create(jdbc, ddl);
     }
 
     @Override
     public void put(String taskId, String name, String content) {
-        Timestamp now = Timestamp.from(Instant.now());
+        java.sql.Timestamp now = PgTime.ts(Instant.now());
         jdbc.update("INSERT INTO task_note (company_id, task_id, name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
-                        + "ON DUPLICATE KEY UPDATE content = VALUES(content), updated_at = VALUES(updated_at)",
+                        + "ON CONFLICT (company_id, task_id, name) DO UPDATE SET content = EXCLUDED.content, "
+                        + "updated_at = EXCLUDED.updated_at",
                 TenantSchema.company(), taskId, name, content, now, now);
     }
 

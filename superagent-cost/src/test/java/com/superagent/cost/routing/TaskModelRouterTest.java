@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -233,9 +234,133 @@ class TaskModelRouterTest {
     }
 
     private static Task task(String title, String model) {
-        return new Task("t1", title, "说明", TaskSource.WEB_CHAT, null, null, "general", TaskStatus.PENDING, 0,
+        return taskInFlow(title, model, "general");
+    }
+
+    private static Task taskInFlow(String title, String model, String flow) {
+        return new Task("t1", title, "说明", TaskSource.WEB_CHAT, null, null, flow, TaskStatus.PENDING, 0,
                 BigDecimal.ZERO, model, AgentType.CLAUDE, null, "ada", null, Instant.now(), null, null, Instant.now(), null);
     }
+
+    @Test
+    void aProfileBelowTheBarTakesAModelOutOfThatKindOfWork() {
+        // Only sonnet has a profile, and it rates sonnet poor at coding.
+        java.util.Map<String, String> profile = new java.util.HashMap<>();
+        profile.put("route.capability.sonnet",
+                "{\"scores\":{\"coding\":0.2},\"modalities\":[\"text\"],\"version\":1,\"updatedAt\":1}");
+        when(settings.taskFixedModels()).thenReturn(List.of());
+        router.setCapabilities(new com.superagent.cost.ModelCapabilities(new com.superagent.core.settings.SystemSettingStore() {
+            @Override public java.util.Map<String, String> all() { return new java.util.HashMap<>(profile); }
+            @Override public void put(String key, String value) { profile.put(key, value == null ? "" : value); }
+        }));
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn(
+                "{\"difficulty\":\"medium\",\"model\":\"sonnet\",\"reason\":\"够用\"}");
+
+        TaskModelChoice c = router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow();
+
+        assertThat(c.model()).as("the judge named sonnet, but the profile rules it out here").isNotEqualTo("sonnet");
+        assertThat(c.candidates()).contains("已排除", "sonnet", "coding");
+    }
+    @Test
+    void scoringPicksTheBestValueRatherThanTheJudgesFavourite() {
+        profile(java.util.Map.of(
+                "haiku", "{\"scores\":{\"coding\":0.6},\"version\":1,\"updatedAt\":1}",
+                "sonnet", "{\"scores\":{\"coding\":0.9},\"version\":1,\"updatedAt\":1}",
+                "opus", "{\"scores\":{\"coding\":0.95},\"version\":1,\"updatedAt\":1}"));
+        // The judge goes for the dearest model; the scores and prices say haiku is the better buy.
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn(
+                "{\"difficulty\":\"medium\",\"model\":\"opus\",\"reason\":\"要写得稳\"}");
+
+        TaskModelChoice c = router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow();
+
+        assertThat(c.model()).isEqualTo("haiku");
+        assertThat(c.reasoning()).contains("打分", "能力占六成", "haiku");
+    }
+
+    @Test
+    void theSameProfileAndPricesAlwaysPickTheSameModelAndTiesGoToTheCheaper() {
+        profile(java.util.Map.of(
+                "haiku", "{\"scores\":{\"coding\":0.8},\"version\":1,\"updatedAt\":1}",
+                "sonnet", "{\"scores\":{\"coding\":0.8},\"version\":1,\"updatedAt\":1}"));
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn(
+                "{\"difficulty\":\"medium\",\"model\":\"sonnet\",\"reason\":\"都行\"}");
+
+        String first = router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow().model();
+        String second = router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow().model();
+
+        assertThat(first).as("same inputs, same model").isEqualTo(second);
+        assertThat(first).as("equal ability: the cheaper one wins").isEqualTo("haiku");
+    }
+
+    /** The company's profiles as raw settings rows, for the tests above. */
+    private void profile(java.util.Map<String, String> rows) {
+        when(settings.taskFixedModels()).thenReturn(List.of());
+        java.util.Map<String, String> copy = new java.util.HashMap<>(rows);
+        rows.forEach((model, json) -> copy.put("route.capability." + model, json));
+        router.setCapabilities(new com.superagent.cost.ModelCapabilities(
+                new com.superagent.core.settings.SystemSettingStore() {
+                    @Override public java.util.Map<String, String> all() { return new java.util.HashMap<>(copy); }
+                    @Override public void put(String key, String value) { copy.put(key, value == null ? "" : value); }
+                }));
+    }
+
+    @Test
+    void aTaskWhoseFilesNeedVisionIsNotGivenToATextOnlyModel() {
+        profile(java.util.Map.of("sonnet",
+                "{\"scores\":{\"coding\":0.9},\"modalities\":[\"text\"],\"version\":1,\"updatedAt\":1}"));
+        var files = mock(com.superagent.core.file.WorkFileStore.class);
+        when(files.modalitiesOfTask(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.Set.of("text", "vision"));
+        router.setFiles(files);
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn(
+                "{\"difficulty\":\"medium\",\"model\":\"sonnet\",\"reason\":\"够用\"}");
+
+        TaskModelChoice c = router.choose(taskInFlow("看图改代码", "haiku", "coding")).orElseThrow();
+
+        assertThat(c.candidates()).contains("已排除", "sonnet", "vision");
+        assertThat(c.model()).isNotEqualTo("sonnet");
+    }
+
+    @Test
+    void theCompanyCanWeightPriceOverAbilityOrTheOtherWayRound() {
+        profile(java.util.Map.of(
+                "haiku", "{\"scores\":{\"coding\":0.6},\"modalities\":[\"text\"],\"version\":1,\"updatedAt\":1}",
+                "opus", "{\"scores\":{\"coding\":0.95},\"modalities\":[\"text\"],\"version\":1,\"updatedAt\":1}"));
+        when(call.ask(eq("opus"), anyString(), anyLong(), any())).thenReturn(
+                "{\"difficulty\":\"medium\",\"model\":\"haiku\",\"reason\":\"够用\"}");
+
+        weights(0.0); // price only
+        assertThat(router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow().model()).isEqualTo("haiku");
+
+        weights(1.0); // ability only
+        assertThat(router.choose(taskInFlow("改代码", "haiku", "coding")).orElseThrow().model()).isEqualTo("opus");
+
+        assertThatThrownBy(() -> router.saveAbilityWeight(1.5)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** The company's weighting row, as the settings store would hold it. */
+    private void weights(double weight) {
+        java.util.Map<String, String> rows = new java.util.HashMap<>();
+        rows.put(TaskModelRouter.ABILITY_WEIGHT_KEY, String.valueOf(weight));
+        router.setWeights(new com.superagent.core.settings.SystemSettingStore() {
+            @Override public java.util.Map<String, String> all() { return new java.util.HashMap<>(rows); }
+            @Override public void put(String key, String value) { rows.put(key, value == null ? "" : value); }
+        });
+    }
+
+    @Test
+    void theRulesVersionIsStableAndMovesWithTheTiers() {
+        String first = router.rulesVersion();
+        assertThat(first).startsWith(TaskModelRouter.RULES + "-");
+        assertThat(router.rulesVersion()).isEqualTo(first); // same models and tiers: the same version
+
+        when(prices.candidates()).thenReturn(List.of(
+                tiered("haiku", 0.8, 4.0, true, ModelPriceService.STANDARD), tiered("glm", 1.0, 4.0, true, ModelPriceService.BASIC),
+                tiered("sonnet", 3.0, 15.0, true, ModelPriceService.STANDARD), tiered("opus", 5.0, 25.0, true, ModelPriceService.ADVANCED),
+                tiered("gpt-big", 15.0, 75.0, false, ModelPriceService.ADVANCED)));
+        assertThat(router.rulesVersion()).isNotEqualTo(first); // a model changed tier: the defaults are not comparable
+    }
+
     @Test
     void taskModelAllowlistExcludesModelsNotAllowedForTasks() {
         assertThat(router.taskModels()).extracting(com.superagent.core.task.TaskModelSelector.ModelOption::model)

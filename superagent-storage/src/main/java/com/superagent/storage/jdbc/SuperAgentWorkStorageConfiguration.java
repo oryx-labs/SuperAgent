@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link SuperAgentWorkStore} onto MySQL. */
+/** Wires the JDBC {@link SuperAgentWorkStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class SuperAgentWorkStorageConfiguration {
 
     @Bean
-    SuperAgentWorkStore mysqlSuperAgentWorkStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlSuperAgentWorkStore(jdbc);
+    SuperAgentWorkStore pgSuperAgentWorkStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgSuperAgentWorkStore(jdbc);
     }
 }

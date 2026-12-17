@@ -1545,7 +1545,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     private String chatMemoryContext(Agent agent, String messageId, String user) {
-        return compactChat ? memory.chatContext(agent, Set.of(messageId))
+        return compactChat ? memory.chatContext(agent, Set.of(messageId), user)
                 : memory.context(agent, Set.of(messageId), user);
     }
 

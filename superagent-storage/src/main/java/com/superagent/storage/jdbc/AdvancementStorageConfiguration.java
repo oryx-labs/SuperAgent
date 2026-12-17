@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link AdvancementStore} onto MySQL. */
+/** Wires the JDBC {@link AdvancementStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class AdvancementStorageConfiguration {
 
     @Bean
-    AdvancementStore mysqlAdvancementStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlAdvancementStore(jdbc);
+    AdvancementStore pgAdvancementStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgAdvancementStore(jdbc);
     }
 }

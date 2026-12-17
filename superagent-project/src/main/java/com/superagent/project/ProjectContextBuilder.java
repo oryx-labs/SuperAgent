@@ -1,7 +1,7 @@
 package com.superagent.project;
 
 import com.superagent.core.project.ProjectBrief;
-import com.superagent.core.project.ProjectMemory;
+import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.project.ProjectRepo;
 
 import java.util.ArrayList;
@@ -31,7 +31,7 @@ final class ProjectContextBuilder {
     }
 
     static String build(String projectName, ProjectBrief brief, List<FileEntry> files, List<ProjectRepo> repos,
-                        List<ProjectMemory> memories, int max) {
+                        List<MemoryFact> memories, int max) {
         String head = "## 项目共同上下文（项目「" + projectName + "」）\n"
                 + "你在这个项目里，项目里所有 Agent 共享下面这份上下文。用 project_context_read 读完整内容，"
                 + "有新的决策、约定或踩过的坑，用 project_memory_write 记进项目记忆。\n"
@@ -108,9 +108,9 @@ final class ProjectContextBuilder {
         return out;
     }
 
-    private static List<String> memoryLines(List<ProjectMemory> memories, boolean full) {
-        return memories.stream().map(m -> "- " + m.title() + "（id: " + m.id() + "）"
-                + (full && m.content() != null && !m.content().isBlank() ? "：" + m.content().strip() : "")).toList();
+    private static List<String> memoryLines(List<MemoryFact> memories, boolean full) {
+        return memories.stream().map(m -> "- " + m.category() + "（id: " + m.id() + "）"
+                + (full && m.text() != null && !m.text().isBlank() ? "：" + m.text().strip() : "")).toList();
     }
 
     private static String section(String title, List<String> lines) {

@@ -12,113 +12,122 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import javax.sql.DataSource;
-
 /**
- * The storage backends. Everything is kept in MySQL: the business data always (its stores need transactions and
+ * The storage backends. Everything is kept in PostgreSQL: the business data always (its stores need transactions and
  * unique keys), and the analytics data (token usage, the agent run log, turn timings) by default too. Those
  * append-only, high-volume tables alone can go to ClickHouse with {@code superagent.storage.analytics=clickhouse};
  * only then is a ClickHouse connection opened. Spring Boot's {@code DataSourceAutoConfiguration} is excluded by the
- * server, so the pools are built here.
+ * server, so the pools are built here, and the schema is brought up to date by Flyway before any store gets the pool.
  */
 @Configuration(proxyBeanMethods = false)
 public class JdbcStorageConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcStorageConfiguration.class);
 
-    private static DataSource hikari(String url, String username, String password, String poolName) {
+    private static HikariDataSource hikari(String url, String username, String password, String poolName,
+                                           String initSql) {
         HikariConfig cfg = new HikariConfig();
         cfg.setJdbcUrl(url);
         cfg.setUsername(username);
         cfg.setPassword(password);
         cfg.setPoolName(poolName);
         cfg.setMaximumPoolSize(8);
+        if (initSql != null) {
+            cfg.setConnectionInitSql(initSql);
+        }
         return new HikariDataSource(cfg);
     }
 
     @Configuration(proxyBeanMethods = false)
-    static class MysqlConfiguration {
+    static class PgConfiguration {
 
+        /**
+         * The one pool every store uses. Flyway migrates the schema first, so no store can reach a table before it
+         * exists. Sessions run in UTC: timestamps are stored as instants, and a session time zone would otherwise
+         * shift any local date-time a store hands over. Connections are handed out through {@link TenantDataSource},
+         * which sets {@code app.company_id} for the row-level security policies.
+         */
         @Bean
-        JdbcTemplate mysqlJdbcTemplate(
-                @Value("${superagent.storage.mysql.url:jdbc:mysql://127.0.0.1:3306/superagent"
-                        + "?createDatabaseIfNotExist=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}")
-                String url,
-                @Value("${superagent.storage.mysql.username:root}") String username,
-                @Value("${superagent.storage.mysql.password:}") String password) {
-            log.info("MySQL storage active, url={}", url);
-            return new JdbcTemplate(hikari(url, username, password, "superagent-mysql"));
+        JdbcTemplate pgJdbcTemplate(
+                @Value("${superagent.storage.pg.url:jdbc:postgresql://127.0.0.1:5432/superagent}") String url,
+                @Value("${superagent.storage.pg.username:superagent}") String username,
+                @Value("${superagent.storage.pg.password:}") String password) {
+            log.info("PostgreSQL storage active, url={}", url);
+            HikariDataSource pool = hikari(url, username, password, "superagent-pg", PgSchema.SESSION_INIT);
+            PgSchema.migrateShared(pool);
+            return new JdbcTemplate(new TenantDataSource(pool));
         }
 
         @Bean
-        ChatStore mysqlChatStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlChatStore(mysqlJdbcTemplate);
+        ChatStore pgChatStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgChatStore(pgJdbcTemplate);
         }
 
         @Bean
-        AgentStore mysqlAgentStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlAgentStore(mysqlJdbcTemplate);
+        AgentStore pgAgentStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgAgentStore(pgJdbcTemplate);
         }
 
         @Bean
-        ConnectorStore mysqlConnectorStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlConnectorStore(mysqlJdbcTemplate);
+        ConnectorStore pgConnectorStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgConnectorStore(pgJdbcTemplate);
         }
 
         @Bean
-        ConnectorCredentialStore mysqlConnectorCredentialStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlConnectorCredentialStore(mysqlJdbcTemplate);
+        ConnectorCredentialStore pgConnectorCredentialStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgConnectorCredentialStore(pgJdbcTemplate);
         }
 
         @Bean
-        TaskStore mysqlTaskStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlTaskStore(mysqlJdbcTemplate);
+        TaskStore pgTaskStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgTaskStore(pgJdbcTemplate);
         }
 
         @Bean
-        TaskPhaseStore mysqlTaskPhaseStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlTaskPhaseStore(mysqlJdbcTemplate);
+        TaskPhaseStore pgTaskPhaseStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgTaskPhaseStore(pgJdbcTemplate);
         }
 
         @Bean
-        com.superagent.core.verification.VerificationStore mysqlVerificationStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlVerificationStore(mysqlJdbcTemplate);
+        com.superagent.core.verification.VerificationStore pgVerificationStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgVerificationStore(pgJdbcTemplate);
         }
 
         @Bean
-        com.superagent.core.audit.AuditEventStore mysqlAuditEventStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlAuditEventStore(mysqlJdbcTemplate);
+        com.superagent.core.audit.AuditEventStore pgAuditEventStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgAuditEventStore(pgJdbcTemplate);
         }
 
         @Bean
-        UserStore mysqlUserStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlUserStore(mysqlJdbcTemplate);
+        UserStore pgUserStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgUserStore(pgJdbcTemplate);
         }
 
         @Bean
-        UserIdentityStore mysqlUserIdentityStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlUserIdentityStore(mysqlJdbcTemplate);
+        UserIdentityStore pgUserIdentityStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgUserIdentityStore(pgJdbcTemplate);
         }
 
         @Bean
-        com.superagent.core.token.ApiTokenStore mysqlApiTokenStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlApiTokenStore(mysqlJdbcTemplate);
+        com.superagent.core.token.ApiTokenStore pgApiTokenStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgApiTokenStore(pgJdbcTemplate);
         }
 
         @Bean
-        com.superagent.core.invitation.InvitationStore mysqlInvitationStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlInvitationStore(mysqlJdbcTemplate);
+        com.superagent.core.invitation.InvitationStore pgInvitationStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgInvitationStore(pgJdbcTemplate);
         }
 
         @Bean
-        com.superagent.core.mfa.MfaStore mysqlMfaStore(JdbcTemplate mysqlJdbcTemplate) {
-            return new MysqlMfaStore(mysqlJdbcTemplate);
+        com.superagent.core.mfa.MfaStore pgMfaStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgMfaStore(pgJdbcTemplate);
         }
     }
 
@@ -133,7 +142,7 @@ public class JdbcStorageConfiguration {
                 @Value("${superagent.storage.clickhouse.username:default}") String username,
                 @Value("${superagent.storage.clickhouse.password:}") String password) {
             log.info("ClickHouse analytics storage active, url={}", url);
-            return new JdbcTemplate(hikari(url, username, password, "superagent-clickhouse"));
+            return new JdbcTemplate(hikari(url, username, password, "superagent-clickhouse", null));
         }
     }
 }

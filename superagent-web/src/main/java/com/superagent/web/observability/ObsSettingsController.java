@@ -36,7 +36,8 @@ public class ObsSettingsController {
         ObsCompanySettings next = new ObsCompanySettings(req.alertCostUsd(), req.alertCostRiseRatio(),
                 req.alertTaskCostUsd(), req.alertFailureRate(),
                 req.alertMinTraces(), req.alertLatencyRatio(), req.alertProviderErrorRate(), req.otlpEnabled(), req.otlpEndpoint(), null, req.detailRetentionDays(),
-                req.rollupRetentionDays());
+                req.rollupRetentionDays(), req.costStorageGbMonthUsd(), req.costExternalCallUsd(),
+                req.alertQualityDrop());
         return ApiResponse.ok(dto(settings.update(auth.getName(), next, req.otlpHeaders())));
     }
 
@@ -44,6 +45,6 @@ public class ObsSettingsController {
         return new ObsSettingsDto(s.alertCostUsd(), s.alertCostRiseRatio(), s.alertTaskCostUsd(), s.alertFailureRate(), s.alertMinTraces(), s.alertLatencyRatio(),
                 s.alertProviderErrorRate(), s.otlpEnabled(),
                 s.otlpEndpoint(), List.copyOf(s.otlpHeaders().keySet()), null, s.detailRetentionDays(),
-                s.rollupRetentionDays());
+                s.rollupRetentionDays(), s.costStorageGbMonthUsd(), s.costExternalCallUsd(), s.alertQualityDrop());
     }
 }

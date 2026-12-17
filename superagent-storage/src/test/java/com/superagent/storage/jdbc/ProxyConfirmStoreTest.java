@@ -7,7 +7,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.Set;
@@ -19,8 +18,7 @@ class ProxyConfirmStoreTest {
 
     @Test
     void rulesAndRecordsStayInTheirCompany() {
-        MysqlProxyConfirmStore store = new MysqlProxyConfirmStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:proxy-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgProxyConfirmStore store = new PgProxyConfirmStore(PgTestDb.fresh("proxy"));
         Instant t = Instant.now();
         store.saveRule(new ProxyConfirmRule("ada", "", true, Set.of(ConfirmType.TASK_PARAMS), t));
         store.saveRule(new ProxyConfirmRule("ada", "p1", false, Set.of(), t));

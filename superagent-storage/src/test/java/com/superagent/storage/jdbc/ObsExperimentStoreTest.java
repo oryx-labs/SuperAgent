@@ -6,7 +6,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -15,15 +14,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(InCompany.class)
 class ObsExperimentStoreTest {
 
-    private static MysqlObsExperimentStore store() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:exp-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        return new MysqlObsExperimentStore(jdbc);
+    private static PgObsExperimentStore store() {
+        JdbcTemplate jdbc = PgTestDb.fresh("exp");
+        return new PgObsExperimentStore(jdbc);
     }
 
     @Test
     void configAndAssignmentAreStoredPerCompany() {
-        MysqlObsExperimentStore store = store();
+        PgObsExperimentStore store = store();
         store.saveConfig(new ObsExperimentConfig("routing", true, "haiku", "sonnet", 0.3));
         store.saveAssignment(new ObsExperimentAssignment("t1", "routing", "b", "sonnet", Instant.now()));
 
@@ -48,10 +46,9 @@ class ObsExperimentStoreTest {
 
     @Test
     void variantsAggregateTheirTasksRunsCostAndP95() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:expv-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlObservabilityStore detail = new MysqlObservabilityStore(jdbc);
-        MysqlObsExperimentStore store = new MysqlObsExperimentStore(jdbc);
+        JdbcTemplate jdbc = PgTestDb.fresh("expv");
+        PgObservabilityStore detail = new PgObservabilityStore(jdbc);
+        PgObsExperimentStore store = new PgObsExperimentStore(jdbc);
         Instant now = Instant.now();
         for (int i = 1; i <= 4; i++) {
             String variant = i <= 2 ? "a" : "b";

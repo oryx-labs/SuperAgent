@@ -66,19 +66,24 @@ RUN --mount=type=cache,target=/root/.m2 \
 FROM cli-base AS app
 
 USER root
-# MySQL 8.4 from Oracle's apt repository: the image carries its own database, so `docker run` alone is a working
-# install. It is started by the entrypoint on the first run (system tables, the database, its own account) and
-# listens on 127.0.0.1 only; an external database is used instead when SUPERAGENT_STORAGE_MYSQL_URL is set.
+# PostgreSQL 16 with pgvector and pg_bigm (the PGDG apt repository, plus a source build of pg_bigm): the image
+# carries its own database, so `docker run` alone is a working install. It is started by the entrypoint on the first
+# run (cluster, role, database, extensions) and listens on 127.0.0.1 only; an external database is used instead when
+# SUPERAGENT_STORAGE_PG_URL is set. The application role is not a superuser, so row-level security applies to it.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl \
- && mkdir -p /usr/share/keyrings \
- && curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2023 -o /usr/share/keyrings/mysql.gpg \
- && echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] http://repo.mysql.com/apt/debian/ bookworm mysql-8.4-lts" \
-      > /etc/apt/sources.list.d/mysql.list \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+ && install -d /usr/share/postgresql-common/pgdg \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+      -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+ && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list \
  && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d \
  && apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mysql-community-server \
- && rm -rf /var/lib/apt/lists/* /var/lib/mysql /var/log/mysql /etc/mysql \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      postgresql-16 postgresql-16-pgvector postgresql-server-dev-16 git build-essential \
+ && git clone --depth 1 https://github.com/pgbigm/pg_bigm.git /tmp/pg_bigm \
+ && make -C /tmp/pg_bigm USE_PGXS=1 && make -C /tmp/pg_bigm USE_PGXS=1 install \
+ && rm -rf /tmp/pg_bigm /var/lib/apt/lists/* /var/lib/postgresql /var/log/postgresql /etc/postgresql \
  && rm -f /usr/sbin/policy-rc.d
 USER superagent
 
@@ -94,7 +99,7 @@ COPY --chown=superagent:superagent --chmod=0755 docker/entrypoint.sh /app/bin/do
 ENV SERVER_PORT=18080 \
     JAVA_OPTS="-Xms512m -Xmx2g"
 # Agent workspaces, files, the Worker's credential, the private Node and the CLIs' own logins (their config under
-# $HOME) survive upgrades; so does the database's data and the generated password under /app/data/mysql*.
+# $HOME) survive upgrades; so does the database's data and the generated password under /app/data/pg*.
 VOLUME ["/app/data", "/app/logs", "/home/superagent"]
 EXPOSE 18080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

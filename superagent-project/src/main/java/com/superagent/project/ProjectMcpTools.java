@@ -3,7 +3,7 @@ package com.superagent.project;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.superagent.api.project.ProjectRequests;
-import com.superagent.core.project.ProjectMemory;
+import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.project.ProjectRepo;
 import com.superagent.runtime.mcp.McpGrants;
 import com.superagent.runtime.mcp.McpToolException;
@@ -81,9 +81,9 @@ public class ProjectMcpTools implements McpToolProvider {
             return McpToolResult.ok(switch (name) {
                 case "project_context_read" -> projects.readContext(grant.agentId(), grant.taskId(), strOrNull(args, "memory_id"));
                 case "project_memory_write" -> {
-                    ProjectMemory m = projects.writeMemoryAsAgent(grant.agentId(), grant.taskId(), grant.sessionId(), user,
+                    MemoryFact m = projects.writeMemoryAsAgent(grant.agentId(), grant.taskId(), grant.sessionId(), user,
                             strOrNull(args, "memory_id"), require(args, "title"), strOrNull(args, "content"));
-                    yield "已记进项目记忆「" + m.title() + "」（id: " + m.id() + "）。";
+                    yield "已记进项目记忆「" + m.category() + "」（id: " + m.id() + "）。";
                 }
                 case "project_update" -> update(grant, user, args);
                 default -> throw new McpToolException("Unknown tool: " + name);

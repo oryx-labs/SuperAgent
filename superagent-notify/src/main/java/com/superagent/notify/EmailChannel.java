@@ -61,7 +61,7 @@ public class EmailChannel implements NotifyChannel {
     @Override
     public void send(ChannelInstance channel, Notification n, String config, String target) throws Exception {
         Map<String, String> cfg = config == null || config.isBlank() ? Map.of() : JSON.readValue(config, CONFIG);
-        List<String> to = recipients(n, channel);
+        List<String> to = recipients(n, channel, target);
         if (to.isEmpty()) {
             throw new IllegalArgumentException("邮件渠道没有收件人：给收件人登记邮箱，或在渠道里填默认收件人");
         }
@@ -75,10 +75,17 @@ public class EmailChannel implements NotifyChannel {
         mailer.send(cfg, from.strip(), to, NotifyTemplate.headline(n), NotifyTemplate.text(n));
     }
 
-    private List<String> recipients(Notification n, ChannelInstance channel) {
+    /** The person the delivery is for (a route may name a department's manager), else the notification's, else the channel's. */
+    private List<String> recipients(Notification n, ChannelInstance channel, String target) {
         List<String> out = new ArrayList<>();
-        if (n.recipient() != null && !n.recipient().isBlank()) {
-            users.findById(n.recipient()).map(User::email).filter(e -> e != null && !e.isBlank()).ifPresent(out::add);
+        for (String person : new String[]{target, n.recipient()}) {
+            if (person == null || person.isBlank()) {
+                continue;
+            }
+            users.findById(person).map(User::email).filter(e -> e != null && !e.isBlank()).ifPresent(out::add);
+            if (!out.isEmpty()) {
+                break;
+            }
         }
         if (out.isEmpty() && channel.target() != null) {
             for (String part : channel.target().split(",")) {

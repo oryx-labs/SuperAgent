@@ -1205,9 +1205,9 @@ function renderProjectBrief(p, brief) {
 }
 
 function projectMemoryRow(m) {
-  const source = m.agentId
-    ? L("proj.memoryByAgent", { agent: m.agentName || m.agentId, name: m.createdByName || "" })
-      + (m.taskId ? " · " + L("proj.memoryInTask") : m.sessionId ? " · " + L("proj.memoryInChat") : "")
+  const source = m.sourceRef
+    ? L("proj.memoryFrom", { ref: m.sourceRef.startsWith("task:") ? L("proj.memoryInTask")
+        : m.sourceRef.startsWith("chat:") ? L("proj.memoryInChat") : m.sourceRef })
     : L("proj.memoryByPerson", { name: m.createdByName || "" });
   const actions = projArchived(projOpen) ? [] : [
     [L("common.edit"), () => editProjectMemory(m)],
@@ -1218,8 +1218,9 @@ function projectMemoryRow(m) {
 
 function editProjectMemory(m) {
   openProjectFields(L(m ? "proj.editMemory" : "proj.addMemoryTitle"), [
-    { key: "title", label: L("proj.memoryTitleField"), value: m && m.title, required: true, max: 120 },
-    { key: "content", label: L("proj.memoryContent"), value: m && m.content, area: true, ph: L("proj.memoryContentPh") },
+    { key: "title", label: L("proj.memoryTitleField"), value: m && m.title, required: true, max: 36 },
+    { key: "content", label: L("proj.memoryContent"), value: m && m.content, area: true, max: 500,
+      ph: L("proj.memoryContentPh") },
   ], body => api.saveProjectMemory(projOpen.id, m && m.id, body));
 }
 

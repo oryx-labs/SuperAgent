@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link SkillStore} onto MySQL. */
+/** Wires the JDBC {@link SkillStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class SkillStorageConfiguration {
 
     @Bean
-    SkillStore mysqlSkillStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlSkillStore(jdbc);
+    SkillStore pgSkillStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgSkillStore(jdbc);
     }
 }

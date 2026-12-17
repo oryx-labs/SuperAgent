@@ -13,5 +13,9 @@ public enum ChannelType {
     /** Mail through the company's SMTP server. */
     EMAIL,
     /** A tool on an MCP server the company already runs. */
-    MCP_TOOL
+    MCP_TOOL,
+    /** The company's Alertmanager: post to its v2 alerts API so it converges and escalates from there. */
+    ALERTMANAGER,
+    /** A channel written in code ({@link NotifyChannelPlugin}), named in the instance's configuration. */
+    PLUGIN
 }

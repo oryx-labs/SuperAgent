@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link CompanyStore} onto MySQL. */
+/** Wires the {@link CompanyStore} onto the shared PostgreSQL database (companies are a platform table). */
 @Configuration(proxyBeanMethods = false)
 public class CompanyStorageConfiguration {
 
     @Bean
-    CompanyStore mysqlCompanyStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new JdbcCompanyStore(jdbc, JdbcCompanyStore.MYSQL_DDL);
+    CompanyStore pgCompanyStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new JdbcCompanyStore(jdbc);
     }
 }

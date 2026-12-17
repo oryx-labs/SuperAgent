@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC {@link ApiKeyStore} onto MySQL. */
+/** Wires the JDBC {@link ApiKeyStore} onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class ApiKeyStorageConfiguration {
 
     @Bean
-    ApiKeyStore mysqlApiKeyStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlApiKeyStore(jdbc);
+    ApiKeyStore pgApiKeyStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgApiKeyStore(jdbc);
     }
 }

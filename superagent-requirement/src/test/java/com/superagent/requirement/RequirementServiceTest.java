@@ -20,13 +20,13 @@ import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.runtime.mcp.McpGrants;
-import com.superagent.storage.jdbc.MysqlRequirementStore;
-import com.superagent.storage.jdbc.MysqlRequirementTrailStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgRequirementStore;
+import com.superagent.storage.jdbc.PgRequirementTrailStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -53,9 +53,8 @@ class RequirementServiceTest {
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:req-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        MysqlRequirementStore store = new MysqlRequirementStore(jdbc);
+        jdbc = PgTestDb.fresh("req");
+        PgRequirementStore store = new PgRequirementStore(jdbc);
         TaskStore tasks = mock(TaskStore.class);
         when(tasks.findTask(anyString())).thenAnswer(i -> Optional.ofNullable(taskRows.get(i.<String>getArgument(0))));
         ChatStore runs = mock(ChatStore.class);
@@ -64,7 +63,7 @@ class RequirementServiceTest {
         when(items.items(org.mockito.ArgumentMatchers.any(), anyString())).thenReturn(List.of());
         users = mock(UserStore.class);
         service = new RequirementService(new RequirementSources(List.of(new BuiltinRequirementSource(store))), store,
-                new MysqlRequirementTrailStore(jdbc), tasks, runs, items, users, mock(AgentStore.class));
+                new PgRequirementTrailStore(jdbc), tasks, runs, items, users, mock(AgentStore.class));
     }
 
     @AfterEach
@@ -156,26 +155,6 @@ class RequirementServiceTest {
         assertThat(service.board("p1", "ada").cards()).isEmpty();
     }
 
-    @Test
-    void upgradingExistingTablesPreservesProjectNumbersAndTrail() {
-        write("p1", "旧需求", false, List.of("旧标签"));
-        service.link("t1", "p1", "#1", "ada");
-
-        jdbc.execute("ALTER TABLE requirement DROP COLUMN project_id");
-        for (String table : List.of("requirement", "requirement_task", "requirement_tag", "requirement_event")) {
-            jdbc.execute("ALTER TABLE " + table + " RENAME COLUMN scope_id TO project_id");
-        }
-
-        MysqlRequirementStore migrated = new MysqlRequirementStore(jdbc);
-        new MysqlRequirementStore(jdbc);
-        MysqlRequirementTrailStore trail = new MysqlRequirementTrailStore(jdbc);
-        new MysqlRequirementTrailStore(jdbc);
-        assertThat(migrated.find("p1", "#1")).hasValueSatisfying(r -> assertThat(r.projectId()).isEqualTo("p1"));
-        assertThat(write("p1", "迁移后的需求", false, List.of()).label()).isEqualTo("#2");
-        assertThat(trail.tasks("p1", "builtin:1")).containsExactly("t1");
-        assertThat(trail.tags("p1", "builtin:1")).hasSize(1);
-        assertThat(trail.events("p1", "builtin:1")).hasSize(2);
-    }
 
     @Test
     void aRequirementIsDoneThroughItsTasksAndOnlyMovesTheWayItMay() {
@@ -279,20 +258,6 @@ class RequirementServiceTest {
         assertThat(service.linksOf("t1")).containsExactlyInAnyOrder("|1", "p1|1");
     }
 
-    @Test
-    void aLinkFromBeforeTasksCouldServeSeveralRequirementsStillReads() {
-        jdbc.execute("DROP TABLE requirement_task");
-        jdbc.execute("CREATE TABLE requirement_task (company_id VARCHAR(64) NOT NULL, task_id VARCHAR(64) NOT NULL,"
-                + " scope_id VARCHAR(64) NOT NULL, req_ref VARCHAR(255) NOT NULL, created_at DATETIME(3) NOT NULL,"
-                + " PRIMARY KEY (company_id, task_id))");
-        jdbc.update("INSERT INTO requirement_task VALUES (?, ?, ?, ?, ?)", "acme", "t1", "p1", "builtin:1",
-                java.sql.Timestamp.from(Instant.now()));
-
-        MysqlRequirementTrailStore trail = new MysqlRequirementTrailStore(jdbc); // upgrades the key in place
-        assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1");
-        trail.linkTask("t1", "p1", "builtin:2");
-        assertThat(trail.requirementsOf("t1")).extracting(l -> l.ref()).containsExactly("builtin:1", "builtin:2");
-    }
 
     @Test
     void pagePrdIsSavedShownOnDetailAndMarkedOnTheBoard() {
@@ -352,14 +317,6 @@ class RequirementServiceTest {
                 .isInstanceOf(com.superagent.runtime.mcp.McpToolException.class).hasMessageContaining("64KB");
     }
 
-    @Test
-    void anOlderRowWithoutAPagePrdUpgradesToEmptyAndKeepsWorking() {
-        write("p1", "旧需求", false, List.of());
-        jdbc.execute("ALTER TABLE requirement DROP COLUMN page_prd");
-        MysqlRequirementStore upgraded = new MysqlRequirementStore(jdbc);
-        assertThat(upgraded.find("p1", "#1")).hasValueSatisfying(r -> assertThat(r.pagePrd()).isNull());
-        assertThat(upgraded.find("p1", "#1")).hasValueSatisfying(r -> assertThat(r.title()).isEqualTo("旧需求"));
-    }
 
     @Test
     void anotherCompanyDoesNotSeeTheLinks() {

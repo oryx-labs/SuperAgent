@@ -73,7 +73,11 @@ public class Transcriber {
         }
     }
 
-    public record Result(List<Segment> segments, double seconds, double usd) {
+    public record Result(List<Segment> segments, double seconds, double usd, boolean truncated) {
+
+        public Result(List<Segment> segments, double seconds, double usd) {
+            this(segments, seconds, usd, false);
+        }
 
         public String srt() {
             StringBuilder sb = new StringBuilder();
@@ -108,6 +112,8 @@ public class Transcriber {
     private java.util.function.Supplier<java.util.Optional<WorkspaceRef>> cutting = java.util.Optional::empty;
     private UsageRecorder usage; // null in tests
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases; // null / unmanaged: legacy OpenAI path
+    private MediaSettings mediaSettings; // null in tests: defaults apply
+    private com.superagent.platform.provider.SpeechProbes speechProbes; // null in tests: whisper-1
 
     @Autowired
     public Transcriber(CredentialService credentials, ObjectProvider<CliMachines> machines) {
@@ -147,6 +153,41 @@ public class Transcriber {
     @Autowired(required = false)
     void setModelRunLeases(com.superagent.core.gateway.ModelRunLeaseService modelRunLeases) {
         this.modelRunLeases = modelRunLeases;
+    }
+
+    @Autowired(required = false)
+    void setMediaSettings(MediaSettings mediaSettings) {
+        this.mediaSettings = mediaSettings;
+    }
+
+    @Autowired(required = false)
+    void setSpeechProbes(com.superagent.platform.provider.SpeechProbes speechProbes) {
+        this.speechProbes = speechProbes;
+    }
+
+    /**
+     * The cheapest model that last answered a probe and fits the job: timings need whisper-1; plain text may take the
+     * cheaper gpt-4o-mini-transcribe. Falls back to whisper-1 when nothing was probed.
+     */
+    public String pickModel(boolean timings) {
+        if (speechProbes != null) {
+            Optional<String> cheapest = speechProbes.available().stream()
+                    .filter(m -> USD_PER_MINUTE.containsKey(m.model()))
+                    .filter(m -> !timings || m.timed())
+                    .map(com.superagent.core.media.SpeechModel::model)
+                    .min(java.util.Comparator.comparingDouble(m -> USD_PER_MINUTE.get(m)));
+            if (cheapest.isPresent()) {
+                return cheapest.get();
+            }
+        }
+        return MODEL;
+    }
+
+    /** Longest audio one transcription accepts, from the company setting (default 60 minutes). */
+    private double maxSeconds() {
+        int minutes = mediaSettings == null ? MediaSettings.DEFAULTS.maxMinutes()
+                : mediaSettings.current().maxMinutes();
+        return minutes <= 0 ? 0 : minutes * 60.0;
     }
 
     /**
@@ -207,14 +248,30 @@ public class Transcriber {
                 pieces = ffmpeg.split(ws, file, scratch, PIECE_SECONDS);
             }
             int pieceSeconds = timed ? PIECE_SECONDS : UNTIMED_PIECE_SECONDS;
+            double limit = maxSeconds();
+            boolean truncated = false;
             List<Segment> all = new ArrayList<>();
             double offset = 0;
             double usd = 0;
             for (String piece : pieces) {
+                if (limit > 0 && offset >= limit) {
+                    truncated = true; // enough minutes for one transcription: the rest is not sent
+                    break;
+                }
                 Piece p = call(ws, piece, new Request(model, prompt, language));
                 double seconds = p.seconds() > 0 ? p.seconds() : pieces.size() > 1 ? pieceSeconds : 0;
                 for (Segment s : p.segments()) {
-                    all.add(new Segment(s.start() + offset, (timed ? s.end() : seconds) + offset, s.text()));
+                    double start = s.start() + offset;
+                    double end = (timed ? s.end() : seconds) + offset;
+                    if (limit > 0 && start >= limit) {
+                        truncated = true;
+                        continue;
+                    }
+                    if (limit > 0 && end > limit) {
+                        end = limit;
+                        truncated = true;
+                    }
+                    all.add(new Segment(start, end, s.text()));
                 }
                 offset += seconds;
                 double cost = seconds / 60 * USD_PER_MINUTE.get(model);
@@ -223,7 +280,7 @@ public class Transcriber {
                     usage.recordCost(paying, model, cost); // per piece: a later failure doesn't hide what was spent
                 }
             }
-            return new Result(all, offset, usd);
+            return new Result(all, offset, usd, truncated);
         } finally {
             if (scratch != null) {
                 Workspaces.files().delete(ws, scratch);
@@ -234,10 +291,22 @@ public class Transcriber {
     /**
      * A file of Files ({@code name}, {@code content}): sent to the API from here when it takes it as it is; otherwise
      * cut with ffmpeg on a Worker that has it, in the company's scratch there (the platform's own run, like a model
-     * check: no agent's workspace), which is removed afterwards.
+     * check: no agent's workspace), which is removed afterwards. The cheapest model that answers is used: a plain
+     * transcript does not need timings, so it may take the cheaper model.
      */
     public Result transcribeStored(String name, java.io.InputStream content, String language, UsageContext paying)
             throws IOException {
+        return transcribeStored(name, content, language, paying, false);
+    }
+
+    /** {@code timings}: whether timecodes are needed (SRT); without them the cheapest available model is used. */
+    public Result transcribeStored(String name, java.io.InputStream content, String language, UsageContext paying,
+                                   boolean timings) throws IOException {
+        return transcribeStored(name, content, language, paying, pickModel(timings));
+    }
+
+    Result transcribeStored(String name, java.io.InputStream content, String language, UsageContext paying,
+                            String model) throws IOException {
         Path dir = Files.createTempDirectory("superagent-transcribe-");
         String fileName = name == null || Path.of(name).getFileName() == null ? "media" : Path.of(name).getFileName().toString();
         Path local = dir.resolve(fileName);
@@ -248,7 +317,7 @@ public class Transcriber {
             java.util.Optional<WorkspaceRef> scratch = Files.size(local) <= MAX_BYTES && ACCEPTED.contains(extension(local))
                     ? java.util.Optional.empty() : cutting.get();
             if (scratch.isEmpty()) {
-                return transcribe(MODEL, local, null, language, paying); // as it is, or the reason it can't be
+                return transcribe(model, local, null, language, paying); // as it is, or the reason it can't be
             }
             String sub = ".transcribe-" + java.util.UUID.randomUUID();
             try {
@@ -256,7 +325,7 @@ public class Transcriber {
                 try (java.io.InputStream in = Files.newInputStream(local)) {
                     placed = Workspaces.files().place(scratch.get(), sub, fileName, in);
                 }
-                return transcribe(MODEL, scratch.get(), placed, null, language, paying);
+                return transcribe(model, scratch.get(), placed, null, language, paying);
             } finally {
                 Workspaces.files().delete(scratch.get(), sub);
             }

@@ -8,26 +8,23 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Round-trips automations and their run history through H2 in MySQL mode. */
+/** Round-trips automations and their run history on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class AutomationStoreTest {
 
-    private static JdbcTemplate h2() {
-        DriverManagerDataSource ds = new DriverManagerDataSource(
-                "jdbc:h2:mem:automation-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
-        return new JdbcTemplate(ds);
+    private static JdbcTemplate db() {
+        return PgTestDb.fresh("automation");
     }
 
     @Test
     void savesUpsertsDeletesAndKeepsRunsNewestFirst() {
-        MysqlAutomationStore store = new MysqlAutomationStore(h2()); // constructor creates the tables
+        PgAutomationStore store = new PgAutomationStore(db());
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         Automation a = new Automation("a1", "Daily digest", "Summarize yesterday's news", AutomationType.RECURRING,
                 "0 9 * * 1-5", null, "Asia/Shanghai", null, OverlapPolicy.SKIP, true, "chat", "alice", null,
@@ -55,7 +52,7 @@ class AutomationStoreTest {
 
     @Test
     void automationsAndRunsArePerCompany() {
-        MysqlAutomationStore store = new MysqlAutomationStore(h2());
+        PgAutomationStore store = new PgAutomationStore(db());
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         Automation a = new Automation("a1", "Ours", "p", AutomationType.ONCE, null, now, "UTC", null, OverlapPolicy.SKIP,
                 true, "chat", "alice", null, now, null, null, now, now);

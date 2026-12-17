@@ -5,7 +5,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -16,8 +15,7 @@ class FileFolderStoreTest {
 
     @Test
     void keepsFoldersPerPersonAndAPlacementPerPersonAndFile() {
-        MysqlFileFolderStore store = new MysqlFileFolderStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:folder-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgFileFolderStore store = new PgFileFolderStore(PgTestDb.fresh("folder"));
         Instant t = Instant.parse("2026-11-07T10:00:00Z");
         FileFolder top = new FileFolder("a", "ada", "项目", null, false, t, t);
         store.save(top);

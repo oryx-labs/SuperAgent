@@ -58,7 +58,7 @@ class LongSessionTest {
     private final AgentLogService runLog = mock(AgentLogService.class);
     private boolean modelChanged;
 
-    private final AgentMemoryService memory = new AgentMemoryService(null, store, null, null, null, List.of(),
+    private final AgentMemoryService memory = new AgentMemoryService(null, store, null, null, null, null, null, null, List.of(),
             10, 2, 30, 3, "Asia/Shanghai", 10, 60000, runLog) {
         @Override public String lastModel(String agentId) { return "opus"; }
         @Override public boolean modelChanged(String agentId, String model) { return modelChanged; }

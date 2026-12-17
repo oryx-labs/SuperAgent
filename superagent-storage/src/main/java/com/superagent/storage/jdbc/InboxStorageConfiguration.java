@@ -5,27 +5,27 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the inbox stores (one bean implementing all three store interfaces) onto MySQL. */
+/** Wires the inbox stores (one bean implementing all three store interfaces) onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class InboxStorageConfiguration {
 
     @Bean
-    MysqlInboxStore mysqlInboxStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlInboxStore(jdbc);
+    PgInboxStore pgInboxStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgInboxStore(jdbc);
     }
 
     @Bean
-    MysqlEventClusterStore mysqlEventClusterStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlEventClusterStore(jdbc);
+    PgEventClusterStore pgEventClusterStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgEventClusterStore(jdbc);
     }
 
     @Bean
-    MysqlEventDecisionStore mysqlEventDecisionStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlEventDecisionStore(jdbc);
+    PgEventDecisionStore pgEventDecisionStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgEventDecisionStore(jdbc);
     }
 
     @Bean
-    MysqlEventLinkStore mysqlEventLinkStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlEventLinkStore(jdbc);
+    PgEventLinkStore pgEventLinkStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgEventLinkStore(jdbc);
     }
 }

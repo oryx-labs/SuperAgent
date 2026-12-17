@@ -27,6 +27,9 @@ public class ObsSettingsService {
     static final String OTLP_HEADERS = "obs.otlp.headers";
     static final String DETAIL_DAYS = "obs.retention.detail-days";
     static final String ROLLUP_DAYS = "obs.retention.rollup-days";
+    static final String STORAGE_PRICE = "obs.cost.storage-gb-month-usd";
+    static final String EXTERNAL_PRICE = "obs.cost.external-call-usd";
+    static final String QUALITY_DROP = "obs.alert.quality-drop";
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<Map<String, String>> HEADERS = new TypeReference<>() { };
@@ -50,7 +53,8 @@ public class ObsSettingsService {
         return new ObsCompanySettings(dbl(all.get(COST)), dbl(all.get(COST_RISE)), dbl(all.get(TASK_COST)),
                 dbl(all.get(FAILURE)), integer(all.get(MIN_TRACES)),
                 dbl(all.get(LATENCY)), dbl(all.get(PROVIDER)), Boolean.parseBoolean(all.get(OTLP_ENABLED)), all.get(OTLP_ENDPOINT), headers(all.get(OTLP_HEADERS)),
-                integer(all.get(DETAIL_DAYS)), integer(all.get(ROLLUP_DAYS)));
+                integer(all.get(DETAIL_DAYS)), integer(all.get(ROLLUP_DAYS)), dbl(all.get(STORAGE_PRICE)),
+                dbl(all.get(EXTERNAL_PRICE)), dbl(all.get(QUALITY_DROP)));
     }
 
     /**
@@ -75,6 +79,9 @@ public class ObsSettingsService {
         }
         settings.put(DETAIL_DAYS, String.valueOf(next.detailRetentionDays()));
         settings.put(ROLLUP_DAYS, String.valueOf(next.rollupRetentionDays()));
+        settings.put(STORAGE_PRICE, String.valueOf(next.costStorageGbMonthUsd()));
+        settings.put(EXTERNAL_PRICE, String.valueOf(next.costExternalCallUsd()));
+        settings.put(QUALITY_DROP, String.valueOf(next.alertQualityDrop()));
         if (audit != null) {
             audit.record(actor, "observability.settings", "observability", null, null,
                     "otlp " + (next.pushes() ? "on" : "off") + ", detail " + next.detailRetentionDays() + "d");

@@ -10,37 +10,37 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC project stores (projects, items, context, shared folders) onto MySQL. */
+/** Wires the JDBC project stores (projects, items, context, shared folders) onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class ProjectStorageConfiguration {
 
     @Bean
-    ProjectStore mysqlProjectStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlProjectStore(jdbc);
+    ProjectStore pgProjectStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectStore(jdbc);
     }
 
     @Bean
-    ProjectItemStore mysqlProjectItemStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlProjectItemStore(jdbc);
+    ProjectItemStore pgProjectItemStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectItemStore(jdbc);
     }
 
     @Bean
-    ProjectContextStore mysqlProjectContextStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlProjectContextStore(jdbc);
+    ProjectContextStore pgProjectContextStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectContextStore(jdbc);
     }
 
     @Bean
-    com.superagent.core.project.ProjectRepoPathStore mysqlProjectRepoPathStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
+    com.superagent.core.project.ProjectRepoPathStore pgProjectRepoPathStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new JdbcProjectRepoPathStore(jdbc);
     }
 
     @Bean
-    ProjectFolderStore mysqlProjectFolderStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlProjectFolderStore(jdbc);
+    ProjectFolderStore pgProjectFolderStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectFolderStore(jdbc);
     }
 
     @Bean
-    ProjectDepartmentStore mysqlProjectDepartmentStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlProjectDepartmentStore(jdbc);
+    ProjectDepartmentStore pgProjectDepartmentStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectDepartmentStore(jdbc);
     }
 }

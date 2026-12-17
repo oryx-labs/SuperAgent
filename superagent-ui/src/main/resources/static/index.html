@@ -523,6 +523,7 @@
               <button type="button" class="model-tab" data-tab="subtasks" id="taskSubtasksTab" hidden>Subtasks</button>
               <button type="button" class="model-tab" data-tab="usage" data-i18n="tasks.tabUsage">Cost</button>
               <button type="button" class="model-tab" data-tab="timing" data-i18n="tm.tab">Time</button>
+              <button type="button" class="model-tab" data-tab="memory" id="taskMemoryTab" hidden data-i18n="tasks.tabMemory">Memory</button>
               <button type="button" class="model-tab" data-tab="xray" data-i18n="obs.xrayTab">X-ray</button>
               <button type="button" class="model-tab" data-tab="session" data-i18n="tasks.tabSession">Session</button>
             </div>
@@ -555,6 +556,9 @@
             </div>
             <div class="task-pane" data-pane-tab="timing" hidden>
               <div class="tm-task" id="taskTiming"></div>
+            </div>
+            <div class="task-pane" data-pane-tab="memory" hidden>
+              <div class="task-memory" id="taskMemory"></div>
             </div>
             <div class="task-pane" data-pane-tab="xray" hidden>
               <div class="obs-xray" id="taskXray"></div>
@@ -1131,6 +1135,7 @@
             </div>
           </div>
           <p class="mp-cli-warning" id="mpCliWarning" hidden></p>
+          <div id="mtPriceChanges" class="table-wrap" hidden></div>
           <div class="mt-bulk" id="mtBulk" hidden>
             <span class="mt-bulk__count" id="mtBulkCount"></span>
             <button type="button" class="btn btn--sm" data-bulk="enable" data-i18n="mp.bulkEnable">Turn on</button>
@@ -1410,6 +1415,67 @@
           </tr></thead>
           <tbody id="kbaRows"></tbody>
         </table>
+
+        <section class="settings-card" id="kbaEmbedding">
+          <h3 class="settings-card__title" data-i18n="kb2.embTitle">Vector search (embedding)</h3>
+          <p class="admin__sub" data-i18n="kb2.embSub">The built-in base is searched by text; with an embedding model here, results also come from meaning and the two are merged. The company pays for indexing, not a person.</p>
+          <p class="kn-hit__meta" id="kbaEmbStatus"></p>
+          <label class="field"><span data-i18n="kb2.embUrl">Endpoint (OpenAI-compatible)</span>
+            <input type="url" id="kbaEmbUrl" placeholder="https://api.openai.com/v1" /></label>
+          <label class="field"><span data-i18n="kb2.embModel">Model</span>
+            <input type="text" id="kbaEmbModel" placeholder="text-embedding-3-small" /></label>
+          <label class="field"><span data-i18n="kb2.embDim">Dimension</span>
+            <input type="number" id="kbaEmbDim" min="1" max="8192" /></label>
+          <label class="field"><span data-i18n="kb2.embKey">API key</span>
+            <input type="password" id="kbaEmbKey" autocomplete="off" /></label>
+          <p class="kn-hit__meta" data-i18n="kb2.embKeyKept">Leave empty to keep the saved key</p>
+          <p class="kn-hit__meta" id="kbaTextIndex"></p>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--primary" id="kbaEmbSave" data-i18n="kb2.embSave">Save</button>
+          </div>
+        </section>
+
+        <!-- Search limits: when vectors are paid for, and the caps on hits, snippet length and searches per round. -->
+        <section class="settings-card" id="kbaLimits">
+          <h3 class="settings-card__title" data-i18n="kb2.limTitle">Search limits</h3>
+          <p class="admin__sub" data-i18n="kb2.limSub">Keyword first: with “only when text falls short”, the query embedding is not paid for when the keyword search already fills the hits asked for.</p>
+          <label class="field"><span data-i18n="kb2.limVector">Vectors</span>
+            <select id="kbaLimVector">
+              <option value="auto" data-i18n="kb2.limVectorAuto">Only when text falls short (default)</option>
+              <option value="always" data-i18n="kb2.limVectorAlways">Always (merge text and vectors)</option>
+              <option value="off" data-i18n="kb2.limVectorOff">Off (keyword only)</option>
+            </select></label>
+          <label class="field"><span data-i18n="kb2.limMaxHits">Most hits per search (1–50)</span>
+            <input type="number" id="kbaLimMaxHits" min="1" max="50" /></label>
+          <label class="field"><span data-i18n="kb2.limSnippet">Longest snippet in characters (80–4000)</span>
+            <input type="number" id="kbaLimSnippet" min="80" max="4000" /></label>
+          <label class="field"><span data-i18n="kb2.limPerRound">Most searches per agent round (1–100)</span>
+            <input type="number" id="kbaLimPerRound" min="1" max="100" /></label>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--primary" id="kbaLimSave" data-i18n="kb2.limSave">Save</button>
+          </div>
+        </section>
+
+        <!-- External document spaces pulled into the built-in base: incremental, backing off, only the chosen spaces. -->
+        <section class="settings-card" id="kbaDocSync">
+          <h3 class="settings-card__title" data-i18n="kb2.syncTitle">External document sync</h3>
+          <p class="admin__sub" data-i18n="kb2.syncSub">Pull selected document spaces into the built-in base so searches answer locally instead of asking the platform each time. Incremental by edit time, backs off on failures, and only the chosen spaces are read.</p>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--sm" id="kbaSyncLoad" data-i18n="kb2.syncLoad">Load spaces</button>
+            <button type="button" class="btn btn--primary btn--sm" id="kbaSyncSave" data-i18n="kb2.syncSave">Save selection</button>
+            <button type="button" class="btn btn--sm" id="kbaSyncRun" data-i18n="kb2.syncRun">Sync now</button>
+          </div>
+          <div class="kn-retrieval" id="kbaSyncSpaces"></div>
+          <div class="kn-retrieval" id="kbaSyncTargets"></div>
+        </section>
+
+        <!-- Searches beside what their embeddings cost, by day: a search that costs nothing because it finds
+             nothing is not a saving, so the two are read in the same row. -->
+        <section class="settings-card" id="kbaRetrieval">
+          <h3 class="settings-card__title" data-i18n="kb2.retTitle">Search cost and recall</h3>
+          <p class="admin__sub" data-i18n="kb2.retSub">A search that costs little because it never finds anything is not a saving: searches, how many found something, and what the query embeddings cost, by day.</p>
+          <div class="kn-retrieval" id="kbaRetrievalBox"></div>
+        </section>
       </div>
     </section>
 
@@ -1756,7 +1822,13 @@
         </div>
         <div class="obs-panel" data-obs-panel="models" hidden><div id="obsModels" class="table-wrap"></div>
           <h3 class="obs-subtitle" data-i18n="obs.routing">How tasks got their model</h3>
-          <div id="obsRouting" class="table-wrap"></div></div>
+          <div id="obsRouting" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.flows">By kind of work × how the model was chosen</h3>
+          <div id="obsFlows" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.baseline">Baseline to calibrate defaults against</h3>
+          <p class="obs-muted" data-i18n="obs.baselineHint">What the range's runs show per kind of work, and what that suggests. Nothing is changed here: the tier boundaries and the review budget are yours to set.</p>
+          <div id="obsBaseline" class="table-wrap"></div>
+          <div id="obsReview" class="table-wrap"></div></div>
         <div class="obs-panel" data-obs-panel="quality" hidden><div id="obsQuality" class="table-wrap"></div>
           <h3 class="obs-subtitle" data-i18n="obs.qualityBy">By kind of work and model</h3>
           <div id="obsQualityBreakdown" class="table-wrap"></div></div>
@@ -1770,9 +1842,19 @@
             <button type="button" class="btn btn--sm btn--primary" id="obsExpSave" data-i18n="obs.exp.save">Save</button>
           </div>
           <div id="obsExperiments" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.exp.verdicts">What the cohorts say</h3>
+          <p class="obs-muted" data-i18n="obs.exp.verdictsHint">Each variant needs at least 10 runs. A cheaper variant that fails more is a quality risk, not a win. Ending an experiment only turns it off; pick the winner as the default model in the model settings.</p>
+          <div id="obsExpVerdicts" class="table-wrap"></div>
         </div>
         <div class="obs-panel" data-obs-panel="costs" hidden>
           <div id="obsCostInsights" class="obs-grid"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.pools">Model cost by pool</h3>
+          <div id="obsPools" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.resources">Storage and outside calls (estimated)</h3>
+          <div id="obsResources" class="table-wrap"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.cache">Prompt cache</h3>
+          <p class="obs-muted" data-i18n="obs.cacheHint">Tokens read from the cache, written to it and sent as plain input, per model. Much writing with little reading means the prefix keeps changing or the calls are spaced past the cache's lifetime.</p>
+          <div id="obsCache" class="table-wrap"></div>
           <div id="obsCosts" class="table-wrap"></div>
           <h3 class="obs-subtitle" data-i18n="obs.anomalies">Tasks that cost far more than usual</h3>
           <div id="obsAnomalies" class="table-wrap"></div>
@@ -1789,6 +1871,7 @@
               <label class="field"><span data-i18n="obs.set.minTraces">At least runs</span><input id="obsSetMin" type="number" min="1" step="1" /></label>
               <label class="field"><span data-i18n="obs.set.latency">p95 slower than × the week before</span><input id="obsSetLatency" type="number" min="0" step="0.1" /></label>
               <label class="field"><span data-i18n="obs.set.provider">Provider failures above % (1h)</span><input id="obsSetProvider" type="number" min="0" max="100" step="1" /></label>
+              <label class="field"><span data-i18n="obs.set.qualityDrop">Success rate down by points, while cost moved</span><input id="obsSetQualityDrop" type="number" min="0" max="100" step="1" /></label>
             </div>
             <h3 class="obs-subtitle" data-i18n="obs.set.slo">SLO</h3>
             <div class="obs-exp-form">
@@ -1807,6 +1890,12 @@
             <label class="field"><span data-i18n="obs.set.headers">Request headers (one "Name: value" per line; blank keeps the saved ones)</span><textarea id="obsSetHeaders" rows="3"></textarea></label>
             <p class="obs-muted" id="obsSetHeaderNames"></p>
             <label class="obs-exp-enabled"><input id="obsSetClearHeaders" type="checkbox" /> <span data-i18n="obs.set.clearHeaders">Clear the saved headers</span></label>
+            <h3 class="obs-subtitle" data-i18n="obs.set.prices">Resource prices</h3>
+            <p class="obs-muted" data-i18n="obs.set.pricesHint">Estimates from what the platform measures—bytes stored and calls to outside services—at the unit prices you set here. 0 leaves that resource unpriced.</p>
+            <div class="obs-exp-form">
+              <label class="field"><span data-i18n="obs.set.storagePrice">Storage, $ per GB-month</span><input id="obsSetStoragePrice" type="number" min="0" step="0.0001" /></label>
+              <label class="field"><span data-i18n="obs.set.externalPrice">Outside call, $ each</span><input id="obsSetExternalPrice" type="number" min="0" step="0.000001" /></label>
+            </div>
             <h3 class="obs-subtitle" data-i18n="obs.set.retention">Retention</h3>
             <div class="obs-exp-form">
               <label class="field"><span data-i18n="obs.set.detailDays">Detail (days)</span><input id="obsSetDetail" type="number" min="1" max="365" /></label>
@@ -1834,6 +1923,7 @@
       <!-- One form, split by kind into tabs; Save keeps every tab's values. -->
       <div class="model-tabs page-tabs settings-tabs" id="settingsTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-settings-tab="company" data-i18n="settings.tabCompany">Company</button>
+        <button type="button" class="model-tab" data-settings-tab="memory" data-i18n="settings.tabMemory">Company memory</button>
         <button type="button" class="model-tab" data-settings-tab="quota" data-i18n="quota.tab">Quota</button>
         <button type="button" class="model-tab" data-settings-tab="models" data-i18n="settings.tabModels">Models</button>
         <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
@@ -1890,6 +1980,31 @@
               <dl class="suite-panel__fields" id="sfStatusList"></dl>
             </section>
           </div>
+          <div class="settings-panel" data-settings-panel="memory" hidden>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="cmem.title">Company memory</h3>
+              <p class="admin__sub" data-i18n="cmem.sub">What every agent of the company is told at the start of each new conversation: conventions, terms, standing decisions. Only administrators change it; every member's agents read it.</p>
+              <p class="kn-hit__meta" id="cmemMeta"></p>
+              <section class="cmem-insights" id="cmemInsights" hidden>
+                <h4 class="mem-cat__title" data-i18n="cmem.insightsTitle">Across agents and projects</h4>
+                <p class="admin__sub" data-i18n="cmem.insightsSub">Facts several agents or projects learned on their own. Adopting one makes it company memory, for every agent.</p>
+                <ul class="task-memory__list" id="cmemInsightList"></ul>
+              </section>
+              <div class="mem-facts" id="cmemFacts"></div>
+              <form class="mem-form" id="cmemForm" hidden>
+                <input id="cmemCategory" maxlength="36" data-i18n-ph="cmem.categoryPh" />
+                <textarea id="cmemText" rows="3" maxlength="500" data-i18n-ph="cmem.factPh"></textarea>
+                <div class="modal__actions">
+                  <span class="mem-form__spacer"></span>
+                  <button type="button" class="btn" id="cmemCancel" data-i18n="common.cancel">Cancel</button>
+                  <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+                </div>
+              </form>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
+              </div>
+            </section>
+          </div>
           <div class="settings-panel" data-settings-panel="quota" hidden>
             <section class="settings-card">
               <h3 class="settings-card__title" data-i18n="quota.settingsTitle">Monthly quota</h3>
@@ -1939,6 +2054,15 @@
                 </div>
               </div>
             </section>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="settings.sectionSpeech">Voice transcription</h3>
+              <label class="check-field"><input type="checkbox" id="sfMediaAuto" /><span class="field__label"><span data-i18n="settings.mediaAuto">Transcribe incoming channel voice messages automatically</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaAutoHint">Off by default: transcribe on demand (an agent calls audio_transcribe). On: every audio attachment is transcribed when it arrives, which costs per minute.</span></span></span></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.mediaMaxMinutes">Longest audio per transcription (minutes, 1–600)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaMaxMinutesHint">Longer audio is cut at this many minutes and reported as truncated. Plain transcripts pick the cheapest working model; subtitles (timings) need whisper-1.</span></span></span>
+                <input type="number" id="sfMediaMaxMinutes" min="1" max="600" /></label>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--sm" id="sfMediaSave" data-i18n="settings.mediaSave">Save voice settings</button>
+              </div>
+            </section>
           </div>
           <div class="settings-panel" data-settings-panel="tasks" hidden>
             <!-- Each plugin's own settings (coding, complex tasks, …), drawn from what it declares. -->
@@ -1975,6 +2099,32 @@
                 <input id="sfInboxAutoTaskKeywords" /></label>
               <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskMax">At most this many task proposals a day</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskMaxHint">One proposal per conversation, and no more than this many per person per day, so a busy group cannot flood the to-do page.</span></span></span>
                 <input id="sfInboxAutoTaskMax" type="number" min="1" max="50" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskProjectMax">At most this many task proposals a day per project</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskProjectMaxHint">Project conversations only ever get proposals, never a task started directly; this caps how many proposals one project can make a day.</span></span></span>
+                <input id="sfInboxAutoTaskProjectMax" type="number" min="1" max="50" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxImportantPeople">Important people (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxImportantPeopleHint">Their messages are at least important even when you are not mentioned by name.</span></span></span>
+                <input id="sfInboxImportantPeople" /></label>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxUrgentWords">Urgent words (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUrgentWordsHint">A message containing one of these words is urgent. Leave it empty for the built-in list.</span></span></span>
+                <input id="sfInboxUrgentWords" /></label>
+              <div class="field-row nf-form">
+                <label class="field"><span class="field__label"><span data-i18n="settings.inboxDndStart">Do not disturb from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDndHint">Notifications inside the window are deferred to its end, not dropped. Leave both empty for none.</span></span></span>
+                  <input id="sfInboxDndStart" type="time" step="60" /></label>
+                <label class="field"><span data-i18n="settings.inboxDndEnd">until</span>
+                  <input id="sfInboxDndEnd" type="time" step="60" /></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.inboxNotifyPerHour">Notifications per person per hour</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxNotifyPerHourHint">Beyond this many pushes an hour the rest are held, so one noisy group cannot flood everyone. 0 means no cap.</span></span></span>
+                  <input id="sfInboxNotifyPerHour" type="number" min="0" max="500" /></label>
+              </div>
+              <label class="field"><span class="field__label"><span data-i18n="settings.inboxActionThreshold">Act only above this confidence (0–1)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxActionThresholdHint">A model decision below this confidence falls back to the priority floor instead of acting. 0 means no threshold.</span></span></span>
+                <input id="sfInboxActionThreshold" type="number" min="0" max="1" step="0.05" /></label>
+              <label class="check-field"><input type="checkbox" id="sfInboxModelDecide" /><span class="field__label"><span data-i18n="settings.inboxModelDecide">Let a model decide the messages the rules leave open</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideHint">When the rules are not sure, a cheap model picks notify / record / to-do / ignore, with a reason. It spends tokens, so it is off by default and capped per day.</span></span></span></label>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="settings.inboxModelDecideMax">Model decisions per day</span>
+                  <input id="sfInboxModelDecideMax" type="number" min="0" max="10000" /></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.inboxModelDecideModel">Model for these decisions</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideModelHint">Leave it empty to use the company's default model; a cheap model is usually enough.</span></span></span>
+                  <input id="sfInboxModelDecideModel" placeholder="deepseek-chat" /></label>
+              </div>
+              <label class="check-field"><input type="checkbox" id="sfInboxSemanticMerge" /><span class="field__label"><span data-i18n="settings.inboxSemanticMerge">Merge messages about the same named thing across conversations</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxSemanticMergeHint">A message in a new group that names the same thing — a quoted name, an @person, an English name or an identifier — joins the recent cluster about it, instead of starting another. A wrong merge can be split by hand.</span></span></span></label>
+              <label class="field"><span data-i18n="settings.inboxMergeWindowDays">Look back this many days when merging</span>
+                <input id="sfInboxMergeWindowDays" type="number" min="1" max="90" /></label>
               <div class="settings-suggest" id="sfInboxSuggestions" hidden>
                 <div class="settings-suggest__title" data-i18n="settings.inboxSuggestions">Suggestions from what people mark as noise</div>
                 <ul class="settings-suggest__list" id="sfInboxSuggestionList"></ul>
@@ -2003,6 +2153,7 @@
                     <option value="sms" data-i18n="nf.typeSms">SMS</option>
                     <option value="email" data-i18n="nf.typeEmail">Email</option>
                     <option value="mcp_tool" data-i18n="nf.typeMcp">MCP tool</option>
+                    <option value="alertmanager" data-i18n="nf.typeAlertmanager">Alertmanager</option>
                   </select></label>
                 <label class="field"><span data-i18n="nf.name">Name</span>
                   <input id="nfChannelName" maxlength="100" data-i18n-ph="nf.namePh" placeholder="Ops alerts" /></label>
@@ -2080,9 +2231,21 @@
                 <label class="field"><span data-i18n="nf.repeat">Repeat (minutes)</span><input id="nfRouteRepeat" type="number" min="0" value="0" /></label>
                 <label class="field"><span data-i18n="nf.labels">Labels</span><input id="nfRouteLabels" placeholder="env=prod, channel=feishu" /></label>
                 <label class="field"><span data-i18n="nf.group">Aggregate (minutes)</span><input id="nfRouteGroup" type="number" min="0" value="0" /></label>
+                <label class="field"><span data-i18n="nf.recipients">Recipients</span><input id="nfRouteRecipients" maxlength="500" data-i18n-ph="nf.recipientsPh" placeholder="ADMIN / OWNER / DEPT:dept-id / USER:user-id" /></label>
               </div>
               <div class="field"><span data-i18n="nf.channels">Channels</span><div id="nfRouteChannels" class="nf-checks"></div></div>
               <button type="button" class="btn btn--sm btn--primary" id="nfRouteAdd" data-i18n="common.add">Add</button>
+            </section>
+
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="nf.inboundTitle">Inbound alerts</h3>
+              <p class="field-hint" data-i18n="nf.inboundHint">Where your monitoring system pushes alerts: give Alertmanager or any sender this address. The token names the company; it is shown once, when it is created.</p>
+              <div id="nfInboundTokens"></div>
+              <div class="field-row nf-form">
+                <label class="field"><span data-i18n="nf.name">Name</span><input id="nfInboundName" maxlength="128" placeholder="Alertmanager" /></label>
+                <button type="button" class="btn btn--sm btn--primary" id="nfInboundAdd" data-i18n="common.add">Add</button>
+              </div>
+              <p class="nf-inbound-secret" id="nfInboundSecret" hidden></p>
             </section>
 
             <section class="settings-card">
@@ -3025,17 +3188,17 @@
         <h3 class="drawer__title" id="memTitle">Memory</h3>
         <span class="kb__actions">
           <button class="btn btn--sm" id="memDistill" type="button" data-i18n="mem.distill">Update now</button>
-          <button class="btn btn--sm" id="memEdit" type="button" data-i18n="common.edit">Edit</button>
+          <button class="btn btn--sm" id="memAdd" type="button" data-i18n="mem.add">Add a fact</button>
         </span>
       </div>
       <div class="drawer__body">
         <p class="mem-meta" id="memMeta"></p>
-        <div class="markdown mem-view" id="memView"></div>
+        <div class="mem-facts" id="memView"></div>
         <form class="mem-form" id="memForm" hidden>
-          <textarea id="memText" rows="20" data-i18n-ph="mem.placeholder"></textarea>
+          <input id="memCategory" maxlength="36" data-i18n-ph="mem.categoryPh">
+          <textarea id="memText" rows="4" maxlength="500" data-i18n-ph="mem.factPh"></textarea>
           <p class="field-hint" data-i18n="mem.editHint">The agent reads this at the start of every new conversation. Keep only what will still matter.</p>
           <div class="modal__actions">
-            <button type="button" class="btn link-btn--danger" id="memClear" data-i18n="mem.clear">Clear memory</button>
             <span class="mem-form__spacer"></span>
             <button type="button" class="btn" id="memCancel" data-i18n="common.cancel">Cancel</button>
             <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>

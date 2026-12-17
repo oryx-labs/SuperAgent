@@ -3,40 +3,30 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.task.TaskTagStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** JDBC task tags on MySQL: one row per task holding its tags, newline-separated (a tag never contains one). */
+/** A task's tags ({@code task_tag}), newline-separated in one row (a tag never contains a newline). */
 public class JdbcTaskTagStore implements TaskTagStore {
 
-    static final String MYSQL_DDL = """
-            CREATE TABLE IF NOT EXISTS task_tag (
-              company_id VARCHAR(64) NOT NULL,
-              task_id    VARCHAR(64) NOT NULL,
-              tags       TEXT        NOT NULL,
-              updated_at DATETIME(3) NOT NULL,
-              PRIMARY KEY (company_id, task_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """;
 
 
     private final JdbcTemplate jdbc;
 
-    public JdbcTaskTagStore(JdbcTemplate jdbc, String ddl) {
+    public JdbcTaskTagStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        TenantSchema.create(jdbc, ddl);
     }
 
     @Override
     public void set(String taskId, List<String> tags) {
         String joined = String.join("\n", tags);
-        Timestamp now = Timestamp.from(Instant.now());
-        jdbc.update("REPLACE INTO task_tag (company_id, task_id, tags, updated_at) VALUES (?, ?, ?, ?)",
-                TenantSchema.company(), taskId, joined, now);
+        jdbc.update("""
+                INSERT INTO task_tag (company_id, task_id, tags, updated_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (company_id, task_id) DO UPDATE SET tags = EXCLUDED.tags, updated_at = EXCLUDED.updated_at
+                """, TenantSchema.company(), taskId, joined, PgTime.ts(Instant.now()));
     }
 
     @Override

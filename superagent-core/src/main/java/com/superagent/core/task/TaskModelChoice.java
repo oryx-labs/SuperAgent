@@ -18,7 +18,14 @@ import java.time.Instant;
  * @param reasoning  why this one, in words
  */
 public record TaskModelChoice(String taskId, int seq, String by, String difficulty, String tier, String model,
-                              String cli, String judge, String candidates, String reasoning, Instant createdAt) {
+                              String cli, String judge, String candidates, String reasoning, Instant createdAt,
+                              /** The rule set and tier boundaries it was chosen under; null when nobody recorded one. */
+                              String rulesVersion) {
+
+    public TaskModelChoice(String taskId, int seq, String by, String difficulty, String tier, String model,
+                           String cli, String judge, String candidates, String reasoning, Instant createdAt) {
+        this(taskId, seq, by, difficulty, tier, model, cli, judge, candidates, reasoning, createdAt, null);
+    }
 
     public static final String BY_JUDGE = "judge";
     public static final String BY_USER = "user";
@@ -37,6 +44,12 @@ public record TaskModelChoice(String taskId, int seq, String by, String difficul
     }
 
     public TaskModelChoice withSeq(int n) {
-        return new TaskModelChoice(taskId, n, by, difficulty, tier, model, cli, judge, candidates, reasoning, createdAt);
+        return new TaskModelChoice(taskId, n, by, difficulty, tier, model, cli, judge, candidates, reasoning, createdAt,
+                rulesVersion);
+    }
+
+    public TaskModelChoice withRulesVersion(String v) {
+        return new TaskModelChoice(taskId, seq, by, difficulty, tier, model, cli, judge, candidates, reasoning,
+                createdAt, v);
     }
 }

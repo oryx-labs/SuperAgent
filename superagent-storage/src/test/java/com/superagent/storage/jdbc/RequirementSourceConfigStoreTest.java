@@ -5,19 +5,17 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The company's requirement source configuration, through H2 in MySQL mode. */
+/** The company's requirement source configuration, on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class RequirementSourceConfigStoreTest {
 
-    private final MysqlRequirementSourceConfigStore store = new MysqlRequirementSourceConfigStore(
-            new JdbcTemplate(new DriverManagerDataSource(
-                    "jdbc:h2:mem:reqsrc-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private final PgRequirementSourceConfigStore store = new PgRequirementSourceConfigStore(
+            PgTestDb.fresh("reqsrc"));
 
     @Test
     void savesOneRowPerCompany() {

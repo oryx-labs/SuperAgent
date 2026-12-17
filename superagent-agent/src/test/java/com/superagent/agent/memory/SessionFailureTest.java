@@ -3,8 +3,8 @@ package com.superagent.agent.memory;
 import com.superagent.agent.log.AgentLogService;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentKind;
-import com.superagent.core.agent.AgentMemoryState;
-import com.superagent.core.agent.AgentMemoryStateStore;
+import com.superagent.core.agent.AgentSessionState;
+import com.superagent.core.agent.AgentSessionStateStore;
 import com.superagent.core.agent.AgentStatus;
 import org.junit.jupiter.api.Test;
 
@@ -20,17 +20,16 @@ import static org.mockito.Mockito.mock;
 /** When an agent gives up on its session: ten real failures in a row; network trouble never counts. */
 class SessionFailureTest {
 
-    private static final class InMemoryStates implements AgentMemoryStateStore {
-        final Map<String, AgentMemoryState> rows = new HashMap<>();
-        @Override public Optional<AgentMemoryState> find(String id) { return Optional.ofNullable(rows.get(id)); }
-        @Override public AgentMemoryState save(AgentMemoryState s) { rows.put(s.agentId(), s); return s; }
+    private static final class InMemorySessions implements AgentSessionStateStore {
+        final Map<String, AgentSessionState> rows = new HashMap<>();
+        @Override public Optional<AgentSessionState> find(String id) { return Optional.ofNullable(rows.get(id)); }
+        @Override public AgentSessionState save(AgentSessionState s) { rows.put(s.agentId(), s); return s; }
         @Override public void delete(String id) { rows.remove(id); }
     }
 
-    private final InMemoryStates states = new InMemoryStates();
-    // Failure bookkeeping and the memory text need nothing but the state store (and the run log, for edits).
-    private final AgentMemoryService memory = new AgentMemoryService(null, null, states, null, null, List.of(),
-            10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+    private final InMemorySessions sessions = new InMemorySessions();
+    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, null, null, null, null, null,
+            List.of(), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
             AgentKind.STANDARD, Instant.now(), Instant.now());
 
@@ -46,7 +45,7 @@ class SessionFailureTest {
         for (int i = 0; i < 20; i++) {
             assertThat(memory.recordFailure(agent, "network error: ECONNREFUSED")).isFalse();
         }
-        assertThat(states.find("a1")).isEmpty(); // never even counted
+        assertThat(sessions.find("a1")).isEmpty(); // never even counted
     }
 
     @Test
@@ -55,23 +54,26 @@ class SessionFailureTest {
             assertThat(memory.recordFailure(agent, "prompt is too long")).isFalse();
         }
         memory.recordSuccess(agent);
-        assertThat(states.find("a1").orElseThrow().sessionFailures()).isZero();
+        assertThat(sessions.find("a1").orElseThrow().sessionFailures()).isZero();
 
         for (int i = 0; i < 9; i++) {
             memory.recordFailure(agent, "prompt is too long");
         }
         assertThat(memory.recordFailure(agent, "prompt is too long")).isTrue();
-        assertThat(states.find("a1").orElseThrow().sessionFailures()).isZero(); // the fresh session starts clean
+        assertThat(sessions.find("a1").orElseThrow().sessionFailures()).isZero(); // the fresh session starts clean
     }
 
     @Test
-    void theOwnersEditIsTheMemoryAndBlankClearsIt() {
-        assertThat(memory.read(agent)).isNull();
-        memory.recordFailure(agent, "prompt is too long");
-        memory.edit(agent, "  ## 偏好\n- 回答用中文  ", "alice");
-        assertThat(memory.read(agent)).isEqualTo("## 偏好\n- 回答用中文");
-        assertThat(states.find("a1").orElseThrow().sessionFailures()).isEqualTo(1); // bookkeeping is kept
-        memory.edit(agent, " ", "alice");
-        assertThat(memory.read(agent)).isNull();
+    void theSessionModelIsRememberedAndADifferentOneMeansANewSession() {
+        assertThat(memory.lastModel("a1")).isNull(); // never recorded
+        assertThat(memory.modelChanged("a1", "opus")).isFalse();
+
+        memory.recordModel(agent, "opus");
+        assertThat(memory.lastModel("a1")).isEqualTo("opus");
+        assertThat(memory.modelChanged("a1", "opus")).isFalse();
+        assertThat(memory.modelChanged("a1", "sonnet")).isTrue();
+
+        memory.recordModel(agent, null); // the CLI's own default model
+        assertThat(memory.lastModel("a1")).isEmpty();
     }
 }

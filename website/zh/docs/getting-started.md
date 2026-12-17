@@ -5,11 +5,11 @@ description: 用 Docker 或发布包为公司部署 OryxWork，完成设置，�
 
 # 快速开始
 
-OryxWork 是自托管的：部署在你们自己的服务器上，配合 MySQL 使用。每个[版本](https://github.com/oryx-labs/SuperAgent/releases)都提供 Docker 镜像和发布包。
+OryxWork 是自托管的：部署在你们自己的服务器上，配合 PostgreSQL（16+，带 pgvector）使用。每个[版本](https://github.com/oryx-labs/SuperAgent/releases)都提供 Docker 镜像和发布包。
 
 ## 方式一：Docker（推荐）
 
-镜像里预装了 Java 21、Node.js 24、MySQL 8 和编码 Agent CLI（Claude Code、Codex、Gemini CLI、Qwen Code、Kimi Code、DeepSeek Harness），一个容器就是完整安装：
+镜像里预装了 Java 21、Node.js 24、PostgreSQL 16（含 pgvector 和 pg_bigm）和编码 Agent CLI（Claude Code、Codex、Gemini CLI、Qwen Code、Kimi Code、DeepSeek Harness），一个容器就是完整安装：
 
 ```bash
 docker run -d --name superagent -p 18080:18080 \
@@ -17,11 +17,11 @@ docker run -d --name superagent -p 18080:18080 \
   ghcr.io/oryx-labs/superagent:latest
 ```
 
-首次启动会在 `/app/data/mysql` 下建库、建账号并生成密码，之后重启沿用。打开 `http://<host>:18080` 注册组织即可。服务器不能直接访问模型 API 时，加 `-e HTTPS_PROXY=http://…`。要接自己的 MySQL，设 `SUPERAGENT_STORAGE_MYSQL_URL`（以及 `_USERNAME`、`_PASSWORD`）。用 compose：`cp docker/.env.example docker/.env`，再 `docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`。
+首次启动会在 `/app/data/pg` 下建库、建账号并生成密码，之后重启沿用。打开 `http://<host>:18080` 注册组织即可。服务器不能直接访问模型 API 时，加 `-e HTTPS_PROXY=http://…`。要接自己的 PostgreSQL（16+，带 pgvector；pg_bigm 可选），设 `SUPERAGENT_STORAGE_PG_URL`（以及 `_USERNAME`、`_PASSWORD`）。用 compose：`cp docker/.env.example docker/.env`，再 `docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`。
 
 ## 方式二：发布包
 
-需要 **Java 21+** 和 **MySQL 8**（首次启动自动建表）。编码 CLI 可以之后在「模型」页安装。
+需要 **Java 21+** 和 **PostgreSQL 16+（带 pgvector）**（首次启动自动建表；pg_bigm 可选，用于中文全文索引加速）。编码 CLI 可以之后在「模型」页安装。
 
 ```text
 superagent-<version>/
@@ -35,9 +35,9 @@ superagent-<version>/
 首次启动前在 `config/superagent.env` 里设置（文件权限保持 `600`）:
 
 ```bash
-SUPERAGENT_STORAGE_MYSQL_URL=jdbc:mysql://127.0.0.1:3306/superagent
-SUPERAGENT_STORAGE_MYSQL_USERNAME=superagent
-SUPERAGENT_STORAGE_MYSQL_PASSWORD=<密码>
+SUPERAGENT_STORAGE_PG_URL=jdbc:postgresql://127.0.0.1:5432/superagent
+SUPERAGENT_STORAGE_PG_USERNAME=superagent
+SUPERAGENT_STORAGE_PG_PASSWORD=<密码>
 ```
 
 ```bash

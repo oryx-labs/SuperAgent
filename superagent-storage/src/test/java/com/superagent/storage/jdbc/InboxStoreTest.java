@@ -8,7 +8,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -16,7 +15,7 @@ import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Round-trips inbox events, to-dos and source settings through H2 in MySQL mode. */
+/** Round-trips inbox events, to-dos and source settings on PostgreSQL. */
 @ExtendWith(InCompany.class)
 class InboxStoreTest {
 
@@ -27,8 +26,7 @@ class InboxStoreTest {
 
     @Test
     void dedupesPendingAndProcessingRoundTrip() {
-        MysqlInboxStore store = new MysqlInboxStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:inbox-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgInboxStore store = new PgInboxStore(PgTestDb.fresh("inbox"));
         Instant now = Instant.now();
         assertThat(store.insertIfAbsent(event("e1", EventPriority.P1, now.minusSeconds(60)))).isTrue();
         assertThat(store.insertIfAbsent(event("e1", EventPriority.P1, now))).isFalse(); // redelivery

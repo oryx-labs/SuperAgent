@@ -5,26 +5,23 @@ import com.superagent.core.org.DepartmentMember;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Department tree and memberships through H2 in MySQL mode, including another company's view. */
+/** Department tree and memberships on PostgreSQL, including another company's view. */
 @ExtendWith(InCompany.class)
 class OrgStoreTest {
 
-    private static MysqlOrgStore store() {
-        return new MysqlOrgStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:org-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+    private static PgOrgStore store() {
+        return new PgOrgStore(PgTestDb.fresh("org"));
     }
 
     @Test
     void keepsDepartmentTreeAndMemberships() {
-        MysqlOrgStore store = store();
+        PgOrgStore store = store();
         Instant now = Instant.now();
         store.saveDepartment(Department.manual("root", "技术中心", null, 10, "alice", now));
         store.saveDepartment(Department.manual("be", "后端组", "root", 10, null, now));
@@ -50,7 +47,7 @@ class OrgStoreTest {
 
     @Test
     void anotherCompanySeesAndChangesNothing() {
-        MysqlOrgStore store = store();
+        PgOrgStore store = store();
         Instant now = Instant.now();
         store.saveDepartment(Department.manual("root", "技术中心", null, 10, null, now));
         store.setMemberships("bob", List.of(new DepartmentMember("bob", "root", true, null)));

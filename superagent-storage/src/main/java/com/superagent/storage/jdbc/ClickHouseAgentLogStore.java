@@ -24,7 +24,19 @@ public class ClickHouseAgentLogStore extends AbstractJdbcAgentLogStore {
             """);
 
     public ClickHouseAgentLogStore(JdbcTemplate jdbc) {
-        super(jdbc, SCHEMA);
+        super(jdbc);
+        SCHEMA.forEach(jdbc::execute);
+    }
+
+    @Override
+    protected Object timeParam(java.time.Instant instant) {
+        return instant == null ? null : java.time.LocalDateTime.ofInstant(instant, java.time.ZoneOffset.UTC);
+    }
+
+    @Override
+    protected java.time.Instant readTime(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        java.time.LocalDateTime ldt = rs.getObject(column, java.time.LocalDateTime.class);
+        return ldt == null ? null : ldt.toInstant(java.time.ZoneOffset.UTC);
     }
 
     @Override

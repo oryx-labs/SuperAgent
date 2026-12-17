@@ -20,12 +20,16 @@ import java.time.Instant;
 public class EventClusterService {
 
     static final int TITLE_MAX = 80;
+    /** A conversation's link to the cluster it merged into, so later messages from it keep landing there. */
+    static final String ALIAS = "alias";
 
     private final EventClusterStore clusters;
     private final EventDecisionStore decisions;
     private final EventLinkStore links;
     /** What to do about the cluster; null in tests, where only the triage row is written. */
     private DecisionEngine engine;
+    /** Finds a cluster about the same named thing in another conversation; null: one cluster per conversation. */
+    private ClusterMerger merger;
 
     public EventClusterService(EventClusterStore clusters, EventDecisionStore decisions, EventLinkStore links) {
         this.clusters = clusters;
@@ -38,6 +42,11 @@ public class EventClusterService {
         this.engine = engine;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMerger(ClusterMerger merger) {
+        this.merger = merger;
+    }
+
     /** The cluster a stored message belongs to; null when triage ignored the message. */
     public EventCluster observe(InboxEvent e) {
         if (e.priority() == EventPriority.IGNORE) {
@@ -45,8 +54,21 @@ public class EventClusterService {
         }
         Instant at = e.receivedAt() == null ? Instant.now() : e.receivedAt();
         String key = key(e);
-        EventCluster cluster = clusters.find(key)
-                .orElseGet(() -> EventCluster.open(key, scope(e), e.owner(), e.projectId(), title(e), at));
+        EventCluster cluster = clusters.find(key).orElse(null);
+        ClusterMerger.Match merged = null;
+        if (cluster == null) {
+            // A conversation that merged once stays where it went: later messages from it rejoin the same cluster
+            // even when they no longer mention the shared name.
+            cluster = links.clusterOf(ALIAS, key).flatMap(clusters::findById).orElse(null);
+        }
+        if (cluster == null && merger != null) {
+            // Nobody has seen this conversation yet: it may be about something already open elsewhere.
+            merged = merger.target(e, at).orElse(null);
+            cluster = merged == null ? null : merged.cluster();
+        }
+        if (cluster == null) {
+            cluster = EventCluster.open(key, scope(e), e.owner(), e.projectId(), title(e), at);
+        }
         EventCluster next = cluster.touched(e.id(), at);
         if (next.state() == EventCluster.State.OPEN
                 && (e.priority() == EventPriority.P0 || e.priority() == EventPriority.P1)) {
@@ -54,6 +76,11 @@ public class EventClusterService {
         }
         next = clusters.save(next);
         links.link(next.id(), "message", e.id());
+        if (merged != null) {
+            links.link(next.id(), ALIAS, key);
+            decisions.add(EventDecision.of(next.id(), EventDecision.AGGREGATE, EventDecision.MERGE, 0.8,
+                    "跨会话同实体：" + String.join("、", merged.shared()), EventDecision.BY_RULE, at));
+        }
         decisions.add(EventDecision.of(next.id(), EventDecision.TRIAGE, action(e), 1.0,
                 e.triageReason(), EventDecision.BY_RULE, at));
         if (engine != null) {

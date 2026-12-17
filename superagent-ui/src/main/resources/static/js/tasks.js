@@ -32,6 +32,7 @@ Object.assign(api, {
   taskEventsBefore: (id, beforeSeq, limit) => fetch("/api/v1/tasks/" + id + "/events?before=" + beforeSeq
     + "&limit=" + (limit || 200)).then(r => r.json()),
   taskFiles: id => fetch("/api/v1/files?task=" + encodeURIComponent(id)).then(kbJson),
+  taskMemory: id => fetch("/api/v1/tasks/" + encodeURIComponent(id) + "/memory").then(kbJson),
   /** questionId: the question this answers; refused if the task no longer asks it. */
   taskMessage: (id, content, images, fileIds, questionId) => fetch("/api/v1/tasks/" + id + "/messages", {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -1122,6 +1123,7 @@ function renderDetail(d) {
   loadModelChoices(t);
   loadTaskTiming(t.id);
   loadTaskUsage(t.id);
+  loadTaskMemory(t.id);
   task.lastPhaseKey = t.status + "|" + t.progress;
   if (isActiveStatus(t.status)) startTaskPolling(); else stopTaskPolling();
 }
@@ -1165,6 +1167,7 @@ function modelChoiceCard(c) {
   row(L("tasks.choiceDifficulty"), c.difficulty ? L("tasks.difficulty." + c.difficulty) : null);
   row(L("tasks.choiceModel"), [c.model, c.cli].filter(Boolean).join(" · "));
   row(L("tasks.choiceJudge"), c.judge);
+  row(L("tasks.choiceRules"), c.rulesVersion);
   card.append(head, facts);
   if (c.reasoning) {
     const why = document.createElement("p");
@@ -1209,6 +1212,36 @@ function generalNote(d) {
   if (!delivered) return d.harness.general.reply || null;
   const last = [...(d.messages || [])].reverse().find(m => m.role === "assistant" && m.content);
   return last ? last.content : d.harness.general.reply || null;
+}
+
+/** What the task remembers: its agent's facts, and which were promoted into the agent's memory when it finished. */
+async function loadTaskMemory(id) {
+  let facts = [];
+  try { facts = (await api.taskMemory(id)) || []; } catch (e) { facts = []; }
+  if (!task.id || task.id !== id) return;
+  const tabBtn = document.getElementById("taskMemoryTab");
+  const box = document.getElementById("taskMemory");
+  if (!box) return;
+  tabBtn.hidden = !facts.length;
+  box.innerHTML = "";
+  if (!facts.length) return;
+  const ul = document.createElement("ul");
+  ul.className = "task-memory__list";
+  facts.forEach(f => {
+    const li = document.createElement("li");
+    li.className = "mem-fact";
+    const text = document.createElement("p");
+    text.className = "mem-fact__text";
+    text.textContent = f.text;
+    const meta = document.createElement("span");
+    meta.className = "mem-fact__meta";
+    meta.textContent = [f.category, memSource(f.sourceRef),
+      f.promoted ? L("tasks.memoryPromoted") : L("tasks.memoryKept"),
+      f.updatedAt ? formatDateTime(f.updatedAt) : ""].filter(Boolean).join(" · ");
+    li.append(text, meta);
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
 }
 
 // Detail tabs: Prompt / Model choice / Conversation (run log + coding phases) / Output / Session.

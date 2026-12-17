@@ -43,6 +43,7 @@ class NotifyServiceTest {
     Path dir;
 
     private final FakeStore store = new FakeStore();
+    private final com.superagent.core.org.OrgStore org = mock(com.superagent.core.org.OrgStore.class);
     private final List<String> sent = new ArrayList<>();
     private NotifyService service;
 
@@ -79,7 +80,7 @@ class NotifyServiceTest {
         };
         SecretCipher cipher = new SecretCipher("", dir.resolve("secret.key").toString());
         service = new NotifyService(store, List.of(webhook, inapp), new NotifySecrets(cipher), users,
-                new NotifyProperties());
+                org, new NotifyProperties());
     }
 
     @Test
@@ -108,6 +109,39 @@ class NotifyServiceTest {
         assertThat(delivery.state()).isEqualTo(DeliveryState.PENDING);
         assertThat(delivery.attempts()).isZero();
         assertThat(store.findFiring("fp-2")).isEmpty();
+    }
+
+    @Test
+    void aNoticeStaysInTheProductUntilARouteTakesItOutside() {
+        store.saveChannel(channel("c1", ChannelType.WEBHOOK, NotificationSeverity.INFO));
+        Notification quiet = service.record(NotificationMessage
+                .notice("notice", NotificationSeverity.INFO, "任务完成", "结果已生成", "notice:fp-quiet")
+                .withRecipient("admin").withInapp(false));
+        assertThat(store.deliveriesOf(quiet.id())).isEmpty(); // recorded, not sent anywhere
+
+        // The administrator turns this source on: from then on it goes out, and the record keeps every delivery.
+        store.saveRoute(new NotificationRoute("r1", "通知外发", NotificationKind.NOTICE, "notice",
+                NotificationSeverity.INFO, Map.of(), true, List.of("c1"), 0, Instant.now()));
+        Notification sent = service.record(NotificationMessage
+                .notice("notice", NotificationSeverity.INFO, "任务完成", "结果已生成", "notice:fp-sent")
+                .withRecipient("admin").withInapp(false));
+
+        assertThat(store.deliveriesOf(sent.id())).extracting(NotificationDelivery::channelId).containsExactly("c1");
+    }
+
+    @Test
+    void aRouteCanSendItToADepartmentsManager() {
+        store.saveChannel(new ChannelInstance("inapp", ChannelType.INAPP, "站内", null, true, null,
+                NotificationSeverity.INFO, 0, null, null, Instant.now()));
+        when(org.department("d1")).thenReturn(Optional.of(new com.superagent.core.org.Department("d1", "manual",
+                "d1", "后端组", null, 0, "m1", Instant.now(), Instant.now())));
+        store.saveRoute(new NotificationRoute("r1", "部门负责人", NotificationKind.ALERT, null,
+                NotificationSeverity.INFO, Map.of(), true, List.of("inapp"), 0, 0, List.of("DEPT:d1"),
+                Instant.now()));
+
+        Notification n = service.record(alert("fp-dept", NotificationSeverity.MAJOR));
+
+        assertThat(store.deliveriesOf(n.id())).extracting(NotificationDelivery::target).containsExactly("m1");
     }
 
     @Test

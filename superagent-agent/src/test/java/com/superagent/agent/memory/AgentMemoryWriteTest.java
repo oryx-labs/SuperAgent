@@ -3,12 +3,16 @@ package com.superagent.agent.memory;
 import com.superagent.agent.log.AgentLogService;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentKind;
-import com.superagent.core.agent.AgentMemoryState;
-import com.superagent.core.agent.AgentMemoryStateStore;
+import com.superagent.core.agent.AgentSessionState;
+import com.superagent.core.agent.AgentSessionStateStore;
 import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.MessageRole;
+import com.superagent.core.knowledge.KnowledgeHit;
 import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.memory.MemoryEvent;
+import com.superagent.core.memory.MemoryFact;
+import com.superagent.core.memory.MemoryScope;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -20,109 +24,29 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-/** An agent writes its memory by category; distilling folds new conversation in without wiping what it wrote. */
+/** Facts one line each: a person's are pinned, distilling adds, rewrites and drops the rest, the summary follows. */
 class AgentMemoryWriteTest {
 
-    @Test
-    void skipsUnavailableCandidateAndUsesSignedInCodex() {
-        var providers = mock(com.superagent.platform.provider.ProviderService.class);
-        var credentials = mock(com.superagent.platform.provider.CredentialService.class);
-        var router = mock(com.superagent.core.provider.ModelRouter.class);
-        org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.of(new com.superagent.core.provider.ModelRouter.ModelChoice("old", "claude")));
-        org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of("old", "codex-model"));
-        org.mockito.Mockito.when(providers.cliFor("old")).thenReturn(Optional.of("claude"));
-        org.mockito.Mockito.when(providers.cliFor("codex-model")).thenReturn(Optional.of("codex"));
-        org.mockito.Mockito.when(providers.canAuthenticate("codex")).thenReturn(true);
-        org.mockito.Mockito.when(credentials.current("codex", "codex-model"))
-                .thenReturn(new com.superagent.platform.provider.CredentialService.Choice(null));
-        var captured = new java.util.concurrent.atomic.AtomicReference<com.superagent.core.chat.AgentRunRequest>();
-        com.superagent.core.chat.AgentRunner runner = new com.superagent.core.chat.AgentRunner() {
-            public com.superagent.core.chat.AgentType type() { return com.superagent.core.chat.AgentType.CODEX; }
-            public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
-                            com.superagent.core.chat.Cancellation cancellation) {
-                captured.set(request);
-                sink.emit(new com.superagent.core.chat.AgentEvent(request.sessionId(), null, 0,
-                        com.superagent.core.chat.AgentEventType.RESULT, "NO_CHANGE", Instant.now()));
-            }
-        };
-        var service = new AgentMemoryService(null, null, states, providers, mock(com.superagent.platform.settings.SettingsService.class),
-                List.of(runner), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
-        service.setModelRouter(router);
-        service.setCredentials(credentials);
-        try {
-            assertThat(service.summarize(agent, "test")).isEqualTo("NO_CHANGE");
-            assertThat(captured.get().model()).isEqualTo("codex-model");
-            assertThat(captured.get().credential()).isNull();
-        } finally { service.shutdown(); }
-    }
-
-    @Test
-    void noRunnableModelSkipsWithoutAdvancingMemoryCursor() {
-        var providers = mock(com.superagent.platform.provider.ProviderService.class);
-        var settings = mock(com.superagent.platform.settings.SettingsService.class);
-        var router = mock(com.superagent.core.provider.ModelRouter.class);
-        var log = mock(AgentLogService.class);
-        org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.empty());
-        org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of());
-        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("unavailable");
-        var service = new AgentMemoryService(null, null, states, providers, settings, List.of(),
-                10, 2, 30, 3, "Asia/Shanghai", 10, 10, log);
-        service.setModelRouter(router);
-        try {
-            service.consolidate(agent, List.of(new ChatMessage("m", "s", MessageRole.USER, "message", Instant.now())));
-            assertThat(states.find(agent.id())).isEmpty();
-            org.mockito.Mockito.verify(log).warn(org.mockito.ArgumentMatchers.eq(agent),
-                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("本次记忆整理已跳过"),
-                    org.mockito.ArgumentMatchers.contains("没有可用的模型及凭证"));
-        } finally { service.shutdown(); }
-    }
-
-    @Test
-    void summarizerUsesTextOnlyProfileWithLocalLoginAndKeepsItsResult() {
-        var providers = mock(com.superagent.platform.provider.ProviderService.class);
-        var settings = mock(com.superagent.platform.settings.SettingsService.class);
-        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("memory-model");
-        org.mockito.Mockito.when(providers.cliFor("memory-model")).thenReturn(java.util.Optional.of("codex"));
-        var captured = new java.util.concurrent.atomic.AtomicReference<com.superagent.core.chat.AgentRunRequest>();
-        com.superagent.core.chat.AgentRunner runner = new com.superagent.core.chat.AgentRunner() {
-            public com.superagent.core.chat.AgentType type() { return com.superagent.core.chat.AgentType.CODEX; }
-            public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
-                            com.superagent.core.chat.Cancellation cancellation) {
-                captured.set(request);
-                sink.emit(new com.superagent.core.chat.AgentEvent(request.sessionId(), null, 0,
-                        com.superagent.core.chat.AgentEventType.RESULT, "NO_CHANGE", Instant.now()));
-            }
-        };
-        var service = new AgentMemoryService(null, null, states, providers, settings, List.of(runner),
-                10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
-        try {
-            assertThat(service.summarize(agent, "distill this conversation")).isEqualTo("NO_CHANGE");
-            assertThat(captured.get().textOnly()).isTrue();
-            assertThat(captured.get().credential()).isNull(); // preserve Codex login fallback
-            assertThat(captured.get().mcpConfig()).isNull();
-            assertThat(captured.get().allowedTools()).isEmpty();
-        } finally {
-            service.shutdown();
-        }
-    }
-
-    private static final class InMemoryStates implements AgentMemoryStateStore {
-        final Map<String, AgentMemoryState> rows = new HashMap<>();
-        @Override public Optional<AgentMemoryState> find(String id) { return Optional.ofNullable(rows.get(id)); }
-        @Override public AgentMemoryState save(AgentMemoryState s) { rows.put(s.agentId(), s); return s; }
+    private static final class InMemorySessions implements AgentSessionStateStore {
+        final Map<String, AgentSessionState> rows = new HashMap<>();
+        @Override public Optional<AgentSessionState> find(String id) { return Optional.ofNullable(rows.get(id)); }
+        @Override public AgentSessionState save(AgentSessionState s) { rows.put(s.agentId(), s); return s; }
         @Override public void delete(String id) { rows.remove(id); }
     }
 
-    private final InMemoryStates states = new InMemoryStates();
+    private final InMemorySessions sessions = new InMemorySessions();
+    private final InMemoryMemory store = new InMemoryMemory();
     private String modelAnswer;
     private String lastPrompt;
-    private final AgentMemoryService memory = new AgentMemoryService(null, null, states, null, null, List.of(),
-            10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class)) {
+
+    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, store, store, store, null,
+            null, List.of(), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class)) {
         @Override
         String summarize(Agent agent, String prompt) {
             lastPrompt = prompt;
@@ -138,100 +62,195 @@ class AgentMemoryWriteTest {
     }
 
     @Test
-    void appendAddsToACategoryAndReplaceRewritesOnlyThatOne() {
-        memory.writeSection(agent, "项目理解", "- 看板项目给 A 客户", false, "alice", "s1", null);
-        memory.writeSection(agent, "项目理解", "- 十二月上线", false, "alice", "s1", null);
-        memory.writeSection(agent, "踩过的坑", "- H2 不支持 X", false, "bob", null, "t1");
-        assertThat(memory.read(agent)).isEqualTo("""
-                # Ada 的记忆
+    void factsAreAddedByACategoryAndTheSummaryFollowsThem() {
+        memory.addByPerson(agent, "alice", "用户偏好", "  回答用中文  ");
+        memory.addByAgent(agent, "alice", "关于用户", "在杭州", "chat:s1");
+        memory.addByPerson(agent, "alice", "踩过的坑", "18080 不能随便重启");
 
-                ## 项目理解
-                - 看板项目给 A 客户
-                - 十二月上线
+        assertThat(memory.facts(agent)).extracting(MemoryFact::category)
+                .containsExactlyInAnyOrder("用户偏好", "用户偏好", "踩过的坑"); // 关于用户 is the old name of 用户偏好
+        assertThat(memory.read(agent)).startsWith("# Ada 的记忆").contains("## 踩过的坑\n- 18080 不能随便重启")
+                .containsSubsequence("## 用户偏好", "- 在杭州", "- 回答用中文");
+        assertThat(memory.facts(agent)).filteredOn(f -> f.text().equals("回答用中文"))
+                .allSatisfy(f -> assertThat(f.pinned()).isTrue());
+        assertThat(store.events).extracting(MemoryEvent::action).containsOnly(MemoryEvent.Action.ADD);
 
-                ## 踩过的坑
-                - H2 不支持 X
-                """);
-
-        memory.writeSection(agent, "项目理解", "- 一月上线", true, "alice", "s2", null);
-        assertThat(memory.read(agent)).contains("## 项目理解\n- 一月上线\n\n## 踩过的坑\n- H2 不支持 X")
-                .doesNotContain("十二月");
-        assertThat(memory.agentSections(agent)).containsExactly("项目理解", "踩过的坑");
-        assertThat(memory.lastAgentWrite(agent)).extracting("writtenBy", "writtenSession", "writtenTask")
-                .containsExactly("alice", "s2", null);
-
-        assertThatThrownBy(() -> memory.writeSection(agent, " ", "x", false, "alice", null, null))
+        assertThatThrownBy(() -> memory.addByPerson(agent, "alice", "  ", " "))
                 .isInstanceOf(IllegalArgumentException.class);
-        // The owner's own edit is theirs: nothing is held for the agent any more.
-        memory.edit(agent, "## 用户偏好\n- 中文", "alice");
-        assertThat(memory.agentSections(agent)).isEmpty();
+        assertThatThrownBy(() -> memory.addByPerson(agent, "alice", "x".repeat(40), "y"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> memory.addByPerson(agent, "alice", "项目", "y".repeat(501)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void everyChangeOfTheMemoryReachesTheKnowledgeIndexFactByFact() {
+    void distillingAddsRewritesAndDropsFactsButNeverTouchesAPersons() {
+        MemoryFact pinned = memory.addByPerson(agent, "alice", "工作约定", "提交信息用英文");
+        MemoryFact old = memory.addByAgent(agent, "alice", "项目理解", "看板项目给 A 客户", "chat:s0");
+
+        distill("""
+                ADD|用户偏好|回答简短
+                UPDATE|%s|项目理解|看板项目给 B 客户
+                DELETE|%s
+                """.formatted(old.id(), pinned.id())); // a delete of a person's fact is ignored
+
+        assertThat(memory.facts(agent)).extracting(MemoryFact::text)
+                .containsExactlyInAnyOrder("回答简短", "看板项目给 B 客户", "提交信息用英文");
+        assertThat(memory.read(agent)).contains("## 用户偏好\n- 回答简短").contains("## 项目理解\n- 看板项目给 B 客户");
+        assertThat(store.events).extracting(MemoryEvent::action)
+                .contains(MemoryEvent.Action.ADD, MemoryEvent.Action.UPDATE);
+        assertThat(store.events).noneMatch(e -> e.action() == MemoryEvent.Action.DELETE);
+        // Where it came from is kept, and the cursor advances so the same messages aren't distilled again.
+        assertThat(memory.facts(agent)).filteredOn(f -> f.text().equals("回答简短"))
+                .allSatisfy(f -> assertThat(f.sourceRef()).isEqualTo("chat:s1"));
+        assertThat(sessions.find("a1")).get().extracting(AgentSessionState::summarizedUntil).isNotNull();
+    }
+
+    @Test
+    void noneAndAnOffProtocolAnswerChangeNothingAndKeepTheCursor() {
+        memory.addByPerson(agent, "alice", "用户偏好", "回答简短");
+        distill("NONE");
+        assertThat(memory.facts(agent)).hasSize(1);
+        assertThat(sessions.find("a1")).get().extracting(AgentSessionState::summarizedUntil).isNotNull(); // read it all
+
+        sessions.delete("a1");
+        distill("抱歉，我无法完成这个请求。");
+        assertThat(memory.facts(agent)).hasSize(1);
+        assertThat(sessions.find("a1")).isEmpty(); // retried later
+        assertThat(lastPrompt).contains("回答简短"); // what is there goes to the model
+    }
+
+    @Test
+    void everyFactReachesTheKnowledgeIndexAndItsCopyGoesOnDelete() {
         KnowledgeIndex index = mock(KnowledgeIndex.class);
         memory.setKnowledgeIndex(index);
 
-        memory.writeSection(agent, "项目理解", "- 看板项目给 A 客户\n- 十二月上线", false, "alice", "s1", null);
-        verify(index).changedPieces(eq("memory_fact"), eq("a1"), eq("Ada 的记忆"),
-                eq(List.of(new KnowledgeIndex.Piece("项目理解", "看板项目给 A 客户"),
-                        new KnowledgeIndex.Piece("项目理解", "十二月上线"))),
-                eq("alice"), eq("a1"), isNull(), any());
+        MemoryFact fact = memory.addByPerson(agent, "alice", "项目理解", "看板项目给 A 客户");
+        verify(index).changedPieces(eq("memory_fact"), eq(fact.id()), eq("Ada 的记忆"),
+                eq(List.of(new KnowledgeIndex.Piece("项目理解", "看板项目给 A 客户"))), eq("alice"), eq("a1"),
+                isNull(), any());
 
-        memory.edit(agent, null, "alice"); // cleared: nothing left to find
-        verify(index).changedPieces(eq("memory_fact"), eq("a1"), any(), eq(List.of()), any(), any(), any(), any());
+        memory.deleteByPerson(agent, "alice", fact.id());
+        verify(index).removed("memory_fact", fact.id());
+        assertThat(memory.read(agent)).isNull(); // the last fact went with it
 
+        memory.addByAgent(agent, "alice", "踩过的坑", "x", null);
         memory.forget(agent);
-        verify(index).removed("memory_fact", "a1");
+        org.mockito.Mockito.verify(index, org.mockito.Mockito.atLeastOnce()).removed(eq("memory_fact"), anyString());
+        assertThat(memory.facts(agent)).isEmpty();
+        assertThat(store.facts).isEmpty();
+        assertThat(sessions.find("a1")).isEmpty();
     }
 
     @Test
-    void distillingKeepsWhatTheAgentWroteAndOnlyAddsToIt() {
-        memory.writeSection(agent, "工作约定", "- 提交信息用英文", false, "alice", "s1", null);
-        memory.writeSection(agent, "用户偏好", "- 回答简短", false, "alice", "s1", null);
-
-        // The model rewrites the agent's category, drops another, and brings a new one.
-        distill("""
-                # Ada 的记忆
-
-                ## 工作约定
-                - 每次提交前跑测试
-
-                ## 踩过的坑
-                - 18080 不能随便重启
-                """);
-        String after = memory.read(agent);
-        assertThat(after).contains("## 工作约定\n- 提交信息用英文\n- 每次提交前跑测试", "## 用户偏好\n- 回答简短",
-                "## 踩过的坑\n- 18080 不能随便重启");
-        assertThat(lastPrompt).contains("工作约定、用户偏好", "不要删改");
-
-        // A category the model empties goes, unless the agent wrote it.
-        distill("# Ada 的记忆\n\n## 踩过的坑\n\n## 用户偏好\n");
-        assertThat(memory.read(agent)).doesNotContain("踩过的坑").contains("- 回答简短", "- 提交信息用英文");
+    void distillingSkipsWhenNoModelCanRunAndKeepsTheCursor() {
+        var providers = mock(com.superagent.platform.provider.ProviderService.class);
+        var settings = mock(com.superagent.platform.settings.SettingsService.class);
+        var router = mock(com.superagent.core.provider.ModelRouter.class);
+        var log = mock(AgentLogService.class);
+        org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.empty());
+        org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of());
+        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("unavailable");
+        var service = new AgentMemoryService(null, null, sessions, store, store, store, providers, settings, List.of(),
+                10, 2, 30, 3, "Asia/Shanghai", 10, 10, log);
+        service.setModelRouter(router);
+        try {
+            service.consolidate(agent, List.of(new ChatMessage("m", "s", MessageRole.USER, "message", Instant.now())));
+            assertThat(sessions.find("a1")).isEmpty();
+            org.mockito.Mockito.verify(log).warn(org.mockito.ArgumentMatchers.eq(agent),
+                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("本次记忆整理已跳过"),
+                    org.mockito.ArgumentMatchers.contains("没有可用的模型及凭证"));
+            assertThat(store.facts).isEmpty(); // nothing written either
+        } finally {
+            service.shutdown();
+        }
     }
 
     @Test
-    void anOldUncategorisedMemoryIsSortedWithoutLosingALine() {
-        states.save(new AgentMemoryState("a1", "alice", null, null, 0, """
-                # Ada 的记忆
-                用户叫 Alice，在杭州
-                ## 关于用户
-                - 喜欢简短回答
-                ## 决定与约定
-                - 金额保留两位
-                ## 关键事实
-                - 仓库在 /code/api
-                """, Instant.now()));
+    void summarizerUsesTextOnlyProfileWithLocalLoginAndKeepsItsResult() {
+        var providers = mock(com.superagent.platform.provider.ProviderService.class);
+        var settings = mock(com.superagent.platform.settings.SettingsService.class);
+        org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("memory-model");
+        org.mockito.Mockito.when(providers.cliFor("memory-model")).thenReturn(java.util.Optional.of("codex"));
+        var captured = new java.util.concurrent.atomic.AtomicReference<com.superagent.core.chat.AgentRunRequest>();
+        com.superagent.core.chat.AgentRunner runner = new com.superagent.core.chat.AgentRunner() {
+            public com.superagent.core.chat.AgentType type() { return com.superagent.core.chat.AgentType.CODEX; }
+            public void run(com.superagent.core.chat.AgentRunRequest request, com.superagent.core.chat.AgentEventSink sink,
+                            com.superagent.core.chat.Cancellation cancellation) {
+                captured.set(request);
+                sink.emit(new com.superagent.core.chat.AgentEvent(request.sessionId(), null, 0,
+                        com.superagent.core.chat.AgentEventType.RESULT, "NONE", Instant.now()));
+            }
+        };
+        var service = new AgentMemoryService(null, null, sessions, store, store, store, providers, settings,
+                List.of(runner), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+        try {
+            assertThat(service.summarize(agent, "distill this conversation")).isEqualTo("NONE");
+            assertThat(captured.get().textOnly()).isTrue();
+            assertThat(captured.get().credential()).isNull(); // preserve Codex login fallback
+            assertThat(captured.get().mcpConfig()).isNull();
+            assertThat(captured.get().allowedTools()).isEmpty();
+        } finally {
+            service.shutdown();
+        }
+    }
 
-        modelAnswer = "NO_CHANGE";
-        memory.consolidate(agent, List.of(new ChatMessage("m1", "s1", MessageRole.USER, "嗯", Instant.now())));
-        // The model was shown it already sorted.
-        assertThat(lastPrompt).contains("## 用户偏好\n- 喜欢简短回答", "## 工作约定\n- 金额保留两位", "## 其他\n用户叫 Alice，在杭州");
+    @Test
+    void reindexingRebuildsEveryAgentsFactCopies() {
+        com.superagent.core.agent.AgentStore agents = mock(com.superagent.core.agent.AgentStore.class);
+        org.mockito.Mockito.when(agents.list()).thenReturn(List.of(agent));
+        var service = new AgentMemoryService(agents, null, sessions, store, store, store, null, null, List.of(),
+                10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+        KnowledgeIndex index = mock(KnowledgeIndex.class);
+        service.setKnowledgeIndex(index);
+        service.addByPerson(agent, "alice", "用户偏好", "回答简短");
+        org.mockito.Mockito.clearInvocations(index);
 
-        // A model that forgets a category loses nothing; the first write sorts it too.
-        distill("# Ada 的记忆\n\n## 用户偏好\n- 喜欢简短回答\n- 用中文\n");
-        memory.writeSection(agent, "项目理解", "- 看板", false, "alice", "s1", null);
-        assertThat(memory.read(agent)).contains("用户叫 Alice，在杭州", "- 喜欢简短回答", "- 用中文", "- 金额保留两位",
-                "- 仓库在 /code/api", "## 项目理解\n- 看板").doesNotContain("## 关于用户", "## 决定与约定");
+        assertThat(service.reindexAll()).isEqualTo(1);
+        verify(index).changedPieces(eq("memory_fact"), anyString(), eq("Ada 的记忆"),
+                eq(List.of(new KnowledgeIndex.Piece("用户偏好", "回答简短"))), eq("alice"), eq("a1"), isNull(), any());
+    }
+
+    @Test
+    void aFinishedTaskPromotesWhatWillStillMatterAndLeavesTheRest() {
+        com.superagent.core.agent.AgentStore agents = mock(com.superagent.core.agent.AgentStore.class);
+        org.mockito.Mockito.when(agents.find("a1")).thenReturn(Optional.of(agent));
+        com.superagent.core.task.TaskAgentStore taskAgents = mock(com.superagent.core.task.TaskAgentStore.class);
+        org.mockito.Mockito.when(taskAgents.agentOf("t1")).thenReturn(Optional.of("a1"));
+        var service = new AgentMemoryService(agents, null, sessions, store, store, store, null, null, List.of(),
+                10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
+        service.setTaskAgents(taskAgents);
+
+        service.addTaskFact(agent, "t1", "alice", "项目理解", "接口统一返回 ApiResponse", "task:t1");
+        service.addTaskFact(agent, "t1", "alice", "进行中与待办", "等前端联调", "task:t1");
+        service.taskFinished("t1");
+
+        assertThat(service.facts(agent)).extracting(MemoryFact::text).containsExactly("接口统一返回 ApiResponse");
+        assertThat(service.taskFacts("t1")).extracting(MemoryFact::category, MemoryFact::status)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("项目理解", MemoryFact.Status.SUPERSEDED),
+                        org.assertj.core.groups.Tuple.tuple("进行中与待办", MemoryFact.Status.ACTIVE));
+        assertThat(store.events).extracting(MemoryEvent::action).contains(MemoryEvent.Action.ADD,
+                MemoryEvent.Action.PROMOTE);
+
+        // Ran once more or a second finish: the same text isn't promoted twice.
+        service.addTaskFact(agent, "t1", "alice", "项目理解", "接口统一返回 ApiResponse", "task:t1");
+        service.taskFinished("t1");
+        assertThat(service.facts(agent)).hasSize(1);
+    }
+
+    @Test
+    void aFactWhoseSourceTheReaderCannotSeeIsLeftOut() {
+        MemoryFact visible = memory.addByPerson(agent, "alice", "项目理解", "接口统一返回 ApiResponse");
+        MemoryFact hidden = memory.addByAgent(agent, "alice", "项目理解", "只在某个人任务里成立的事", "task:t2");
+        // bob may see t1 but not t2 (say, someone else's task); alice may see both:
+        memory.setSourceAccess((ref, reader) -> !("task:t2".equals(ref) && "bob".equals(reader)));
+
+        assertThat(memory.facts(agent)).hasSize(2); // distilling and the summary still see everything
+        assertThat(memory.facts(agent, "bob")).extracting(MemoryFact::id).containsExactly(visible.id());
+        assertThat(memory.search(agent, "bob", "任务", 8)).isEmpty();
+        assertThat(memory.search(agent, "bob", "接口", 8)).extracting(KnowledgeHit::ref)
+                .allMatch(ref -> ref.startsWith("memory_fact:" + visible.id() + "#"));
+        assertThat(memory.facts(agent, "alice")).hasSize(2); // someone who may see the task keeps it
+        assertThat(store.facts).containsKey(hidden.id());
     }
 }

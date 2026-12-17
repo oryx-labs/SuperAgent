@@ -51,7 +51,7 @@
 | 层 | 改动 |
 |---|---|
 | superagent-core | `UserQuotaStore`（每人单独额度、每月已提醒档位）接口 |
-| superagent-storage | MySQL 表 `user_quota`（company_id, user_id, monthly_usd）与 `user_quota_notice`（company_id, user_id, month, level） |
+| superagent-storage | PostgreSQL 表 `user_quota`（company_id, user_id, monthly_usd）与 `user_quota_notice`（company_id, user_id, month, level） |
 | superagent-platform | `SettingsService` 加默认额度；`UserQuotaService`：本人本月已用（按用量记录汇总金额，缓存 1 分钟）、额度、`checkCanStart(user)`、档位提醒（发 `NoticeEvents`） |
 | superagent-agent / task | 发消息和建任务前调 `checkCanStart`；任务后续步骤不调 |
 | superagent-web | `GET /api/v1/me/quota`（本人进度）；管理员在用户接口上读写单独额度 |

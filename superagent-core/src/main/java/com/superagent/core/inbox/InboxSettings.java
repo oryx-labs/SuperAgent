@@ -39,6 +39,8 @@ public final class InboxSettings {
     public static final String AUTO_TASK_KEYWORDS = "inbox.auto-task-keywords";
     /** At most this many task proposals a day per person. */
     public static final String AUTO_TASK_MAX = "inbox.auto-task-max";
+    /** At most this many task proposals a day for one project (1–50). */
+    public static final String AUTO_TASK_PROJECT_MAX = "inbox.auto-task-project-max";
     /** Comma-separated sources the auto-task rule applies to; blank means every channel. */
     public static final String AUTO_TASK_SOURCES = "inbox.auto-task-sources";
     /** Comma-separated words that mean the work reaches outside or destroys something: those only get proposed. */
@@ -54,6 +56,19 @@ public final class InboxSettings {
     public static final String ACTION_THRESHOLD = "inbox.action-threshold";
     /** At most this many notifications pushed per person per hour; 0 means no cap. */
     public static final String NOTIFY_PER_HOUR = "inbox.notify-per-hour";
+    /** Let a model decide clusters the rules leave open (off by default: it spends tokens). */
+    public static final String MODEL_DECIDE = "inbox.model-decide";
+    /** How many model decisions a company may make a day; 0 means no cap. */
+    public static final String MODEL_DECIDE_MAX = "inbox.model-decide-max";
+    /** The model used for those decisions; blank uses the company's default model. */
+    public static final String MODEL_DECIDE_MODEL = "inbox.model-decide-model";
+    /** Put a message from another conversation into a recent cluster about the same named thing. */
+    public static final String SEMANTIC_MERGE = "inbox.semantic-merge";
+    /** How many days back a cluster may be merged into. */
+    public static final String MERGE_WINDOW_DAYS = "inbox.merge-window-days";
+
+    public static final int DEFAULT_MODEL_DECIDE_MAX = 100;
+    public static final int DEFAULT_MERGE_WINDOW_DAYS = 7;
 
     public static final int DEFAULT_QUIET_MINUTES = 30;
     public static final String DEFAULT_DIGEST_TIME = "09:00";
@@ -62,6 +77,7 @@ public final class InboxSettings {
     public static final int DEFAULT_NOTIFICATION_RETENTION_DAYS = 90;
     public static final int DEFAULT_PROJECT_NUDGE_HOURS = 24;
     public static final int DEFAULT_AUTO_TASK_MAX = 5;
+    public static final int DEFAULT_AUTO_TASK_PROJECT_MAX = 5;
     public static final String DEFAULT_AUTO_TASK_KEYWORDS = "请,需要,帮忙,尽快,截止,务必,安排";
     public static final java.util.List<String> DEFAULT_AUTO_TASK_RISK = java.util.List.of("发送", "发给", "通知客户",
             "发给客户", "发布", "上线", "付款", "转账", "删除", "对外");
@@ -144,6 +160,53 @@ public final class InboxSettings {
         }
     }
 
+    /** Whether a model may decide the clusters the rules leave open; off by default, because it spends tokens. */
+    public static boolean modelDecide(Map<String, String> all) {
+        String raw = all == null ? null : all.get(MODEL_DECIDE);
+        return raw != null && Boolean.parseBoolean(raw.strip());
+    }
+
+    /** How many model decisions a day; 0 means no cap. */
+    public static int modelDecideMax(Map<String, String> all) {
+        String raw = all == null ? null : all.get(MODEL_DECIDE_MAX);
+        int fallback = DEFAULT_MODEL_DECIDE_MAX;
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            int v = Integer.parseInt(raw.strip());
+            return v >= 0 && v <= 10_000 ? v : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /** The model those decisions use; blank means the company's default model. */
+    public static String modelDecideModel(Map<String, String> all) {
+        String raw = all == null ? null : all.get(MODEL_DECIDE_MODEL);
+        return raw == null || raw.isBlank() ? null : raw.strip();
+    }
+
+    /** Whether a message may join a nearby cluster about the same named thing; on unless turned off. */
+    public static boolean semanticMerge(Map<String, String> all) {
+        String raw = all == null ? null : all.get(SEMANTIC_MERGE);
+        return raw == null || raw.isBlank() || Boolean.parseBoolean(raw.strip());
+    }
+
+    /** How many days back a cluster may be merged into. */
+    public static int mergeWindowDays(Map<String, String> all) {
+        String raw = all == null ? null : all.get(MERGE_WINDOW_DAYS);
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_MERGE_WINDOW_DAYS;
+        }
+        try {
+            int v = Integer.parseInt(raw.strip());
+            return v >= 1 && v <= 90 ? v : DEFAULT_MERGE_WINDOW_DAYS;
+        } catch (NumberFormatException e) {
+            return DEFAULT_MERGE_WINDOW_DAYS;
+        }
+    }
+
     /** Whether this moment is inside the company's do-not-disturb window. */
     public static boolean inDnd(Map<String, String> all, java.time.ZonedDateTime now) {
         java.time.LocalTime start = time(all, DND_START);
@@ -217,6 +280,20 @@ public final class InboxSettings {
             return max >= 1 && max <= 50 ? max : DEFAULT_AUTO_TASK_MAX;
         } catch (NumberFormatException e) {
             return DEFAULT_AUTO_TASK_MAX;
+        }
+    }
+
+    /** At most this many task proposals a day for one project (1–50). */
+    public static int autoTaskProjectMax(Map<String, String> all) {
+        String raw = all == null ? null : all.get(AUTO_TASK_PROJECT_MAX);
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_AUTO_TASK_PROJECT_MAX;
+        }
+        try {
+            int max = Integer.parseInt(raw.strip());
+            return max >= 1 && max <= 50 ? max : DEFAULT_AUTO_TASK_PROJECT_MAX;
+        } catch (NumberFormatException e) {
+            return DEFAULT_AUTO_TASK_PROJECT_MAX;
         }
     }
 

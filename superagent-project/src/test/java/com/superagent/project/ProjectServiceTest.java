@@ -12,20 +12,20 @@ import com.superagent.core.file.WorkFile;
 import com.superagent.core.file.WorkFileKind;
 import com.superagent.core.file.WorkFileStore;
 import com.superagent.core.project.ProjectItemKind;
-import com.superagent.core.project.ProjectMemory;
+import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.project.ProjectMemberRole;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
-import com.superagent.storage.jdbc.MysqlProjectContextStore;
-import com.superagent.storage.jdbc.MysqlProjectFolderStore;
-import com.superagent.storage.jdbc.MysqlProjectItemStore;
-import com.superagent.storage.jdbc.MysqlProjectStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgProjectContextStore;
+import com.superagent.storage.jdbc.PgProjectFolderStore;
+import com.superagent.storage.jdbc.PgProjectItemStore;
+import com.superagent.storage.jdbc.PgProjectStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -42,16 +42,15 @@ import static org.mockito.Mockito.when;
 class ProjectServiceTest {
 
     private ProjectService service;
-    private MysqlProjectFolderStore folders;
-    private MysqlProjectItemStore items;
+    private PgProjectFolderStore folders;
+    private PgProjectItemStore items;
     private final AgentStore agents = mock(AgentStore.class);
     private final WorkFileStore files = mock(WorkFileStore.class);
 
     @BeforeEach
     void setUp() {
         TenantContext.set("acme"); // the JDBC stores scope every query to a company
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:projsvc-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        JdbcTemplate jdbc = PgTestDb.fresh("projsvc");
         UserStore users = mock(UserStore.class);
         when(users.findByUsername(anyString())).thenAnswer(inv -> {
             String u = inv.getArgument(0);
@@ -62,10 +61,11 @@ class ProjectServiceTest {
         agent("a1", "ada", AgentKind.STANDARD);
         agent("a2", "bob", AgentKind.STANDARD);
         agent("sa", "ada", AgentKind.SUPER);
-        folders = new MysqlProjectFolderStore(jdbc);
-        items = new MysqlProjectItemStore(jdbc);
-        service = new ProjectService(new MysqlProjectStore(jdbc), items, new MysqlProjectContextStore(jdbc), folders,
-                files, agents, users);
+        folders = new PgProjectFolderStore(jdbc);
+        items = new PgProjectItemStore(jdbc);
+        service = new ProjectService(new PgProjectStore(jdbc), items, new PgProjectContextStore(jdbc), folders,
+                files, agents, users, new com.superagent.storage.jdbc.PgMemoryFactStore(jdbc),
+                new com.superagent.storage.jdbc.PgMemoryEventStore(jdbc));
         service.setRepoPaths(new com.superagent.storage.jdbc.JdbcProjectRepoPathStore(jdbc));
         // Every project made here gets a1 (ada's agent) as its lead.
         org.springframework.beans.factory.support.StaticListableBeanFactory beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
@@ -251,8 +251,8 @@ class ProjectServiceTest {
         service.updateMemory(pid, mid, "ada", new ProjectRequests.Memory("时间用 UTC", "库里和接口都用 UTC"));
         assertThat(service.memories(pid, "bob")).singleElement().satisfies(m -> {
             assertThat(m.title()).isEqualTo("时间用 UTC");
-            assertThat(m.createdBy()).isEqualTo("bob");
-            assertThat(m.updatedBy()).isEqualTo("ada");
+            assertThat(m.content()).isEqualTo("库里和接口都用 UTC");
+            assertThat(m.pinned()).isTrue(); // a person's entry: distilling and agents never rewrite it
         });
         service.deleteMemory(pid, mid, "bob");
         assertThat(service.memories(pid, "ada")).isEmpty();
@@ -292,10 +292,11 @@ class ProjectServiceTest {
         service.recordFile("f1", "a1", null); // a new file of a project agent lands in the project's root
         assertThat(folders.placements(pid)).containsEntry("f1", "");
 
-        ProjectMemory m = service.writeMemoryAsAgent("a1", null, "s1", "ada", null, "接口统一返回 ApiResponse", "不要裸返回");
-        assertThat(m).extracting("agentId", "sessionId", "taskId", "createdBy").containsExactly("a1", "s1", null, "ada");
+        MemoryFact m = service.writeMemoryAsAgent("a1", null, "s1", "ada", null, "接口统一返回 ApiResponse", "不要裸返回");
+        assertThat(m).extracting("scopeId", "sourceRef", "createdBy").containsExactly(pid, "chat:s1", "ada");
         service.recordTask("t1", "a1");
-        assertThat(service.writeMemoryAsAgent(null, "t1", null, "bob", null, "测试用 H2", null).taskId()).isEqualTo("t1");
+        assertThat(service.writeMemoryAsAgent(null, "t1", null, "bob", null, "测试用 H2", null).sourceRef())
+                .isEqualTo("task:t1");
         assertThatThrownBy(() -> service.writeMemoryAsAgent("a2", null, "s2", "bob", null, "x", null))
                 .isInstanceOf(IllegalArgumentException.class); // a2 is in no project
 

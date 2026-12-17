@@ -2,8 +2,10 @@ package com.superagent.web.observability;
 
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
+import com.superagent.api.observability.ObsBaselineDto;
 import com.superagent.api.observability.ObsBreakdownRowDto;
 import com.superagent.api.observability.ObsCostInsightsDto;
+import com.superagent.api.observability.ObsFlowRoutingDto;
 import com.superagent.api.observability.ObsQualityBreakdownDto;
 import com.superagent.api.observability.ObsRoutingDto;
 import com.superagent.api.observability.ObsTrendRowDto;
@@ -48,6 +50,27 @@ public class ObsInsightsController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
         return ApiResponse.ok(insights.costs(from, to));
+    }
+
+    @GetMapping(ApiPaths.OBSERVABILITY + "/flows")
+    public ApiResponse<List<ObsFlowRoutingDto>> flows(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
+        return ApiResponse.ok(insights.flowRouting(from, to));
+    }
+
+    @GetMapping(ApiPaths.OBSERVABILITY + "/cache")
+    public ApiResponse<List<com.superagent.api.observability.ObsCacheRowDto>> cache(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
+        return ApiResponse.ok(insights.cache(from, to));
+    }
+
+    @GetMapping(ApiPaths.OBSERVABILITY + "/baseline")
+    public ApiResponse<ObsBaselineDto> baseline(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
+        return ApiResponse.ok(insights.baseline(from, to));
     }
 
     @GetMapping(ApiPaths.OBSERVABILITY + "/routing")

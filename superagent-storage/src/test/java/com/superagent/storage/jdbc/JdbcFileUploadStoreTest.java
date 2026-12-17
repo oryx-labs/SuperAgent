@@ -4,7 +4,6 @@ import com.superagent.core.file.FileUploadStore.Upload;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 
@@ -15,9 +14,8 @@ class JdbcFileUploadStoreTest {
 
     @Test
     void aPartCountsOnceAndOnlyFromWhereItWas() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:upload-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        JdbcFileUploadStore store = new JdbcFileUploadStore(jdbc, JdbcFileUploadStore.MYSQL_DDL);
+        JdbcTemplate jdbc = PgTestDb.fresh("upload");
+        JdbcFileUploadStore store = new JdbcFileUploadStore(jdbc);
         Instant t = Instant.parse("2026-12-06T10:00:00Z");
 
         TenantContext.run("acme", () -> {

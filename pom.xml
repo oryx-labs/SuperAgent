@@ -70,6 +70,8 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <!-- Spring Boot's 42.7.7 is refused by the company Maven mirror; 42.7.12 is the same line, newer. -->
+    <postgresql.version>42.7.12</postgresql.version>
   </properties>
 
   <dependencyManagement>

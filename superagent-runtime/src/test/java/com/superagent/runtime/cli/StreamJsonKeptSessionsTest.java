@@ -142,12 +142,16 @@ class StreamJsonKeptSessionsTest {
         assertThat(released).as("let go when the turn began, once").hasValue(2);
     }
 
-    /** A CLI that doesn't answer a message on stdin costs one wait: that turn and the next run the ordinary way. */
+    /**
+     * A CLI that doesn't answer a message on stdin costs one wait: that turn and the next run the ordinary way.
+     * The wait has to outlast the CLI's own start (a few hundred ms on a loaded machine), or the kept process is killed
+     * before it has even logged its start and the sequence under test never happens.
+     */
     @Test
     void aCliThatSaysNothingToItsStdinMessageIsNotKeptAgain() throws Exception {
         TenantContext.set("acme");
         runner = new QoderCliAgentRunner(fake(true).toString(), 30);
-        runner.keepOverStreamJson(null, Duration.ofMillis(800));
+        runner.keepOverStreamJson(null, Duration.ofSeconds(3));
 
         chat((String) null);
         chat("q1");

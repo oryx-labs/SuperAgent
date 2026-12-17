@@ -31,6 +31,30 @@ class McpControllerTest {
     }
 
     @Test
+    void theToolListIsInNameOrderSoTheSameGrantSerializeTheSame() throws Exception {
+        var grants = mock(McpGrants.class);
+        var grant = new McpGrants.Grant("task-token", McpGrants.Kind.TASK, "alice", "task", null, null, null, null);
+        when(grants.find("task-token")).thenReturn(java.util.Optional.of(grant));
+        when(grants.companyOf(grant)).thenReturn("company-a");
+        var first = mock(McpToolProvider.class);
+        when(first.kinds()).thenReturn(Set.of(McpGrants.Kind.TASK));
+        when(first.offeredTo(grant)).thenReturn(true);
+        when(first.tools()).thenReturn(List.of(McpTools.tool("file_write", "write", McpTools.props()),
+                McpTools.tool("file_read", "read", McpTools.props())));
+        var second = mock(McpToolProvider.class);
+        when(second.kinds()).thenReturn(Set.of(McpGrants.Kind.TASK));
+        when(second.offeredTo(grant)).thenReturn(true);
+        when(second.tools()).thenReturn(List.of(McpTools.tool("task_list", "list", McpTools.props())));
+        var controller = new McpController(grants, List.of(first, second));
+
+        var tools = controller.rpc(json.readTree("{\"id\":1,\"method\":\"tools/list\"}"), "Bearer task-token")
+                .getBody().path("result").path("tools");
+
+        assertThat(tools).extracting(t -> t.path("name").asText())
+                .containsExactly("file_read", "file_write", "task_list");
+    }
+
+    @Test
     void bearerGrantControlsTenantAndDescribeCannotExposeAnUnlistedOperation() throws Exception {
         var grants = mock(McpGrants.class);
         var a = new McpGrants.Grant("a", McpGrants.Kind.CHAT, "alice", null, "agent-a", "sa", "ma", null, Set.of("read"));

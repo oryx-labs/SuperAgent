@@ -17,6 +17,8 @@ public final class ApiPaths {
     public static final String SESSIONS = V1 + "/sessions";
 
     public static final String AGENTS = V1 + "/agents";
+    /** The company's shared memory: read by every member, written by administrators. */
+    public static final String COMPANY_MEMORY = V1 + "/company/memory";
 
     /** The signed-in user's SuperAgent: its inbox and its plans. */
     public static final String SUPER_AGENT = V1 + "/superagent";
@@ -108,6 +110,9 @@ public final class ApiPaths {
     public static final String ADVANCEMENT = V1 + "/advancement";
     /** Knowledge bases: configured sources, their health, per-person authorisation, and the one search. */
     public static final String KNOWLEDGE = V1 + "/knowledge";
+
+    /** Speech-to-text settings (auto-transcription of channel voice messages, length cap). */
+    public static final String MEDIA = V1 + "/media";
     /** Every proxy confirmation in the company (admins, read-only). */
 
     /** Everyone's token usage (admins). */
@@ -161,6 +166,9 @@ public final class ApiPaths {
 
     /** Unified notifications and alerts: records, channels, routes, silences and detectors (admins). */
     public static final String NOTIFICATIONS = V1 + "/notifications";
+
+    /** Where a company's monitoring system pushes alerts; the token in the path names the company, no session. */
+    public static final String ALERT_INBOUND = V1 + "/alerts/inbound";
 
     /** Traces, spans, cost and quality for tasks and conversations. */
     public static final String OBSERVABILITY = V1 + "/observability";

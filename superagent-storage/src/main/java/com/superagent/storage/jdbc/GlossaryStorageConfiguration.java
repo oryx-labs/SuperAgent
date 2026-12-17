@@ -6,12 +6,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** Wires the JDBC glossary store onto MySQL. */
+/** Wires the JDBC glossary store onto PostgreSQL. */
 @Configuration(proxyBeanMethods = false)
 public class GlossaryStorageConfiguration {
 
     @Bean
-    GlossaryStore mysqlGlossaryStore(@Qualifier("mysqlJdbcTemplate") JdbcTemplate jdbc) {
-        return new MysqlGlossaryStore(jdbc);
+    GlossaryStore pgGlossaryStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgGlossaryStore(jdbc);
     }
 }

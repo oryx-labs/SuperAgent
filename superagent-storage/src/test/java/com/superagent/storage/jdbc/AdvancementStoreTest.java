@@ -9,7 +9,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -23,8 +22,7 @@ class AdvancementStoreTest {
 
     @Test
     void itemsLeaseOnceAndEverythingStaysInItsCompany() {
-        MysqlAdvancementStore store = new MysqlAdvancementStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:advance-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgAdvancementStore store = new PgAdvancementStore(PgTestDb.fresh("advance"));
         Instant t = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         WorkItem item = WorkItem.open(WorkItemType.TASK, "t1", "ada", null, WaitKind.QUESTION, "q1", t);
         store.save(item);

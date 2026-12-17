@@ -116,6 +116,13 @@ public class TaskController {
         return ApiResponse.ok(taskService.cards(ids, auth.getName()));
     }
 
+    /** What the task remembers: its agent's facts, and which of them were promoted when the task finished. */
+    @GetMapping(ApiPaths.TASKS + "/{id}/memory")
+    public ApiResponse<java.util.List<com.superagent.api.task.TaskMemoryDto>> memory(@PathVariable String id,
+                                                                                     Authentication auth) {
+        return ApiResponse.ok(taskService.memory(id, auth.getName()));
+    }
+
     @GetMapping(ApiPaths.TASKS + "/{id}")
     public ResponseEntity<ApiResponse<TaskDetailDto>> detail(@PathVariable String id, Authentication auth,
                                                              @org.springframework.web.bind.annotation.RequestHeader(

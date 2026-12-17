@@ -78,22 +78,40 @@ class InboxRuleSuggestionsTest {
         @Override public int deleteBefore(Instant at) { return 0; }
     };
 
-    private final InboxRuleSuggestions suggestions =
-            new InboxRuleSuggestions(clusterStore, decisionStore, linkStore, eventStore);
+    private final Map<String, String> settings = new LinkedHashMap<>();
+
+    private final InboxRuleSuggestions suggestions = new InboxRuleSuggestions(clusterStore, decisionStore,
+            linkStore, eventStore, settingsProvider());
 
     {
         suggestions.useClock(() -> NOW);
     }
 
+    @SuppressWarnings("unchecked")
+    private org.springframework.beans.factory.ObjectProvider<com.superagent.core.settings.SystemSettingStore>
+            settingsProvider() {
+        com.superagent.core.settings.SystemSettingStore store =
+                org.mockito.Mockito.mock(com.superagent.core.settings.SystemSettingStore.class);
+        org.mockito.Mockito.when(store.all()).thenReturn(settings);
+        org.springframework.beans.factory.ObjectProvider<com.superagent.core.settings.SystemSettingStore> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(store);
+        return provider;
+    }
+
     private void noise(String index, String source) {
+        noiseAt(index, source, NOW.minusSeconds(3600), "促销消息");
+    }
+
+    private void noiseAt(String index, String source, Instant decidedAt, String text) {
         EventCluster c = clusterStore.save(EventCluster.open("k" + index, EventCluster.USER, "ada", null,
                 "话题" + index, NOW));
         EventDecision d = new EventDecision("d" + index, c.id(), "feedback", "noise", 1.0, "促销",
-                EventDecision.BY_HUMAN, NOW.minusSeconds(3600));
+                EventDecision.BY_HUMAN, decidedAt);
         decisionStore.add(d);
         linkStore.link(c.id(), "message", "m" + index);
         events.put("m" + index, new InboxEvent("m" + index, "ada", source, "x" + index, "c1", "群" + index, "group",
-                null, "u1", "某人", "促销消息", false, null, EventPriority.P2, "理由", false, null, NOW, NOW, NOW,
+                null, "u1", "某人", text, false, null, EventPriority.P2, "理由", false, null, NOW, NOW, NOW,
                 "text", null, "user", null, null, null, null, null));
     }
 
@@ -103,13 +121,13 @@ class InboxRuleSuggestionsTest {
         noise("2", EventSource.FEISHU);
         noise("3", EventSource.FEISHU);
 
-        List<RuleSuggestionDto> out = suggestions.list("ada");
+        List<RuleSuggestionDto> sources = suggestions.list("ada").stream()
+                .filter(s -> "source".equals(s.kind())).toList();
 
-        assertThat(out).hasSize(1);
-        assertThat(out.get(0).kind()).isEqualTo("source");
-        assertThat(out.get(0).value()).isEqualTo(EventSource.FEISHU);
-        assertThat(out.get(0).count()).isEqualTo(3);
-        assertThat(out.get(0).suggestion()).contains("屏蔽来源");
+        assertThat(sources).hasSize(1);
+        assertThat(sources.get(0).value()).isEqualTo(EventSource.FEISHU);
+        assertThat(sources.get(0).count()).isEqualTo(3);
+        assertThat(sources.get(0).suggestion()).contains("屏蔽来源");
     }
 
     @Test
@@ -128,5 +146,55 @@ class InboxRuleSuggestionsTest {
                 EventDecision.BY_RULE, NOW));
 
         assertThat(suggestions.list("ada")).isEmpty();
+    }
+
+    @Test
+    void aWordThatKeepsShowingUpInNoiseSuggestsBlockingIt() {
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+
+        RuleSuggestionDto keyword = suggestions.list("ada").stream()
+                .filter(s -> "keyword".equals(s.kind())).findFirst().orElseThrow();
+
+        assertThat(keyword.value()).isEqualTo("促销");
+        assertThat(keyword.count()).isEqualTo(3);
+        assertThat(keyword.suggestion()).contains("屏蔽关键词");
+    }
+
+    @Test
+    void aKeywordAlreadyBlockedIsNotSuggestedAgain() {
+        settings.put(com.superagent.core.inbox.InboxSettings.BLOCKED_KEYWORDS, "促销");
+        noise("1", EventSource.FEISHU);
+        noise("2", EventSource.FEISHU);
+        noise("3", EventSource.FEISHU);
+
+        assertThat(suggestions.list("ada")).extracting(RuleSuggestionDto::kind).doesNotContain("keyword");
+    }
+
+    @Test
+    void noiseOutsideWorkingHoursSuggestsADoNotDisturbWindow() {
+        Instant lateEvening = Instant.parse("2026-11-04T14:00:00Z"); // 22:00 in Asia/Shanghai
+        noiseAt("1", EventSource.FEISHU, lateEvening, "促销消息");
+        noiseAt("2", EventSource.FEISHU, lateEvening, "促销消息");
+        noiseAt("3", EventSource.FEISHU, lateEvening, "促销消息");
+
+        RuleSuggestionDto dnd = suggestions.list("ada").stream()
+                .filter(s -> "dnd".equals(s.kind())).findFirst().orElseThrow();
+
+        assertThat(dnd.value()).isEqualTo("19:00-09:00");
+        assertThat(dnd.count()).isEqualTo(3);
+    }
+
+    @Test
+    void aDoNotDisturbWindowAlreadySetIsNotSuggested() {
+        settings.put(com.superagent.core.inbox.InboxSettings.DND_START, "19:00");
+        settings.put(com.superagent.core.inbox.InboxSettings.DND_END, "09:00");
+        Instant lateEvening = Instant.parse("2026-11-04T14:00:00Z");
+        noiseAt("1", EventSource.FEISHU, lateEvening, "促销消息");
+        noiseAt("2", EventSource.FEISHU, lateEvening, "促销消息");
+        noiseAt("3", EventSource.FEISHU, lateEvening, "促销消息");
+
+        assertThat(suggestions.list("ada")).extracting(RuleSuggestionDto::kind).doesNotContain("dnd");
     }
 }

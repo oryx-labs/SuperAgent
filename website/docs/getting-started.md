@@ -5,11 +5,11 @@ description: Deploy OryxWork for your company with Docker or the release tarball
 
 # Quick Start
 
-OryxWork is self-hosted: you run it on your own server, with MySQL. Each [release](https://github.com/oryx-labs/SuperAgent/releases) comes as a Docker image and a tarball.
+OryxWork is self-hosted: you run it on your own server, with PostgreSQL (16+, with pgvector). Each [release](https://github.com/oryx-labs/SuperAgent/releases) comes as a Docker image and a tarball.
 
 ## Option 1: Docker (recommended)
 
-The image has Java 21, Node.js 24, MySQL 8 and the coding-agent CLIs preinstalled (Claude Code, Codex, Gemini CLI,
+The image has Java 21, Node.js 24, PostgreSQL 16 (with pgvector and pg_bigm) and the coding-agent CLIs preinstalled (Claude Code, Codex, Gemini CLI,
 Qwen Code, Kimi Code, DeepSeek Harness), so one container is a working install:
 
 ```bash
@@ -18,15 +18,15 @@ docker run -d --name superagent -p 18080:18080 \
   ghcr.io/oryx-labs/superagent:latest
 ```
 
-On the first start it creates the database, its account and a password under `/app/data/mysql`; later starts reuse
+On the first start it creates the database cluster, its account and a password under `/app/data/pg`; later starts reuse
 them. Open `http://<host>:18080` and register your organization. If the server can't reach the model APIs directly,
-pass `-e HTTPS_PROXY=http://…`. For a MySQL of your own, set `SUPERAGENT_STORAGE_MYSQL_URL` (and `_USERNAME`,
-`_PASSWORD`). Compose users: `cp docker/.env.example docker/.env`, then
+pass `-e HTTPS_PROXY=http://…`. For a PostgreSQL of your own (16+, with pgvector; pg_bigm optional), set `SUPERAGENT_STORAGE_PG_URL` (and
+`_USERNAME`, `_PASSWORD`). Compose users: `cp docker/.env.example docker/.env`, then
 `docker compose -f docker/docker-compose.yml --env-file docker/.env up -d`.
 
 ## Option 2: Release tarball
 
-Requirements: **Java 21+** and **MySQL 8** (tables are created on first start). The coding CLIs can be installed later from the **Models** page.
+Requirements: **Java 21+** and **PostgreSQL 16+ with pgvector** (tables are created on first start; pg_bigm is optional, for indexed Chinese search). The coding CLIs can be installed later from the **Models** page.
 
 ```text
 superagent-<version>/
@@ -40,9 +40,9 @@ superagent-<version>/
 Set these in `config/superagent.env` before the first start (keep it at mode `600`):
 
 ```bash
-SUPERAGENT_STORAGE_MYSQL_URL=jdbc:mysql://127.0.0.1:3306/superagent
-SUPERAGENT_STORAGE_MYSQL_USERNAME=superagent
-SUPERAGENT_STORAGE_MYSQL_PASSWORD=<password>
+SUPERAGENT_STORAGE_PG_URL=jdbc:postgresql://127.0.0.1:5432/superagent
+SUPERAGENT_STORAGE_PG_USERNAME=superagent
+SUPERAGENT_STORAGE_PG_PASSWORD=<password>
 ```
 
 ```bash

@@ -54,7 +54,7 @@ OryxWork 不重造 Agent，而是直接驱动官方的 Agent CLI（Claude Code�
 | 部署方式 | 是什么样子 |
 | --- | --- |
 | **单机** | 控制面、Worker 和沙箱都在一台机器上，用 docker compose 拉起。三层的边界不变，以后扩容不用改架构。|
-| **多机** | 控制面至少两个实例，共用 MySQL 和对象存储；每台机器跑一个 Worker。|
+| **多机** | 控制面至少两个实例，共用 PostgreSQL 和对象存储；每台机器跑一个 Worker。|
 | **SaaS 与私有化** | 同一套源码。私有化就是只有一家公司，可以用 Docker 运行时；SaaS 里多家公司混跑，用 microVM 或 gVisor。|
 
 完整的技术文档（模块、关键设计、数据流转）在代码仓库的 `docs/prd/superagent-architecture.html`。

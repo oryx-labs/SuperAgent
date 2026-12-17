@@ -152,7 +152,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
 
     /**
      * Project at record time: task's project first, else the agent's.
-     * Lookup failures must not drop the usage row (projects may live on MySQL while usage is on ClickHouse);
+     * Lookup failures must not drop the usage row (projects may live on PostgreSQL while usage is on ClickHouse);
      * missing {@link com.superagent.core.tenant.TenantContext} still fails fast.
      */
     private String projectOf(UsageContext context) {

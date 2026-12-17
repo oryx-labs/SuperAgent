@@ -3,7 +3,6 @@ package com.superagent.storage.jdbc;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -13,9 +12,8 @@ class JdbcCliSessionStoreTest {
 
     @Test
     void theLatestIdIsKeptPerSessionAndCliInItsCompany() {
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:cli-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        JdbcCliSessionStore store = new JdbcCliSessionStore(jdbc, JdbcCliSessionStore.MYSQL_DDL);
+        JdbcTemplate jdbc = PgTestDb.fresh("cli");
+        JdbcCliSessionStore store = new JdbcCliSessionStore(jdbc);
 
         TenantContext.run("acme", () -> {
             store.save("s1", "kimi", "k-1");

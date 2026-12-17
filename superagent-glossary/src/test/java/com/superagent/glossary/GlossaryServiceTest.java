@@ -5,12 +5,12 @@ import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.glossary.GlossaryTerm;
 import com.superagent.core.project.ProjectAccess;
 import com.superagent.core.tenant.TenantContext;
-import com.superagent.storage.jdbc.MysqlGlossaryStore;
+import com.superagent.storage.jdbc.PgTestDb;
+import com.superagent.storage.jdbc.PgGlossaryStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.List;
 
@@ -29,9 +29,8 @@ class GlossaryServiceTest {
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:glossary-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        service = new GlossaryService(new MysqlGlossaryStore(jdbc));
+        JdbcTemplate jdbc = PgTestDb.fresh("glossary");
+        service = new GlossaryService(new PgGlossaryStore(jdbc));
         service.setProjects(projects);
     }
 

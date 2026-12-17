@@ -6,7 +6,6 @@ import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.Instant;
 import java.util.List;
@@ -23,8 +22,7 @@ class WorkFileStoreTest {
 
     @Test
     void listsByOwnerOrAgentAndKeepsTheRepliesThatProducedAFile() {
-        MysqlWorkFileStore store = new MysqlWorkFileStore(new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:h2:mem:workfile-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")));
+        PgWorkFileStore store = new PgWorkFileStore(PgTestDb.fresh("workfile"));
         Instant t = Instant.parse("2026-11-06T00:00:00Z");
         store.save(file("a", "ada", null, null, WorkFile.ORIGIN_CHAT, t));
         store.save(file("b", "bob", "shared", null, WorkFile.ORIGIN_CHAT, t.plusSeconds(1)));
@@ -36,11 +34,19 @@ class WorkFileStoreTest {
         assertThat(store.listFor("bob", List.of())).extracting(WorkFile::id).containsExactly("c", "b");
         assertThat(store.find("b").orElseThrow().agentId()).isEqualTo("shared");
         assertThat(store.find("c").orElseThrow().agentId()).isNull();
+        // Bytes of live, stored content only: a was deleted.
+        assertThat(store.storedBytes()).isEqualTo(6);
 
         // Tags round-trip; tagged files leave the tagger's queue (oldest untagged first).
         store.save(store.find("b").orElseThrow().withTags(List.of("周报", " #方案 ", "周报"), WorkFile.TAGS_AGENT));
         assertThat(store.find("b").orElseThrow().tags()).containsExactly("周报", "方案");
         assertThat(store.untagged(10)).extracting(WorkFile::id).containsExactly("c");
+
+        // A link keeps no bytes of this platform's storage, so it adds nothing to the stored total.
+        store.save(new WorkFile("l", "l.url", WorkFileKind.DOCUMENT, "text/uri-list", 0, WorkFile.LINK,
+                "https://example.com/l", "ada", null, null, WorkFile.ORIGIN_CHAT, false, t, t, List.of(),
+                WorkFile.TAGS_PENDING));
+        assertThat(store.storedBytes()).isEqualTo(6);
 
         store.link("b", "s1", "m1");
         store.link("b", "s1", "m2");

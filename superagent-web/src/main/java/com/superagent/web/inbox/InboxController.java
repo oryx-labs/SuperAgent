@@ -61,6 +61,13 @@ public class InboxController {
         return ApiResponse.ok(inbox.ignoreEvent(auth.getName(), id));
     }
 
+    /** A short answer typed in the digest, sent back into the conversation the message came from. */
+    @PostMapping(ApiPaths.INBOX + "/digest/items/{id}/reply")
+    public ApiResponse<com.superagent.event.InboxDigestService.Reply> digestItemReply(
+            @PathVariable String id, @RequestBody(required = false) Map<String, String> body, Authentication auth) {
+        return ApiResponse.ok(digest.reply(auth.getName(), id, body == null ? null : body.get("text")));
+    }
+
     @GetMapping(ApiPaths.INBOX + "/summary")
     public ApiResponse<InboxSummaryDto> summary(Authentication auth) {
         return ApiResponse.ok(inbox.summary(auth.getName()));

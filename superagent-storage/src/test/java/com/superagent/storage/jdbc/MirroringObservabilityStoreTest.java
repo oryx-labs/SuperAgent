@@ -18,7 +18,7 @@ import static org.mockito.Mockito.verify;
 class MirroringObservabilityStoreTest {
 
     @Test
-    void savesToMysqlAndClickHouseAndIgnoresAMirrorFailure() {
+    void savesToPostgresAndClickHouseAndIgnoresAMirrorFailure() {
         ObservabilityStore primary = mock(ObservabilityStore.class);
         ClickHouseObsMirror mirror = mock(ClickHouseObsMirror.class);
         MirroringObservabilityStore store = new MirroringObservabilityStore(primary, mirror);

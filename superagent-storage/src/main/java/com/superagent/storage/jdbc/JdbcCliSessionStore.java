@@ -7,25 +7,13 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Optional;
 
-/** JDBC CLI session ids on MySQL: one row per session and CLI. */
+/** Which CLI session a conversation continues, one row per conversation and CLI ({@code cli_session}). */
 public class JdbcCliSessionStore implements CliSessionStore {
-
-    static final String MYSQL_DDL = """
-            CREATE TABLE IF NOT EXISTS cli_session (
-              company_id     VARCHAR(64)  NOT NULL,
-              session_id     VARCHAR(64)  NOT NULL,
-              cli            VARCHAR(32)  NOT NULL,
-              cli_session_id VARCHAR(255) NOT NULL,
-              updated_at     DATETIME(3)  NOT NULL,
-              PRIMARY KEY (company_id, session_id, cli)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """;
 
     private final JdbcTemplate jdbc;
 
-    public JdbcCliSessionStore(JdbcTemplate jdbc, String ddl) {
+    public JdbcCliSessionStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        TenantSchema.create(jdbc, ddl);
     }
 
     @Override
@@ -37,7 +25,8 @@ public class JdbcCliSessionStore implements CliSessionStore {
     @Override
     public void save(String sessionId, String cli, String cliSessionId) {
         jdbc.update("INSERT INTO cli_session (company_id, session_id, cli, cli_session_id, updated_at) VALUES (?, ?, ?, ?, ?) "
-                        + "ON DUPLICATE KEY UPDATE cli_session_id = VALUES(cli_session_id), updated_at = VALUES(updated_at)",
+                        + "ON CONFLICT (company_id, session_id, cli) DO UPDATE SET cli_session_id = EXCLUDED.cli_session_id, "
+                        + "updated_at = EXCLUDED.updated_at",
                 TenantSchema.company(), sessionId, cli, cliSessionId, Timestamp.from(Instant.now()));
     }
 }
