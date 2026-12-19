@@ -17,7 +17,21 @@ function detachStream() {
 }
 
 async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
-  if (!activeSessionId) { openAgentModal(); return; }
+  if (!activeSessionId) {
+    // No conversation to send in: an agent may be selected without its session (older data, or one still being set
+    // up). Read the agents once more — the server gives an agent missing its session one — and open it; if there is
+    // still none, say so and keep the text. Never the New Agent form for a sent message.
+    try {
+      await loadAgents(false);
+      const fresh = activeAgentId ? agents.find(a => a.id === activeAgentId) : null;
+      if (fresh && fresh.sessionId) await selectAgent(fresh);
+    } catch (e) { /* the toast below says it isn't ready */ }
+    if (!activeSessionId) {
+      if (text && !el.input.value) el.input.value = text;
+      showToast(L(activeAgentId ? "chat.noSession" : "agent.emptyChat"), true);
+      return;
+    }
+  }
   const userMsg = addUserBubble(text, imageUrls, fileNames);
   const handles = addAssistantBubble();
   const me = { abort: new AbortController(), detached: false };
