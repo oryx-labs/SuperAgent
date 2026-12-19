@@ -999,9 +999,18 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      */
     public TaskDto create(CreateTaskRequest request, String owner, String agentId, String sessionId, String messageId,
                           List<String> materials) {
+        return create(request, owner, agentId, sessionId, messageId, materials, null);
+    }
+
+    /**
+     * As above, with the id reserved for it before it existed ({@code reservedId}, e.g. by proxy_confirm_params, whose
+     * to-do item points here): the task is created under that id, so the item settles when the task does.
+     */
+    public TaskDto create(CreateTaskRequest request, String owner, String agentId, String sessionId, String messageId,
+                          List<String> materials, String reservedId) {
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;
         return create(withMaterials(request, materials, who, agentId, sessionId, messageId), owner, agentId, sessionId,
-                messageId, null, null);
+                messageId, null, null, reservedId);
     }
 
     /**
@@ -1013,7 +1022,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                            String messageId, List<String> materials) {
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;
         return create(withMaterials(request, materials, who, toAgentId, sessionId, messageId), owner, toAgentId, sessionId,
-                messageId, null, fromAgentId);
+                messageId, null, fromAgentId, null);
     }
 
     /**
@@ -1110,7 +1119,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         String agentId = taskAgents == null ? null : taskAgents.agentOf(parentId).orElse(null);
         return create(new CreateTaskRequest(title, brief, parent.source().name(), null, null, null, null,
-                parent.agentType().cliName(), TaskKind.GENERAL.storageName()), owner, agentId, null, null, parentId, null);
+                parent.agentType().cliName(), TaskKind.GENERAL.storageName()), owner, agentId, null, null, parentId, null, null);
     }
 
     /** How many more subtasks this complex task may hand out: a failed one may be replaced without using up the limit. */
@@ -1121,13 +1130,26 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         return (int) Math.max(0, max + failed - kids.size());
     }
 
+    /** A reserved task id must be a UUID no task holds yet; anything else is the caller's mistake, not a new id. */
+    private String requireFreeUuid(String reservedId) {
+        try {
+            UUID.fromString(reservedId);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("task_id 不是预留的任务 id（要用 proxy_confirm_params 返回的那个）");
+        }
+        if (tasks.findTask(reservedId).isPresent()) {
+            throw new IllegalArgumentException("task_id 对应的任务已存在，不能重复创建");
+        }
+        return reservedId;
+    }
+
     /** {@code handedFrom}: the agent that handed this task to {@code agentId} (null: it set the task off itself). */
     private TaskDto create(CreateTaskRequest request, String owner, String agentId, String sessionId, String messageId,
-                           String parentId, String handedFrom) {
+                           String parentId, String handedFrom, String reservedId) {
         if (quotas != null) {
             quotas.checkTokens();
         }
-        String id = UUID.randomUUID().toString();
+        String id = reservedId != null ? requireFreeUuid(reservedId) : UUID.randomUUID().toString();
         String who = owner == null || owner.isBlank() ? defaultOwner : owner;
         // A new piece of work needs the owner's quota; a complex task's subtasks are part of one already running.
         if (userQuotas != null && parentId == null) {

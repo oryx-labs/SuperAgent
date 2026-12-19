@@ -123,6 +123,8 @@ const task = { id: null, renderedEvents: 0, mergeEl: null, mergeType: null, tool
 
 // "waiting": a complex task whose subtasks are running; it carries on by itself.
 function isActiveStatus(s) { return s === "running" || s === "pending" || s === "waiting"; }
+// A task stopped on a question still moves on by itself (SuperAgent may confirm for the user), so keep watching it.
+function pollsInStatus(s) { return isActiveStatus(s) || s === "needs_confirmation"; }
 // A task stopped on a question has nothing running to cancel, but the person can still end it.
 function canStopStatus(s) { return isActiveStatus(s) || s === "needs_confirmation"; }
 
@@ -1125,7 +1127,7 @@ function renderDetail(d) {
   loadTaskUsage(t.id);
   loadTaskMemory(t.id);
   task.lastPhaseKey = t.status + "|" + t.progress;
-  if (isActiveStatus(t.status)) startTaskPolling(); else stopTaskPolling();
+  if (pollsInStatus(t.status)) startTaskPolling(); else stopTaskPolling();
 }
 
 // The "model choice" tab: before the task runs, how hard it was judged, what it could have run on and what was
@@ -1932,6 +1934,7 @@ function stopTaskPolling() {
 /** Busy tasks poll often; a quiet or hidden page backs off rather than asking every 1.5s. */
 function taskPollDelay() {
   if (document.hidden) return 15000;
+  if (task.current && task.current.status === "needs_confirmation") return 5000;
   return (task.idlePolls || 0) > 3 ? 5000 : 1500;
 }
 async function pollLoop() {
@@ -1993,7 +1996,7 @@ async function pollTask() {
       } catch (e) { /* ignore */ }
     }
     if (task.timingKey !== t.status) { task.timingKey = t.status; loadTaskTiming(id); } // a turn ended or the task moved on
-    if (!isActiveStatus(t.status)) { stopTaskPolling(); loadTaskFiles(id); }
+    if (!pollsInStatus(t.status)) { stopTaskPolling(); loadTaskFiles(id); }
   } catch (e) { /* ignore transient poll errors */ }
 }
 
