@@ -167,9 +167,15 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
                 validCharacter(trimToNull(character)), trimToNull(persona), trimToNull(model), AgentStatus.ACTIVE,
                 owner, kind, now, now);
         store.create(agent);
-        // Provision the owning session so the agent is chat-ready on first open.
-        SessionDto session = chatService.createSession(new CreateSessionRequest(null, name, agent.model(), agent.id()));
-        log.info("created {} agent {} ({}) for {} with session {}", kind, agent.id(), name, owner, session.id());
+        // Provision the owning session so the agent is chat-ready on first open. No session (no Worker online to place
+        // its workspace, say): take the agent back, so nothing is left without a conversation to open.
+        try {
+            SessionDto session = chatService.createSession(new CreateSessionRequest(null, name, agent.model(), agent.id()));
+            log.info("created {} agent {} ({}) for {} with session {}", kind, agent.id(), name, owner, session.id());
+        } catch (RuntimeException e) {
+            store.update(agent.deleted());
+            throw e;
+        }
         return agent;
     }
 
@@ -179,9 +185,9 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         Map<String, Integer> saved = order == null ? Map.of() : order.positions(owner);
         List<Agent> mine = owned(owner);
         List<AgentDto> out = new ArrayList<>();
-        mine.stream().filter(Agent::isSuper).forEach(a -> out.add(toDto(a, chatService.currentSessionId(a.id()), owner)));
+        mine.stream().filter(Agent::isSuper).forEach(a -> out.add(toDto(a, ensureSession(a), owner)));
         sidebarOrder(mine.stream().filter(a -> !a.isSuper()).toList(), saved)
-                .forEach(a -> out.add(toDto(a, chatService.currentSessionId(a.id()), owner)));
+                .forEach(a -> out.add(toDto(a, ensureSession(a), owner)));
         sidebarOrder(sharedWith(owner), saved).forEach(a -> out.add(toDto(a, chatService.currentSessionId(a.id()), owner)));
         return out;
     }
@@ -221,8 +227,32 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     /** The user's SuperAgent, created (with its session) the first time it's needed. */
     public Agent ensureSuperAgent(String owner) {
         synchronized (superLock) {
-            return findSuperAgent(owner).orElseGet(() ->
-                    newAgent(owner, SUPER_AGENT_NAME, SUPER_AGENT_AVATAR, null, null, null, AgentKind.SUPER));
+            Agent found = findSuperAgent(owner).orElse(null);
+            if (found == null) {
+                return newAgent(owner, SUPER_AGENT_NAME, SUPER_AGENT_AVATAR, null, null, null, AgentKind.SUPER);
+            }
+            ensureSession(found);
+            return found;
+        }
+    }
+
+    /**
+     * The agent's current session, created when it has none: an agent made while no Worker was online could have been
+     * left without one (older data), and an agent without a session cannot be opened in the chat. When it can't be
+     * made now (still no Worker to place a workspace on), the agent is listed without one and the next list retries.
+     */
+    private String ensureSession(Agent agent) {
+        String sessionId = chatService.currentSessionId(agent.id());
+        if (sessionId != null) {
+            return sessionId;
+        }
+        try {
+            SessionDto made = chatService.createSession(new CreateSessionRequest(null, agent.name(), agent.model(), agent.id()));
+            log.info("agent {} ({}) had no session: created {}", agent.id(), agent.name(), made.id());
+            return made.id();
+        } catch (RuntimeException e) {
+            log.warn("agent {} ({}) has no session and one could not be made now: {}", agent.id(), agent.name(), e.getMessage());
+            return null;
         }
     }
 

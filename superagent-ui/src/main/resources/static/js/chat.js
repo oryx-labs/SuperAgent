@@ -179,6 +179,7 @@ async function loadAgents(autoOpen) {
     const chattable = agents.filter(a => !projectOfAgentId(a.id)); // a project's agent is talked to on its project
     const open = chattable.find(a => a.id === lastId && a.sessionId) || chattable.find(a => a.sessionId);
     if (open) selectAgent(open);
+    else renderComposerModel(activeAgent); // nothing opened: the composer's model picker still needs its list
   }
 }
 

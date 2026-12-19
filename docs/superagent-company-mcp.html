@@ -24,7 +24,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>公司内置 MCP（Company Built-in MCP Server）技术方案</h1>
-<blockquote>版本：2026-12-19 · 修订 2 · 状态：方案讨论稿（第一版技术方案，按讨论更新）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
+<blockquote>版本：2026-12-19 · 修订 3 · 状态：方案讨论稿（第一版技术方案，按讨论更新）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
 
 <p>公司内置 MCP 是 OryxWork 内置的一个 MCP Server：管理员通过配置把公司内部系统（第一版 HTTP JSON，后续 gRPC、数据库）的接口定义成操作，平台把这些操作以标准 MCP 工具的形式交给 Agent 调用。它是给<b>没有现成 MCP</b> 的公司的方案；公司已有 MCP 的，继续按「连接器」配置外部 MCP 即可，两者并存。</p>
 <p>它不是一个代理多条 MCP 流量的网关（区别于内部模型网关）：它自己就是 MCP Server，底下接的是公司自己的系统。名字用「公司内置 MCP」，和「SuperAgent 自带 MCP」正好是一对：一个是平台自己的工具，一个是公司自己的系统工具。</p>
@@ -57,7 +57,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>页面 / 使用者</th><th>能做什么</th><th>看不到什么</th></tr></thead>
 <tbody>
-<tr><td>管理员（Admin → Integrations / 公司内置 MCP）</td><td>新增、编辑、停用系统；导入或定义操作；配置凭据、风险级别、权限规则；查看调用审计</td><td>—</td></tr>
+<tr><td>管理员（系统设置 → 公司内置 MCP，独立一块）</td><td>新增、编辑、停用系统；导入或定义操作；配置凭据、风险级别、权限规则；查看调用记录</td><td>—</td></tr>
 <tr><td>员工（Resources → Connectors）</td><td>只看系统行和连接状态；需要个人授权的系统点「连接 / 重新连接 / 断开连接」</td><td>地址、接口定义、参数、凭据、权限规则</td></tr>
 </tbody>
 </table></div>
@@ -199,7 +199,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 
 <h3>5.4 L1 配置权限（公司层）</h3>
 <ul>
-<li>新增 / 修改 / 停用系统、定义操作、配置公司凭据、设置权限规则：仅 ADMIN（OWNER 天然是 ADMIN）。与现有系统设置、连接器管理同一套管理入口。</li>
+<li>新增 / 修改 / 停用系统、定义操作、配置公司凭据、设置权限规则：仅 ADMIN（OWNER 天然是 ADMIN）。配置入口是「系统设置 → 公司内置 MCP」下的独立页面（系统、操作、权限、调用记录），不混进集成 / 连接器页；连接器页对管理员只保留外部 MCP 的连接配置和员工授权状态。</li>
 <li>员工个人凭据只能写自己的（授权 / 断开），管理员也不能代替员工填写个人令牌。</li>
 <li>公司凭据的原文任何时候不回显，接口只说“已设置”；所有配置变更记审计。</li>
 <li>后续可以支持「系统负责人」——把某个系统的配置权由管理员委托给指定人；第一版不做。</li>
@@ -395,6 +395,43 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td>调用审计的保留与查看位置</td><td>并入现有审计页还是单独一个「内置 MCP 调用」页；保留期是否跟随系统设置。</td></tr>
 </tbody>
 </table></div>
+
+<h2>十三、业界方案调研与取舍</h2>
+<p>调研了开源与业界把现有 HTTP / REST 服务变成 MCP 工具、以及给 MCP 做认证与授权的做法。结论：<b>协议转换本身不难（平台已有 <code>McpController</code> / <code>McpToolProvider</code>），难的是三件事——接口变成工具的质量、按人授权与身份、安全边界</b>。业界没有一个开源项目能直接嵌进我们的多租户 Spring 平台开箱即用；我们自建，但吸收下面这些成熟做法。</p>
+
+<h3>13.1 开源与业界方案分类</h3>
+<div class="scroll"><table>
+<thead><tr><th>类别</th><th>代表项目</th><th>做了什么</th><th>对我们的价值 / 局限</th></tr></thead>
+<tbody>
+<tr><td><b>OpenAPI → MCP 转换器</b></td><td><code>mcp-openapi-server</code>、<code>openapi-mcp-generator</code>、FastMCP 的 <code>from_openapi</code> / <code>from_fastapi</code>；托管服务如 MCP-Builder、Speakeasy 等</td><td>读取 OpenAPI/Swagger，把 operationId 变成工具名、summary/description 变成工具说明、parameters/requestBody 变成 inputSchema；支持勾选部分接口、给写操作设开关、注入 API Key / Bearer。</td><td><b>借鉴：</b>映射规则、导入后筛选与改名改说明、导出配置。<b>局限：</b>基本是全局一套凭据，没有按人授权、多租户、确认、审计；面向开发者自用，不是企业控制面。</td></tr>
+<tr><td><b>MCP 网关 / 控制面</b>（开源）</td><td>IBM ContextForge（<code>mcp-context-forge</code>，Python/FastAPI）；Solo.io agentgateway（Envoy，Rust）；Higress 的 <code>mcp-server</code> 插件（REST-to-MCP）；Docker MCP Gateway；ToolHive（Stacklok，容器 + Cedar）；Obot；MCPHub / MetaMCP 等聚合器</td><td>聚合多个 MCP server 成一个入口；虚拟服务器 / 工具集；把 REST/OpenAPI、gRPC 包装成工具；OIDC / JWT / OAuth 登录；团队与 RBAC；<code>allowTools</code> / 按用户动态工具白名单；PII 过滤、deny 列表、限流等插件；管理台、审计、OpenTelemetry。</td><td><b>借鉴：</b>虚拟服务器 / 工具集（把多个系统聚成一个工具面）、<code>tools/list</code> 按身份过滤、PII / 脱敏 / 限流插件、外部策略引擎接口、审计与观测。<b>局限：</b>都是独立进程和独立的用户/租户体系；公司隔离、运行 grant、代确认、现有连接器授权都得再接一遍；适合做公司侧出口网关，不适合做平台内核。</td></tr>
+<tr><td><b>网关侧身份与授权模式</b></td><td>Red Hat / Kuadrant MCP Gateway（Envoy + OPA + AuthPolicy）；企业 API 网关的 MCP 模式（Kong、Apigee、Azure API Management、Cloudflare 等）</td><td>身份化工具过滤：鉴权插件用 OPA 从令牌提取允许的工具，签成一个 JWT「腕带」头传给网关的 broker，只返回用户有权限的 tool；OAuth2 Token Exchange（RFC 8693）把宽令牌换成只对目标服务的窄令牌；Vault 集中取 PAT / API Key 再注入下游。</td><td><b>借鉴：</b>PEP + 外部 PDP（OPA / Cedar / OpenFGA）的分离；工具可见性按身份算；下游凭据集中注入；后续要对外开放 MCP 时用 RFC 8693 做「以用户身份调下游」。<b>局限：</b>前提是 Kubernetes / Envoy 体系，和我们 Servlet 单体不在一个技术栈。</td></tr>
+<tr><td><b>MCP 协议与安全规范</b></td><td>MCP 2025 版规范</td><td>Streamable HTTP 传输；OAuth 2.1 授权（Protected Resource Metadata，RFC 9728；Resource Indicators，RFC 8707；动态客户端注册，RFC 7591；PKCE）；工具注解 <code>readOnlyHint</code> / <code>destructiveHint</code> / <code>idempotentHint</code> / <code>openWorldHint</code>；<code>elicitation</code> 让服务端向用户要输入 / 确认。</td><td><b>借鉴：</b>工具注解正好对应我们的风险级别，对外暴露时带上；<b>注解只是提示，不能当安全边界</b>（规范要求客户端不盲信），确认必须在平台端点强制执行；以后若开放给第三方 MCP 客户端（Claude Desktop、Cursor 等），按 OAuth 2.1 + PRM + resource indicators 补授权。</td></tr>
+</tbody>
+</table></div>
+
+<h3>13.2 调研后对方案的调整</h3>
+<div class="scroll"><table>
+<thead><tr><th>点</th><th>业界做法</th><th>我们的做法</th></tr></thead>
+<tbody>
+<tr><td>入口</td><td>网关常有独立管理台；OpenAPI 转换器多为命令行 / 开发者工具</td><td><b>管理入口是「系统设置 → 公司内置 MCP」独立一块</b>（系统、操作、权限、调用记录）；员工在连接器页只看到系统行和「连接 / 断开」；不混进集成页。</td></tr>
+<tr><td>接口怎么变工具</td><td>转换器默认全量生成，工具多时加筛选 / 工具集</td><td>OpenAPI 导入用成熟的解析库（Swagger Parser）做<b>「导入 → 勾选 → 审校」</b>，不默认全量暴露；工具名统一带系统前缀；说明、风险级别、返回字段都可人工改；重新导入 OpenAPI 做 diff，新增操作默认停用。</td></tr>
+<tr><td>工具数量</td><td>工具集 / 按需检索（工具多时语义挑工具）</td><td>每次运行只暴露「发起人有权限 ∩ 本轮 Agent 启用」的工具，并设每轮工具数上限；系统多了以后再考虑工具检索。</td></tr>
+<tr><td>风险级别</td><td>注解只是 hint；网关多靠人工配置</td><td>HTTP 方法只给默认建议（GET 也可能敏感、POST 也可能是查询），<b>最终以管理员确认的风险级别为准</b>；给工具带上 <code>readOnlyHint</code> / <code>destructiveHint</code>，但写 / 高危的确认由平台端点强制（确认绑定本次参数，高危不可代确认）。</td></tr>
+<tr><td>权限引擎</td><td>OPA / Cedar / OpenFGA 做 PDP，网关做 PEP</td><td>保留 <code>superagent-permission</code> 独立模块和五层模型，但<b>第一版只做确定性规则判定</b>（主体 ALL / ROLE / USER / DEPARTMENT / AGENT × allow / deny + 风险默认，可解释、deny 优先），外部 PDP 留插件接口（以后接 OPA / Cedar / OpenFGA 或公司 IAM），不第一版就做通用 ABAC。</td></tr>
+<tr><td>身份与下游凭据</td><td>集中注入（Vault / Key 池）；token exchange 换目标受众令牌；签名头</td><td>三种：公司凭据（服务账号）、员工个人凭据（复用连接器 OAuth / 个人令牌）、身份透传（平台 HMAC 签名的用户头）；RFC 8693 token exchange 放进后续，等公司 IdP 支持再接。数据行级权限交给后端，不在平台重做。</td></tr>
+<tr><td>安全边界</td><td>PII 过滤插件、限流、输入校验、沙箱</td><td>复用现有 <code>EgressGuard</code> + 每个系统的主机白名单 + 禁止跨主机重定向（防 SSRF）；参数按 schema 校验、路径转义；响应大小上限、字段裁剪与脱敏；超时与限流；外部响应一律当数据处理防 prompt injection；凭据不进模型上下文、不写日志。</td></tr>
+<tr><td>协议与外部客户端</td><td>网关统一出口，OAuth 2.1 给第三方客户端</td><td>内部 Agent 继续走平台现有 MCP 端点和每轮 <code>McpGrants</code>（已经绑定发起人和工具集合）；以后要开放给第三方 MCP 客户端时，再加 OAuth 2.1 / PRM / scopes，不重写工具层。</td></tr>
+<tr><td>审计</td><td>网关调用日志 + OpenTelemetry</td><td>每次调用（含被拒绝）落审计：公司、系统、操作、发起人、Agent、上下文、命中规则、是否确认、状态、耗时、参数摘要；接入现有可观测性。</td></tr>
+</tbody>
+</table></div>
+
+<h3>13.3 为什么不直接用某个开源网关当内核</h3>
+<ul>
+<li>它们解决的核心是「聚合 / 转发多个 MCP server」和「REST → MCP」，而我们要的是<b>多租户平台内部控制面</b>：公司隔离、每轮运行 grant、发起人身份、代确认、连接器授权、现有审计 / 可观测、页面配置，全都要重新对接。</li>
+<li>单独起一个网关进程就多一套部署、用户体系和密钥托管；我们的部署目标是单机 / 多节点直接可用，不引入新中间件。</li>
+<li>它的价值在概念和模式：虚拟服务器 / 工具集、身份化工具过滤、PEP + 外部 PDP、凭据集中注入、工具注解、限流与 PII 过滤——这些按上面的表吸收进 <code>superagent-company-mcp</code>。</li>
+</ul>
 
 </div><script src="nav.js"></script>
 </body></html>

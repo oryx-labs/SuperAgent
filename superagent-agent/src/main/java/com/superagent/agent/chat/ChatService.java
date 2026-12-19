@@ -1127,9 +1127,14 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return ownComputerModels(user).stream().map(com.superagent.api.provider.ChatModelsDto.Model::id).findFirst();
     }
 
-    /** Direct + company-auth → OK. Gateway-served → the company's own API key (not the machine login) is required. */
+    /**
+     * Direct + company-auth → OK. Gateway-served → the company's own API key (not the machine login) is required.
+     * The CLI is the one the company's model list runs this model on (the same rule as the composer's picker);
+     * only without a model list does the probed provider list decide, whose models count only once a check answered.
+     */
     private boolean authenticatable(String model) {
-        String cli = providerService.cliFor(model).orElse(null);
+        String cli = (modelRouter == null ? Optional.<String>empty() : modelRouter.cliFor(model))
+                .or(() -> providerService.cliFor(model)).orElse(null);
         if (cli == null || !providerService.canAuthenticate(cli)) {
             return false;
         }
