@@ -178,6 +178,26 @@ class LongSessionTest {
     }
 
     /**
+     * A model on the company's list (key added, model listed, switched on) is offered in the composer before the
+     * background check has probed it: the conversation must run on it too, not refuse for want of a key.
+     */
+    @Test
+    void aModelOnTheCompanyListRunsBeforeItsBackgroundCheckAnswered() {
+        com.superagent.platform.provider.ProviderService providers = mock(com.superagent.platform.provider.ProviderService.class);
+        when(providers.cliFor("deepseek-flash")).thenReturn(java.util.Optional.empty()); // listed, not probed yet
+        when(providers.canAuthenticate("deepseek")).thenReturn(true);
+        ChatService listed = new ChatService(store, null, mock(SettingsService.class), providers, null, null, null, memory,
+                runLog, List.of(), mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session",
+                "", "Read", false, 1000, false, "");
+        com.superagent.core.provider.ModelRouter router = mock(com.superagent.core.provider.ModelRouter.class);
+        when(router.chatModels()).thenReturn(List.of("deepseek-flash"));
+        when(router.cliFor("deepseek-flash")).thenReturn(java.util.Optional.of("deepseek"));
+        listed.setModelRouter(router);
+
+        assertThat(listed.resolveModel(agent, "alice")).isEqualTo("deepseek-flash");
+    }
+
+    /**
      * v0.4 §7: a shared agent runs each member's turn where that member runs it: Bob's on his own computer, Alice's
      * back in the cloud workspace it had, never Alice's on Bob's computer.
      */
