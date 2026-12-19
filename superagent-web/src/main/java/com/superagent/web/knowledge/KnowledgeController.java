@@ -12,6 +12,7 @@ import com.superagent.api.knowledge.KnowledgeAuthDto;
 import com.superagent.api.knowledge.KnowledgeBaseDto;
 import com.superagent.api.knowledge.KnowledgeBaseSummaryDto;
 import com.superagent.api.knowledge.KnowledgeEmbeddingDto;
+import com.superagent.api.knowledge.KnowledgeVisionDto;
 import com.superagent.api.knowledge.KnowledgeRetrievalRowDto;
 import com.superagent.api.knowledge.KnowledgeSearchResultDto;
 import com.superagent.api.knowledge.KnowledgeSearchSettingsDto;
@@ -25,8 +26,10 @@ import com.superagent.core.knowledge.KnowledgeSelection;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageStore;
+import com.superagent.files.FileKnowledgeIndex;
 import com.superagent.knowledge.KnowledgeBaseService;
 import com.superagent.knowledge.KnowledgeEmbeddingService;
+import com.superagent.knowledge.KnowledgeVisionService;
 import com.superagent.knowledge.KnowledgeOAuthException;
 import com.superagent.knowledge.KnowledgeOAuthService;
 import com.superagent.knowledge.ExternalDocSync;
@@ -67,6 +70,7 @@ public class KnowledgeController {
 
     private final KnowledgeBaseService bases;
     private final KnowledgeEmbeddingService embeddings;
+    private final KnowledgeVisionService vision;
     private final KnowledgeSearch search;
     private final AgentService agents;
     private final ProjectService projects;
@@ -77,6 +81,7 @@ public class KnowledgeController {
     private UsageStore usage;
     private KnowledgeSearchSettings searchSettings;
     private ExternalDocSync docSync;
+    private FileKnowledgeIndex fileIndex;
 
     @Autowired(required = false)
     void setRetrievalStats(KnowledgeRetrievalStats retrieval) {
@@ -98,11 +103,17 @@ public class KnowledgeController {
         this.docSync = docSync;
     }
 
+    @Autowired(required = false)
+    void setFileIndex(FileKnowledgeIndex fileIndex) {
+        this.fileIndex = fileIndex;
+    }
+
     public KnowledgeController(KnowledgeBaseService bases, KnowledgeEmbeddingService embeddings,
-                               KnowledgeSearch search, AgentService agents, ProjectService projects,
-                               KnowledgeOAuthService oauth, AppUrl appUrl) {
+                               KnowledgeVisionService vision, KnowledgeSearch search, AgentService agents,
+                               ProjectService projects, KnowledgeOAuthService oauth, AppUrl appUrl) {
         this.bases = bases;
         this.embeddings = embeddings;
+        this.vision = vision;
         this.search = search;
         this.agents = agents;
         this.projects = projects;
@@ -231,25 +242,56 @@ public class KnowledgeController {
         return ApiResponse.ok(bases.available());
     }
 
-    /** The company's embedding model for the built-in base's vectors (never the key). */
+    /** The company's embedding model for the built-in base's vectors. */
     @PreAuthorize("hasRole('ADMIN')")
     @GetMapping(ApiPaths.KNOWLEDGE + "/embedding")
     public ApiResponse<KnowledgeEmbeddingDto> embedding() {
         return ApiResponse.ok(view());
     }
 
-    /** Saves the embedding model; without one the built-in base is searched by text only. */
+    /** Saves the embedding model; blank goes back to the default (the standard tier's recommended model). */
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping(ApiPaths.KNOWLEDGE + "/embedding")
     public ApiResponse<KnowledgeEmbeddingDto> setEmbedding(@RequestBody KnowledgeEmbeddingDto.Set request) {
-        embeddings.save(request.url(), request.model(), request.dim(), request.key());
+        embeddings.save(request.model());
         return ApiResponse.ok(view());
     }
 
+    /** The company's vision model for images and scanned PDFs (never the key). */
+    @PreAuthorize("hasRole('ADMIN')")
+    @GetMapping(ApiPaths.KNOWLEDGE + "/vision")
+    public ApiResponse<KnowledgeVisionDto> vision() {
+        return ApiResponse.ok(visionView());
+    }
+
+    /** Saves the vision model; without one, images and scans are indexed by their names only. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PutMapping(ApiPaths.KNOWLEDGE + "/vision")
+    public ApiResponse<KnowledgeVisionDto> setVision(@RequestBody KnowledgeVisionDto.Set request) {
+        vision.save(request.url(), request.model(), request.key());
+        return ApiResponse.ok(visionView());
+    }
+
+    private KnowledgeVisionDto visionView() {
+        return vision.config().map(c -> new KnowledgeVisionDto(true, c.url(), c.model()))
+                .orElseGet(() -> new KnowledgeVisionDto(false, null, null));
+    }
+
     private KnowledgeEmbeddingDto view() {
-        return embeddings.config()
-                .map(c -> new KnowledgeEmbeddingDto(true, c.url(), c.model(), c.dim(), bases.textIndexed()))
-                .orElseGet(() -> new KnowledgeEmbeddingDto(false, null, null, null, bases.textIndexed()));
+        var config = embeddings.config();
+        String model = config.map(KnowledgeEmbeddingService.Config::model).orElse(embeddings.model());
+        var cov = bases.vectorCoverage(config.isPresent() ? model : null);
+        return new KnowledgeEmbeddingDto(config.isPresent(), model, embeddings.chosenModel(),
+                embeddings.defaultModel(), embeddings.availableModels(), bases.textIndexed(), cov.total(),
+                cov.embedded());
+    }
+
+    /** Re-indexes every file of the company now: after an index fix, lost chunks or many failures. */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping(ApiPaths.KNOWLEDGE + "/reindex")
+    public ApiResponse<Map<String, Integer>> reindexFiles() {
+        FileKnowledgeIndex.Report r = fileIndex == null ? new FileKnowledgeIndex.Report(0, 0) : fileIndex.rebuild();
+        return ApiResponse.ok(Map.of("reindexed", r.reindexed(), "removed", r.removed()));
     }
 
     @PreAuthorize("hasRole('ADMIN')")
@@ -345,7 +387,9 @@ public class KnowledgeController {
                 auth.getName(), null, null, limit));
         return ApiResponse.ok(new KnowledgeSearchResultDto(
                 result.hits().stream().map(h -> new KnowledgeSearchResultDto.Hit(h.base(), h.baseName(), h.type(),
-                        h.ref(), h.title(), h.locator(), h.snippet(), h.url(), h.updatedAt(), h.score())).toList(),
+                        h.ref(), h.title(), h.locator(), h.snippet(), h.url(), h.updatedAt(), h.score(),
+                        h.sourceId(), h.more().stream().map(m -> new KnowledgeSearchResultDto.Hit.Segment(m.ref(),
+                                m.locator(), m.snippet())).toList())).toList(),
                 result.bases(),
                 result.unavailable().stream()
                         .map(u -> new KnowledgeSearchResultDto.Unavailable(u.base(), u.reason())).toList()));

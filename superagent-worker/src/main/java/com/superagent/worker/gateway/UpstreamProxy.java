@@ -58,7 +58,10 @@ public final class UpstreamProxy {
     });
 
     public UpstreamProxy(Keys keys, GatewayProxyTimeouts timeouts) {
-        this(keys, HttpClient.newBuilder().connectTimeout(timeouts.connect()).build(), timeouts);
+        // HTTP/1.1 only: the default HTTP/2 over cleartext sends an h2c upgrade, and a Tomcat upstream answers
+        // that with 413 when the upgrade request carries a body over its maxSavePostSize (4 KB) — every real prompt.
+        this(keys, HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(timeouts.connect()).build(), timeouts);
     }
 
     UpstreamProxy(Keys keys, HttpClient http, GatewayProxyTimeouts timeouts) {
@@ -83,8 +86,23 @@ public final class UpstreamProxy {
     public int forward(String token, String protocol, String suffix, String method, Map<String, String> requestHeaders,
                        byte[] body, OutputStream out, BiConsumer<Integer, String> onHeaders)
             throws IOException, InterruptedException {
+        String callId = java.util.UUID.randomUUID().toString();
+        try {
+            return forward(token, callId, protocol, suffix, method, requestHeaders, body, out, onHeaders);
+        } finally {
+            try {
+                keys.callEnded(token, callId);
+            } catch (RuntimeException e) {
+                log.debug("gateway call end not sent: {}", e.toString());
+            }
+        }
+    }
+
+    private int forward(String token, String callId, String protocol, String suffix, String method,
+                        Map<String, String> requestHeaders, byte[] body, OutputStream out,
+                        BiConsumer<Integer, String> onHeaders) throws IOException, InterruptedException {
         String path = GatewayRoutePolicy.normalizeSuffix(suffix);
-        Keys.Key key = keys.key(token, null, null)
+        Keys.Key key = keys.key(token, callId, null, null)
                 .orElseThrow(() -> new Keys.Refused(403, "本公司没有可用的 API Key"));
         if (!protocol.equals(key.protocol())) {
             throw new Keys.Refused(403, "protocol mismatch for cli " + key.cli());
@@ -104,7 +122,7 @@ public final class UpstreamProxy {
             int status = resp.statusCode();
             if (isFailoverStatus(status) && attempt < MAX_KEY_ATTEMPTS) {
                 // Asking again also re-checks the token: a run that ended meanwhile gets no other key.
-                Optional<Keys.Key> next = keys.key(token, key, "HTTP " + status);
+                Optional<Keys.Key> next = keys.key(token, callId, key, "HTTP " + status);
                 if (next.isPresent()) {
                     cancelUpstream(resp); // a hung error body must not hold up the next key
                     key = next.get();
@@ -131,7 +149,8 @@ public final class UpstreamProxy {
         }
         String model = key.model() != null && !key.model().isBlank() ? key.model() : GatewayRoutePolicy.requestModel(body);
         try {
-            keys.used(token, model, usage.inputTokens(), usage.outputTokens());
+            keys.used(token, model, usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(),
+                    usage.cacheWriteTokens());
         } catch (RuntimeException e) {
             log.warn("gateway usage not reported: {}", e.toString());
         }

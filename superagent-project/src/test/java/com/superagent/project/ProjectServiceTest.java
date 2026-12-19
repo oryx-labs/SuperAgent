@@ -316,6 +316,56 @@ class ProjectServiceTest {
     }
 
     @Test
+    void theOwnerSetsTheMonthlyBudgetAndOverspendBlocksNewWork() {
+        String pid = service.create("ada", "看板", null).id();
+        java.util.Map<String, String> saved = new java.util.HashMap<>();
+        service.setSettings(new com.superagent.core.settings.SystemSettingStore() {
+            @Override public java.util.Map<String, String> all() { return new java.util.HashMap<>(saved); }
+            @Override public void put(String key, String value) { if (value == null) saved.remove(key); else saved.put(key, value); }
+        });
+        java.util.List<com.superagent.core.usage.UsageRecord> rows = new java.util.ArrayList<>();
+        service.setUsageStore(new com.superagent.core.usage.UsageStore() {
+            @Override public void save(com.superagent.core.usage.UsageRecord r) { rows.add(r); }
+            @Override public com.superagent.core.usage.UsageRecord latestChatTurn(String sid) { return null; }
+            @Override public java.util.List<com.superagent.core.usage.UsageRecord> forTask(String taskId) { return java.util.List.of(); }
+            @Override public java.util.List<com.superagent.core.usage.UsageRecord> between(String user, Instant from, Instant to) {
+                return rows.stream().filter(r -> !r.at().isBefore(from) && r.at().isBefore(to)).toList();
+            }
+        });
+
+        assertThat(service.budget(pid)).isNull();
+        assertThat(service.budgetRefusal(pid)).isNull();
+        assertThatThrownBy(() -> service.setBudget(pid, "bob", new java.math.BigDecimal("5")))
+                .isInstanceOf(NotFoundException.class); // not a member
+        service.setBudget(pid, "ada", new java.math.BigDecimal("5"));
+        assertThat(service.budget(pid)).isEqualByComparingTo("5");
+        assertThat(service.get(pid, "ada").mine()).isTrue();
+
+        Instant now = Instant.now();
+        rows.add(usage("u1", now, pid, 3.0));
+        var o = service.overview(pid, "ada");
+        assertThat(o.monthSpend()).isEqualByComparingTo("3");
+        assertThat(o.budget()).isEqualByComparingTo("5");
+        assertThat(o.days()).hasSize(1);
+        assertThat(o.agents()).singleElement().satisfies(a -> assertThat(a.spend()).isEqualByComparingTo("3"));
+        assertThat(service.budgetRefusal(pid)).isNull();
+
+        rows.add(usage("u2", now, pid, 2.5));
+        assertThat(service.budgetRefusal(pid)).contains("预算已用完");
+        rows.add(usage("u3", now, "other-project", 100.0)); // another project's spend doesn't count
+        assertThat(service.overview(pid, "ada").monthSpend()).isEqualByComparingTo("5.5");
+
+        service.setBudget(pid, "ada", null);
+        assertThat(service.budget(pid)).isNull();
+        assertThat(service.budgetRefusal(pid)).isNull();
+    }
+
+    private static com.superagent.core.usage.UsageRecord usage(String id, Instant at, String projectId, double cost) {
+        return new com.superagent.core.usage.UsageRecord(id, at, "ada", "chat", "a1", null, "s", "claude", "m",
+                1, 0, 0, 0, 1, 0, 0, cost, null, "msg-" + id, projectId, null, 0, 0, 0, "ok", null, null);
+    }
+
+    @Test
     void archivedProjectsAreReadOnlyAndEarlierFilesMoveIntoTheirFolders() {
         String pid = service.create("ada", "看板", null).id();
         items.assign(ProjectItemKind.FILE, "old1", pid); // recorded before shared folders existed

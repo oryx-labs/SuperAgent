@@ -1,7 +1,6 @@
 package com.superagent.cost;
 
 import com.superagent.api.provider.ModelPricesDto;
-import com.superagent.api.provider.ProviderModelDto;
 import com.superagent.core.provider.ModelCliSetting;
 import com.superagent.core.provider.ModelRouter;
 import com.superagent.core.provider.ProviderCatalog;
@@ -39,17 +38,19 @@ import java.util.concurrent.TimeUnit;
 /**
  * What each model that can run costs. Tasks are matched to the cheapest model able to do them, token usage is turned
  * into money, and the system's small jobs go to the cheapest model, all by these prices. Worked out afresh on every
- * use from what can run at that moment, so a model that starts passing its probe is in on the next call.
+ * use from the recorded available-models list (what the enabled API keys list; nothing is probed).
  *
  * <p>Prices come from what the admin set by hand ({@code cost.price.<model>}: a relay may bill its own prices), else the
  * last directory download, else what was saved for models seen before ({@code cost.fact.<model>}), else the snapshot in
  * the jar. The directory is read daily, and hourly while a model that can run has no price. The admin can keep a model
  * out of tasks ({@code cost.task-off.<model>}).
  *
- * <p>What the CLIs can run and what the company offers its people are two lists: the admin adds models to the company's
- * list from those that can run ({@code cost.open.<model>} = on / off), and only the ones added and switched on are used,
- * by chats and tasks alike. A company that never set its list up ({@code cost.open.initialized} absent) offers everything
- * that can run, as before; the list is filled with those the first time the admin opens it.
+ * <p>Available models and the company's enabled list are two lists: the available ones are recorded from the enabled
+ * API keys (refreshed when a key changes), and the admin keeps the enabled list ({@code cost.open.<model>} = on / off).
+ * Only models on the enabled list and switched on are used, by chats and tasks alike; a key change never edits that
+ * list — a model it no longer lists stays on it, shown as unavailable. A company that never set its list up
+ * ({@code cost.open.initialized} absent) offers everything available, as before; the list is filled the first time the
+ * admin opens it.
  */
 @Service
 public class ModelPriceService implements ModelRouter {
@@ -135,34 +136,9 @@ public class ModelPriceService implements ModelRouter {
     private com.superagent.platform.apikey.ApiKeyService apiKeys;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setApiKeys(com.superagent.platform.apikey.ApiKeyService apiKeys) { this.apiKeys = apiKeys; }
-
-    /** Keep the catalogue and saved list in sync after a Key or its completed check changes. */
-    @org.springframework.context.event.EventListener
-    public void onKeyModelsChanged(com.superagent.platform.apikey.ApiKeyService.ModelsChanged event) {
-        if (apiKeys == null) return;
-        java.util.Map<String, String> clis = new java.util.HashMap<>();
-        java.util.Map<String, java.util.List<String>> keys = new java.util.HashMap<>();
-        apiKeys.discover().forEach(m -> {
-            clis.putIfAbsent(m.id(), m.cli());
-            keys.computeIfAbsent(m.id(), ignored -> new java.util.ArrayList<>()).add(m.keyName());
-        });
-        if (providers.localLogins().stream().anyMatch(l -> "codex".equals(l.cli()) && l.loggedIn())) {
-            providers.localLoginModels().stream().filter(m -> "ok".equals(m.status()))
-                    .forEach(m -> clis.putIfAbsent(m.id(), "codex"));
-        }
-        setDiscovered(clis, keys);
-        for (String id : event.removed()) {
-            if (!clis.containsKey(id) && onList(store.all().get(OPEN + id))) {
-                store.put(OPEN + id, null);
-            }
-        }
-    }
     private com.superagent.platform.settings.SettingsService settings; // null in tests: no default model
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
     // Keyed by company + "/" + model: one company's failing key or relay says nothing about another's.
-    /** Models the company's keys can reach, mapped to the CLI their vendor owns; set by the Models page's refresh. */
-    private record DiscoveredCatalog(java.util.Map<String, String> clis, java.util.Map<String, java.util.List<String>> keys) { }
-    private final java.util.Map<String, DiscoveredCatalog> discoveredByCompany = new java.util.concurrent.ConcurrentHashMap<>();
 
     private final java.util.Map<String, Instant> failedUntil = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, String> failedWhy = new java.util.concurrent.ConcurrentHashMap<>();
@@ -183,6 +159,13 @@ public class ModelPriceService implements ModelRouter {
     private volatile String catalogError;
 
     private final CompanyService companies;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
 
     public ModelPriceService(CompanyService companies, ProviderService providers, SystemSettingStore store,
                              @Value("${superagent.cost.catalog-url:https://models.dev/api.json}") String catalogUrl,
@@ -211,7 +194,8 @@ public class ModelPriceService implements ModelRouter {
 
     @EventListener(ApplicationReadyEvent.class)
     void start() {
-        scheduler.scheduleWithFixedDelay(() -> {
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:model-catalog",
+                java.time.Duration.ofMinutes(5), () -> {
             try {
                 java.util.concurrent.atomic.AtomicBoolean unpriced = new java.util.concurrent.atomic.AtomicBoolean();
                 companies.forEach(() -> {
@@ -228,7 +212,7 @@ public class ModelPriceService implements ModelRouter {
             } catch (RuntimeException e) {
                 log.warn("model price check failed: {}", e.toString());
             }
-        }, 0, checkSeconds, TimeUnit.SECONDS);
+        }), 0, checkSeconds, TimeUnit.SECONDS);
     }
 
     @PreDestroy
@@ -244,51 +228,49 @@ public class ModelPriceService implements ModelRouter {
     }
 
     /**
-     * A model one of the CLIs offers: {@code available} when its last check saw it answer (then {@code candidate.cli()}
-     * is the CLI that runs it), else the CLI that lists it. {@code added}: on the company's list; {@code enabled}: switched on there.
+     * A model the company's keys list (or that is on its enabled list): {@code available} when the recorded
+     * available-models list has it (then {@code candidate.cli()} is the CLI that runs it), else false. {@code added}:
+     * on the company's list; {@code enabled}: switched on there. {@code keys}: the key names that list it.
      */
     private record Listed(Candidate candidate, boolean available, boolean tierManual, String autoTier, boolean added,
-                          boolean enabled) {
+                          boolean enabled, List<String> keys) {
         boolean usable() {
             return available && added && enabled;
         }
     }
 
-    /** Every model the managed CLIs list, with prices and tiers; the ones that can run first, each part cheapest first. */
+    /**
+     * The models the company's enabled API keys list (the recorded available-models list; nothing is probed), each
+     * with prices and tiers, plus the models on its enabled list that are no longer available (shown as unavailable).
+     */
     private List<Listed> listed() {
         Map<String, String> saved = store.all();
         Map<String, String> clis = new LinkedHashMap<>();
         Map<String, Boolean> available = new LinkedHashMap<>();
-        DiscoveredCatalog catalog = discoveredByCompany.get(TenantContext.require());
-        if (catalog == null) {
-            for (ProviderCatalog.Entry e : ProviderCatalog.all()) {
-                if (!providers.enabled(e.key())) {
-                    continue;
-                }
-                for (ProviderModelDto m : providers.storedModels(e.key())) {
-                    if (m.canInfer()) {
-                        providers.cliFor(m.id()).ifPresent(cli -> {
-                            clis.put(m.id(), cli);
-                            available.put(m.id(), true);
-                        });
-                    }
-                    clis.putIfAbsent(m.id(), e.key());
-                    available.putIfAbsent(m.id(), false);
+        Map<String, List<String>> keysById = new LinkedHashMap<>();
+        if (apiKeys != null) {
+            for (var m : apiKeys.discover()) {
+                clis.putIfAbsent(m.id(), m.cli());
+                available.put(m.id(), true);
+                if (m.keyName() != null && !m.keyName().isBlank()) {
+                    keysById.computeIfAbsent(m.id(), ignored -> new java.util.ArrayList<>()).add(m.keyName());
                 }
             }
         }
-        // A model on the company's list that no CLI lists any more still shows, as one that can't run.
+        if (providers.localLogins().stream().anyMatch(l -> "codex".equals(l.cli()) && l.loggedIn())) {
+            providers.localLoginModels().stream().filter(m -> "ok".equals(m.status()))
+                    .forEach(m -> {
+                        clis.putIfAbsent(m.id(), "codex");
+                        available.putIfAbsent(m.id(), true);
+                    });
+        }
+        // A model on the company's enabled list that no key lists any more stays on it, shown as unavailable.
         saved.keySet().stream().filter(k -> k.startsWith(OPEN) && !k.equals(OPEN_SET_UP) && onList(saved.get(k)))
                 .map(k -> k.substring(OPEN.length()))
                 .forEach(id -> {
                     clis.putIfAbsent(id, null);
                     available.putIfAbsent(id, false);
                 });
-        (catalog == null ? java.util.Map.<String, String>of() : catalog.clis()).forEach((id, cli) -> {
-            clis.putIfAbsent(id, cli);
-            // The explicit refresh just listed this from a healthy key (or checked local Codex login).
-            available.put(id, true);
-        });
         List<Candidate> all = clis.entrySet().stream().map(e -> {
             String id = e.getKey();
             String manualCli = saved.get(ModelCliSetting.key(id));
@@ -319,7 +301,8 @@ public class ModelPriceService implements ModelRouter {
             String tier = manual ? set : auto.getOrDefault(c.id(), STANDARD);
             Candidate t = new Candidate(c.id(), c.cli(), c.input(), c.output(), c.cacheRead(), c.cacheWrite(), c.released(),
                     c.source(), c.manual(), c.forTasks(), tier);
-            return new Listed(t, available.get(c.id()), manual, auto.get(c.id()), added.test(c.id()), enabled.test(c.id()));
+            return new Listed(t, available.get(c.id()), manual, auto.get(c.id()), added.test(c.id()), enabled.test(c.id()),
+                    keysById.getOrDefault(c.id(), List.of()));
         }).sorted(Comparator.comparing((Listed l) -> !l.available())).toList();
     }
 
@@ -573,19 +556,30 @@ public class ModelPriceService implements ModelRouter {
     // --- the admin's page ---
 
     /**
-     * The company's model list (each with whether it can run now and whether it's switched on), and the models that can
-     * run but aren't on it yet. The first time, the list starts as everything that can run (what was offered before).
+     * The company's model list (each with whether it is available now and whether it's switched on), and the models the
+     * keys list that aren't on it yet. The first time, the list starts as everything available (what was offered before).
      */
-    /** What the keys discovered this time; the Models page shows these alongside the CLIs' own catalogs. */
-    public void setDiscovered(java.util.Map<String, String> cliById, java.util.Map<String, java.util.List<String>> keysById) {
-        discoveredByCompany.put(TenantContext.require(), new DiscoveredCatalog(java.util.Map.copyOf(cliById), java.util.Map.copyOf(keysById)));
-    }
-
     public ModelPricesDto overview() {
         setUpList();
         List<Listed> all = listed();
         java.util.Map<String, String> saved = store.all();
-        // The recommended model in each tier: the cheapest one that is on the list, switched on, runnable and open to tasks.
+        java.util.Map<String, String> recommended = recommendedByTier(all, saved);
+        List<ModelPricesDto.Model> models = all.stream().filter(Listed::added)
+                .map(l -> dto(l, recommended, saved)).toList();
+        List<ModelPricesDto.Model> addable = all.stream().filter(l -> l.available() && !l.added())
+                .map(l -> dto(l, recommended, saved)).toList();
+        return new ModelPricesDto(models, addable, downloadedAt, catalogError);
+    }
+
+    @Override
+    public Optional<String> recommendedModel(String tier) {
+        setUpList();
+        List<Listed> all = listed();
+        return Optional.ofNullable(recommendedByTier(all, store.all()).get(tier == null ? STANDARD : tier));
+    }
+
+    /** The recommended model in each tier: the cheapest one that is on the list, switched on, runnable and open to tasks. */
+    private static java.util.Map<String, String> recommendedByTier(List<Listed> all, java.util.Map<String, String> saved) {
         java.util.Map<String, String> recommended = new java.util.HashMap<>();
         java.util.Map<String, Double> best = new java.util.HashMap<>();
         all.stream().filter(l -> l.added() && l.enabled() && l.available() && l.candidate().forTasks()).forEach(l -> {
@@ -604,11 +598,7 @@ public class ModelPriceService implements ModelRouter {
                 recommended.put(tier, picked);
             }
         }
-        List<ModelPricesDto.Model> models = all.stream().filter(Listed::added)
-                .map(l -> dto(l, recommended, saved)).toList();
-        List<ModelPricesDto.Model> addable = all.stream().filter(l -> l.available() && !l.added())
-                .map(l -> dto(l, recommended, saved)).toList();
-        return new ModelPricesDto(models, addable, downloadedAt, catalogError);
+        return recommended;
     }
 
     private static String tierOf(Listed listed) {
@@ -625,9 +615,7 @@ public class ModelPriceService implements ModelRouter {
         return new ModelPricesDto.Model(c.id(), c.cli(), c.input(), c.output(), c.cacheRead(), c.cacheWrite(),
                 c.released(), c.source(), c.manual(), c.forTasks(), l.available(), c.tier(), l.autoTier(), l.tierManual(),
                 l.enabled(), manualCli != null && !manualCli.isBlank(), providers.installed(c.cli()),
-                cliOptions(), recommended, recommendedManual,
-                java.util.Optional.ofNullable(discoveredByCompany.get(TenantContext.require()))
-                        .map(catalog -> catalog.keys().getOrDefault(c.id(), List.of())).orElse(List.of()));
+                cliOptions(), recommended, recommendedManual, l.keys());
     }
 
     /**

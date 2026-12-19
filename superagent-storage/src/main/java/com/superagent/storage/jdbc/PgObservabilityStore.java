@@ -193,6 +193,11 @@ public class PgObservabilityStore implements ObservabilityStore {
 
     @Override
     public List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, int limit) {
+        return traces(from, to, userId, status, null, limit);
+    }
+
+    @Override
+    public List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, String isolation, int limit) {
         StringBuilder sql = new StringBuilder("SELECT * FROM obs_trace WHERE company_id = ? AND started_at >= ? "
                 + "AND started_at <= ?");
         List<Object> args = new ArrayList<>();
@@ -206,6 +211,12 @@ public class PgObservabilityStore implements ObservabilityStore {
         if (status != null) {
             sql.append(" AND status = ?");
             args.add(status.name());
+        }
+        if (isolation != null && !isolation.isBlank()) {
+            sql.append(" AND EXISTS (SELECT 1 FROM obs_span s WHERE s.company_id = obs_trace.company_id"
+                    + " AND s.trace_id = obs_trace.id AND s.kind = 'WORKER'"
+                    + " AND s.attributes::jsonb ->> 'worker.isolation' = ?)");
+            args.add(isolation);
         }
         sql.append(" ORDER BY started_at DESC LIMIT ?");
         args.add(limit);

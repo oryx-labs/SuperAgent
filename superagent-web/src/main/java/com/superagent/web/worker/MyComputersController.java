@@ -61,7 +61,7 @@ public class MyComputersController {
         return ApiResponse.ok(new MyComputersDto(personal.allowed(), mine.stream()
                 .map(w -> shown.dto(w, online.contains(w.id()), false)).toList(),
                 own(auth.getName()), personal.offlineWaitMinutes(), options, program.file().isPresent(), settings.publicUrl(),
-                wanted(), personal.localAllowed(), online.contains(com.superagent.worker.hub.WorkerService.EMBEDDED)));
+                wanted(), personal.localAllowed(), online.contains(com.superagent.worker.hub.WorkerService.embeddedId())));
     }
 
     /** The CLIs the company's models run on (each once: a vendor reached through another's CLI is that CLI), then git. */

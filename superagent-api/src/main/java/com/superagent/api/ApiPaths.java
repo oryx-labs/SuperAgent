@@ -64,6 +64,8 @@ public final class ApiPaths {
     public static final String MY_COMPUTERS = V1 + "/my-computers";
     /** The WebSocket endpoint for Worker registration and heartbeats; kept outside the Worker resource namespace. */
     public static final String WORKER_CONNECT = V1 + "/worker/connect";
+    /** The cluster's routers, for a Worker to connect to each (docs/prd/superagent-cluster.html). */
+    public static final String WORKER_ROUTERS = V1 + "/worker/routers";
     /**
      * Where Workers installed before the endpoint moved still connect, and must keep connecting: it is also the way
      * their self-update reaches them, so without it each one would have to be reinstalled by hand.
@@ -128,6 +130,8 @@ public final class ApiPaths {
     public static final String DIRECTORY = V1 + "/directory";
     /** Where Files keeps content: the store new files go to, and each store's settings (admin). */
     public static final String FILE_STORAGE = V1 + "/admin/file-storage";
+    /** The cluster: nodes, leases, and draining this router (admin). */
+    public static final String CLUSTER = V1 + "/admin/cluster";
     /** What each model that can run costs (admins). */
     public static final String ADMIN_MODEL_PRICES = V1 + "/admin/model-prices";
     public static final String ADMIN_API_KEYS = V1 + "/admin/api-keys";
@@ -142,6 +146,8 @@ public final class ApiPaths {
 
     /** Company model-gateway policy (managed CLI list); admin write, same auth as other settings writes. */
     public static final String SETTINGS_GATEWAY = SETTINGS + "/gateway";
+    /** Internal gateway keys of the company's people: list, rotate, revoke (admins). */
+    public static final String SETTINGS_GATEWAY_KEYS = SETTINGS_GATEWAY + "/keys";
     public static final String LOGIN_SETTINGS = SETTINGS + "/login";
     /** Company-wide settings for outside systems (GitHub, Feishu); administrators only. */
     public static final String INTEGRATIONS = V1 + "/admin/integrations";

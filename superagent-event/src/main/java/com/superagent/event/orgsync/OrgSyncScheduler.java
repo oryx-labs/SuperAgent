@@ -18,6 +18,12 @@ public class OrgSyncScheduler {
 
     private final CompanyStore companies;
     private final OrgSyncService sync;
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
 
     OrgSyncScheduler(CompanyStore companies, OrgSyncService sync) {
         this.companies = companies;
@@ -26,6 +32,11 @@ public class OrgSyncScheduler {
 
     @Scheduled(cron = "0 0 * * * *")
     public void runAll() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:org-sync", java.time.Duration.ofMinutes(15),
+                this::runAllOnce);
+    }
+
+    private void runAllOnce() {
         for (Company c : companies.list()) {
             if (!c.enabled()) {
                 continue;
@@ -45,6 +56,11 @@ public class OrgSyncScheduler {
     /** A failed automatic sync is retried after its backoff (a minute, five, then fifteen), then left to the hour. */
     @Scheduled(fixedDelay = 60_000)
     public void retryFailed() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:org-sync-retry", java.time.Duration.ofMinutes(15),
+                this::retryFailedOnce);
+    }
+
+    private void retryFailedOnce() {
         for (Company c : companies.list()) {
             if (!c.enabled()) {
                 continue;

@@ -3,6 +3,7 @@ package com.superagent.web.plugin;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.plugin.PluginDto;
 import com.superagent.plugin.api.TaskKindPlugin;
+import com.superagent.task.PluginAvailability;
 import com.superagent.task.PluginSettings;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,16 +20,28 @@ public class PluginController {
 
     private final List<TaskKindPlugin> plugins;
     private final PluginSettings settings;
+    private final PluginAvailability availability;
 
-    public PluginController(List<TaskKindPlugin> plugins, PluginSettings settings) {
+    public PluginController(List<TaskKindPlugin> plugins, PluginSettings settings, PluginAvailability availability) {
         this.plugins = plugins;
         this.settings = settings;
+        this.availability = availability;
     }
 
     @GetMapping("/api/v1/plugins")
     public ApiResponse<List<PluginDto>> list() {
-        return ApiResponse.ok(plugins.stream().filter(p -> !p.description().isBlank())
-                .map(p -> new PluginDto(p.kind(), p.label(), p.script(), List.of(), splits(p))).toList());
+        return ApiResponse.ok(plugins.stream().filter(p -> !p.description().isBlank() && availability.enabled(p.kind()))
+                .map(p -> new PluginDto(p.kind(), p.label(), p.script(), List.of(), splits(p), true)).toList());
+    }
+
+    /** Turns a plugin on or off for the caller's company: off means chats no longer offer it, its settings hide. */
+    @PutMapping("/api/v1/admin/plugins/{kind}/enabled")
+    public ApiResponse<PluginDto> enabled(@PathVariable String kind, @RequestBody Map<String, Boolean> body) {
+        TaskKindPlugin plugin = plugins.stream().filter(p -> p.kind().equals(kind)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("没有这个插件：" + kind));
+        availability.set(kind, Boolean.TRUE.equals(body.get("enabled")));
+        return ApiResponse.ok(new PluginDto(plugin.kind(), plugin.label(), plugin.script(), List.of(), splits(plugin),
+                availability.enabled(kind)));
     }
 
     @GetMapping("/api/v1/admin/plugins/settings")
@@ -49,8 +62,9 @@ public class PluginController {
 
     private PluginDto withSettings(TaskKindPlugin p) {
         Map<String, String> values = settings.values(p.kind());
-        return new PluginDto(p.kind(), p.label(), p.script(), p.settings().stream()
+        boolean on = availability.enabled(p.kind());
+        return new PluginDto(p.kind(), p.label(), p.script(), on ? p.settings().stream()
                 .map(s -> new PluginDto.Setting(s.key(), s.label(), s.help(), s.type().name().toLowerCase(), s.defaultValue(),
-                        s.min(), s.max(), values.get(s.key()))).toList(), splits(p));
+                        s.min(), s.max(), values.get(s.key()))).toList() : List.of(), splits(p), on);
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://superagent/worker-protocol/1",
-  "title": "SuperAgent Worker protocol 1.x (this is 1.12)",
+  "title": "SuperAgent Worker protocol 1.x (this is 1.20)",
   "description": "One message between the control plane and a Worker. Its kind is in `type`. Byte content is base64. Fields a receiver doesn't know must be ignored; a type it doesn't know must be ignored too. A newer minor version only adds optional fields.",
   "oneOf": [
     { "$ref": "#/$defs/register" }, { "$ref": "#/$defs/registered" }, { "$ref": "#/$defs/refused" }, { "$ref": "#/$defs/heartbeat" }, { "$ref": "#/$defs/resume" },
@@ -9,7 +9,7 @@
     { "$ref": "#/$defs/procStdin" }, { "$ref": "#/$defs/procOutput" }, { "$ref": "#/$defs/procAck" },
     { "$ref": "#/$defs/procExit" }, { "$ref": "#/$defs/procTerminate" }, { "$ref": "#/$defs/procKill" }, { "$ref": "#/$defs/procReplay" },
     { "$ref": "#/$defs/wsCall" }, { "$ref": "#/$defs/wsResult" }, { "$ref": "#/$defs/userDrop" },
-    { "$ref": "#/$defs/gatewayKeyAsk" }, { "$ref": "#/$defs/gatewayKey" }, { "$ref": "#/$defs/gatewayUsed" }, { "$ref": "#/$defs/update" }
+    { "$ref": "#/$defs/gatewayKeyAsk" }, { "$ref": "#/$defs/gatewayKey" }, { "$ref": "#/$defs/gatewayUsed" }, { "$ref": "#/$defs/gatewayCallEnd" }, { "$ref": "#/$defs/update" }
   ],
   "$defs": {
     "run": { "type": "string", "minLength": 1, "description": "The run id: the idempotency key of one process." },
@@ -172,29 +172,39 @@
       "properties": { "type": { "const": "proc.replay" }, "run": { "$ref": "#/$defs/run" }, "fromSeq": { "type": "integer", "minimum": 0 } }
     },
     "gatewayKeyAsk": {
-      "description": "Worker → control plane (1.16): the key for one model call a run made to the Worker's gateway with its run token. failed / reason: the key that call just failed on, asking for the next one. Answered by gateway.key with the same id.",
+      "description": "Worker → control plane (1.16): the key for one model call a run made to the Worker's gateway with its run token. failed / reason: the key that call just failed on, asking for the next one. Since 1.20, callId names the call (the same on every ask for it), for its concurrency slot. Answered by gateway.key with the same id.",
       "type": "object", "required": ["type", "id", "token"],
       "properties": {
         "type": { "const": "gateway.key.ask" }, "id": { "type": "string", "minLength": 1 },
-        "token": { "type": "string", "minLength": 1 }, "failed": { "type": "string" }, "reason": { "type": "string" }
+        "token": { "type": "string", "minLength": 1 }, "failed": { "type": "string" }, "reason": { "type": "string" },
+        "callId": { "type": "string", "minLength": 1 }
       }
     },
     "gatewayKey": {
-      "description": "Control plane → Worker (1.16): the key for that one call, kept in memory only and never given to the run. Or error: revoked (no such run token, ended, or not sent to this Worker), invalid (not allowed), not_found (no other key to try).",
+      "description": "Control plane → Worker (1.16): the key for that one call, kept in memory only and never given to the run. Or error: revoked (no such run token, ended, or not sent to this Worker), invalid (not allowed), busy (since 1.20: over the person's or company's gateway limits; retryAfter says how many seconds to wait), not_found (no other key to try).",
       "type": "object", "required": ["type", "id"],
       "properties": {
         "type": { "const": "gateway.key" }, "id": { "type": "string", "minLength": 1 }, "error": { "$ref": "#/$defs/error" },
         "key": { "type": "string" }, "cli": { "type": "string" }, "protocol": { "enum": ["anthropic", "openai"] },
         "model": { "type": "string" }, "baseUrl": { "type": "string", "pattern": "^https?://" },
-        "apiKey": { "type": "string" }, "bearer": { "type": "boolean" }
+        "apiKey": { "type": "string" }, "bearer": { "type": "boolean" }, "retryAfter": { "type": "integer", "minimum": 0 }
       }
     },
     "gatewayUsed": {
-      "description": "Worker → control plane (1.16): what one finished model call used, as the vendor reported it; nothing answers it.",
-      "type": "object", "required": ["type", "token", "input", "output"],
+      "description": "Worker → control plane (1.16): what one finished model call used, as the vendor reported it; nothing answers it. Since 1.20 input is uncached input and cacheRead / cacheWrite are split out.",
+      "type": "object", "required": ["type", "token", "input", "output", "cacheRead", "cacheWrite"],
       "properties": {
         "type": { "const": "gateway.used" }, "token": { "type": "string", "minLength": 1 }, "model": { "type": "string" },
-        "input": { "type": "integer", "minimum": 0 }, "output": { "type": "integer", "minimum": 0 }
+        "input": { "type": "integer", "minimum": 0 }, "output": { "type": "integer", "minimum": 0 },
+        "cacheRead": { "type": "integer", "minimum": 0 }, "cacheWrite": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "gatewayCallEnd": {
+      "description": "Worker → control plane (1.20): the call named callId (of a gateway.key.ask with the same token) is over, whatever its outcome: its concurrency slot goes back. Nothing answers it.",
+      "type": "object", "required": ["type", "token", "callId"],
+      "properties": {
+        "type": { "const": "gateway.call.end" }, "token": { "type": "string", "minLength": 1 },
+        "callId": { "type": "string", "minLength": 1 }
       }
     },
     "update": {

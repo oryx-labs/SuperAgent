@@ -22,6 +22,14 @@ class AdvancementLoop {
 
     private final CompanyService companies;
     private final TaskAdvancer advancer;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     private final boolean enabled;
     private final long tickSeconds;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -47,7 +55,8 @@ class AdvancementLoop {
         }
         scheduler.scheduleWithFixedDelay(() -> {
             try {
-                companies.forEach(() -> advancer.tick(Instant.now()));
+                com.superagent.cluster.ClusterJobs.run(cluster, "job:task-advancement",
+                        java.time.Duration.ofMinutes(2), () -> companies.forEach(() -> advancer.tick(Instant.now())));
             } catch (RuntimeException e) {
                 log.warn("task advancement pass failed (will retry): {}", e.getMessage(), e); // keep the schedule alive
             }

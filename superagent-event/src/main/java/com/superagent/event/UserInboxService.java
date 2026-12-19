@@ -88,6 +88,12 @@ public class UserInboxService {
         return events.recent(owner, Math.max(1, Math.min(limit, 500))).stream().map(UserInboxService::toDto).toList();
     }
 
+    /** The messages bound group chats sent into a project: the project inbox view. The caller checks access. */
+    public List<InboxEventDto> projectEvents(String projectId, int limit) {
+        return events.recentForProject(projectId, Math.max(1, Math.min(limit, 500))).stream()
+                .map(UserInboxService::toDto).toList();
+    }
+
     public List<InboxTodoDto> todos(String owner) {
         return todos.list(owner).stream().map(UserInboxService::toDto).toList();
     }

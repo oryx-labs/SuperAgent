@@ -29,8 +29,8 @@ public class WorkerRoom {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerRoom.class);
     static final String BUSY = "运行环境忙：执行机器都满了，请稍后再试";
-    /** Isolation under which companies' runs may share a Worker at once. */
-    static final Set<String> MIXES = Set.of("gvisor");
+    /** Isolation under which companies' runs may share a Worker at once (gVisor, microVM). */
+    static final Set<String> MIXES = com.superagent.core.worker.IsolationLevel.MIXES;
     private static final long POLL_MILLIS = 200;
 
     private final WorkerStore workers;
@@ -45,7 +45,7 @@ public class WorkerRoom {
 
     /** Whether runs of different companies may be on {@code w} at once. */
     static boolean mixes(Worker w) {
-        return MIXES.contains(w.isolation());
+        return com.superagent.core.worker.IsolationLevel.mixes(w.isolation());
     }
 
     /**

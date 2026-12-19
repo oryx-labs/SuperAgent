@@ -29,6 +29,20 @@ public interface ObservabilityStore {
     /** Traces in a range, newest first; null filters match everything. */
     List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, int limit);
 
+    /**
+     * Traces that ran with the given isolation level ({@code worker.isolation} on their Worker span); null matches all.
+     * Stores that can't query spans directly fall back to filtering the matching traces.
+     */
+    default List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, String isolation, int limit) {
+        List<ObsTrace> all = traces(from, to, userId, status, limit);
+        if (isolation == null || isolation.isBlank()) {
+            return all;
+        }
+        return all.stream()
+                .filter(t -> spans(t.id()).stream().anyMatch(s -> isolation.equals(s.attributes().get("worker.isolation"))))
+                .toList();
+    }
+
     /** Model calls in a range, newest first. */
     List<ObsModelCall> modelCallsBetween(Instant from, Instant to, int limit);
 

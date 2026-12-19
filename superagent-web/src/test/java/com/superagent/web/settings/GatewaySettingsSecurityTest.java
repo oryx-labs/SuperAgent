@@ -68,36 +68,33 @@ class GatewaySettingsSecurityTest {
     }
 
     @Test
-    void memberPutReturns403AndLeavesInheritedPolicy() throws Exception {
+    void memberPutReturns403AndLeavesPolicyUntouched() throws Exception {
         TenantStore store = storeRef.get();
         GatewayPolicyService policy = policyRef.get();
         TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isTrue();
-            assertThat(store.all()).doesNotContainKey("gateway.managed-clis");
+            assertThat(policy.limitsInherited()).isTrue();
+            assertThat(store.all()).isEmpty();
         });
 
         mvc.perform(put(ApiPaths.SETTINGS_GATEWAY)
                         .with(user("bob").roles("USER"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"managedClis\":[]}"))
+                        .content("{\"reportMode\":\"SHADOW\"}"))
                 .andExpect(status().isForbidden());
 
         TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isTrue();
-            assertThat(store.all()).doesNotContainKey("gateway.managed-clis");
-            assertThat(policy.get().managedClis()).containsExactly("deepseek");
+            assertThat(policy.limitsInherited()).isTrue();
+            assertThat(store.all()).isEmpty();
+            assertThat(policy.get().reportMode().name()).isEqualTo("LEGACY");
         });
 
         mvc.perform(put(ApiPaths.SETTINGS_GATEWAY)
                         .with(user("alice").roles("ADMIN"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"managedClis\":[]}"))
+                        .content("{\"reportMode\":\"SHADOW\"}"))
                 .andExpect(status().isOk());
 
-        TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isFalse();
-            assertThat(policy.get().managedClis()).isEmpty();
-        });
+        TenantContext.run("co-a", () -> assertThat(policy.get().reportMode().name()).isEqualTo("SHADOW"));
     }
 
     @Configuration
@@ -105,7 +102,7 @@ class GatewaySettingsSecurityTest {
     @EnableWebSecurity
     static class Cfg {
         private final TenantStore store = new TenantStore();
-        private final GatewayPolicyService policy = new GatewayPolicyService(store, "deepseek");
+        private final GatewayPolicyService policy = new GatewayPolicyService(store);
 
         @Bean
         AtomicReference<TenantStore> storeRef() {

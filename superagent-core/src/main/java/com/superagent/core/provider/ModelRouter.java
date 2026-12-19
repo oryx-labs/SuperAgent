@@ -33,6 +33,14 @@ public interface ModelRouter {
         return Optional.empty();
     }
 
+    /**
+     * The model marked recommended in {@code tier} ({@code basic} / {@code standard} / {@code advanced}); empty when
+     * none of that tier can run. The knowledge base's vectors default to the standard tier's.
+     */
+    default Optional<String> recommendedModel(String tier) {
+        return Optional.empty();
+    }
+
     /** {@code model} runs on CLI {@code cli}. */
     record ModelChoice(String model, String cli) {
     }

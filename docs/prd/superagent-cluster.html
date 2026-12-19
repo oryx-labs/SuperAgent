@@ -1,0 +1,898 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Worker 与路由</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the two figures break out to a wide canvas that scrolls sideways on phones.
+   Palette follows the product UI: neutral greys with the logo blue, used only for what this architecture adds. */
+:root {
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171d;
+  --muted: #5a606c;
+  --line: #dde0e6;
+  --line-strong: #b9bec8;
+  --brand: #2457f5;
+  --brand-ink: #1a3fb8;
+  --brand-soft: #e9effe;
+  --brand-line: #a9bdf8;
+  --trust-hi: #f0f4fe;
+  --trust-mid: #f0f1f4;
+  --trust-low: #fff5ea;
+  --trust-low-line: #d99a55;
+
+  --font-ui: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0f1115;
+    --surface: #171a20;
+    --ink: #e7e9ee;
+    --muted: #9aa1ad;
+    --line: #2a2f38;
+    --line-strong: #3d4450;
+    --brand: #7f9dff;
+    --brand-ink: #a9bcff;
+    --brand-soft: #1b2440;
+    --brand-line: #3a4f8f;
+    --trust-hi: #141b2e;
+    --trust-mid: #1b1e25;
+    --trust-low: #2a1f13;
+    --trust-low-line: #a8743a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0f1115;
+  --surface: #171a20;
+  --ink: #e7e9ee;
+  --muted: #9aa1ad;
+  --line: #2a2f38;
+  --line-strong: #3d4450;
+  --brand: #7f9dff;
+  --brand-ink: #a9bcff;
+  --brand-soft: #1b2440;
+  --brand-line: #3a4f8f;
+  --trust-hi: #141b2e;
+  --trust-mid: #1b1e25;
+  --trust-low: #2a1f13;
+  --trust-low-line: #a8743a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 1180px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 44px; }
+.prose { max-width: none; }
+h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+p { margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+section { display: grid; gap: 14px; }
+
+/* ---------- figure shell ---------- */
+figure { margin: 0; display: grid; gap: 10px; }
+.canvas { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+figcaption { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12.5px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 18px; height: 12px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-block; }
+.sw--new { background: var(--brand-soft); border-color: var(--brand); }
+.sw--plan { background: transparent; border-style: dashed; }
+.sw--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.sw--mid { background: var(--trust-mid); }
+.sw--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+
+/* ---------- figure 1: the layered stack ---------- */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 12px; min-width: 1100px; }
+.stack { display: grid; }
+.layer { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.layer-name {
+  background: var(--ink); color: var(--paper); border-radius: 3px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  text-align: center; padding: 10px 6px; font-weight: 600; font-size: 14px; line-height: 1.3;
+}
+.layer-name small { font-weight: 400; font-size: 11px; opacity: 0.72; }
+.layer-body { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 8px; }
+.layer--control .layer-body { background: var(--trust-hi); border-color: var(--brand-line); }
+.layer--run .layer-body { background: var(--trust-mid); }
+.row { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); }
+.group { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.group-name { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line-strong); padding-right: 6px; line-height: 1.35; }
+.cell {
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px;
+  padding: 7px 10px; min-height: 46px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+}
+.cell b { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.cell span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.cell--new { background: var(--brand-soft); border-color: var(--brand); }
+.cell--new b { color: var(--brand-ink); }
+.cell--plan { background: transparent; border-style: dashed; }
+.cell--plan b { color: var(--muted); }
+.link {
+  display: flex; align-items: center; gap: 10px; margin-left: 102px; padding: 7px 0;
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+}
+.link svg { flex: none; width: 10px; height: 22px; }
+.link svg path { stroke: var(--line-strong); fill: none; stroke-width: 1.4; }
+.link b { font-weight: 500; color: var(--ink); }
+
+/* nodes inside the runtime layer */
+.node { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 2px; padding: 8px; display: grid; gap: 7px; }
+.node-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.tag { font-family: var(--font-mono); font-size: 11px; font-weight: 500; padding: 0 6px; border: 1px solid var(--brand); color: var(--brand-ink); background: var(--brand-soft); border-radius: 2px; }
+.tag--plain { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+.node-body { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 7px; }
+.node-left { display: grid; gap: 7px; }
+.node .cell { min-height: 40px; padding: 5px 8px; }
+.sandboxes { border: 1px dashed var(--trust-low-line); background: var(--trust-low); border-radius: 2px; padding: 6px; display: grid; gap: 5px; }
+.sandboxes > small { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.3; }
+.sbx { border: 1px solid var(--trust-low-line); background: var(--surface); border-radius: 2px; padding: 3px 8px; font-size: 12px; line-height: 1.45; }
+.sbx em { display: block; font-style: normal; color: var(--muted); font-size: 11px; }
+
+/* the column that runs through every layer */
+.side { display: grid; grid-template-rows: auto 1fr 1fr; gap: 10px; }
+.side-title { background: var(--ink); color: var(--paper); border-radius: 3px; text-align: center; font-weight: 600; font-size: 14px; padding: 10px 6px; }
+.side-box { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 3px; padding: 10px; display: grid; gap: 7px; align-content: start; }
+.side-box h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.side-box .cell { min-height: 0; }
+
+/* ---------- figure 2: multi-machine deployment (inline SVG) ---------- */
+.deploy { display: block; width: 100%; min-width: 1080px; height: auto; }
+.deploy text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.deploy .t-s { fill: var(--muted); font-size: 11.5px; }
+.deploy .t-b { font-weight: 600; }
+.deploy .t-zone { font-weight: 600; font-size: 13px; fill: var(--muted); letter-spacing: 0.02em; paint-order: stroke; stroke: var(--trust-mid); stroke-width: 8px; stroke-linejoin: round; }
+.deploy .t-zone--hi { stroke: var(--trust-hi); }
+.deploy .t-brand { fill: var(--brand-ink); }
+.deploy .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.deploy .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.deploy .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-ext { fill: none; stroke: var(--line-strong); stroke-dasharray: 5 4; }
+.deploy .box { fill: var(--surface); stroke: var(--line-strong); }
+.deploy .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.deploy .box-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.deploy .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.deploy .sbx { fill: var(--surface); stroke: var(--trust-low-line); }
+.deploy .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.deploy .ln-brand { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.deploy .ln-warm { stroke: var(--trust-low-line); stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+.deploy .ah { fill: var(--muted); }
+.deploy .ah-brand { fill: var(--brand); }
+.deploy .ah-warm { fill: var(--trust-low-line); }
+.deploy .badge { fill: var(--ink); }
+.deploy .badge-t { fill: var(--paper); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+ol.flows { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 14px; }
+ol.flows li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+ol.flows .n { width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: 11px; display: inline-grid; place-items: center; transform: translateY(3px); }
+
+/* ---------- tables ---------- */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 860px; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); line-height: 1.55; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill--hi { background: var(--brand-soft); color: var(--brand-ink); }
+.pill--mid { background: var(--trust-mid); color: var(--muted); border: 1px solid var(--line-strong); }
+.pill--low { background: var(--trust-low); color: var(--ink); border: 1px dashed var(--trust-low-line); }
+
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.mode { border-top: 2px solid var(--ink); padding-top: 10px; display: grid; gap: 6px; align-content: start; }
+.mode h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mode p { font-size: 14px; color: var(--muted); }
+@media (max-width: 720px) {
+  .modes { grid-template-columns: 1fr; }
+  h1 { font-size: 25px; }
+}
+
+/* ---------- document ---------- */
+.doc-head { display: grid; gap: 14px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; font-weight: 500; }
+.toc { border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line); padding-block: 12px 14px; }
+.toc-title { font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.toc ol { margin: 0; padding-left: 22px; columns: 5 150px; column-gap: 24px; font-size: 14px; }
+.toc li { break-inside: avoid; padding-block: 2px; }
+.toc a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
+.toc a:hover, .toc a:focus-visible { color: var(--brand-ink); border-color: var(--brand); outline: none; }
+section[id] { scroll-margin-top: 16px; }
+section[id] > h2 { font-size: 23px; display: flex; align-items: baseline; gap: 12px; margin: 0; padding-top: 6px; border-top: 1px solid var(--line); padding-block-start: 22px; }
+.num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--brand-ink); min-width: 1.6em; }
+h3 { font-size: 16.5px; font-weight: 600; margin: 14px 0 0; text-wrap: balance; }
+.stack-text { display: grid; gap: 10px; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--trust-mid); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+td code { white-space: nowrap; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.tag-inline { font-family: var(--font-mono); font-size: 11px; font-weight: 500; vertical-align: 2px; padding: 1px 6px; border: 1px solid var(--line-strong); color: var(--muted); border-radius: 2px; margin-left: 6px; }
+.goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
+.goal { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 4px; align-content: start; }
+.goal b { font-size: 14.5px; }
+.goal span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+table.terms td:first-child, table.modules td:first-child { white-space: nowrap; }
+td.lv { font-family: var(--font-mono); font-weight: 500; color: var(--muted); }
+pre.code { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; font-size: 13px; line-height: 1.6; }
+pre.code code { background: none; border: 0; padding: 0; font-size: inherit; white-space: pre; }
+.note { font-size: 13.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: 12px; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+ol.steps li { counter-increment: st; position: relative; padding-left: 36px; font-size: 14.5px; }
+ol.steps li::before { content: counter(st); position: absolute; left: 0; top: 1px; font-family: var(--font-mono); font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; color: var(--muted); }
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+ol.phases li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
+.ph { font-family: var(--font-mono); font-size: 12.5px; color: var(--brand-ink); padding-top: 2px; }
+ol.phases div { display: grid; gap: 4px; }
+ol.phases b { font-size: 15px; }
+ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
+
+/* sequence diagram */
+.seq { display: block; width: 100%; min-width: 1040px; height: auto; }
+.seq text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.seq .t-b { font-weight: 600; }
+.seq .t-s { fill: var(--muted); font-size: 11.5px; }
+.seq .m { font-size: 12px; fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+.seq .lane { fill: var(--surface); stroke: var(--line-strong); }
+.seq .lane-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.seq .lane-mid { fill: var(--trust-mid); stroke: var(--line-strong); }
+.seq .lane-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.seq .life { stroke: var(--line-strong); stroke-dasharray: 3 4; }
+.seq .msg { stroke: var(--muted); stroke-width: 1.5; }
+.seq .msg-b { stroke: var(--brand); stroke-width: 1.5; }
+.seq .ret { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.seq .note { fill: var(--surface); stroke: var(--line-strong); }
+.seq .ah { fill: var(--muted); }
+.seq .ah-brand { fill: var(--brand); }
+@media (max-width: 720px) {
+  .goals { grid-template-columns: 1fr; }
+  ol.phases li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* section 2: three tiers, components, rationale */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tier { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; align-content: start; }
+.tier--hi { background: var(--trust-hi); border-color: var(--brand-line); }
+.tier--mid { background: var(--trust-mid); }
+.tier--low { background: var(--trust-low); border: 1px dashed var(--trust-low-line); }
+.tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tier-head b { font-size: 17px; }
+.tier-n { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.tier-head .pill { margin-left: auto; }
+.tier-what { font-size: 14px; font-weight: 500; }
+.tier dl { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; font-size: 13.5px; }
+.tier dt { color: var(--muted); }
+.tier dd { margin: 0; line-height: 1.55; }
+table.comps td:nth-child(2) { font-weight: 600; white-space: nowrap; }
+table.comps td:first-child { font-weight: 400; }
+table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.06em; padding-block: 6px; }
+.why { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.why div { padding: 12px 16px 12px 0; display: grid; gap: 4px; align-content: start; }
+.why div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.why b { font-size: 14.5px; }
+.why span { font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+@media (max-width: 860px) {
+  .tiers, .why { grid-template-columns: 1fr; }
+  .why div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<style>
+.prose ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+</style>
+<style>
+.flow { display: block; width: 100%; min-width: 1040px; height: auto; }
+.flow text { font-family: var(--font-ui); fill: var(--ink); font-size: 13px; }
+.flow .t-b { font-weight: 600; }
+.flow .t-s { fill: var(--muted); font-size: 11.5px; }
+.flow .t-mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.flow .zone-hi { fill: var(--trust-hi); stroke: var(--brand-line); }
+.flow .zone-run { fill: var(--trust-mid); stroke: var(--line-strong); }
+.flow .box { fill: var(--surface); stroke: var(--line-strong); }
+.flow .box-new { fill: var(--brand-soft); stroke: var(--brand); }
+.flow .zone-low { fill: var(--trust-low); stroke: var(--trust-low-line); stroke-dasharray: 5 3; }
+.flow .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.flow .ln-b { stroke: var(--brand); stroke-width: 1.5; fill: none; }
+.flow .ah { fill: var(--muted); }
+.flow .ah-b { fill: var(--brand); }
+.flow .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.flow .halo-run { paint-order: stroke; stroke: var(--trust-mid); stroke-width: 6px; stroke-linejoin: round; }
+</style>
+</head>
+
+<body>
+<div class="page">
+  <header class="doc-head">
+    <div class="eyebrow">技术方案 · v0.1</div>
+    <h1>OryxWork 集群化架构</h1>
+    <dl class="meta">
+      <div><dt>状态</dt><dd>开发中 · C1（节点角色与成员）、C2（租约与单例）、C3（运行归属与转发）、C4（实时输出跨 router）、C5（存储与运维）已完成</dd></div>
+      <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
+      <div><dt>范围</dt><dd>节点角色（router / worker / router+worker）、自动组网与信任、基于 PostgreSQL 的协调（成员、租约、Worker 路由）、实时输出、存储、故障与扩容</dd></div>
+      <div><dt>前提</dt><dd>一个部署（一套 PostgreSQL）内的节点；不引入 Redis、消息队列、注册中心等外部组件</dd></div>
+      <div><dt>已定</dt><dd>暂不做负载均衡（部署时按需）；集群内自动信任，注册令牌只给远程个人节点；角色在配置 / 环境变量 / 启动参数里配，不支持运行时改；个人电脑 Worker 保留，是一种特殊的 worker</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <ol>
+      <li><a href="#s1">目标与边界</a></li>
+      <li><a href="#s2">现状与缺口</a></li>
+      <li><a href="#s3">节点角色与部署形态</a></li>
+      <li><a href="#s4">自动组网与信任</a></li>
+      <li><a href="#s5">协调：租约与单例</a></li>
+      <li><a href="#s6">Worker 归属：每台 Worker 连所有 router</a></li>
+      <li><a href="#s7">实时输出</a></li>
+      <li><a href="#s8">外部对接与长连接</a></li>
+      <li><a href="#s9">内存状态与缓存</a></li>
+      <li><a href="#s10">文件与存储</a></li>
+      <li><a href="#s11">配置与数据表</a></li>
+      <li><a href="#s12">故障处理与扩容</a></li>
+      <li><a href="#s13">模块改造评估</a></li>
+      <li><a href="#s14">模块与代码落点</a></li>
+      <li><a href="#s15">分期</a></li>
+      <li><a href="#s16">测试与验收</a></li>
+      <li><a href="#s17">风险与待定</a></li>
+    </ol>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="num">1</span>目标与边界</h2>
+    <div class="stack-text prose">
+      <p>OryxWork 可以单机跑，也可以多台节点组成一个集群跑。每台节点启动时指定角色：<b>router</b>（控制面：页面、对外接口、调度与业务逻辑）或 <b>worker</b>（执行：CLI、沙箱、工作区），也可以两个都是（<b>router+worker</b>）。节点之间通过同一个 PostgreSQL 自动组网、自动信任，不引入 Redis、消息队列、注册中心等外部组件。</p>
+    </div>
+    <figure>
+      <div class="canvas">
+        <svg class="flow" viewBox="0 0 1120 640" role="img" aria-label="OryxWork 集群形态：节点 1、2 是 router+worker，节点 3 是 worker；router 之间经节点间转发通信，所有 router 共用 PostgreSQL 存成员、租约、Worker 路由和实时事件；用户浏览器访问任一 router，个人电脑 Worker 经注册令牌接入，飞书钉钉长连接由持有租约的 router 持有。">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 10 5 0 10z"/></marker>
+            <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-b" d="M0 0 10 5 0 10z"/></marker>
+          </defs>
+
+          <!-- 外部 -->
+          <rect class="zone-low" x="8" y="10" width="1104" height="90" rx="4"/>
+          <text class="t-b" x="22" y="30">外部</text>
+          <rect class="box" x="24" y="34" width="230" height="52" rx="3"/>
+          <text class="t-b" x="36" y="56">用户浏览器</text><text class="t-s" x="36" y="72">访问任意一台 router</text>
+          <rect class="box" x="280" y="34" width="240" height="52" rx="3"/>
+          <text class="t-b" x="292" y="56">飞书 / 钉钉</text><text class="t-s" x="292" y="72">长连接 · 租约只让一台持有</text>
+          <rect class="box" x="546" y="34" width="240" height="52" rx="3"/>
+          <text class="t-b" x="558" y="56">个人电脑 Worker</text><text class="t-s" x="558" y="72">注册令牌 / 绑定码（PERSONAL）</text>
+          <rect class="box" x="812" y="34" width="284" height="52" rx="3"/>
+          <text class="t-b" x="824" y="56">模型上游</text><text class="t-s" x="824" y="72">经 Worker 内的模型网关调用</text>
+
+          <!-- 节点 1 -->
+          <rect class="zone-hi" x="8" y="130" width="320" height="230" rx="4"/>
+          <text class="t-b" x="22" y="152">节点 1 · router+worker</text>
+          <rect class="box-new" x="22" y="164" width="292" height="90" rx="3"/>
+          <text class="t-b" x="34" y="188">router（控制面）</text>
+          <text class="t-s" x="34" y="206">页面 · REST / SSE / MCP</text>
+          <text class="t-s" x="34" y="222">调度 · 业务 · 租约</text>
+          <rect class="box" x="22" y="270" width="200" height="74" rx="3"/>
+          <text class="t-b" x="34" y="294">内置 Worker</text>
+          <text class="t-s" x="34" y="312">本机回环 · 执行</text>
+          <path class="ln-b" d="M 122 270 V 258" marker-end="url(#ahb)"/>
+
+          <!-- 节点 2 -->
+          <rect class="zone-hi" x="384" y="130" width="320" height="230" rx="4"/>
+          <text class="t-b" x="398" y="152">节点 2 · router+worker</text>
+          <rect class="box-new" x="398" y="164" width="292" height="90" rx="3"/>
+          <text class="t-b" x="410" y="188">router（控制面）</text>
+          <text class="t-s" x="410" y="206">页面 · REST / SSE / MCP</text>
+          <text class="t-s" x="410" y="222">调度 · 业务 · 租约</text>
+          <rect class="box" x="398" y="270" width="200" height="74" rx="3"/>
+          <text class="t-b" x="410" y="294">内置 Worker</text>
+          <text class="t-s" x="410" y="312">本机回环 · 执行</text>
+          <path class="ln-b" d="M 498 270 V 258" marker-end="url(#ahb)"/>
+
+          <!-- 节点 3 -->
+          <rect class="zone-run" x="760" y="130" width="352" height="230" rx="4"/>
+          <text class="t-b" x="774" y="152">节点 3 · worker</text>
+          <rect class="box" x="774" y="164" width="324" height="180" rx="3"/>
+          <text class="t-b" x="786" y="190">worker（执行）</text>
+          <text class="t-s" x="786" y="210">CLI · 沙箱 · 工作区</text>
+          <text class="t-s" x="786" y="228">不带数据库凭证</text>
+          <text class="t-s" x="786" y="246">只经 WebSocket 和 router 交互</text>
+
+          <!-- 外部连线 -->
+          <path class="ln" d="M 134 86 V 126" marker-end="url(#ah)"/>
+          <path class="ln" d="M 200 86 V 112 H 560 V 126" marker-end="url(#ah)"/>
+          <path class="ln" d="M 400 86 V 112 H 300 V 126" marker-end="url(#ah)"/>
+          <path class="ln" d="M 666 86 V 126" marker-end="url(#ah)"/>
+          <path class="ln" d="M 954 164 V 90" marker-end="url(#ah)"/>
+
+          <!-- 节点之间 -->
+          <path class="ln-b" d="M 314 200 H 398" marker-start="url(#ahb)" marker-end="url(#ahb)"/>
+          <text class="t-s" x="356" y="192" text-anchor="middle">节点间转发</text>
+          <text class="t-s" x="356" y="216" text-anchor="middle">集群密钥</text>
+          <path class="ln-b" d="M 774 200 H 690" marker-end="url(#ahb)"/>
+          <text class="t-s" x="732" y="192" text-anchor="middle">WebSocket</text>
+
+          <!-- router ↔ PostgreSQL -->
+          <path class="ln" d="M 260 254 V 400 H 168 V 416" marker-end="url(#ah)"/>
+          <path class="ln" d="M 620 254 V 400 H 544 V 416" marker-end="url(#ah)"/>
+          <!-- router → 文件存储 -->
+          <path class="ln" d="M 690 360 V 384 H 900 V 416" marker-end="url(#ah)"/>
+
+          <!-- PostgreSQL -->
+          <rect class="zone-hi" x="8" y="420" width="740" height="190" rx="4"/>
+          <text class="t-b" x="22" y="442">PostgreSQL（一个库，所有公司共用）</text>
+          <rect class="box-new" x="22" y="456" width="170" height="62" rx="3"/>
+          <text class="t-b" x="32" y="478">cluster_node</text><text class="t-s" x="32" y="496">节点 · 角色 · 心跳</text>
+          <rect class="box-new" x="202" y="456" width="170" height="62" rx="3"/>
+          <text class="t-b" x="212" y="478">cluster_lease</text><text class="t-s" x="212" y="496">租约 · fencing</text>
+          <rect class="box" x="382" y="456" width="170" height="62" rx="3"/>
+          <text class="t-b" x="392" y="478">worker.router_node</text><text class="t-s" x="392" y="496">Worker 连接归属</text>
+          <rect class="box" x="562" y="456" width="172" height="62" rx="3"/>
+          <text class="t-b" x="572" y="478">业务数据（RLS）</text><text class="t-s" x="572" y="496">Flyway 平台 / 公司脚本</text>
+          <rect class="box" x="22" y="530" width="350" height="62" rx="3"/>
+          <text class="t-b" x="32" y="552">live_turn / live_event</text><text class="t-s" x="32" y="570">对话实时输出 · 任意 router 可读</text>
+          <rect class="box" x="382" y="530" width="352" height="62" rx="3"/>
+          <text class="t-b" x="392" y="552">worker 在线状态</text><text class="t-s" x="392" y="570">state · last_seen_at · router_seen_at</text>
+
+          <!-- 文件存储 -->
+          <rect class="zone-run" x="760" y="420" width="352" height="190" rx="4"/>
+          <text class="t-b" x="774" y="442">文件存储</text>
+          <rect class="box" x="774" y="456" width="324" height="138" rx="3"/>
+          <text class="t-b" x="786" y="480">S3 兼容 或 共享卷</text>
+          <text class="t-s" x="786" y="500">多 router 共用同一份</text>
+          <text class="t-s" x="786" y="518">本地盘只在单节点 router+worker 可用</text>
+        </svg>
+      </div>
+      <figcaption>图 1　集群形态：每台节点启动时选角色（router / worker / router+worker）。router 之间经节点间接口转发 Worker 协议；所有 router 共用 PostgreSQL 存成员、租约、Worker 路由和实时事件；用户访问任一 router，个人电脑 Worker 走注册令牌，飞书 / 钉钉长连接由持有租约的那台 router 持有。</figcaption>
+    </figure>
+    <div class="goals">
+      <div class="goal"><b>角色可配</b><span>router / worker / router+worker，配置文件、环境变量、启动参数都能配，启动时固定。</span></div>
+      <div class="goal"><b>自动组网</b><span>节点启动即加入；加一台 worker 就多一份执行能力，不需要手工配对。</span></div>
+      <div class="goal"><b>无外部依赖</b><span>集群状态、租约、路由、事件都在 PostgreSQL 里；节点之间直连 HTTP / WebSocket。</span></div>
+      <div class="goal"><b>单机不变</b><span>一台 router+worker 就是现在的完整单机，行为和部署方式不变。</span></div>
+      <div class="goal"><b>集群内自动信任</b><span>同一部署内的节点凭集群密钥自动信任；注册令牌只用于远程的个人电脑 Worker。</span></div>
+      <div class="goal"><b>个人 Worker 保留</b><span>员工自己的电脑仍是一种 Worker（PERSONAL），只是接入方式不同。</span></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>约定</th></tr></thead>
+      <tbody>
+        <tr><td>负载均衡</td><td>暂不做。部署时按实际需要：用户访问哪台 router 都行；以后可以加 DNS 轮询或反向代理，不影响架构</td></tr>
+        <tr><td>角色变更</td><td>不支持运行时改；改角色 = 改配置后重启节点</td></tr>
+        <tr><td>数据库</td><td>所有公司共用一个 PostgreSQL 库（已有 RLS 隔离）；分析数据可选 ClickHouse</td></tr>
+        <tr><td>Worker 不连数据库</td><td>Worker 没有任何数据库凭证；它只通过 WebSocket 协议和 router 交互</td></tr>
+        <tr><td>个人电脑 Worker</td><td>保留现有注册令牌 / 绑定码流程，是特殊的 Worker（只跑本人的活）</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="num">2</span>现状与缺口</h2>
+    <div class="stack-text prose">
+      <p>现在是一台控制面（<code>superagent-server</code>）加一台或多台 Worker（<code>superagent-worker</code>）。单机部署时控制面启动一个内置 Worker 子进程（<code>superagent.worker.embedded=true</code>），走同一套 Worker 协议。Worker 通过 WebSocket 连到控制面的 <code>/api/v1/worker/connect</code>，注册后接收运行；心跳 10 秒一次，30 秒没心跳算失联，失联后给 300 秒重连窗口。</p>
+      <p>控制面本身是单实例：Worker 连接、对话实时输出、定时任务、IM 长连接、若干内存缓存都在进程里。集群化要做的就是把这些从「进程内」移到「PostgreSQL + 节点间通信」，让多台 router 可以同时跑。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>现状</th><th>多 router 的问题</th></tr></thead>
+      <tbody>
+        <tr><td>Worker 连接</td><td><code>WorkerRegistry</code> 在内存里保存连接和 <code>WorkerLink</code>；<code>Routing</code> 通过它下发运行、传文件</td><td>Worker 只连在其中一台 router 上，别的 router 找不到它</td></tr>
+        <tr><td>定时任务</td><td>17 个 <code>@Scheduled</code>：任务调度、自动化、通知分发与检测、保留清理、对账、补算、汇总、组织同步、文档同步等</td><td>每台 router 都会跑一遍 → 重复执行</td></tr>
+        <tr><td>后台循环</td><td><code>AgentMemoryLoop</code>、<code>FileTagger</code>、<code>ModelPriceService</code> 刷新、<code>InboxService</code>、<code>ChannelOutboxService</code>、<code>ChannelAlertService</code>、<code>AgentLogService</code> 清理等自建线程</td><td>同上，且循环状态在进程里</td></tr>
+        <tr><td>IM 长连接</td><td>飞书、钉钉连接器（<code>FeishuConnector</code>、<code>DingTalkConnector</code>），每公司一条 WebSocket</td><td>每台 router 都建一条 → 重复收消息；已有 <code>ChannelLeaseService</code>（数据库租约）可复用</td></tr>
+        <tr><td>对话实时输出</td><td><code>ChatService.liveTurns</code> 在内存里：发送 SSE、<code>/live</code> 轮询、<code>/live/stream</code> 订阅、<code>/replying</code></td><td>轮次在 A 上跑，B 上的观察者看不到</td></tr>
+        <tr><td>内存计数 / 缓存</td><td><code>WorkerRoom.starting</code>、<code>ModelPriceService.discoveredByCompany</code>、<code>KnowledgeRetrievalStats.buffer</code>、HTTP 登录会话 <code>SessionDirectory</code></td><td>容量计数各算各的；会话不跨节点</td></tr>
+        <tr><td>节点身份</td><td>没有节点表、角色、成员概念</td><td>无法自动组网</td></tr>
+        <tr><td>回调地址</td><td>公司设置里的「公网地址」一个 URL，Worker 用它回调 MCP 工具</td><td>多 router 时每台地址不同</td></tr>
+        <tr><td>文件存储</td><td>默认本地盘；可切 S3 兼容</td><td>多 router 各写各的本地盘，读不到彼此的文件</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="num">3</span>节点角色与部署形态</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>角色</th><th>做什么</th><th>不做什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>router</code></td><td>控制面：页面、REST / SSE / MCP 接口、对外对接（飞书 / 钉钉 / OAuth 回调）、Worker 接入、调度与全部业务逻辑；持有集群租约</td><td>不执行 CLI / 沙箱</td></tr>
+        <tr><td><code>worker</code></td><td>执行：跑 <code>superagent-worker</code>，承接运行（CLI、沙箱、工作区）</td><td>不起 Web 服务，不连数据库</td></tr>
+        <tr><td><code>router+worker</code></td><td>两者都跑：控制面 + 本机内置 Worker 子进程（现在的单机形态）</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>形态</th><th>节点</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>单机</td><td>1 × <code>router+worker</code></td><td>和现在完全一样，不需要任何集群配置</td></tr>
+        <tr><td>两台完整</td><td>2 × <code>router+worker</code></td><td>两台都能对外、也都能执行；用户访问哪台都行</td></tr>
+        <tr><td>只扩执行</td><td>1 × <code>router+worker</code> + N × <code>worker</code></td><td>加 worker 就加执行能力，不用改 router</td></tr>
+        <tr><td>读写分离</td><td>1 × <code>router</code> + N × <code>worker</code></td><td>router 只做页面和对外，不跑任务</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>配置。</b>角色在配置文件（<code>superagent.node.role</code>）、环境变量（<code>SUPERAGENT_ROLE</code>）、启动参数（<code>--role=router,worker</code>）里配置，优先级：启动参数 &gt; 环境变量 &gt; 配置文件；默认 <code>router+worker</code>。启动时读取，运行中不能改。</p>
+      <p>同一份发布包按角色启动：<code>router</code> 起控制面（Web 服务 + 集群协调），<code>worker</code> 只起 Worker 程序，<code>router+worker</code> 两者都起（内置 Worker 子进程，和现在一样）。</p>
+    </div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="num">4</span>自动组网与信任</h2>
+    <div class="stack-text prose">
+      <p>集群状态全部放在 PostgreSQL 的平台表里（不带 <code>company_id</code>）：router 启动即注册，定时心跳；worker 由连上的 router 代记。节点之间不需要手工配对，也不需要额外的注册中心。</p>
+    </div>
+    <pre class="code"><code>CREATE TABLE cluster_node (
+  node_id       TEXT PRIMARY KEY,          -- 节点 id，默认主机名
+  roles         TEXT NOT NULL,             -- router / worker / router+worker
+  address       TEXT,                      -- router 的可达地址（advertise-url）
+  version       TEXT,
+  started_at    TIMESTAMPTZ NOT NULL,
+  last_seen_at  TIMESTAMPTZ NOT NULL,
+  info          JSONB
+);</code></pre>
+    <ul class="tight">
+      <li><b>心跳</b>：router 每 5 秒更新 <code>last_seen_at</code>；超过 15 秒（3 个心跳）视为离线，从集群视图和路由表里排除。节点退出时删掉自己的行。</li>
+      <li><b>router 互相发现</b>：都读写 <code>cluster_node</code>，自动知道对端地址，不需要配对端列表。</li>
+      <li><b>worker 找 router</b>：<code>router+worker</code> 的内置 Worker 连本机回环（同现在）。<code>worker</code> 节点配 <code>superagent.router.urls</code>（一个或多个地址）作为引导；连上后 router 把当前集群的 router 地址列表下发，worker 用它做后续重连。</li>
+    </ul>
+    <h3>信任</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>对象</th><th>怎么接入</th><th>怎么信任</th></tr></thead>
+      <tbody>
+        <tr><td>router ↔ router</td><td>按 <code>cluster_node</code> 发现</td><td>集群密钥 <code>SUPERAGENT_CLUSTER_SECRET</code>（同一部署所有节点一致）</td></tr>
+        <tr><td>集群 Worker</td><td>连 router 的 <code>/api/v1/worker/connect</code></td><td>带集群密钥，router 自动注册为共享 Worker（<code>kind=SHARED</code>），不需要注册令牌</td></tr>
+        <tr><td>个人电脑 Worker</td><td>同现在</td><td>注册令牌 / 绑定码（<code>kind=PERSONAL</code>），只跑本人的活</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">集群密钥是部署级信任边界：拿到密钥、能访问 router 端口的节点就能加入。router 端口只对内网开放；密钥不进日志。</p>
+  </section>
+
+  <section id="s5">
+    <h2><span class="num">5</span>协调：租约与单例</h2>
+    <div class="stack-text prose">
+      <p>多台 router 同时在线，凡是「整个集群只该做一份」的事都靠 <b>PostgreSQL 租约</b>：谁拿到租约谁做，续不上就停。不引入 Redis / ZooKeeper，也不用数据库咨询锁（连接池下不直观）；租约是一张表，带 fencing version，所有时间用数据库的 <code>now()</code>，不受节点时钟差影响。</p>
+    </div>
+    <pre class="code"><code>CREATE TABLE cluster_lease (
+  lease_key   TEXT PRIMARY KEY,     -- 例：job:task-scheduler、im:feishu:acme
+  owner       TEXT NOT NULL,        -- 节点 id
+  version     BIGINT NOT NULL,      -- 每次易主 +1，fencing
+  expires_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL
+);</code></pre>
+    <ul class="tight">
+      <li><b>acquire</b>：<code>INSERT … ON CONFLICT (lease_key) DO UPDATE … WHERE expires_at &lt; now() OR owner = excluded.owner</code>，拿到返回 version，拿不到返回 0。</li>
+      <li><b>renew</b>：<code>UPDATE … SET expires_at = now() + ttl WHERE lease_key = ? AND owner = ? AND version = ?</code>。</li>
+      <li><b>TTL</b>：默认 30 秒，续约 10 秒；抢不到的下轮再试（加 0–1 秒随机错开）。</li>
+    </ul>
+    <div class="table-wrap"><table>
+      <thead><tr><th>用法</th><th>怎么做</th><th>适合</th></tr></thead>
+      <tbody>
+        <tr><td>每轮抢占</td><td>每轮开始 acquire，抢到就跑一轮（TTL 略大于一轮），跑完释放；抢不到跳过</td><td>短、可重复的定时轮询</td></tr>
+        <tr><td>常驻持有</td><td>acquire 成功后起循环 / 长连接，后台按 TTL/3 续约；续约失败立即停并断开</td><td>长连接、持续后台循环</td></tr>
+        <tr><td>按公司单例</td><td>key 带公司 id（<code>im:feishu:&lt;company&gt;</code>、<code>job:doc-sync:&lt;company&gt;</code>）</td><td>每家公司自己的活</td></tr>
+      </tbody>
+    </table></div>
+    <h3>现有定时任务怎么归类</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>类别</th><th>例子</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>全局单例</td><td><code>TaskScheduler</code>、<code>AutomationScheduler</code>、<code>NotifyDetectors</code>、<code>NotifyRetention</code>、<code>ObsRollupJob</code>、<code>ObsAlertDetectors</code>、<code>ObsOtelPusher</code>、<code>ObsLinkBackfill</code>、<code>ObsRetention</code>、<code>AuditRetention</code>、<code>ChannelAlertDetector</code>、<code>ModelCapabilityProposals</code>、模型目录刷新</td><td>常驻持有或每轮抢占</td></tr>
+        <tr><td>按公司</td><td><code>OrgSyncScheduler</code>、<code>ExternalDocSync</code>、<code>KnowledgeVectorBackfill</code>、<code>FileKnowledgeIndex</code>、<code>AgentMemoryLoop</code>、<code>FileTagger</code>、SuperAgent 后台循环</td><td>按公司租约</td></tr>
+        <tr><td>长连接</td><td><code>FeishuConnector</code>、<code>DingTalkConnector</code></td><td>按公司租约（已有 <code>ChannelLeaseService</code>，可并入 <code>cluster_lease</code>）</td></tr>
+        <tr><td>已多实例安全</td><td><code>NotifyDispatcher</code>（<code>NotificationStore.claim</code> 行租约）、Webhook / HTTP 回调</td><td>不用改</td></tr>
+        <tr><td>每实例独立</td><td><code>KnowledgeRetrievalStats</code> 缓冲（flush 时累加进同一行）、模型发现缓存</td><td>确认写入是原子累加即可</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s6">
+    <h2><span class="num">6</span>Worker 归属：每台 Worker 连所有 router</h2>
+    <div class="stack-text prose">
+      <p>一次运行的 MCP 令牌、模型网关令牌、大文件传输槽都在<b>发起它的 router</b> 内存里（第 13 节）。实现时没有采用原先设想的「router 之间隧道转发」，而是让 <b>Worker 同时连接集群里的每一台 router</b>：每条连接是一个独立会话，带自己的 HTTP 地址，运行发起后它的一切回调自然回到发起的那台 router。router 之间不需要转发 Worker 协议，也不需要记「哪个运行属于谁」。</p>
+    </div>
+    <ul class="tight">
+      <li><b>发现</b>：Worker 先连启动时给的地址（<code>--server</code>，内置 Worker 是本机回环），每 30 秒问一次 <code>GET /api/v1/worker/routers</code>（凭证或集群密钥认证），拿到所有在线 router 的 <code>advertise-url</code> 和节点 id；已连过的节点（包括本机回环那台）不重复连。<code>SUPERAGENT_ROUTER_URLS</code> 可以预先给出更多地址。</li>
+      <li><b>每个 router 只派到连着自己的 Worker</b>：调度（<code>WorkspacePlacement</code>）本来就只看本机注册表，所以每台 router 天然只把运行放到连着它的 Worker 上，不用改。</li>
+      <li><b>回调地址</b>：运行下发时，回环地址替换成<b>本 router 的 <code>advertise-url</code></b>（没配时仍用公司公网地址）；文件 MCP（<code>FilesMcp</code>）按运行记住它的 router；模型网关问 Key 先问上次回答过这个令牌的 router，「不认识」就问下一台，用量上报跟着走。</li>
+      <li><b>在线状态</b>：一台 router 断开 Worker 时会把它记为 LOST，另一台 router 收到它的心跳就改回 ONLINE。</li>
+      <li><b>身份</b>：集群里的 worker 节点用集群密钥接入（<code>cluster:&lt;节点&gt;:&lt;密钥&gt;</code>），记录为 <code>node-&lt;节点&gt;</code>，不需要注册令牌；router+worker 节点的内置 Worker 记录为 <code>embedded-&lt;节点&gt;</code>，几台之间不会互相顶掉凭证；单节点仍是 <code>embedded</code>。</li>
+      <li><b>个人电脑 Worker</b>：不做发现，只连它登记的那台 router（远程电脑通常到不了内网地址）；它的运行只能由那台 router 发起。</li>
+      <li><b>传输</b>：集群密钥会随每条 Worker 连接和每次转发的任务请求发出，所以默认要求 router 地址是 <code>https/wss</code>（本机回环除外）；发现到的明文地址不连，转发到明文地址返回 503。确实在可信内网里用 <code>http</code> 时，显式开启 <code>SUPERAGENT_CLUSTER_ALLOW_PLAIN=true</code>（router 上是 <code>superagent.cluster.allow-plain</code>），代价是密钥明文传输。</li>
+    </ul>
+  </section>
+
+  <section id="s7">
+    <h2><span class="num">7</span>实时输出（SSE / live turn）</h2>
+    <div class="stack-text prose">
+      <p>现在 <code>ChatService.liveTurns</code> 在内存里：<code>POST /sessions/{id}/messages</code> 的 SSE、<code>GET /sessions/{id}/live</code> 轮询、<code>GET /sessions/{id}/live/stream</code> 订阅、<code>GET /agents/replying</code> 都读本机内存。轮次在 A 上跑，B 上的协作者或重连后的浏览器看不到。</p>
+      <p>做法：<b>一轮对话仍在收到请求的 router 上执行</b>（SSE 直接写回该连接）；实时状态落到数据库，任意 router 都能读。</p>
+      <p>（C4 已实现：<code>live_turn</code> / <code>live_event</code> 表；发起 router 每 200 ms 把本轮的事件（连续文本合并）、文本、当前动作写入，结束时标记 <code>done</code>；写入时 <code>NOTIFY live_turn</code>（只带 session_id），其它 router 的 watcher 被 <code>LISTEN</code> 唤醒，另有 200 ms 轮询兜底。<code>/live</code>、<code>/live/stream</code>、<code>/agents/replying</code> 本机没有这一轮时读表；<code>POST /sessions/{id}/stop</code> 本机没有在跑时查 <code>live_turn</code>，经 <code>ClusterPeerClient</code>（集群密钥 + 用户头）转到属主 router；开始新一轮前也查表，另一台 router 上同一 Agent 正在回复时同样拒绝；清理任务（租约 <code>job:live-turn-cleanup</code>）删除 10 分钟前的轮次与事件。未做：跨 router 的「一轮只跑一个」是查询后再插入，不是原子锁，两台 router 同一瞬间收到同一 Agent 的消息时可能都开跑。）</p>
+    </div>
+    <pre class="code"><code>CREATE TABLE live_turn (            -- 公司库，带 RLS
+  session_id  TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  owner_node  TEXT NOT NULL,        -- 在跑这一轮的 router
+  user_id     TEXT,
+  state       TEXT NOT NULL,        -- running / done / failed
+  started_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE live_event (           -- 这一轮的事件流（文本增量、工具、完成…）
+  session_id  TEXT NOT NULL,
+  seq         BIGINT NOT NULL,
+  event       JSONB NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (session_id, seq)
+);</code></pre>
+    <ul class="tight">
+      <li><code>/live</code>、<code>/live/stream</code>、<code>/replying</code> 读表：先回放 <code>live_event</code> 已有事件，再等新事件（<code>LISTEN</code> / <code>NOTIFY</code> 只带 session_id 做唤醒，不带内容——NOTIFY 载荷上限 8000 字节；读不到就 200 ms 轮询兜底）。</li>
+      <li>轮次结束（或 router 下线、<code>live_turn</code> 超过租约没更新）时清掉这轮的 <code>live_turn</code> 和事件，或保留短时间供重连回放。</li>
+      <li>任务详情本来就是轮询数据库（<code>TaskController</code> 的 live record），不用改。</li>
+    </ul>
+  </section>
+
+  <section id="s8">
+    <h2><span class="num">8</span>外部对接与长连接</h2>
+    <ul class="tight">
+      <li><b>飞书 / 钉钉长连接</b>：已有 <code>ChannelLeaseService</code>（<code>channel_lease</code> 表 + fencing version，2 分钟租约、定时续约），多 router 下天然只有一个持有者；把实例标识从随机 UUID 换成节点 id 便于排查，续约失败或丢租约立即断开，其它 router 到期接手。</li>
+      <li><b>企微 / 钉钉回调、OAuth 回调、Webhook</b>：HTTP 请求落到哪台 router 都行，状态在数据库里；不需要粘性路由。</li>
+      <li><b>定时同步</b>（组织同步、外部文档同步）：按公司租约。</li>
+      <li><b>Worker 回调 MCP</b>：公司设置的「公网地址」仍可作为外部入口；router 下发运行给 Worker 时，MCP 地址优先用<b>发起 router 自己的 <code>advertise-url</code></b>（Worker 连得到它），公司公网地址留作覆盖。</li>
+    </ul>
+  </section>
+
+  <section id="s9">
+    <h2><span class="num">9</span>内存状态与缓存</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>状态</th><th>现在在哪</th><th>集群下怎么处理</th></tr></thead>
+      <tbody>
+        <tr><td>Worker 连接与 link</td><td><code>WorkerRegistry</code> 内存</td><td>只表示本机持有的连接；全集群看 <code>worker.router_node</code></td></tr>
+        <tr><td>Worker 容量占位</td><td><code>WorkerRoom.starting</code> 内存</td><td>改到数据库占位，或由持有连接的 router 判容量</td></tr>
+        <tr><td>对话实时输出</td><td><code>ChatService.liveTurns</code> / watchers 内存</td><td><code>live_turn</code> + <code>live_event</code> 表</td></tr>
+        <tr><td>正在跑的轮次</td><td>发起 router 的线程池</td><td>留在发起 router；该 router 挂了这一轮失败</td></tr>
+        <tr><td>HTTP 登录会话</td><td>Servlet 会话 + <code>SessionDirectory</code> 内存</td><td>无 LB 时浏览器固定在一台 router，正常；要跨节点共享可把会话放数据库（Spring Session JDBC）</td></tr>
+        <tr><td>检索统计缓冲</td><td><code>KnowledgeRetrievalStats.buffer</code> 内存</td><td>每实例缓冲，flush 原子累加；prune 用全局租约</td></tr>
+        <tr><td>模型发现缓存</td><td><code>ModelPriceService.discoveredByCompany</code> 内存</td><td>每实例缓存；刷新任务由租约单例写库</td></tr>
+        <tr><td>常驻 CLI 进程 / 会话池</td><td>Worker</td><td>与 router 无关，不受影响</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="num">10</span>文件与存储</h2>
+    <ul class="tight">
+      <li><b>PostgreSQL</b>：一个库，所有公司共用；行级安全（RLS）按公司隔离；Flyway 平台 / 公司两套脚本。集群新增的 <code>cluster_node</code>、<code>cluster_lease</code>、<code>oauth_state</code> 进平台脚本；<code>live_turn</code>、<code>live_event</code>、<code>auth_attempt</code>、<code>gateway_window</code>、<code>gateway_call</code> 和 <code>worker</code>、<code>model_provider</code> 的加列进公司脚本。</li>
+      <li><b>文件存储</b>：默认本地盘只在单节点 <code>router+worker</code> 可用；多 router 必须用 S3 兼容存储或共享卷（NFS 等），否则 A 上传的文件 B 读不到。已实现：<code>ClusterFileStorageCheck</code> 每分钟检查（启动时也查一次）——在线 router 超过一台、且有公司的新文件仍走本地盘时打 error 日志；设 <code>superagent.cluster.require-shared-files=true</code> 时启动直接拒绝。</li>
+      <li><b>工作区</b>：在 Worker 本机磁盘，每个工作区归属一台 Worker，不受 router 数量影响。</li>
+      <li><b>分析数据</b>：默认 PostgreSQL；量大时可选 ClickHouse（<code>superagent.storage.analytics=clickhouse</code>）。</li>
+    </ul>
+  </section>
+
+  <section id="s11">
+    <h2><span class="num">11</span>配置与数据表</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>配置</th><th>默认</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent.node.role</code> / <code>SUPERAGENT_ROLE</code> / <code>--role</code></td><td><code>router+worker</code></td><td><code>router</code>、<code>worker</code>、<code>router+worker</code>；启动时固定</td></tr>
+        <tr><td><code>superagent.node.id</code> / <code>SUPERAGENT_NODE_ID</code></td><td>主机名</td><td>集群内唯一；worker 的 worker id 用它</td></tr>
+        <tr><td><code>superagent.node.advertise-url</code></td><td>—</td><td>router 的可达地址，如 <code>http://10.0.0.1:18080</code>；节点间转发、Worker 回调 MCP 用</td></tr>
+        <tr><td><code>superagent.cluster.secret</code> / <code>SUPERAGENT_CLUSTER_SECRET</code></td><td>—</td><td>集群密钥，所有节点一致</td></tr>
+        <tr><td><code>superagent.router.urls</code> / <code>SUPERAGENT_ROUTER_URLS</code></td><td>—</td><td>worker 节点找 router 的引导地址（逗号分隔）</td></tr>
+        <tr><td><code>superagent.cluster.heartbeat-ms</code></td><td>5000</td><td>节点心跳</td></tr>
+        <tr><td><code>superagent.cluster.node-timeout-ms</code></td><td>15000</td><td>节点离线判定</td></tr>
+        <tr><td><code>superagent.cluster.lease-ttl-ms</code></td><td>30000</td><td>租约 TTL</td></tr>
+        <tr><td><code>superagent.cluster.require-shared-files</code></td><td>false</td><td>多 router 下仍用本地盘文件存储时是否拒绝启动</td></tr>
+      </tbody>
+    </table></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>表</th><th>库</th><th>字段</th></tr></thead>
+      <tbody>
+        <tr><td><code>cluster_node</code></td><td>平台</td><td>node_id、roles、address、version、started_at、last_seen_at、draining</td></tr>
+        <tr><td><code>cluster_lease</code></td><td>平台</td><td>lease_key、owner、version、expires_at、updated_at</td></tr>
+        <tr><td><code>oauth_state</code></td><td>平台</td><td>state、kind（sso / knowledge / connector）、company_id、payload（JSON）、expires_at、created_at；按不可猜的随机 state 取一次即删（回调来时还没有公司上下文）</td></tr>
+        <tr><td><code>worker</code>（加列）</td><td>公司</td><td><code>router_node</code>、<code>router_seen_at</code></td></tr>
+        <tr><td><code>live_turn</code></td><td>公司</td><td>session_id、agent_id、owner_node、user_id、by_name、state、text、activity、started_at、updated_at</td></tr>
+        <tr><td><code>live_event</code></td><td>公司</td><td>session_id、seq、type、payload、created_at</td></tr>
+        <tr><td><code>auth_attempt</code></td><td>公司</td><td>kind（password / mfa）、subject、failures、locked_until、updated_at；行锁下读改写，多 router 同一套锁定计数（<code>LoginAttempts</code> / <code>MfaAttempts</code>）</td></tr>
+        <tr><td><code>gateway_window</code></td><td>公司</td><td>scope_key（c / u:用户）、window_minute、count；<code>gateway_call</code>：call_id、user_id、started_at（并发占位）</td></tr>
+        <tr><td><code>model_provider</code>（加列）</td><td>公司</td><td><code>models_source</code>：模型列表来源，随列表一起存库，各 router 显示一致</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>节点间接口</b>（只对集群内开放，<code>X-Cluster-Secret</code> 认证）：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>接口</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /internal/cluster/health</code></td><td>节点间健康检查</td></tr>
+        <tr><td><code>WS /internal/cluster/workers/{id}/tunnel</code></td><td>转发 Worker 协议（router → 持有连接的 router）</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s12">
+    <h2><span class="num">12</span>故障处理与扩容</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>情况</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td>router 挂掉</td><td>它持有的 Worker 连接断开 → Worker 重连到别的 router（300 秒宽限内 resume）；它持有的租约到期 → 其它 router 接手定时任务、IM 长连接、后台循环；它的 SSE 连接断开 → 前端重连任意 router，从 <code>live_event</code> 回放；它正在处理的请求 / 正在跑的轮次失败</td></tr>
+        <tr><td>worker 挂掉</td><td>同现状：30 秒失联、300 秒宽限、运行失败重试、换一台 Worker</td></tr>
+        <tr><td>节点网络抖动</td><td>心跳过期 → 视为离线；恢复后重新注册，自动重新加入</td></tr>
+        <tr><td>加 router</td><td>启动即注册 <code>cluster_node</code>，自动参与租约竞争，Worker 列表里可连它</td></tr>
+        <tr><td>加 worker</td><td>启动 → 连 router → 自动注册为共享 Worker → 出现在「执行机器」并开始接活</td></tr>
+        <tr><td>滚动升级</td><td>先升级 worker（不影响 router），再逐个重启 router（租约和 Worker 连接转移；进行中的 SSE / 轮次会断）。排空自动进行：节点收到 SIGTERM 开始优雅停机时，先把自己标为 draining（<code>ClusterNodeService.stop</code>，最高停机阶段）——不再接新对话（<code>ChatService</code> 拒绝）、后台单例任务不再续租约（租约到期后别的 router 接手）；再按 <code>superagent.shutdown.grace</code> 等在跑的对话回复和任务轮次结束，超时中断；最后删节点行。重新启动即清除标记恢复接活。本地多节点可用 <code>scripts/run-cluster.sh</code>。</td></tr>
+        <tr><td>缩容</td><td>直接发 SIGTERM 停节点：节点自动排空（draining：不接新活，等在跑的结束后退出），无须再手工先排空</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s13">
+    <h2><span class="num">13</span>模块改造评估</h2>
+    <div class="stack-text prose">
+      <p>按代码逐模块过了一遍（进程内状态、后台线程、<code>@Scheduled</code>、SSE、HTTP 会话、内存令牌）。结论：<b>Worker 这一侧基本不用动</b>——它无状态、不连库、只认协议，换连哪台 router 只是重连；<b>改造集中在控制面</b>，而且比「定时任务加租约」深一层：一次运行（对话一轮、任务一轮、SuperAgent 一轮）在 router 进程里持有很多只属于它的东西，这些都只在发起它的那台 router 上有效。</p>
+    </div>
+
+    <h3>核心约束：一次运行归属一台 router</h3>
+    <div class="stack-text prose">
+      <p>一次运行开始时，发起它的 router（下称<b>属主</b>）在内存里建了这些东西，运行期间 Worker 和浏览器都要回到属主才找得到：</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>运行期状态</th><th>代码位置</th><th>谁来找它</th><th>集群下的问题</th></tr></thead>
+      <tbody>
+        <tr><td>MCP 运行令牌</td><td><code>McpGrants.grants</code>（内存）</td><td>CLI 调平台 MCP 工具（<code>superagent.mcp.self-url</code>）</td><td>MCP 请求打到别的 router → 令牌不存在，工具全部失败</td></tr>
+        <tr><td>模型运行令牌</td><td><code>ModelRunGrants.byToken / boundTo</code>（内存）</td><td>Worker 内网关经 WebSocket 问 Key（<code>GatewayAsks</code>，由<b>持有连接</b>的 router 回答）</td><td>Worker 连在 B、运行由 A 发起 → B 上查不到令牌，模型调用全部 <code>BadToken</code></td></tr>
+        <tr><td>大文件传输槽</td><td><code>HttpTransfers.slots</code>（内存，相对路径 <code>/api/v1/workers/transfer/&lt;token&gt;</code>）</td><td>Worker 按它连的 router 地址去取 / 交</td><td>槽在 A、Worker 去 B 取 → 404</td></tr>
+        <tr><td>取消句柄</td><td><code>ChatService.activeRuns</code>、<code>TaskService.activeRuns</code>、<code>SuperAgentService.running</code></td><td>停止、删除任务、停止生成</td><td>用户在 B 上点停止，取消不到 A 上的运行</td></tr>
+        <tr><td>实时输出</td><td><code>ChatService.liveTurns</code> + SSE</td><td>协作者观看、刷新重连、侧栏「回复中」</td><td>见第 7 节</td></tr>
+        <tr><td>任务会话池与队列</td><td><code>TaskSessionPool</code>、<code>TaskService.queues / admitted / onWorkers</code></td><td>调度、确认后继续、复用会话</td><td>两台 router 各有一份池子，会话和排队各算各的</td></tr>
+        <tr><td>Trace 句柄</td><td><code>ObsTaskListener.open / waiting</code></td><td>任务事件</td><td>只要事件在属主上产生就没问题</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>做法：不搬这些状态，而是让「找它的人」都回到属主。</b></p>
+    </div>
+    <ul class="tight">
+      <li><b>回调地址用属主自己的地址</b>：MCP 地址（<code>McpGrants.selfUrl</code>）、传输槽 URL 写成属主的 <code>advertise-url</code>（绝对地址），不再用「公司公网地址」或 Worker 连着的 router。<code>PublicAddress</code> 的替换目标从公司地址改为属主地址。</li>
+      <li><b>Worker 的「问」回到属主</b>：属主经隧道（第 6 节）下发运行时，持有连接的 router 记下「这个运行属于 A」；该运行上的网关问 Key、用量上报、调用结束（<code>GatewayKeyAsk / GatewayUsed / GatewayCallEnd</code>）都经同一条隧道转回 A 回答。也就是隧道是双向的 Worker 协议透传，<code>GatewayAsks</code> 在属主上执行。</li>
+      <li><b>控制命令转给属主</b>：停止 / 删除 / 确认回复 / 停止生成，先查运行的 <code>owner_node</code>（任务存 <code>task_run_state</code>，对话存 <code>live_turn</code>），不在本机就调属主的 <code>/internal/cluster/runs/{id}/stop</code>。</li>
+      <li><b>属主挂了</b>：运行随之失败或中断（与「控制面重启」一致：任务被看门狗恢复，对话这一轮报错）；令牌、传输槽、句柄都不需要恢复。</li>
+    </ul>
+
+    <h3>任务执行：先「单属主」，再分散</h3>
+    <div class="stack-text prose">
+      <p>任务链路（<code>TaskScheduler</code> 准入 → <code>TaskSessionPool</code> 拿会话 → 跑 harness → <code>TaskWatchdog</code> 救援）现在完全是单进程设计：<code>admitted</code> 去重、会话池、每人并行数、公司「同时运行任务数」配额都在内存里算。第一期<b>让任务只在持有 <code>job:task-scheduler</code> 租约的 router 上执行</b>：</p>
+    </div>
+    <ul class="tight">
+      <li>准入、排队、会话池、harness 推进、复杂任务汇总都只在租约持有者上跑，现有逻辑不改；其它 router 建任务只写库并 <code>NOTIFY</code> 唤醒持有者。</li>
+      <li>任务的停止 / 确认 / 删除按上一条转给持有者。</li>
+      <li><b><code>TaskWatchdog</code> 必须改</b>：它现在把「RUNNING 但不在本机执行」当作卡死去恢复（<code>activeTaskIds()</code> 只看本机）。多 router 下另一台会误判正在 A 上好好跑的任务。改为：只有租约持有者跑看门狗，并且判据加上 <code>task_run_state.owner_node</code> 是否还在线。</li>
+      <li>租约易主（原持有者挂了）时，新持有者把 <code>owner_node</code> 不在线的 RUNNING 任务当作「被重启打断」恢复——就是现在启动时的恢复逻辑。</li>
+      <li>代价：任务的控制面开销集中在一台 router 上。控制面只拼运行、读输出，CPU 很轻，真正的活在 Worker 上，第一期够用；以后要分散再按公司分片（<code>job:task-scheduler:&lt;company&gt;</code>），会话池同样按公司归属。</li>
+    </ul>
+    <div class="stack-text prose">
+      <p>同理，<b>SuperAgent 后台、自主推进（<code>AdvancementLoop</code>、<code>UserItemAdvancementLoop</code>、<code>RequirementPlanningLoop</code>）、记忆整理（<code>AgentMemoryLoop</code>）、打标签（<code>FileTagger</code>、<code>TaskTagger</code>）</b>都用租约只跑一份；对话的每一轮仍在收到请求的 router 上跑（属主就是它）。</p>
+    </div>
+
+    <h3>逐模块结论</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模块</th><th>改造量</th><th>要改什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent-worker</code></td><td>小</td><td>router 地址列表与重连、集群密钥；传输改用下发的绝对 URL（已是服务端给的路径，改成绝对即可）。执行、沙箱、出口代理、网关不变</td></tr>
+        <tr><td><code>superagent-worker-protocol</code></td><td>小</td><td>注册回复带集群 router 列表；不加新消息类型</td></tr>
+        <tr><td><code>superagent-worker-remote</code></td><td>中</td><td><code>WorkerLink</code> 增加「经隧道」的实现，<code>Asks</code> 能按运行转回属主</td></tr>
+        <tr><td><code>superagent-worker-hub</code></td><td>大</td><td><code>WorkerRegistry</code> 只表示本机连接；<code>Routing.link</code> 远程 link；隧道两端；<code>worker.router_node</code>；<code>WorkerRoom.starting</code> 占位改数据库或交给持有连接的 router；<code>HttpTransfers</code> 绝对 URL；<code>PublicAddress</code> 改属主地址；集群密钥自动注册；<code>EmbeddedWorker</code> 按角色启停</td></tr>
+        <tr><td><code>superagent-gateway</code></td><td>中</td><td><code>ModelRunGrants</code> 不动（只在属主上用），靠「问回属主」；<b><code>GatewayLimiter</code> 是进程内计数</b>，N 台 router 等于 N 倍限额——改为在属主上限流仍会分散（多属主），需要数据库窗口计数或按公司固定到一台</td></tr>
+        <tr><td><code>superagent-runtime</code></td><td>小</td><td><code>McpGrants.selfUrl</code> 用本节点 <code>advertise-url</code>；<code>CliProcesses</code>、kept sessions 只在 Worker 上，不受影响</td></tr>
+        <tr><td><code>superagent-agent</code></td><td>中</td><td><code>liveTurns</code> → <code>live_turn / live_event</code>；<code>activeRuns</code> 停止转发；<code>AgentMemoryLoop</code>、<code>FileTagger</code>、<code>AgentLogService</code> 清理加租约；<code>sessionTurns / sessionGroups / injectedPrompts</code> 是本轮缓存，属主内有效即可</td></tr>
+        <tr><td><code>superagent-task</code></td><td>大</td><td>见上：调度 / 会话池 / 看门狗单属主，<code>task_run_state.owner_node</code>，控制命令转发，<code>AutomationScheduler</code> 加租约（<code>fireDue</code> 现在是「读 → 判断 → 存」，两台同时会重复触发），<code>TaskTagger</code> 加租约</td></tr>
+        <tr><td><code>superagent-orchestrator</code></td><td>中</td><td><code>SuperAgentLoop</code> 与三个推进循环加租约；<code>SuperAgentService.running / immediate</code> 跟随属主；后台轮次只在持有者上跑</td></tr>
+        <tr><td><code>superagent-event</code></td><td>中</td><td>飞书 / 钉钉已有租约，实例 id 换成节点 id；<code>InboxService</code> 的 tick 和清理、<code>ChannelAlertService</code>、<code>OrgSyncScheduler</code> 加租约；<code>ChannelOutboxService.claimDue</code> 已是行级抢占，安全；企微回调、Webhook 无状态</td></tr>
+        <tr><td><code>superagent-notify</code></td><td>小</td><td><code>NotifyDispatcher</code> 已按行租约抢占；<code>NotifyDetectors</code>、<code>NotifyRetention</code> 加租约</td></tr>
+        <tr><td><code>superagent-observability</code></td><td>小</td><td>五个 <code>@Scheduled</code> 加租约；<code>ObsRecorder</code> 异步写入每节点一份，丢弃计数按节点；<code>ObsOtelPusher.lastPush</code> 跟随租约持有者</td></tr>
+        <tr><td><code>superagent-knowledge</code></td><td>小</td><td>补算、文档同步、检索统计 prune 加租约；<b><code>KnowledgeOAuthService.pending</code></b>（OAuth state 在内存）回调落到别的 router 会失败 → 存库</td></tr>
+        <tr><td><code>superagent-platform</code></td><td>中</td><td><code>AuditRetention</code>、<code>HumanTaskNoticeFeed</code>、<code>ProviderStatusChecker</code>、<code>VerificationService</code> 清理加租约；<b><code>SsoService.pending</code></b> 同 OAuth，存库；<code>ApiKeyService</code> 模型检查结果（<code>checkedCatalog</code>）与 <code>ProviderService</code> 探测缓存是进程内，会出现「A 上检测通过、B 上显示未检测」→ 检测结果落库或由租约持有者统一检测；<code>CredentialService</code> 失败切换状态同理；<code>QuotaService</code> 只是 1 分钟缓存，可接受</td></tr>
+        <tr><td><code>superagent-cost</code></td><td>小</td><td>模型目录刷新、<code>ModelCapabilityProposals</code> 加租约；<code>failedUntil / standingIn</code>（模型临时跳过）每节点各自判断，可接受；<code>discoveredByCompany</code> 每节点缓存</td></tr>
+        <tr><td><code>superagent-web</code></td><td>中</td><td>按角色启停；<code>/internal/cluster/**</code>；<b><code>LoginAttempts</code> / <code>MfaAttempts</code></b> 进程内计数，N 台 router 等于 N 倍试错次数 → 落库；HTTP 会话、<code>MfaChallenges</code>（会话属性）、<code>SessionDirectory</code>（设备列表）在进程内——无负载均衡时浏览器固定一台，能用；「我的设备 / 踢下线」只看得到本机会话，需要落库或改用 Spring Session JDBC</td></tr>
+        <tr><td><code>superagent-files</code></td><td>中</td><td>多 router 必须 S3 兼容或共享卷；<code>FileKnowledgeIndex</code> 对账加租约；<code>RecentFileUses</code>（任务取过哪些文件）是进程内，跟随任务属主即可</td></tr>
+        <tr><td><code>superagent-docs</code>、<code>superagent-requirement</code></td><td>小</td><td>令牌 / 列表缓存每节点一份，可接受；<code>RequirementService</code> 后台助手跟随发起 router</td></tr>
+        <tr><td><code>superagent-storage</code></td><td>中</td><td>新表与加列、<code>PgClusterLeaseStore</code>；把散落的租约（<code>channel_lease</code>、通知投递行租约）统一口径</td></tr>
+        <tr><td><code>superagent-media</code>、<code>skills</code>、<code>worktypes</code>、<code>project</code>、<code>glossary</code>、<code>handover</code>、插件</td><td>无</td><td>没有进程内状态或后台线程，纯请求 + 数据库</td></tr>
+        <tr><td><code>superagent-server</code></td><td>小</td><td>角色配置、按角色装配</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>容易漏的几类</h3>
+    <ul class="tight">
+      <li><b>进程内事件</b>：<code>ApplicationEventPublisher</code> 只在本 JVM 内送达（待办、通知、Trace 都靠它）。发布者和监听者在同一台就没问题；凡是「A 上发生、B 上要知道」的（例如 Worker 上线唤醒任务调度 <code>WorkerRegistry.onOnline</code>）要改成库 + <code>NOTIFY</code>。</li>
+      <li><b>「读 → 判断 → 写」</b>：<code>AutomationService.fireDue</code>、<code>InboxService</code> 批处理、各类保留清理。加了租约就只有一份在跑；没加租约的地方要用条件更新（<code>UPDATE … WHERE next_run_at = ?</code>）防重复。</li>
+      <li><b>每节点计数当成全局计数</b>：网关限流、登录失败锁定、Worker 容量占位。这三处要么落库，要么固定到一台。</li>
+      <li><b>启动时的恢复</b>：现在「启动时 RUNNING 的任务都是被重启打断的」。多 router 下一台重启时别的 router 上的任务还在跑——恢复只能针对 <code>owner_node</code> 是自己或已离线的。</li>
+      <li><b>单例的 bean 初始化</b>：<code>McpGrants</code> 启动自检、<code>EmbeddedWorker</code> 换内置 Worker 凭证（<code>embeddedCredential</code> 会替换同 id 的凭证）——多台 <code>router+worker</code> 时内置 Worker id 要带节点 id（<code>embedded-&lt;node&gt;</code>），否则互相顶掉。</li>
+    </ul>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>汇总</th><th>模块</th></tr></thead>
+      <tbody>
+        <tr><td>大</td><td><code>superagent-worker-hub</code>、<code>superagent-task</code></td></tr>
+        <tr><td>中</td><td><code>superagent-worker-remote</code>、<code>superagent-gateway</code>、<code>superagent-agent</code>、<code>superagent-orchestrator</code>、<code>superagent-event</code>、<code>superagent-platform</code>、<code>superagent-web</code>、<code>superagent-files</code>、<code>superagent-storage</code></td></tr>
+        <tr><td>小</td><td><code>superagent-worker</code>、<code>superagent-worker-protocol</code>、<code>superagent-runtime</code>、<code>superagent-notify</code>、<code>superagent-observability</code>、<code>superagent-knowledge</code>、<code>superagent-cost</code>、<code>superagent-docs</code>、<code>superagent-requirement</code>、<code>superagent-server</code></td></tr>
+        <tr><td>无</td><td><code>superagent-media</code>、<code>superagent-skills</code>、<code>superagent-worktypes</code>、<code>superagent-project</code>、<code>superagent-glossary</code>、<code>superagent-handover</code>、三个插件</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s14">
+    <h2><span class="num">14</span>模块与代码落点</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>位置</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td><code>superagent-core</code>（L0）</td><td><code>ClusterNodeStore</code>、<code>ClusterLeaseStore</code> 接口；<code>ClusterNode</code>、<code>ClusterLease</code> 记录</td></tr>
+        <tr><td><code>superagent-storage</code>（L1）</td><td><code>PgClusterNodeStore</code>、<code>PgClusterLeaseStore</code>；平台 / 公司 Flyway 脚本（加表、<code>worker</code> 加列）</td></tr>
+        <tr><td><code>superagent-cluster</code>（新模块，L2）</td><td><code>ClusterNodeService</code>（注册、心跳、成员列表、过期）、<code>ClusterLeaseService</code>（acquire / renew / release，fencing）、<code>ClusterRouterClient</code>（节点间 HTTP / WebSocket 调用、集群密钥）</td></tr>
+        <tr><td><code>superagent-web</code>（L5）</td><td><code>/internal/cluster/**</code> 控制器（健康检查、Worker 隧道）；按角色决定是否启动 Web 服务</td></tr>
+        <tr><td><code>superagent-worker-hub</code>（L2）</td><td><code>Routing.link()</code> 增加「远程 link」（经持有连接的 router 隧道）；Worker 心跳写 <code>worker.router_node</code>；集群密钥自动注册路径；<code>WorkerRoom</code> 占位改数据库</td></tr>
+        <tr><td><code>superagent-worker</code>（L2）</td><td>router 地址列表、集群密钥、重连与 router 列表更新</td></tr>
+        <tr><td><code>superagent-agent</code>（L3）</td><td><code>ChatService</code> 的 <code>liveTurns</code> → <code>live_turn</code> / <code>live_event</code></td></tr>
+        <tr><td><code>superagent-event</code>（L4）</td><td>飞书 / 钉钉的 <code>ChannelLeaseService</code> 用节点 id；定时同步改按公司租约</td></tr>
+        <tr><td>各 <code>@Scheduled</code> 模块</td><td>用 <code>ClusterLeaseService</code> 包一层（全局单例或按公司）</td></tr>
+        <tr><td><code>superagent-server</code>（L6）</td><td>角色配置、按角色启动控制面 / 内置 Worker</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="s15">
+    <h2><span class="num">15</span>分期</h2>
+    <ol class="phases">
+      <li><span class="ph">C1</span><div><b>节点角色与成员（已完成）</b><span>角色配置（配置文件 / 环境变量 / 启动参数）、<code>cluster_node</code> 表、心跳与过期、按角色启停（router / worker / router+worker）。单机行为不变。</span></div></li>
+      <li><span class="ph">C2</span><div><b>租约与单例（已完成）</b><span>已实现：<code>ClusterJobService</code> 粘性持有（持有者每轮续租、版本不变，其它节点跳过，持有者停止后按 hold 时长接手）；约 30 个定时任务 / 后台循环接入，任务调度、看门狗与重启恢复共用 <code>job:task-scheduler</code>（任务只在持有者上执行）；飞书 / 钉钉租约实例名改为节点 id。原计划：<code>cluster_lease</code>；把定时任务、后台循环、IM 长连接改成租约（TaskScheduler、AutomationScheduler、Notify、Obs、Knowledge、Files、OrgSync、Feishu / DingTalk 等）。</span></div></li>
+      <li><span class="ph">C3</span><div><b>运行归属与转发（已完成）</b><span>已实现：Worker 连所有 router（发现接口 + 每 router 一个会话，文件 MCP / 网关 Key / 传输回到发起的 router，见第 6 节）；回调地址用本 router 的 advertise-url；集群密钥接入 worker 节点（<code>node-&lt;节点&gt;</code>）；内置 Worker 按节点区分；跨 router 的 LOST 修正；任务请求（<code>/api/v1/tasks/**</code>）转给持有 <code>job:task-scheduler</code> 的 router，以同一用户执行（集群密钥认证，只对这一次请求）。未做：<code>WorkerRoom</code> 容量占位仍按 router 各算、个人电脑 Worker 只服务它登记的 router。原计划：<code>worker.router_node</code>、双向隧道（下发运行，网关问 Key / 用量回到属主）、MCP 与传输地址改用属主 <code>advertise-url</code>、控制命令转发、任务单属主与看门狗按 <code>owner_node</code> 判断、内置 Worker id 带节点、集群密钥自动注册、worker 地址列表与重连、容量占位。</span></div></li>
+      <li><span class="ph">C4</span><div><b>实时输出跨 router（已完成）</b><span>已实现：<code>live_turn</code> / <code>live_event</code> 表（公司库，RLS，见第 7 节）；<code>ChatService</code> 本机轮次按 200 ms 批量写事件与文本、结束时标记 <code>done</code>，写入时 <code>NOTIFY live_turn</code>，其它 router <code>LISTEN</code> 唤醒 + 200 ms 轮询兜底（<code>PgLiveTurnNotifier</code>）；<code>/live</code>、<code>/live/stream</code>、<code>/agents/replying</code> 本机没有这一轮时读表；停止生成 <code>POST /sessions/{id}/stop</code> 本机没有在跑时查 <code>live_turn</code> 并经 <code>ClusterPeerClient</code> 转到属主 router；发消息前检查其它 router 上同一 Agent 是否在跑（非原子，见第 7 节）；超时未更新的轮次（属主挂了）按已结束处理；清理（租约 <code>job:live-turn-cleanup</code>）删除 10 分钟前的轮次与事件。原计划：<code>live_turn</code> / <code>live_event</code> 表、跨 router 的 live 轮询与订阅（LISTEN / NOTIFY + 轮询兜底）。</span></div></li>
+      <li><span class="ph">C5</span><div><b>存储与运维（已完成）</b><span>已实现：登录 / MFA 失败锁定落库（<code>auth_attempt</code>，行锁下读改写，<code>LoginAttempts</code> / <code>MfaAttempts</code> 有库用库、无库仍内存）；网关限流落库（<code>gateway_window</code> / <code>gateway_call</code>，事务 + 咨询锁按公司串行，<code>GatewayLimiter</code> 有库用库，<code>WorkerKeys.callEnded</code> 按 grant 的公司释放）；SSO / 知识库 / 连接器 OAuth state 落库（平台表 <code>oauth_state</code>，JSON payload，取一次即删，无库仍内存）；模型列表来源 <code>models_source</code> 随 provider 落库（其余检测结果本就在库，后台检查只在租约持有者上跑，见 C2）；文件存储检查（<code>ClusterFileStorageCheck</code>，多 router + 本地盘告警，<code>superagent.cluster.require-shared-files=true</code> 拒绝启动）；集群页面「系统设置 → 集群」（节点列表、租约，<code>GET /api/v1/admin/cluster</code>）；停机自动排空（<code>cluster_node.draining</code>：节点停机时自动标记，新对话被拒、后台单例任务跳过并让租约到期）；部署脚本 <code>scripts/run-cluster.sh</code>（本机起多个 router+worker 节点共用同一 PostgreSQL）。原计划：全局计数落库（网关限流、登录 / MFA 失败锁定）、OAuth / SSO state 落库、模型 / Key 检测结果统一；集群模式下文件存储要求（S3 / 共享卷）、集群页面（节点列表、租约）、部署脚本、滚动升级与排空。</span></div></li>
+    </ol>
+  </section>
+
+  <section id="s16">
+    <h2><span class="num">16</span>测试与验收</h2>
+    <ul class="tight">
+      <li><b>单机回归</b>：1 台 <code>router+worker</code> 行为与现在一致。</li>
+      <li><b>两台 router+worker</b>：两台都能登录、对话、建任务；任务能落到任一 Worker；定时任务全集群只跑一份；IM 长连接只有一条。</li>
+      <li><b>跨 router</b>：浏览器连 A、Worker 连 B → 对话 / 任务照常（转发）；A 挂掉 → Worker 重连 B，任务继续；B 挂掉同理。</li>
+      <li><b>租约</b>：杀掉持有租约的 router → 过期后另一台接手（定时任务、长连接）。</li>
+      <li><b>扩容</b>：新起一台 worker 节点 → 自动出现在「执行机器」并接活。</li>
+      <li><b>信任</b>：错误集群密钥连不上；没有密钥的个人 Worker 仍走注册令牌 / 绑定码。</li>
+      <li><b>并发</b>：多 router 同时到点，定时任务不重复执行。</li>
+      <li><b>文件</b>：多 router 下上传、下载、检索正常（S3 或共享卷）。</li>
+    </ul>
+  </section>
+
+  <section id="s17">
+    <h2><span class="num">17</span>风险与待定</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>事项</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>入口没有 LB</td><td>多 router 时用户访问哪个地址靠部署约定；以后可以加 DNS 轮询或反向代理，不影响架构</td></tr>
+        <tr><td>跨 router 转发多一跳</td><td>同机房延迟很小；大文件走隧道，带宽算在节点间</td></tr>
+        <tr><td>租约粒度与 TTL</td><td>全局还是按公司、TTL 取值；租约全部用数据库时间，不受节点时钟差影响</td></tr>
+        <tr><td>NOTIFY 上限</td><td>LISTEN / NOTIFY 载荷上限 8000 字节，只传 id 做唤醒，内容从表读；读不到就轮询兜底</td></tr>
+        <tr><td>内存状态清单</td><td>已落库：登录 / MFA 失败锁定（<code>auth_attempt</code>）、网关限流（<code>gateway_window</code> / <code>gateway_call</code>）、OAuth / SSO / 知识库 / 连接器握手 state（<code>oauth_state</code>）、模型列表来源（<code>models_source</code>）。仍属进程内、可接受：<code>ProviderService</code> 的 30 秒登录探测缓存、进行中标记（<code>checking</code> / <code>refreshing</code> 等，各 router 各自显示，结果本身在库里）、<code>ApiKeyService</code> 的刷新进度、<code>ModelPriceService</code> 价格目录缓存、<code>QuotaService</code> 的 1 分钟缓存</td></tr>
+        <tr><td>文件存储</td><td>多 router 需要 S3 兼容存储或共享卷；本地盘只在单节点可用（启动 / 每分钟检查并告警，可设 <code>require-shared-files</code> 拒绝启动）</td></tr>
+        <tr><td>滚动升级</td><td>重启 router 时在跑的轮次、SSE 连接会断；排空见第 12 节</td></tr>
+        <tr><td>集群密钥</td><td>部署级信任边界；需要轮换时所有节点同步更新</td></tr>
+        <tr><td>待定</td><td>① 容量占位（<code>WorkerRoom</code>）是否上数据库；② <code>channel_lease</code> 是否并入 <code>cluster_lease</code>；③ 集群页面已放在「系统设置 → 集群」，是否还要独立的地址列表页</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</div>
+<script src="../nav.js"></script>
+</body>
+</html>

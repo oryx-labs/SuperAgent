@@ -5,6 +5,7 @@ import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.gateway.ManagedRun;
 import com.superagent.core.gateway.ModelRunLease;
 import com.superagent.core.gateway.ModelRunLeaseService;
+import com.superagent.core.gateway.RunAttribution;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
@@ -13,8 +14,9 @@ import java.time.Duration;
 import java.util.UUID;
 
 /**
- * Builds the {@link RunCredential} a CLI process should see: either the legacy company Key, or a gateway
- * base URL + opaque run token when the CLI is on the company's managed-CLI list (admin Gateway policy).
+ * Builds the {@link RunCredential} a CLI process should see: a gateway base URL + opaque run token for every CLI
+ * whose protocol the gateway proxies (the company Key stays on the control plane), the company Key directly for the
+ * rest.
  */
 @Component
 public class ManagedRunFactory {
@@ -39,19 +41,30 @@ public class ManagedRunFactory {
      * @param payerUserId who the tokens are billed to
      */
     public ManagedRun open(String cli, String turnId, String payerUserId, String model) {
-        return open(cli, turnId, UUID.randomUUID().toString(), payerUserId, model, Duration.ofHours(2));
+        return open(cli, turnId, payerUserId, model, RunAttribution.NONE);
+    }
+
+    public ManagedRun open(String cli, String turnId, String payerUserId, String model, RunAttribution attribution) {
+        return open(cli, turnId, UUID.randomUUID().toString(), payerUserId, model, Duration.ofHours(2), attribution);
     }
 
     public ManagedRun open(String cli, String turnId, String runId, String payerUserId, String model, Duration ttl) {
+        return open(cli, turnId, runId, payerUserId, model, ttl, RunAttribution.NONE);
+    }
+
+    public ManagedRun open(String cli, String turnId, String runId, String payerUserId, String model, Duration ttl,
+                           RunAttribution attribution) {
         CredentialService.Choice choice = "codex".equals(cli) ? credentials.current(cli, model) : credentials.current(cli);
-        if (leases == null || !leases.managed(cli)) {
+        if (leases == null || !leases.serves(cli)) {
             return ManagedRun.legacy(choice.credential());
         }
         RunCredential company = choice.credential();
         if (company == null || company.apiKey() == null || company.apiKey().isBlank()) {
-            throw new ForbiddenException("本公司还没有配置 " + cli + " 的 API Key：受管网关不能使用机器上的登录态");
+            throw new ForbiddenException("本公司还没有配置 " + cli + " 的 API Key：模型网关不能使用机器上的登录态");
         }
-        ModelRunLease lease = leases.issue(turnId, runId, payerUserId, cli, model, ttl);
+        ModelRunLease lease = attribution == null || attribution.equals(RunAttribution.NONE)
+                ? leases.issue(turnId, runId, payerUserId, cli, model, ttl)
+                : leases.issue(turnId, runId, payerUserId, cli, model, ttl, attribution);
         return ManagedRun.ofLease(lease);
     }
 
@@ -62,8 +75,8 @@ public class ManagedRunFactory {
         }
     }
 
-    /** Whether this CLI is on the managed list (tests / callers that skip open). */
-    public boolean managed(String cli) {
-        return leases != null && leases.managed(cli);
+    /** Whether the gateway proxies this CLI (so its runs go through the gateway). */
+    public boolean serves(String cli) {
+        return leases != null && leases.serves(cli);
     }
 }

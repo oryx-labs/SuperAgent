@@ -28,6 +28,10 @@ public interface WorkerStore {
     /** It registered again: what it now says about itself. */
     void registered(String id, String name, String isolation, int capacity, String version, String info, Instant at);
 
+    /** The operator's desired isolation level for its runs; null (or blank): follow the platform default. */
+    default void setDesiredIsolation(String id, String level) {
+    }
+
     /** It beat or connected: when. */
     void seen(String id, Instant at);
 

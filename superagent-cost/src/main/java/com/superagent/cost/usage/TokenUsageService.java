@@ -335,7 +335,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
     /** What each of these replies of {@code agentId}'s chat cost; replies with no record are left out. */
     public List<UsageDtos.Turn> forReplies(String agentId, java.util.Collection<String> messageIds) {
         Map<String, List<UsageRecord>> byMessage = new java.util.LinkedHashMap<>();
-        store.forMessages(messageIds).stream().filter(r -> agentId.equals(r.agentId()))
+        reportRows(activeReportMode(), store.forMessages(messageIds)).stream().filter(r -> agentId.equals(r.agentId()))
                 .forEach(r -> byMessage.computeIfAbsent(r.messageId(), k -> new ArrayList<>()).add(r));
         List<UsageDtos.Turn> out = new ArrayList<>();
         Display display = byMessage.isEmpty() ? Display.USD : display();
@@ -384,9 +384,9 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
     public UsageDtos.Task forTask(String taskId) {
         // A complex task's cost is its own runs plus every subtask's.
         List<String> kids = links == null ? List.of() : links.children(taskId);
-        List<UsageRecord> records = new java.util.ArrayList<>(store.forTask(taskId));
-        kids.forEach(k -> records.addAll(store.forTask(k)));
-        records.removeIf(r -> UsageContext.SOURCE_GATEWAY.equals(r.source()));
+        List<UsageRecord> all = new java.util.ArrayList<>(store.forTask(taskId));
+        kids.forEach(k -> all.addAll(store.forTask(k)));
+        List<UsageRecord> records = new java.util.ArrayList<>(reportRows(activeReportMode(), all));
         // A historical unpriced alias can be shown using a reference price without changing stored spend or quotas.
         records.replaceAll(this::withReferenceEstimate);
         records.sort(Comparator.comparing(UsageRecord::at));
@@ -428,10 +428,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         StringBuilder csv = new StringBuilder("\uFEFFtime,person,use,agent,task,project,step,cli,model,input,cache_read,"
                 + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
                 + "outcome,message_id,task_id,credits\n");
-        for (UsageRecord r : store.between(user, from, to)) {
-            if (UsageContext.SOURCE_GATEWAY.equals(r.source())) {
-                continue; // shadow rows stay in the store for recon; ordinary CSV matches the usage page
-            }
+        for (UsageRecord r : loadForReport(activeReportMode(), user, from, to)) {
             String title = r.taskId() == null ? "" : titles.computeIfAbsent(r.taskId(),
                     id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
             String project = r.projectId() == null ? "" : projectStore == null ? r.projectId()
@@ -459,7 +456,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
 
     /** Every model by what was spent on it from {@code from} to {@code to}, the system's own checks included. */
     public UsageDtos.ModelsPage models(Instant from, Instant to, int page, int size) {
-        List<UsageRecord> records = store.between(null, from, to);
+        List<UsageRecord> records = loadForReport(activeReportMode(), null, from, to);
         List<UsageDtos.Total> ranked = new ArrayList<>(group(records, UsageRecord::model, m -> m));
         ranked.sort(Comparator.comparing((UsageDtos.Total t) -> t.costUsd() == null ? -1 : t.costUsd()).reversed()
                 .thenComparing(Comparator.comparingLong(UsageDtos.Total::total).reversed()));
@@ -480,9 +477,11 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
      * included (last, by name), one page at a time.
      */
     public UsageDtos.PeoplePage people(Instant from, Instant to, int page, int size) {
-        List<UsageRecord> records = store.between(null, from, to).stream().filter(r -> !SYSTEM.equals(r.user())).toList();
+        GatewayReportMode mode = activeReportMode();
+        List<UsageRecord> records = loadForReport(mode, null, from, to).stream().filter(r -> !SYSTEM.equals(r.user())).toList();
         java.time.Duration span = java.time.Duration.between(from, to);
-        List<UsageRecord> before = store.between(null, from.minus(span), from).stream().filter(r -> !SYSTEM.equals(r.user())).toList();
+        List<UsageRecord> before = loadForReport(mode, null, from.minus(span), from).stream()
+                .filter(r -> !SYSTEM.equals(r.user())).toList();
         Map<String, String> names = new java.util.HashMap<>();
         List<com.superagent.core.user.User> all = users.listUsers();
         all.forEach(u -> names.put(u.id(), u.displayName() == null ? u.username() : u.displayName()));
@@ -569,17 +568,47 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
     }
 
     /**
-     * Product reports always use the CLI (and other non-gateway) rows. Saved {@code GATEWAY_PRIMARY} /
-     * {@code SHADOW} settings are ignored so an upgrade after the quota-ledger split cannot change billed totals;
-     * shadow rows remain in the store for reconciliation.
+     * The company's report mode ({@code GatewayPolicyService}, setting {@code gateway.report.mode}); {@code LEGACY}
+     * (the CLI's own TOKENS) when no gateway policy is wired or it can't be read.
      */
     private GatewayReportMode activeReportMode() {
-        return GatewayReportMode.LEGACY;
+        if (reportPolicy == null) {
+            return GatewayReportMode.LEGACY;
+        }
+        try {
+            GatewayReportMode mode = reportPolicy.reportMode();
+            return mode == null ? GatewayReportMode.LEGACY : mode;
+        } catch (RuntimeException e) {
+            log.warn("Could not read the gateway report mode, using LEGACY: {}", e.toString());
+            return GatewayReportMode.LEGACY;
+        }
+    }
+
+    /**
+     * The rows a report reads. {@code GATEWAY_PRIMARY}: a run the gateway settled is reported from its gateway row,
+     * and the CLI's row for that run is dropped (one or the other, never both); runs with no gateway settlement keep
+     * the CLI's row. {@code LEGACY} / {@code SHADOW}: only the CLI's (and other non-gateway) rows; gateway rows stay
+     * in the store for reconciliation.
+     */
+    static List<UsageRecord> reportRows(GatewayReportMode mode, List<UsageRecord> rows) {
+        if (mode != GatewayReportMode.GATEWAY_PRIMARY) {
+            return rows.stream().filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source())).toList();
+        }
+        java.util.Set<String> settled = new java.util.HashSet<>();
+        for (UsageRecord r : rows) {
+            if (UsageContext.SOURCE_GATEWAY.equals(r.source()) && r.runId() != null && !r.runId().isBlank()) {
+                settled.add(r.runId());
+            }
+        }
+        return rows.stream().filter(r -> {
+            boolean gateway = UsageContext.SOURCE_GATEWAY.equals(r.source());
+            boolean paired = r.runId() != null && settled.contains(r.runId());
+            return gateway ? paired : !paired;
+        }).toList();
     }
 
     private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
-        return store.between(user, from, to).stream()
-                .filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source()))
+        return reportRows(mode, store.between(user, from, to)).stream()
                 // A historical unpriced alias shows the same reference price the task page does, so the pages agree.
                 .map(this::withReferenceEstimate)
                 .toList();
@@ -591,9 +620,8 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
      */
     @Override
     public double spend(String user, Instant from, Instant to) {
-        return store.between(user, from, to).stream()
+        return loadForReport(activeReportMode(), user, from, to).stream()
                 .filter(r -> !r.localAccount())
-                .map(this::withReferenceEstimate)
                 .map(UsageRecord::costUsd).filter(java.util.Objects::nonNull)
                 .mapToDouble(Double::doubleValue).sum();
     }

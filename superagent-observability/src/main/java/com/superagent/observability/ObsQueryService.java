@@ -212,9 +212,15 @@ public class ObsQueryService {
 
     /** Trace search; rows carry no timeline (open one for that). */
     public List<ObsTraceDto> search(Instant from, Instant to, String userId, ObsStatus status, int limit) {
+        return search(from, to, userId, status, null, limit);
+    }
+
+    /** As above, narrowed to runs that carried the given isolation level ({@code worker.isolation}); null matches all. */
+    public List<ObsTraceDto> search(Instant from, Instant to, String userId, ObsStatus status, String isolation,
+                                    int limit) {
         Window w = window(from, to);
-        return store.traces(w.from, w.to, blank(userId), status, Math.min(500, Math.max(1, limit))).stream()
-                .map(t -> dto(t, false)).toList();
+        return store.traces(w.from, w.to, blank(userId), status, blank(isolation), Math.min(500, Math.max(1, limit)))
+                .stream().map(t -> dto(t, false)).toList();
     }
 
     private ObsTraceDto dto(ObsTrace trace, boolean details) {

@@ -90,7 +90,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="eyebrow">技术方案 · v0.2 · 重写自《成本体系与技术方案》</div>
     <h1>OryxWork 成本优化方案</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.2 · 各池杠杆已生效：按难度路由、审查轮数与花费上限、会话复用、工具与上下文裁剪、采样与保留期、A/B 分流、计量补齐与基线校准、实验收口、联动告警、调价监视、向量可选与检索上限、外部文档同步、媒体按需转写与限长；待做：增量解析的「只索引会被检索到的库」、共享基础镜像等（见 5.x 表）</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.2 · 各池杠杆已生效：按难度路由、审查轮数与花费上限、会话复用、工具与上下文裁剪、采样与保留期、A/B 分流、计量补齐与基线校准、实验收口、联动告警、调价监视、向量可选与检索上限、外部文档同步、媒体按需转写与限长；本次评审把「只索引会被检索的库」「共享基础镜像」定为不做、缓存有效期归 CLI / 提供方、Worker 放置与空闲回收记为已有（见 5.x 表）</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品 · 管理员</dd></div>
       <div><dt>范围</dt><dd>每个验收通过任务的成本：口径、现状、杠杆、实验方法、默认值、分期与验收</dd></div>
       <div><dt>边界</dt><dd>不写财务记账、预算与结算的详细设计——账本与采集在《可观测体系》，预算层级与结算另行规划；不重复模型路由算法</dd></div>
@@ -220,7 +220,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>思考强度</td><td>默认低；复杂问题由用户或 SuperAgent 显式提高</td><td>复杂问题答得浅</td><td>已有</td></tr>
         <tr><td>上下文长度</td><td>只带最近若干轮 + 记忆 + 文件引用；靠 CLI 压缩，压缩发生时在对话里标出</td><td>忘记前文</td><td>已有</td></tr>
         <tr><td>工具注入量</td><td>工具目录压缩 + 按轮白名单</td><td>模型找不到工具、多一次 describe</td><td>已有</td></tr>
-        <tr><td>稳定前缀</td><td>系统提示、人设、技能放在最前且不逐轮变化，提高缓存命中</td><td>改人设要一次重写</td><td>部分</td></tr>
+        <tr><td>稳定前缀</td><td>系统提示、人设、技能放在最前且不逐轮变化，提高缓存命中</td><td>改人设要一次重写</td><td>已有：系统提示、人设、技能索引按固定顺序拼装，MCP 工具清单按名称排序（同一授权字节一致）；缓存读 / 写 / 复用占比见成本页「提示缓存」表</td></tr>
         <tr><td>会话复用</td><td>同一人的连续对话复用会话；跨话题才换</td><td>上下文变长</td><td>已有</td></tr>
       </tbody>
     </table></div>
@@ -234,9 +234,9 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>失败升档的触发条件</td><td>只在平台能核验的失败上升档（验证命令、检查、审查），不靠模型自评</td><td>真需要升级时没升</td><td>已有</td></tr>
         <tr><td>返工</td><td>先跑平台验证再叫模型修；同类错误两次就停；审查只发回归的问题</td><td>漏 bug</td><td>已有</td></tr>
         <tr><td>会话接续</td><td>接续任务复用上一任务的会话与工作区，但带上任务说明和当前进度</td><td>旧上下文污染</td><td>已有</td></tr>
-        <tr><td>缓存 TTL</td><td>按会话间隔和任务节奏选 5 分钟或 1 小时；步骤边界换模型</td><td>1h 写入更贵；换模型缓存全失效</td><td>部分：成本页新增「提示缓存」表（按模型的缓存读 / 写 / 复用占比），判断 5 分钟够不够有数据；MCP 工具清单按名称排序，同一授权字节一致；有效期本身由 CLI / 提供方决定，平台不改它</td></tr>
+        <tr><td>缓存 TTL</td><td>按会话间隔和任务节奏选 5 分钟或 1 小时；步骤边界换模型</td><td>1h 写入更贵；换模型缓存全失效</td><td>平台侧已完成：成本页「提示缓存」表给出按模型的缓存读 / 写 / 复用占比；MCP 工具清单按名称排序，同一授权字节一致。有效期本身由 CLI / 提供方决定，平台不改（方案调整：不干预）</td></tr>
         <tr><td>审查预算</td><td>审查轮数、花费上限按工作类型给默认值</td><td>上限太低漏问题</td><td>已有；基线给出参考值：轮数按该类型的审查轮数 p95 + 2（3–40），花费上限按任务成本 p95 的 2 倍向上取整到 $10</td></tr>
-        <tr><td>Worker 放置</td><td>能跑在员工自己电脑上的，放到个人机，省云上算力</td><td>离线、网络、权限</td><td>部分</td></tr>
+        <tr><td>Worker 放置</td><td>能跑在员工自己电脑上的，放到个人机，省云上算力</td><td>离线、网络、权限</td><td>已有：任务可按 <code>runOn</code> 选 cloud / my_computer，未指定时按 RunLocations 的规则落在本人电脑的个人 Worker（用本人 CLI 登录，不耗公司 Key）</td></tr>
       </tbody>
     </table></div>
 
@@ -244,11 +244,11 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="table-wrap"><table>
       <thead><tr><th>杠杆</th><th>做法</th><th>代价 / 风险</th><th>现状</th></tr></thead>
       <tbody>
-        <tr><td>增量解析与索引</td><td>内容没变不重算；只索引会被检索到的库</td><td>召回下降</td><td>部分：内容不变直接跳过，不重算 embedding；「只索引被检索的库」未做</td></tr>
+        <tr><td>增量解析与索引</td><td>内容没变不重算；只索引会被检索到的库</td><td>召回下降</td><td>内容不变直接跳过、不重算 embedding 已做；方案调整：「只索引会被检索的库」不做——公司知识库都可能被检索，索引是召回前提；已有「向量可选」（默认关键词够数不查向量）与检索上限控制花费</td></tr>
         <tr><td>向量可选</td><td>关键词能解决的先关键词；向量给确实需要的库</td><td>语义检索变弱</td><td>已有：默认「只在关键词不够时才用」（文本结果已够数就不调查询 embedding）；可设「总是」或「关闭」，关闭时索引和补算也不做向量。管理员知识库页「检索上限」可调，接口 <code>GET/PUT /api/v1/knowledge/search-settings</code></td></tr>
         <tr><td>检索上限</td><td>top-K、片段长度、每轮检索次数封顶</td><td>答不全</td><td>已有：单次最多命中条数（默认 8，上限 50）、片段最长字符数（默认 300，80–4000，所有知识库统一截断）、每轮 Agent 检索次数上限（默认 10，超了返回提示）；前两项对所有检索生效，第三项在 <code>knowledge_search</code> 上按轮计数</td></tr>
         <tr><td>检索成本与召回一起看</td><td>按天统计检索次数、有结果的比例、命中数，和查询 embedding 的花费（来源 knowledge_query）</td><td>只是度量，不改检索行为</td><td>已有：管理员知识库页「检索花费与召回」列出最近 14 天，接口 <code>GET /api/v1/knowledge/retrieval?days=30</code> 按天给出四个数</td></tr>
-        <tr><td>记忆整理节流</td><td>用便宜模型、按游标、立即整理限频</td><td>记忆滞后</td><td>部分</td></tr>
+        <tr><td>记忆整理节流</td><td>用便宜模型、按游标、立即整理限频</td><td>记忆滞后</td><td>已有：<code>AgentMemoryService</code> 按游标整理，立即整理防抖、失败退避，后台只整理有新增消息的 Agent</td></tr>
         <tr><td>外部文档同步</td><td>增量同步、退避、只同步选中的空间</td><td>数据不新</td><td>已有：管理员在知识库页选飞书云文档空间（「我的空间」或文件夹），定时把里面的 docx 同步进内置知识库（全公司可搜）；按修改时间增量（没变不重读）、失败按空间退避（5 分钟起翻倍，最长 6 小时）、只读选中的空间；取消某个空间连它的文档一起从索引删掉；同步结果可「立即同步」触发，接口 <code>/api/v1/knowledge/doc-sync</code></td></tr>
       </tbody>
     </table></div>
@@ -259,8 +259,8 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <tbody>
         <tr><td>可观测保留</td><td>明细短、汇总长；ClickHouse 只存高频明细</td><td>回溯窗口变短</td><td>已有，按公司可调</td></tr>
         <tr><td>文件版本</td><td>只留最新版；冷文件分层</td><td>历史版本不可取</td><td>已有</td></tr>
-        <tr><td>Worker 空闲回收</td><td>空闲的 workspace 和进程回收</td><td>下次启动变慢</td><td>部分</td></tr>
-        <tr><td>镜像与依赖</td><td>共享基础镜像，减少重复拉取</td><td>升级要重建</td><td>未做</td></tr>
+        <tr><td>Worker 空闲回收</td><td>空闲的 workspace 和进程回收</td><td>下次启动变慢</td><td>已有：Worker 按 <code>--workspace-keep-days</code>（默认 14 天）回收空闲工作区；进程随任务结束回收</td></tr>
+        <tr><td>镜像与依赖</td><td>共享基础镜像，减少重复拉取</td><td>升级要重建</td><td>方案调整：不做——Worker 以发布包分发（Java 21 运行），Docker 镜像由发布流水线统一构建（见发布流水线）</td></tr>
       </tbody>
     </table></div>
 
@@ -270,7 +270,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <tbody>
         <tr><td>通知</td><td>去重、合并成摘要、按优先级</td><td>重要消息被合并</td><td>已有（摘要与静默）</td></tr>
         <tr><td>媒体</td><td>按需转写、限长度、供应商比价</td><td>体验变慢</td><td>已有：渠道语音消息默认不自动转写（按需，Agent 用 <code>audio_transcribe</code>；可在系统设置打开自动）；单次转写限长（默认 60 分钟，1–600 可调，超了截断并标出）；纯文字稿选最便宜的可用听写模型（gpt-4o-mini-transcribe $0.003/分钟），SRT 需要时间码用 whisper-1（$0.006）；系统设置「模型」页可调</td></tr>
-        <tr><td>出网与读链接</td><td>EgressGuard、缓存已读页面、失败退避</td><td>内容过期</td><td>部分</td></tr>
+        <tr><td>出网与读链接</td><td>EgressGuard、缓存已读页面、失败退避</td><td>内容过期</td><td>部分：EgressGuard 与公开资料直读（read_link）已做；已读页面缓存与失败退避后续</td></tr>
         <tr><td>Key 池与通道</td><td>故障切换时记下价格差异，不悄悄换到更贵的通道</td><td>切换要重试一次</td><td>已有；调价监视：每次刷新目录或手改价格后与上一次读数比较，涨 10% 以上按模型发告警，模型页列出最近变化</td></tr>
       </tbody>
     </table></div>

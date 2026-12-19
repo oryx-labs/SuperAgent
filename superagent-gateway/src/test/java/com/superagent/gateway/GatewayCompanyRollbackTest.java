@@ -1,56 +1,39 @@
 package com.superagent.gateway;
 
-import com.superagent.core.gateway.ModelRunLease;
+import com.superagent.core.gateway.GatewayLimits;
+import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
-import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Shared tenant store (same shape as JDBC {@code system_setting}): clearing managed CLIs for company A
- * must not affect B. Production admin entry is {@code PUT /api/v1/settings/gateway}
- * ({@code GatewaySettingsController}), which calls {@link GatewayPolicyService#update}.
+ * Shared tenant store (same shape as JDBC {@code system_setting}): saving the gateway policy for company A
+ * must not affect B, and gateway eligibility does not depend on company settings at all.
  */
 class GatewayCompanyRollbackTest {
 
     @Test
-    void adminClearForALeavesBManagedOnSharedStore() {
+    void policySavedForALeavesBOnItsOwnValues() {
         TenantSettingStore store = new TenantSettingStore();
-        GatewayPolicyService policy = new GatewayPolicyService(store, "deepseek,claude");
-        ModelRunGrants grants = new ModelRunGrants(policy::managed, Clock.systemUTC());
+        GatewayPolicyService policy = new GatewayPolicyService(store);
+        ModelRunGrants grants = new ModelRunGrants(Clock.systemUTC());
 
-        TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isTrue();
-            assertThat(policy.get().managedClis()).containsExactly("deepseek", "claude");
-            assertThat(grants.managed("deepseek")).isTrue();
-        });
-        TenantContext.run("co-b", () -> assertThat(grants.managed("deepseek")).isTrue());
-
-        // A admin clears via the settings gateway service path (empty = off for A only).
-        TenantContext.run("co-a", () -> {
-            policy.update(null, List.of());
-            assertThat(policy.managedClisInherited()).isFalse();
-            assertThat(policy.get().managedClis()).isEmpty();
-            assertThat(grants.managed("deepseek")).isFalse();
-        });
-
+        TenantContext.run("co-a", () -> policy.update(GatewayReportMode.SHADOW, new GatewayLimits(10, 1, 100, 4)));
         TenantContext.run("co-b", () -> {
-            assertThat(policy.get().managedClis()).containsExactly("deepseek", "claude");
-            assertThat(policy.managedClisInherited()).isTrue();
-            assertThat(grants.managed("deepseek")).isTrue();
-            ModelRunLease lease = grants.issue("t", "run-b", "bob", "deepseek", "deepseek-chat", Duration.ofMinutes(5));
-            assertThat(lease.gatewayBaseUrl()).startsWith("${model-gateway}/model/");
-            assertThat(lease.token()).isNotBlank();
+            assertThat(policy.get().reportMode()).isEqualTo(GatewayReportMode.LEGACY);
+            assertThat(policy.limitsInherited()).isTrue();
+            assertThat(grants.serves("deepseek")).isTrue();
         });
-
-        TenantContext.run("co-a", () -> assertThat(grants.managed("deepseek")).isFalse());
+        TenantContext.run("co-a", () -> {
+            assertThat(policy.get().reportMode()).isEqualTo(GatewayReportMode.SHADOW);
+            assertThat(policy.get().limits()).isEqualTo(new GatewayLimits(10, 1, 100, 4));
+        });
     }
 
     /** One map per company_id from {@link TenantContext}, like production JDBC settings. */

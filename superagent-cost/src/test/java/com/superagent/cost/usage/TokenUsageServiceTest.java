@@ -189,24 +189,51 @@ class TokenUsageServiceTest {
     }
 
     @Test
-    void shadowGatewayRowsDoNotInflateSummaryOrCsv() {
+    void gatewayPrimaryReportsASettledRunFromItsGatewayRowOnly() {
         Instant at = Instant.parse("2026-11-15T12:00:00Z");
         String runId = "run-shared-1";
         rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "chat-session-1",
                 "deepseek", "cli-model", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
-        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, null, null, null, "deepseek",
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, "dev", null, "chat-session-1", "deepseek",
                 "deepseek-chat", 600, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, runId));
-        // Saved GATEWAY_PRIMARY must not change product totals after the ledger split.
         service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
 
         UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
-        assertThat(s.reportMode()).isEqualTo("LEGACY");
+        assertThat(s.reportMode()).isEqualTo("GATEWAY_PRIMARY");
         assertThat(s.total().total()).isEqualTo(600);
-        assertThat(service.exportCsv("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC))
-                .contains("cli-model")
-                .doesNotContain("gateway");
+        assertThat(s.byModel()).extracting(UsageDtos.Total::key).containsExactly("deepseek-chat");
+        String csv = service.exportCsv("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
+        assertThat(csv).contains("deepseek-chat").doesNotContain("cli-model");
+        assertThat(csv.lines().count()).as("header + one row, not both sources").isEqualTo(2);
         // Raw store still holds both sources for reconciliation.
         assertThat(store.between("ada", Instant.EPOCH, Instant.now())).hasSize(2);
+    }
+
+    @Test
+    void gatewayPrimaryKeepsCliRowsForRunsTheGatewayDidNotSettle() {
+        when(prices.price("m")).thenReturn(Optional.of(new ModelPriceService.Price(1, 1, null, null, "x")));
+        Instant at = Instant.parse("2026-11-15T12:00:00Z");
+        rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "deepseek", "cli-model",
+                600, 0, 0, 0, 0, 0, 0, null, null, null, null, "develop", 0, 0, 0, null, "run-1"));
+        rows.add(new UsageRecord("g1", at, "ada", UsageContext.SOURCE_GATEWAY, "dev", "t1", null, "deepseek",
+                "deepseek-chat", 590, 30, 10, 0, 5, 0, 0, null, null, null, null, "develop", 0, 0, 0, null, "run-1"));
+        rows.add(new UsageRecord("cli2", at, "ada", UsageContext.SOURCE_CHAT, "dev", null, "s2", "deepseek", "other-model",
+                100, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, null, null));
+        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
+
+        UsageDtos.Summary s = service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC);
+        assertThat(s.total().total()).as("gateway row + the CLI row of the run with no settlement").isEqualTo(590 + 30 + 10 + 5 + 100);
+        assertThat(s.tasks()).singleElement().satisfies(t -> {
+            assertThat(t.key()).isEqualTo("t1");
+            assertThat(t.total()).isEqualTo(590 + 30 + 10 + 5);
+        });
+        assertThat(s.agents()).singleElement().extracting(UsageDtos.Total::key, UsageDtos.Total::total)
+                .containsExactly("dev", 100L);
+        assertThat(service.forTask("t1").total().total()).isEqualTo(590 + 30 + 10 + 5);
+
+        service.setGatewayReportForTest(() -> GatewayReportMode.LEGACY);
+        assertThat(service.summary("ada", Instant.EPOCH, Instant.now(), ZoneOffset.UTC).total().total())
+                .as("LEGACY: only the CLI rows").isEqualTo(600 + 100);
     }
 
     @Test

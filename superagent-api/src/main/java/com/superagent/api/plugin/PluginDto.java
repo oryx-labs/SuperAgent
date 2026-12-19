@@ -8,7 +8,9 @@ import java.util.List;
  */
 public record PluginDto(String kind, String label, String script, List<Setting> settings,
                         /** Whether the kind splits its work into subtasks (offered when carrying a task on). */
-                        boolean splits) {
+                        boolean splits,
+                        /** Whether the company has the plugin turned on (off: not offered in chats, settings hidden). */
+                        boolean enabled) {
 
     /** {@code type}: integer | decimal | boolean | text | paths; {@code value}: the company's, or the default. */
     public record Setting(String key, String label, String help, String type, String defaultValue, Double min, Double max,

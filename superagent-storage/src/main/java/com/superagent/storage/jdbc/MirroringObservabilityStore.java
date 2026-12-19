@@ -97,6 +97,11 @@ class MirroringObservabilityStore implements ObservabilityStore {
     }
 
     @Override
+    public List<ObsTrace> traces(Instant from, Instant to, String userId, ObsStatus status, String isolation, int limit) {
+        return primary.traces(from, to, userId, status, isolation, limit);
+    }
+
+    @Override
     public List<ObsModelCall> modelCallsBetween(Instant from, Instant to, int limit) {
         return primary.modelCallsBetween(from, to, limit);
     }

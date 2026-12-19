@@ -62,6 +62,12 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
     private com.superagent.core.worker.WorkerPreferenceStore preferences; // null in tests: none kept
     private WorkerRoom workerRoom; // null in tests: only what runs there counts
     private PersonalWorkerSettings personal; // null in tests: no company allows personal Workers
+    private IsolationSettings isolation; // null in tests: no expected level
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setIsolation(IsolationSettings isolation) {
+        this.isolation = isolation;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setPersonal(PersonalWorkerSettings personal) {
@@ -110,15 +116,19 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         if (mine && user == null) {
             throw new IllegalArgumentException("only an employee's own work runs on their computer");
         }
-        List<Worker> theirs = mine ? theirs(user, cli) : List.of();
+        List<Worker> theirsAll = mine ? theirs(user, cli, false) : List.of();
+        List<Worker> theirs = mine ? theirsAll.stream().filter(this::meetsIsolation).toList() : List.of();
         if (mine && theirs.isEmpty()) {
             theirs = localWorker(cli).map(List::of).orElseGet(List::of); // this machine, when it takes work
         }
         List<Worker> free = theirs.stream().filter(w -> !busyWithItsOwner(w)).toList();
         boolean noMachine = theirs.isEmpty();
+        String refused = mine ? isolationRefused(theirsAll) : isolationRefused(candidates(cli, false));
         Worker best = (mine ? choose(free, user, runOn) : choose(candidates(cli), user, runOn))
-                .orElseThrow(() -> mine ? new MyComputerOfflineException(noMachine ? unavailable(cli) : IN_USE)
-                        : new BusyException(noWorker(cli == null ? "" : " " + cli)));
+                .orElseThrow(() -> mine
+                        ? (refused != null && noMachine ? new BusyException(refused)
+                                : new MyComputerOfflineException(noMachine ? unavailable(cli) : IN_USE))
+                        : new BusyException(refused != null ? refused : noWorker(cli == null ? "" : " " + cli)));
         String base = workspacesOf(best);
         String company = base + "/" + TenantContext.require() + "/";
         return new WorkspaceRef(best.id(), company + (user == null ? "" : person(user) + "/") + area + "/" + id).text();
@@ -148,6 +158,11 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
      * personal Workers.
      */
     private List<Worker> theirs(String user, String cli) {
+        return theirs(user, cli, true);
+    }
+
+    /** @param applyIsolation: false leaves out nothing for the isolation policy (to say why none is left). */
+    private List<Worker> theirs(String user, String cli, boolean applyIsolation) {
         if (personal == null || !personal.allowed()) {
             return List.of();
         }
@@ -159,6 +174,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
                 .filter(WorkspacePlacement::takesWork)
                 .filter(w -> !reported(w).path("workspaces").asText().isBlank())
                 .filter(w -> cli == null || !reported(w).has("clis") || has(reported(w).path("clis"), cli))
+                .filter(w -> !applyIsolation || meetsIsolation(w))
                 .toList();
     }
 
@@ -215,10 +231,11 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
      * everything here, including repositories on this machine's disk.
      */
     private Optional<Worker> localWorker(String cli) {
-        if (!localAllowed() || !registry.online().contains(WorkerService.EMBEDDED)) {
+        if (!localAllowed() || !registry.online().contains(WorkerService.embeddedId())) {
             return Optional.empty();
         }
-        return workers.find(WorkerService.EMBEDDED).filter(WorkspacePlacement::takesWork)
+        return workers.find(WorkerService.embeddedId()).filter(WorkspacePlacement::takesWork)
+                .filter(this::meetsIsolation)
                 .filter(w -> !reported(w).path("workspaces").asText().isBlank())
                 .filter(w -> cli == null || !reported(w).has("clis") || has(reported(w).path("clis"), cli));
     }
@@ -267,16 +284,20 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
             throw new IllegalArgumentException("本机仓库只能在「我的电脑」上做：把执行位置改成「我的电脑」，或给 git 仓库地址（https://…）");
         }
         String company = TenantContext.require();
-        List<Worker> able = registry.online().stream()
+        List<Worker> allAble = registry.online().stream()
                 .map(workers::find).flatMap(Optional::stream)
                 .filter(WorkspacePlacement::takesWork)
                 .filter(x -> !x.personal()) // an employee's own computer takes only what's sent to it (v0.4 §5)
-                .filter(x -> !WorkerService.EMBEDDED.equals(x.id()) || localAllowed()) // this machine's Worker, while it may take work
+                .filter(x -> !WorkerService.embeddedId().equals(x.id()) || localAllowed()) // this machine's Worker, while it may take work
                 .filter(x -> !reported(x).path("workspaces").asText().isBlank())
                 .filter(x -> cli == null || !reported(x).has("clis") || has(reported(x).path("clis"), cli))
                 .filter(x -> !reported(x).has("clis") || has(reported(x).path("clis"), "git"))
                 .toList();
-        Worker w = choose(able, user).orElseThrow(() -> new BusyException(noWorker("这个编码任务")));
+        List<Worker> able = allAble.stream().filter(this::meetsIsolation).toList();
+        Worker w = choose(able, user).orElseThrow(() -> {
+            String why = isolationRefused(allAble);
+            return new BusyException(why != null ? why : noWorker("这个编码任务"));
+        });
         String base = workspacesOf(w) + "/" + company;
         return new CodeMachine(w.id(), new WorkspaceRef(w.id(), base).text(), w.name());
     }
@@ -298,7 +319,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         List<String> allowed = new java.util.ArrayList<>();
         reported(w).path("allowedDirs").forEach(d -> allowed.add(d.asText()));
         // This machine's own Worker: the path is on its disk already, so there is no allowed-dirs list to check.
-        boolean local = WorkerService.EMBEDDED.equals(w.id());
+        boolean local = WorkerService.embeddedId().equals(w.id());
         if (localPath != null && local) {
             // This machine: under the directories the operator listed, resolved through symlinks first. None listed
             // (a single-machine install, which is the default): anywhere on its disk — said out loud once, because
@@ -355,7 +376,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         if (ws == null || ws.isLocal() || user == null) return List.of();
         Worker worker = workers.find(ws.worker()).orElse(null);
         if (worker == null) return List.of();
-        boolean embedded = WorkerService.EMBEDDED.equals(ws.worker());
+        boolean embedded = WorkerService.embeddedId().equals(ws.worker());
         if (embedded && !localAllowed()) return List.of();
         if (!embedded && (!worker.personal() || !user.equals(worker.ownerId())
                 || !TenantContext.require().equals(worker.companyId()))) return List.of();
@@ -437,7 +458,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         if (w.isEmpty()) {
             return !mine;
         }
-        if (WorkerService.EMBEDDED.equals(w.get().id())) {
+        if (WorkerService.embeddedId().equals(w.get().id())) {
             // This server stands in for their computer only while none of theirs is online, as place() picks it: once
             // one is, their work moves there.
             return mine && localAllowed() && (user == null || TenantContext.current().isEmpty() || theirs(user, null).isEmpty());
@@ -454,7 +475,7 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         if (ws == null || ws.isLocal() || registry.link(ws.worker()).isEmpty()) {
             return false;
         }
-        if (WorkerService.EMBEDDED.equals(ws.worker())) {
+        if (WorkerService.embeddedId().equals(ws.worker())) {
             return localAllowed();
         }
         // An employee's own computer: only while its company still allows them (turned off: nothing more goes there).
@@ -469,15 +490,92 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
     }
 
     private List<Worker> candidates(String cli) {
+        return candidates(cli, true);
+    }
+
+    /** @param applyIsolation: false leaves out nothing for the expected isolation level (to say why none is left). */
+    private List<Worker> candidates(String cli, boolean applyIsolation) {
         return registry.online().stream()
                 .map(workers::find).flatMap(Optional::stream)
                 .filter(WorkspacePlacement::takesWork)
                 .filter(w -> !w.personal()) // an employee's own computer takes only what's sent to it (v0.4 §5)
-                .filter(w -> !WorkerService.EMBEDDED.equals(w.id()) || localAllowed())
+                .filter(w -> !WorkerService.embeddedId().equals(w.id()) || localAllowed())
                 .filter(w -> !reported(w).path("workspaces").asText().isBlank())
                 .filter(w -> cli == null || !reported(w).has("clis") || has(reported(w).path("clis"), cli)
                         || has(reported(w).path("programs"), cli))
+                .filter(w -> !applyIsolation || meetsIsolation(w))
                 .toList();
+    }
+
+    /**
+     * Whether {@code w} meets the isolation policy: it can run the level expected of it (its own desired level, else
+     * the platform default), and the level a run there would actually use is at least the company's minimum.
+     */
+    private boolean meetsIsolation(Worker w) {
+        if (isolation == null) {
+            return true;
+        }
+        String expected = isolation.expected(w.desiredIsolation());
+        if (expected != null && !IsolationSettings.supported(w).contains(expected)) {
+            return false;
+        }
+        String min = isolation.companyMin();
+        if (min == null) {
+            return true;
+        }
+        String level = expected != null ? expected : w.isolation();
+        return com.superagent.core.worker.IsolationLevel.atLeast(level, min);
+    }
+
+    /**
+     * The isolation level a run on {@code workerId} is expected to use now: its own desired level, else the platform
+     * default, else the level it reported. Null when the Worker isn't known.
+     */
+    public String isolationFor(String workerId) {
+        Worker w = workers.find(workerId).orElse(null);
+        if (w == null) {
+            return null;
+        }
+        String expected = isolation == null ? null : isolation.expected(w.desiredIsolation());
+        return expected != null ? expected : w.isolation();
+    }
+
+    /**
+     * Why no Worker can meet the expected isolation level, when that is what leaves the list empty: what was expected
+     * and what the online machines say they can run. Null when {@code beforeFilter} is empty or someone qualifies.
+     */
+    private String isolationRefused(List<Worker> beforeFilter) {
+        if (isolation == null || beforeFilter.isEmpty() || beforeFilter.stream().anyMatch(this::meetsIsolation)) {
+            return null;
+        }
+        // The company's minimum is what leaves them out, when every machine could run its expected level otherwise.
+        String min = isolation.companyMin();
+        boolean expectedMet = beforeFilter.stream().anyMatch(w -> {
+            String e = isolation.expected(w.desiredIsolation());
+            return e == null || IsolationSettings.supported(w).contains(e);
+        });
+        if (min != null && expectedMet) {
+            java.util.Set<String> levels = new java.util.LinkedHashSet<>();
+            for (Worker w : beforeFilter) {
+                String e = isolation.expected(w.desiredIsolation());
+                levels.add(e != null ? e : w.isolation());
+            }
+            return "没有满足公司最低隔离级别（" + min + "）的执行机器：在线的机器只运行 "
+                    + String.join(" / ", levels)
+                    + "。不会降级运行；在公司的最低隔离级别调低，或接入满足要求的机器后继续";
+        }
+        java.util.Set<String> expected = new java.util.LinkedHashSet<>();
+        java.util.Set<String> have = new java.util.LinkedHashSet<>();
+        for (Worker w : beforeFilter) {
+            String e = isolation.expected(w.desiredIsolation());
+            if (e != null) {
+                expected.add(e);
+            }
+            have.addAll(IsolationSettings.supported(w));
+        }
+        return "没有满足隔离期望级别（" + String.join(" / ", expected) + "）的执行机器：在线的机器只能运行 "
+                + (have.isEmpty() ? "无" : String.join(" / ", have))
+                + "。不会降级运行；调整「执行机器」页的期望级别，或接入支持该级别的机器后继续";
     }
 
     /**

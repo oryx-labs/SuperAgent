@@ -18,13 +18,16 @@
     ] },
     { title: "整体架构", items: [
       { href: "prd/superagent-architecture.html", label: "总体架构" },
+      { href: "prd/superagent-cluster.html", label: "集群化架构" },
       { href: "prd/architecture-diagram-zh.html", label: "架构图（中）" },
       { href: "prd/architecture-diagram-en.html", label: "架构图（英）" }
     ] },
     { title: "平台与任务", items: [
       { href: "superagent-tenancy.html", label: "多租户与权限" },
+      { href: "superagent-company-mcp.html", label: "公司内置 MCP" },
       { href: "superagent-project.html", label: "项目实现方案" },
-      { href: "superagent-plugins.html", label: "任务插件化" },
+      { href: "superagent-plugins.html", label: "任务插件化与工作类型" },
+      { href: "superagent-rsi.html", label: "工作类型自我改进（RSI）" },
       { href: "superagent-requirements.html", label: "需求空间" },
       { href: "superagent-knowledge.html", label: "文件存储与知识库" },
       { href: "superagent-memory.html", label: "Agent 记忆" },
@@ -44,6 +47,7 @@
       { href: "superagent-alerts.html", label: "告警与通知" }
     ] },
     { title: "其他", items: [
+      { href: "superagent-configuration.html", label: "配置说明" },
       { href: "superagent-connectors.html", label: "连接器" },
       { href: "prd/general-task-detail-mock.html", label: "普通任务详情原型" },
       { href: "prd/org-architecture-mock.html", label: "组织架构原型" },

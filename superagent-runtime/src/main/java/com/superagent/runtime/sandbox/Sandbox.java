@@ -13,7 +13,7 @@ public interface Sandbox {
 
     String NONE = "none";
 
-    /** What the Worker reports as its isolation: {@code bwrap}, {@code docker} or {@code none}. */
+    /** What the Worker reports as its isolation: {@code none}, {@code bwrap}, {@code docker}, {@code gvisor} or {@code microvm}. */
     String isolation();
 
     default boolean active() {

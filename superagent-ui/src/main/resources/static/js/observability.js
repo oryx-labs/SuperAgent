@@ -30,6 +30,7 @@ function obsRangeQuery() {
 
 function obsTable(headers, rows) {
   const table = document.createElement("table");
+  table.className = "ctable";
   const thead = document.createElement("thead");
   const hr = document.createElement("tr");
   headers.forEach(h => {
@@ -52,6 +53,14 @@ function obsTable(headers, rows) {
   });
   table.appendChild(tbody);
   return table;
+}
+
+/** The table inside its bordered, scrollable card (for boxes that aren't a .table-wrap already). */
+function obsTableCard(headers, rows) {
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  wrap.appendChild(obsTable(headers, rows));
+  return wrap;
 }
 
 function obsCard(value, label, hint) {
@@ -92,7 +101,9 @@ async function loadObservability() {
 
 async function obsLoadTraceList() {
   try {
-    obsRenderTraceList(await obsFetch("/traces" + obsRangeQuery() + "&limit=50"));
+    const iso = document.getElementById("obsTraceIsolation");
+    const extra = iso && iso.value ? "&isolation=" + encodeURIComponent(iso.value) : "";
+    obsRenderTraceList(await obsFetch("/traces" + obsRangeQuery() + "&limit=50" + extra));
   } catch (e) {
     showToast(e.message, true);
   }
@@ -104,7 +115,7 @@ function obsRenderTraceList(rows) {
     box.textContent = L("obs.noData");
     return;
   }
-  box.replaceChildren(obsTable(
+  box.replaceChildren(obsTableCard(
     [L("obs.subject"), L("obs.status"), L("obs.duration"), L("obs.cost"), L("obs.user"), ""],
     rows.map(t => {
       const open = document.createElement("button");
@@ -499,7 +510,7 @@ function obsRenderTrace(t, box = document.getElementById("obsTrace")) {
     const title = document.createElement("h3");
     title.className = "obs-subtitle";
     title.textContent = L("obs.modelCalls");
-    parts.push(title, obsTable([L("obs.model"), "tokens in / out", L("obs.cost"), L("obs.duration")],
+    parts.push(title, obsTableCard([L("obs.model"), "tokens in / out", L("obs.cost"), L("obs.duration")],
       t.modelCalls.map(c => [c.model, c.tokensIn + " / " + c.tokensOut, obsMoney(c.costUsd),
         obsMs(c.totalMs)])));
   }
@@ -507,7 +518,7 @@ function obsRenderTrace(t, box = document.getElementById("obsTrace")) {
     const title = document.createElement("h3");
     title.className = "obs-subtitle";
     title.textContent = L("obs.qualitySignals");
-    parts.push(title, obsTable([L("obs.type"), L("obs.value")],
+    parts.push(title, obsTableCard([L("obs.type"), L("obs.value")],
       t.quality.map(q => [L("obs.quality." + q.type, {}) || q.type, q.value])));
   }
   box.replaceChildren(...parts);
@@ -525,6 +536,7 @@ document.getElementById("obsTabs").addEventListener("click", e => {
 document.getElementById("obsRefresh").addEventListener("click", loadObservability);
 document.getElementById("obsRange").addEventListener("change", loadObservability);
 document.getElementById("obsTraceLoad").addEventListener("click", obsLoadTrace);
+document.getElementById("obsTraceIsolation").addEventListener("change", obsLoadTraceList);
 document.getElementById("obsTaskId").addEventListener("keydown", e => { if (e.key === "Enter") obsLoadTrace(); });
 document.getElementById("obsExpSave").addEventListener("click", obsSaveExperiment);
 document.getElementById("obsBreakdownBy").addEventListener("change", () =>

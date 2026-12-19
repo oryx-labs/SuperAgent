@@ -1,5 +1,6 @@
 package com.superagent.gateway;
 
+import com.superagent.core.gateway.GatewayLimits;
 import com.superagent.core.gateway.GatewayPolicy;
 import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.gateway.GatewayReportPolicy;
@@ -8,41 +9,27 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Company-scoped gateway policy on {@link SystemSettingStore}. Missing keys fall back to
- * {@link GatewayPolicy#defaults()}, except {@code managed-clis}: when the company has never saved
- * that key, the process env / yaml default is shown.
+ * {@link GatewayPolicy#defaults()} (limits from the deploy default when not saved).
  */
 @Service
 public class GatewayPolicyService implements GatewayReportPolicy {
 
     static final String REPORT_MODE = "gateway.report.mode";
-    static final String MANAGED_CLIS = "gateway.managed-clis";
-
-    /**
-     * CLIs that may be marked managed in this build. Only those with a real-binary gateway round-trip
-     * (and a protocol the gateway can proxy). Codex stays out until WebSocket {@code /responses} is supported;
-     * glm / qwen / grok stay out until they have the same verification.
-     */
-    static final Set<String> MANAGED_ELIGIBLE_CLIS = java.util.Collections.unmodifiableSet(
-            new LinkedHashSet<>(List.of("deepseek", "claude", "kimi")));
+    static final String LIMITS = "gateway.limits";
 
     private final SystemSettingStore store;
-    private final List<String> envManagedClis;
+    private final GatewayLimits envDefaultLimits;
 
     @Autowired
     public GatewayPolicyService(SystemSettingStore store,
-                                @Value("${superagent.gateway.managed-clis:}") String envManagedClis) {
+                                @Value("${superagent.gateway.default-limits:}") String envDefaultLimits) {
         this.store = store;
-        this.envManagedClis = normalizeClis(splitClis(envManagedClis));
+        this.envDefaultLimits = parseLimits(envDefaultLimits, GatewayLimits.DEFAULTS);
     }
 
     /** Tests without an env default. */
@@ -57,74 +44,41 @@ public class GatewayPolicyService implements GatewayReportPolicy {
 
     public GatewayPolicy get() {
         Map<String, String> all = store.all();
-        // A value saved before the allow-list existed may hold CLIs no longer eligible: drop them.
-        List<String> managed = all.containsKey(MANAGED_CLIS)
-                ? splitClis(all.get(MANAGED_CLIS)).stream().map(c -> c.toLowerCase(Locale.ROOT))
-                        .filter(MANAGED_ELIGIBLE_CLIS::contains).distinct().toList()
-                : envManagedClis;
-        return new GatewayPolicy(modeVal(all.get(REPORT_MODE)), managed);
+        return new GatewayPolicy(modeVal(all.get(REPORT_MODE)), parseLimits(all.get(LIMITS), envDefaultLimits));
     }
 
-    /** True when this company has never saved {@link #MANAGED_CLIS} (still using the deploy default). */
-    public boolean managedClisInherited() {
-        return !store.all().containsKey(MANAGED_CLIS);
+    /** True when this company has never saved {@link #LIMITS} (the default limits apply). */
+    public boolean limitsInherited() {
+        return !store.all().containsKey(LIMITS);
     }
 
-    public List<String> eligibleClis() {
-        return List.copyOf(MANAGED_ELIGIBLE_CLIS);
-    }
-
-    /**
-     * Partial update: only non-null fields are written. Both null → return current policy with no store
-     * writes (a never-saved company stays inherited). Empty {@code managedClis} persists and turns the
-     * gateway off for this company. Validate every provided field before any write so a bad list cannot
-     * leave a half-applied report mode.
-     */
-    public GatewayPolicy update(GatewayReportMode reportMode, List<String> managedClis) {
-        List<String> normalizedClis = managedClis == null ? null : normalizeClis(managedClis);
-        if (reportMode == null && normalizedClis == null) {
-            return get();
-        }
+    /** Partial update including limits (null keeps what's there); all null → no store writes. */
+    public GatewayPolicy update(GatewayReportMode reportMode, GatewayLimits limits) {
         if (reportMode != null) {
             store.put(REPORT_MODE, reportMode.name());
         }
-        if (normalizedClis != null) {
-            store.put(MANAGED_CLIS, String.join(",", normalizedClis));
+        if (limits != null) {
+            store.put(LIMITS, limits.userRequestsPerMinute() + "," + limits.userConcurrency() + ","
+                    + limits.companyRequestsPerMinute() + "," + limits.companyConcurrency());
         }
         return get();
     }
 
-    /** Whether {@code cli} is on this company's managed list (empty → not managed). */
-    public boolean managed(String cli) {
-        if (cli == null || cli.isBlank()) {
-            return false;
-        }
-        String key = cli.strip().toLowerCase(Locale.ROOT);
-        return get().managedClis().stream().anyMatch(c -> c.equalsIgnoreCase(key));
-    }
-
-    private static List<String> splitClis(String raw) {
+    /** {@code userRequestsPerMinute,userConcurrency,companyRequestsPerMinute,companyConcurrency}; unreadable → fallback. */
+    private static GatewayLimits parseLimits(String raw, GatewayLimits fallback) {
         if (raw == null || raw.isBlank()) {
-            return List.of();
+            return fallback;
         }
-        return Arrays.stream(raw.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
-    }
-
-    /** Managed CLIs: only those in {@link #MANAGED_ELIGIBLE_CLIS}; anything else is rejected. */
-    static List<String> normalizeClis(List<String> raw) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        for (String c : raw) {
-            if (c == null || c.isBlank()) {
-                continue;
-            }
-            String key = c.strip().toLowerCase(Locale.ROOT);
-            if (!MANAGED_ELIGIBLE_CLIS.contains(key)) {
-                throw new IllegalArgumentException("managed CLI not eligible: " + c
-                        + " (managed-eligible: " + String.join(", ", MANAGED_ELIGIBLE_CLIS) + ")");
-            }
-            out.add(key);
+        String[] parts = raw.split(",");
+        if (parts.length != 4) {
+            return fallback;
         }
-        return new ArrayList<>(out);
+        try {
+            return new GatewayLimits(Integer.parseInt(parts[0].strip()), Integer.parseInt(parts[1].strip()),
+                    Integer.parseInt(parts[2].strip()), Integer.parseInt(parts[3].strip()));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static GatewayReportMode modeVal(String raw) {

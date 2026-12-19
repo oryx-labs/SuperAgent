@@ -4,6 +4,17 @@
 
 const L = (k, v) => window.I18N.t(k, v);
 
+// Largest single upload (MB): the server's Files / attachment limit, reported by /api/v1/meta at boot.
+let maxUploadMb = 200;
+const uploadMaxBytes = () => maxUploadMb * 1024 * 1024;
+async function loadMeta() {
+  try {
+    const res = await fetch("/api/v1/meta").then(r => r.json());
+    const mb = res && res.data && res.data.maxUploadMb;
+    if (mb > 0) maxUploadMb = mb;
+  } catch (e) { /* keep the default */ }
+}
+
 const api = {
   listSessions: () => fetch("/api/v1/sessions").then(r => r.json()),
   createSession: () =>
@@ -291,7 +302,7 @@ function uiConfirm({ tone, title, name, label, note, confirmText, confirmKey }) 
     actions.className = "modal__actions";
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "btn";
+    cancel.className = "btn btn--ghost";
     cancel.textContent = L("common.cancel");
     const ok = document.createElement("button");
     ok.type = "button";
@@ -386,7 +397,7 @@ function uiAskNote({ tone, title, name, label, note, placeholder, required, subm
     actions.className = "modal__actions";
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "btn";
+    cancel.className = "btn btn--ghost";
     cancel.textContent = L("common.cancel");
     const ok = document.createElement("button");
     ok.type = "button";
@@ -532,3 +543,62 @@ function showToast(message, isError) {
     }, 300);
   }, 4000);
 }
+
+// ---------- on / off: a state word and one button, never a bare checkbox ----------
+// The checkbox stays (hidden) so existing code keeps reading and setting .checked / .disabled and listening for change;
+// the button flips it and fires change. Static inputs opt in with data-toggle; code calls toggleControl(input).
+const CHECKED = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
+const DISABLED = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "disabled")
+  || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "disabled");
+function toggleControl(input, labelText) {
+  if (input.dataset.toggleReady) return input.closest(".toggle-field");
+  input.dataset.toggleReady = "1";
+  const wrap = document.createElement("div");
+  wrap.className = "toggle-field";
+  const host = input.closest("label");
+  const text = labelText != null ? labelText
+    : host ? [...host.childNodes].filter(n => n !== input).map(n => n.textContent).join("").trim() : "";
+  const name = document.createElement("span");
+  name.className = "toggle-field__label";
+  if (host) {
+    const span = [...host.children].find(c => c !== input);
+    if (span && span.dataset.i18n) name.dataset.i18n = span.dataset.i18n;
+  }
+  name.textContent = text;
+  const sw = document.createElement("button");
+  sw.type = "button";
+  sw.className = "switch";
+  sw.setAttribute("role", "switch");
+  const track = document.createElement("span");
+  track.className = "switch__track";
+  track.appendChild(document.createElement("span")).className = "switch__thumb";
+  const state = document.createElement("span");
+  state.className = "switch__state";
+  sw.append(track, state);
+  const render = () => {
+    const on = CHECKED.get.call(input);
+    wrap.classList.toggle("is-on", on);
+    sw.classList.toggle("is-on", on);
+    sw.setAttribute("aria-checked", String(on));
+    state.textContent = L(on ? "common.stateOn" : "common.stateOff");
+    sw.disabled = DISABLED.get.call(input);
+  };
+  Object.defineProperty(input, "checked", { configurable: true,
+    get() { return CHECKED.get.call(this); }, set(v) { CHECKED.set.call(this, v); render(); } });
+  Object.defineProperty(input, "disabled", { configurable: true,
+    get() { return DISABLED.get.call(this); }, set(v) { DISABLED.set.call(this, v); render(); } });
+  sw.addEventListener("click", () => {
+    input.checked = !input.checked;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  input.hidden = true;
+  if (host) host.replaceWith(wrap);
+  if (text) wrap.append(name);
+  wrap.append(sw, input);
+  render();
+  return wrap;
+}
+function enableToggles(root = document) {
+  root.querySelectorAll('input[type="checkbox"][data-toggle]').forEach(i => toggleControl(i));
+}
+enableToggles();

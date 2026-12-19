@@ -23,6 +23,8 @@ import java.util.Map;
  *   <li>{@code worker}: the machine it runs on ({@code local}, or a Worker's id); {@code workdir} is a path there.</li>
  *   <li>{@code companyKey}: it carries one of the company's model credentials (a Key, or a gateway token for one),
  *       which never goes to an employee's own computer (v0.4 §7): the router refuses it there.</li>
+ *   <li>{@code isolation}: the isolation level the control plane expects this run to have on its Worker (null: the
+ *       Worker's own default). The Worker picks its driver for that level, or refuses the run when it can't run it.</li>
  * </ul>
  * The argv, the env values and the staged files' paths may name places on the machine that runs it by
  * {@link Placeholders placeholder}; the launcher there puts in the real paths.
@@ -31,7 +33,17 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
                          List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
                          List<String> writable, Output stdout, String stdoutFile, Output stderr, boolean tracked,
                          Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
-                         String key, boolean companyKey) {
+                         String key, boolean companyKey, String isolation) {
+
+    /** The shape before the expected isolation level, so older callers and tests keep compiling. */
+    public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
+                      List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                      List<String> writable, Output stdout, String stdoutFile, Output stderr, boolean tracked,
+                      Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
+                      String key, boolean companyKey) {
+        this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
+                tracked, timeout, company, files, worker, collect, key, companyKey, null);
+    }
 
     public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
                       List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
@@ -39,7 +51,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
                       Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
                       String key) {
         this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
-                tracked, timeout, company, files, worker, collect, key, false);
+                tracked, timeout, company, files, worker, collect, key, false, null);
     }
 
     public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
@@ -64,6 +76,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
         files = files == null ? List.of() : List.copyOf(files);
         collect = collect == null ? List.of() : List.copyOf(collect);
         worker = worker == null || worker.isBlank() ? com.superagent.core.workspace.WorkspaceRef.LOCAL : worker;
+        isolation = isolation == null || isolation.isBlank() ? null : isolation.strip();
         if (stdout == Output.MERGE) {
             throw new IllegalArgumentException("only error output can be merged");
         }
@@ -96,7 +109,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
         Duration timeout;
         List<StagedFile> files;
         List<Collect> collect;
-        String key;
+        String key, isolation;
         boolean companyKey;
 
         Edit(LaunchSpec s) {
@@ -104,12 +117,12 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
             inheritEnv = s.inheritEnv; findCli = s.findCli; confined = s.confined; writable = s.writable;
             stdout = s.stdout; stdoutFile = s.stdoutFile; stderr = s.stderr; tracked = s.tracked; timeout = s.timeout;
             company = s.company; files = s.files; worker = s.worker; collect = s.collect; key = s.key;
-            companyKey = s.companyKey;
+            companyKey = s.companyKey; isolation = s.isolation;
         }
 
         LaunchSpec build() {
             return new LaunchSpec(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout,
-                    stdoutFile, stderr, tracked, timeout, company, files, worker, collect, key, companyKey);
+                    stdoutFile, stderr, tracked, timeout, company, files, worker, collect, key, companyKey, isolation);
         }
     }
 
@@ -200,6 +213,11 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
     /** Marks it as carrying a company model credential (or not): see {@code companyKey}. */
     public LaunchSpec companyKey(boolean on) {
         return change(e -> e.companyKey = on);
+    }
+
+    /** The isolation level this run is expected to have on its Worker (null: the Worker's own default). */
+    public LaunchSpec isolation(String level) {
+        return change(e -> e.isolation = level);
     }
 
     /** Also writes {@code file} before it starts (removed when it ends). */

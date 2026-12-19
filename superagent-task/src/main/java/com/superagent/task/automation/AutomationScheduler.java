@@ -35,6 +35,13 @@ public class AutomationScheduler {
 
     private final CompanyService companies;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public AutomationScheduler(CompanyService companies,
             AutomationService service,
             @Value("${superagent.automation.scheduler.enabled:true}") boolean enabled,
@@ -51,7 +58,9 @@ public class AutomationScheduler {
             log.info("automation scheduler disabled");
             return;
         }
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::tick), 0, intervalSeconds, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:automation",
+                java.time.Duration.ofMinutes(5), () -> companies.forEach(this::tick)), 0, intervalSeconds,
+                TimeUnit.SECONDS);
         log.info("automation scheduler started (every {}s)", intervalSeconds);
     }
 

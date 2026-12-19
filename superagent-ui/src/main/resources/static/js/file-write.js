@@ -31,7 +31,6 @@ const fwEl = {
   error: document.getElementById("flEditorError"),
   save: document.getElementById("flEditorSave"),
 };
-const FW_MAX_BYTES = 50 * 1024 * 1024; // the server's limit per file
 let fwEditing = null; // the file being edited; null while writing a new one
 
 /** Where new files go: the folder picked in the tree, if it's a real one. */
@@ -42,9 +41,9 @@ const fwFolder = () => (ffChosen !== FF_ALL && ffChosen !== FF_UNFILED && !ffAge
 async function fwUpload(list) {
   const picked = [...list];
   if (!picked.length) return;
-  const tooBig = picked.filter(f => f.size > FW_MAX_BYTES);
-  const send = picked.filter(f => f.size <= FW_MAX_BYTES);
-  const failed = tooBig.map(f => L("fw.tooBig", { name: f.name }));
+  const tooBig = picked.filter(f => f.size > uploadMaxBytes());
+  const send = picked.filter(f => f.size <= uploadMaxBytes());
+  const failed = tooBig.map(f => L("fw.tooBig", { name: f.name, mb: maxUploadMb }));
   fwEl.upload.disabled = true;
   let done = 0;
   for (const f of send) {

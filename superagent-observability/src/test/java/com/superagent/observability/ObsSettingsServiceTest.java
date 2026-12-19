@@ -87,6 +87,19 @@ class ObsSettingsServiceTest {
     }
 
     @Test
+    void retentionFallsBackToTheDeployDefaultsUntilTheCompanySavesItsOwn(@TempDir Path dir) {
+        ObsSettingsService service = service(dir);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultDetailDays", 14);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultRollupDays", 200);
+        assertThat(service.current().detailRetentionDays()).isEqualTo(14);
+        assertThat(service.current().rollupRetentionDays()).isEqualTo(200);
+
+        service.update("admin", new ObsCompanySettings(0, 0, 0, 0, 0, 0, 0, false, "", null, 7, 90), null);
+        assertThat(service.current().detailRetentionDays()).isEqualTo(7);
+        assertThat(service.current().rollupRetentionDays()).isEqualTo(90);
+    }
+
+    @Test
     void retentionUsesTheCompanysOwnDays(@TempDir Path dir) {
         ObsSettingsService service = service(dir);
         service.update("admin", new ObsCompanySettings(0, 0, 0, 0, 0, 0, 0, false, "", null, 7, 90), null);

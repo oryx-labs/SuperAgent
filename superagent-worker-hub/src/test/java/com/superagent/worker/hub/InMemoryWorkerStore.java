@@ -35,14 +35,17 @@ final class InMemoryWorkerStore implements WorkerStore {
     @Override public void registered(String id, String name, String isolation, int capacity, String version, String info,
                                      Instant at) {
         rows.computeIfPresent(id, (k, r) -> new Row(new Worker(id, r.worker().kind(), name, isolation, capacity,
-                r.worker().state(), version, info, at, r.worker().createdAt(), r.worker().companyId(), r.worker().ownerId()),
-                r.hash()));
+                r.worker().state(), version, info, at, r.worker().createdAt(), r.worker().companyId(), r.worker().ownerId(),
+                r.worker().desiredIsolation()), r.hash()));
+    }
+    @Override public void setDesiredIsolation(String id, String level) {
+        rows.computeIfPresent(id, (k, r) -> new Row(r.worker().withDesiredIsolation(level), r.hash()));
     }
     @Override public void seen(String id, Instant at) {
         rows.computeIfPresent(id, (k, r) -> {
             Worker w = r.worker();
             return new Row(new Worker(id, w.kind(), w.name(), w.isolation(), w.capacity(), w.state(), w.version(), w.info(),
-                    at, w.createdAt(), w.companyId(), w.ownerId()), r.hash());
+                    at, w.createdAt(), w.companyId(), w.ownerId(), w.desiredIsolation()), r.hash());
         });
     }
     @Override public void delete(String id) { rows.remove(id); }

@@ -36,6 +36,7 @@ import java.util.Map;
         @JsonSubTypes.Type(value = Message.GatewayKeyAsk.class, name = "gateway.key.ask"),
         @JsonSubTypes.Type(value = Message.GatewayKey.class, name = "gateway.key"),
         @JsonSubTypes.Type(value = Message.GatewayUsed.class, name = "gateway.used"),
+        @JsonSubTypes.Type(value = Message.GatewayCallEnd.class, name = "gateway.call.end"),
         @JsonSubTypes.Type(value = Message.Update.class, name = "update"),
 })
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -185,27 +186,51 @@ public sealed interface Message {
     /**
      * W → C: the key for one model call a run made to this Worker's gateway with run token {@code token}. {@code failed}
      * and {@code reason}: the key that call just failed on (rate-limited, refused), asking for the next one; absent on
-     * the first try. Answered by a {@link GatewayKey} with the same {@code id}.
+     * the first try. Answered by a {@link GatewayKey} with the same {@code id}. Since 1.20, {@code callId} names the
+     * call (the same on every ask for it), for its concurrency slot.
      */
-    record GatewayKeyAsk(String id, String token, String failed, String reason) implements Message {
+    record GatewayKeyAsk(String id, String token, String failed, String reason, String callId) implements Message {
+        public GatewayKeyAsk(String id, String token, String failed, String reason) {
+            this(id, token, failed, reason, null);
+        }
     }
 
     /**
      * C → W: the key, for this one call: kept in memory, never written down nor given to the run. {@code key} names it
      * (for asking past it); {@code baseUrl} where the vendor is. {@code error}: {@code revoked} (no such token, ended,
      * or not one sent to this Worker), {@code invalid} (not allowed: the company has no key, an employee's own
-     * computer), {@code not_found} (no other key to try).
+     * computer), {@code busy} (over the person's or company's gateway limits; since 1.20 {@code retryAfter} says how
+     * many seconds to wait), {@code not_found} (no other key to try).
      */
     record GatewayKey(String id, ErrorBody error, String key, String cli, String protocol, String model, String baseUrl,
-                      String apiKey, Boolean bearer) implements Message {
+                      String apiKey, Boolean bearer, Integer retryAfter) implements Message {
+        public GatewayKey(String id, ErrorBody error, String key, String cli, String protocol, String model, String baseUrl,
+                          String apiKey, Boolean bearer) {
+            this(id, error, key, cli, protocol, model, baseUrl, apiKey, bearer, null);
+        }
+
         @Override
         public String toString() { // never print the key
             return "GatewayKey[" + id + " " + (error != null ? error.code() : key) + "]";
         }
     }
 
-    /** W → C: what one finished model call used, as the vendor reported it. Nothing answers it. */
-    record GatewayUsed(String token, String model, long input, long output) implements Message {
+    /**
+     * W → C: what one finished model call used, as the vendor reported it ({@code input} uncached, {@code cacheRead}
+     * and {@code cacheWrite} split out since 1.20). Nothing answers it.
+     */
+    record GatewayUsed(String token, String model, long input, long output, long cacheRead, long cacheWrite)
+            implements Message {
+        public GatewayUsed(String token, String model, long input, long output) {
+            this(token, model, input, output, 0, 0);
+        }
+    }
+
+    /**
+     * W → C (1.20): the call named {@code callId} (of a {@link GatewayKeyAsk} with the same token) is over, whatever its
+     * outcome: its concurrency slot goes back. Nothing answers it.
+     */
+    record GatewayCallEnd(String token, String callId) implements Message {
     }
 
     // --- WorkspaceFiles ---
@@ -234,7 +259,16 @@ public sealed interface Message {
     record ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
                     List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
                     List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
-                    String company, List<Staged> files, List<Collect> collect) {
+                    String company, List<Staged> files, List<Collect> collect, String isolation) {
+
+        /** The shape before the expected isolation level, so older control planes keep the same record. */
+        public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
+                        List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                        List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
+                        String company, List<Staged> files, List<Collect> collect) {
+            this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
+                    stderr, timeoutMillis, company, files, collect, null);
+        }
 
         public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
                         List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,

@@ -33,8 +33,21 @@ public class AuditRetention {
         this.audit = audit;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(cron = "0 30 3 * * *")
     void prune() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:audit-retention", java.time.Duration.ofMinutes(30),
+                this::pruneOnce);
+    }
+
+    private void pruneOnce() {
         Instant now = Instant.now();
         for (Company company : companies.list()) {
             if (!company.enabled()) {

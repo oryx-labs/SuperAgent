@@ -10,10 +10,18 @@ const connectorsPane = document.querySelector('[data-pane="connectors"]');
 const tasksPane = document.querySelector('[data-pane="tasks"]');
 const usersPane = document.querySelector('[data-pane="users"]');
 const orgPane = document.querySelector('[data-pane="org"]');
-const modelsPane = document.querySelector('[data-pane="models"]');
 const apiKeysPane = document.querySelector('[data-pane="api-keys"]');
 const reqSourcePane = document.querySelector('[data-pane="req-source"]');
 const settingsPane = document.querySelector('[data-pane="settings"]');
+const modelSettingsPane = document.querySelector('[data-pane="model-settings"]');
+const modelGatewayPane = document.querySelector('[data-pane="model-gateway"]');
+const workerSettingsPane = document.querySelector('[data-pane="worker-settings"]');
+const workerTokensPane = document.querySelector('[data-pane="worker-tokens"]');
+const quotaPane = document.querySelector('[data-pane="quota-settings"]');
+const chatTasksPane = document.querySelector('[data-pane="chat-tasks"]');
+const inboxSettingsPane = document.querySelector('[data-pane="inbox-settings"]');
+const companyMemoryPane = document.querySelector('[data-pane="company-memory"]');
+const alertsPane = document.querySelector('[data-pane="alerts"]');
 const loginConfigPane = document.querySelector('[data-pane="login-config"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
 const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
@@ -27,20 +35,21 @@ const placeholderLabels = {
   automation: "placeholder.automation",
 };
 
-// Declared before setView: setView can run during load (OAuth return) and calls stopModelPolling.
-let modelPollTimer = null;
-let modelDetailId = null;
-
 // View state lives in the URL hash (#tasks, #connectors, …) so a refresh or
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
-const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors", "models",
-  "users", "org", "settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "analytics", "usage",
-  "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm"]);
+const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
+  "users", "org", "settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "cluster", "analytics", "usage",
+  "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm",
+  "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "company-memory", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
-const ADMIN_VIEWS = new Set(["settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "knowledge-bases", "workers", "analytics",
-  "company-usage", "audit", "observability", "models", "model-prices", "users", "org", "api-keys"]);
+// Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
+const MANAGE_VIEWS = new Set(["users", "org", "analytics", "company-usage", "observability", "audit"]);
+const OPS_VIEWS = new Set(["api-keys", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "worker-settings",
+  "settings", "login-config", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
+  "office-suites", "integrations", "req-source", "file-storage"]);
+const ADMIN_VIEWS = new Set([...MANAGE_VIEWS, ...OPS_VIEWS]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
 let isAdmin = false;
 
@@ -108,15 +117,19 @@ function setView(view) {
   document.getElementById("workspaceMenu").classList.toggle("is-active", inWorkspace);
   const wsItem = inWorkspace ? navItems.find(a => a.dataset.view === view) : null;
   document.getElementById("workspaceCurrent").textContent = wsItem ? " · " + wsItem.textContent.trim() : "";
-  document.getElementById("adminTopNav").classList.toggle("is-active", inAdmin);
+  const inManage = MANAGE_VIEWS.has(view);
+  const inOps = OPS_VIEWS.has(view);
+  document.getElementById("adminTopNav").classList.toggle("is-active", inManage);
+  document.getElementById("opsTopNav").classList.toggle("is-active", inOps);
   document.getElementById("adminSide").hidden = !inAdmin;
   document.querySelector(".layout").classList.toggle("layout--admin", inAdmin);
   document.querySelector(".layout").classList.toggle("layout--admin-collapsed", inAdmin && adminSideCollapsed);
   if (inAdmin) {
     renderNavGroups();
+    const section = inOps ? "ops" : "manage";
     // A member only has the audit page here: the other admin groups would bounce them back anyway.
     document.querySelectorAll(".admin-side .nav__group").forEach(g => {
-      g.hidden = !isAdmin && g.dataset.group !== "analytics";
+      g.hidden = isAdmin ? g.dataset.section !== section : g.dataset.group !== "analytics";
     });
   }
   closeWorkspaceMenu();
@@ -125,16 +138,25 @@ function setView(view) {
   const isTasks = view === "tasks";
   const isUsers = view === "users";
   const isOrg = view === "org";
-  const isModels = view === "models";
   const isApiKeys = view === "api-keys";
   const isModelPrices = view === "model-prices";
   const isSettings = view === "settings";
+  const isModelSettings = view === "model-settings";
+  const isModelGateway = view === "model-gateway";
+  const isQuotaSettings = view === "quota-settings";
+  const isChatTasks = view === "chat-tasks";
+  const isInboxSettings = view === "inbox-settings";
+  const isCompanyMemory = view === "company-memory";
+  const isAlerts = view === "alerts";
   const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
   const isOfficeSuites = view === "office-suites";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
   const isWorkers = view === "workers";
+  const isWorkerTokens = view === "worker-tokens";
+  const isWorkerSettings = view === "worker-settings";
+  const isCluster = view === "cluster";
   const isComputers = view === "computers";
   const isAutomation = view === "automation";
   const isRequirements = view === "requirements";
@@ -174,23 +196,33 @@ function setView(view) {
   tasksPane.hidden = !isTasks;
   usersPane.hidden = !isUsers;
   orgPane.hidden = !isOrg;
-  if (modelsPane) modelsPane.hidden = !isModels;
   if (apiKeysPane) apiKeysPane.hidden = !isApiKeys;
   document.querySelector('[data-pane="model-prices"]').hidden = !isModelPrices;
   settingsPane.hidden = !isSettings;
+  if (modelSettingsPane) modelSettingsPane.hidden = !isModelSettings;
+  if (modelGatewayPane) modelGatewayPane.hidden = !isModelGateway;
+  if (quotaPane) quotaPane.hidden = !isQuotaSettings;
+  if (chatTasksPane) chatTasksPane.hidden = !isChatTasks;
+  if (inboxSettingsPane) inboxSettingsPane.hidden = !isInboxSettings;
+  if (companyMemoryPane) companyMemoryPane.hidden = !isCompanyMemory;
+  if (alertsPane) alertsPane.hidden = !isAlerts;
   if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
   if (officeSuitesPane) officeSuitesPane.hidden = !isOfficeSuites;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
   document.querySelector('[data-pane="workers"]').hidden = !isWorkers;
+  if (workerTokensPane) workerTokensPane.hidden = !isWorkerTokens;
+  if (workerSettingsPane) workerSettingsPane.hidden = !isWorkerSettings;
+  document.querySelector('[data-pane="cluster"]').hidden = !isCluster;
   document.querySelector('[data-pane="computers"]').hidden = !isComputers;
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
-  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModels || isModelPrices
+  placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
     || isSettings || isReqSource || isLoginConfig || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isComputers || isApiKeys;
+    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isWorkerTokens || isWorkerSettings || isCluster || isComputers || isApiKeys
+    || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isCompanyMemory || isAlerts;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
   if (isConnectors) loadConnectors().then(() => {
@@ -207,19 +239,48 @@ function setView(view) {
     loadApiKeys().then(() => { if (pendingDetail) openApiKeyDetail(pendingDetail); });
   }
   if (isSettings) {
-    loadSettingsForm();
-    if (pendingDetail && document.querySelector('[data-settings-tab="' + pendingDetail + '"]')) {
-      showSettingsTab(pendingDetail);
-    }
+    loadCompanyPage();
+    if (pendingDetail && document.querySelector('[data-company-tab="' + pendingDetail + '"]')) showSettingsTab(pendingDetail);
+  }
+  if (isModelSettings) {
+    loadModelSettingsPage();
+    if (pendingDetail && document.querySelector('[data-model-tab="' + pendingDetail + '"]')) showModelSettingsTab(pendingDetail);
+  }
+  if (isModelGateway) {
+    loadModelGatewayPage();
+    if (pendingDetail && document.querySelector('[data-gw-tab="' + pendingDetail + '"]')) showGatewayTab(pendingDetail);
+  }
+  if (isQuotaSettings) {
+    loadQuotaPage();
+    if (pendingDetail && document.querySelector('[data-quota-tab="' + pendingDetail + '"]')) showQuotaTab(pendingDetail);
+  }
+  if (isChatTasks) {
+    loadChatTasksPage();
+    if (pendingDetail && document.querySelector('[data-ct-tab="' + pendingDetail + '"]')) showChatTasksTab(pendingDetail);
+  }
+  if (isInboxSettings) {
+    loadInboxSettingsPage();
+    if (pendingDetail && document.querySelector('[data-inbox-tab="' + pendingDetail + '"]')) showInboxTab(pendingDetail);
+  }
+  if (isCompanyMemory) loadCompanyMemoryPage();
+  if (isAlerts) {
+    loadAlertsPage();
+    if (pendingDetail && document.querySelector('[data-alert-tab="' + pendingDetail + '"]')) showAlertsTab(pendingDetail);
   }
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
   if (isIntegrations) loadIntegrations();
-  if (isOfficeSuites && typeof loadOfficeSuites === "function") loadOfficeSuites();
+  if (isOfficeSuites) {
+    if (typeof loadOfficeSuites === "function") loadOfficeSuites();
+    if (typeof loadOrgSuite === "function") loadOrgSuite();
+  }
   if (isFileStorage) loadFileStorage();
   if (isKnowledge) loadKnowledge().then(() => { if (pendingDetail) openFile(pendingDetail); });
   if (isKnowledgeBases) loadKnowledgeBases();
   if (isWorkers) loadWorkers();
+  if (isWorkerTokens) loadWorkerTokens();
+  if (isWorkerSettings) loadWorkerSettings();
+  if (isCluster && typeof loadCluster === "function") loadCluster();
   if (isComputers) loadMyComputers();
   if (isSkills) loadSkills().then(() => { if (pendingDetail) openSkillDrawer(pendingDetail); });
   if (isProjects) loadProjects().then(() => { if (pendingDetail) openProjectById(pendingDetail); });
@@ -243,11 +304,6 @@ function setView(view) {
   // picking a task must go back to the list, not to the page before it.
   enteredTasksFrom = isTasks && from && from !== "tasks" ? from : null;
   if (enteredTasksFrom) setTimeout(() => { enteredTasksFrom = null; }, 0);
-  if (isModels) {
-    showModelList();
-    startModelPolling();
-    if (pendingDetail) openProviderDetail(pendingDetail);
-  } else { stopModelPolling(); }
   if (isModelPrices) mpLoad().then(() => { if (pendingDetail) openPriceDetailById(pendingDetail); });
 }
 
@@ -290,9 +346,18 @@ renderNavGroups();
 
 navItems.forEach(a => a.addEventListener("click", e => {
   e.preventDefault();
-  setView(a.dataset.view);
+  const view = a.dataset.view;
+  const href = (a.getAttribute("href") || "").replace(/^#/, "");
+  const slash = href.indexOf("/");
+  if (slash > 0) {
+    const detail = href.slice(slash + 1);
+    setDetailHash(view, detail);
+    setView(view);
+  } else {
+    setView(view);
+  }
   closeUserMenu();
-  if (a.dataset.view === "chat") scrollToBottom();
+  if (view === "chat") scrollToBottom();
 }));
 
 // The account menu opens on hover; a click (touch screens) toggles it, and choosing an item or
@@ -330,8 +395,9 @@ workspaceBtn.addEventListener("click", e => {
   workspaceBtn.setAttribute("aria-expanded", String(open));
 });
 
-// "Admin" opens the first admin page; the admin sidebar takes it from there.
+// 管理 and 运维 each open their first page; the admin sidebar takes it from there.
 document.getElementById("adminTopNav").addEventListener("click", e => { e.preventDefault(); setView("users"); });
+document.getElementById("opsTopNav").addEventListener("click", e => { e.preventDefault(); setView("api-keys"); });
 
 // The logo goes home: the Agent page with the user's SuperAgent open.
 document.getElementById("brandHome").addEventListener("click", e => {

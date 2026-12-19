@@ -1,5 +1,6 @@
 package com.superagent.platform.sso;
 
+import com.superagent.core.auth.OAuthStateStore;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.user.IdentityNotLinkedException;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,7 +51,7 @@ class SsoServiceTest {
     @Test
     void aBoundIdentitySignsInOnceAndTheStateCannotBeReplayed() {
         String url = service.start("acme", "oidc", "https://ai.acme.com/api/v1/auth/sso/oidc/callback");
-        String state = url.substring(url.indexOf("state=") + 6);
+        String state = param(url, "state");
 
         bindings.add(new UserIdentity("u1", "oidc", "sub-1", "Ada", Instant.now(), Instant.now()));
         SsoService.SignedIn signed = service.callback("oidc", state, "code-1");
@@ -63,10 +65,26 @@ class SsoServiceTest {
     @Test
     void anIdentityNobodyBoundIsRefused() {
         String url = service.start("acme", "oidc", "https://ai.acme.com/cb");
-        String state = url.substring(url.indexOf("state=") + 6);
+        String state = param(url, "state");
 
         assertThatThrownBy(() -> service.callback("oidc", state, "code-1"))
                 .isInstanceOf(IdentityNotLinkedException.class);
+    }
+
+    @Test
+    void theHandshakeProvesItselfWithPkceAndTheVerifierNeverLeavesTheServer() {
+        String url = service.start("acme", "oidc", "https://ai.acme.com/cb");
+        String state = param(url, "state");
+        String challenge = param(url, "code_challenge");
+
+        assertThat(url).contains("&code_challenge_method=S256");
+        assertThat(challenge).isNotBlank().hasSize(43);
+
+        bindings.add(new UserIdentity("u1", "oidc", "sub-1", "Ada", Instant.now(), Instant.now()));
+        service.callback("oidc", state, "code-1");
+        assertThat(client.verifier).isNotBlank().hasSize(43).isNotEqualTo(challenge);
+        assertThat(SsoService.challenge(client.verifier)).isEqualTo(challenge);
+        assertThat(url).doesNotContain(client.verifier);
     }
 
     @Test
@@ -77,16 +95,74 @@ class SsoServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    /** The handshake is saved in the shared state store, so the callback can land on another router. */
+    @Test
+    void aHandshakeStartedOnOneRouterIsFinishedOnAnother() {
+        SharedStates states = new SharedStates();
+        SsoService first = new SsoService(List.of(client), new FakeIdentities(), new FakeUsers(), new FakeCompanies());
+        SsoService second = new SsoService(List.of(client), new FakeIdentities(), new FakeUsers(), new FakeCompanies());
+        first.setStates(states);
+        second.setStates(states);
+
+        String url = first.start("acme", "oidc", "https://ai.acme.com/api/v1/auth/sso/oidc/callback");
+        String state = param(url, "state");
+        assertThat(states.saved).containsKey(state);
+        assertThat(states.saved.get(state).kind()).isEqualTo(SsoService.STATE_KIND);
+        assertThat(states.saved.get(state).companyId()).isEqualTo("acme");
+
+        bindings.add(new UserIdentity("u1", "oidc", "sub-1", "Ada", Instant.now(), Instant.now()));
+        SsoService.SignedIn signed = second.callback("oidc", state, "code-1");
+        assertThat(signed.companyId()).isEqualTo("acme");
+        assertThat(signed.user().id()).isEqualTo("u1");
+        assertThat(states.saved).isEmpty(); // single use
+    }
+
+    private static final class SharedStates implements OAuthStateStore {
+        final Map<String, State> saved = new ConcurrentHashMap<>();
+
+        @Override public void save(State s) { saved.put(s.state(), s); }
+
+        @Override
+        public Optional<State> take(String kind, String state, Instant now) {
+            State s = saved.get(state);
+            if (s == null || !s.kind().equals(kind) || !s.expiresAt().isAfter(now)) {
+                return Optional.empty();
+            }
+            saved.remove(state);
+            return Optional.of(s);
+        }
+
+        @Override public void prune(Instant now) { saved.values().removeIf(s -> !s.expiresAt().isAfter(now)); }
+    }
+
+    private static String param(String url, String name) {
+        for (String part : url.substring(url.indexOf('?') + 1).split("&")) {
+            if (part.startsWith(name + "=")) {
+                return part.substring(name.length() + 1);
+            }
+        }
+        return null;
+    }
+
     private static final class FakeClient implements SsoClient {
         boolean ready = true;
+        String verifier;
         @Override public String provider() { return "oidc"; }
         @Override public String label() { return "SSO"; }
         @Override public boolean ready() { return ready; }
         @Override public String authorizeUrl(String redirectUri, String state) {
             return "https://idp.example/authorize?client_id=x&state=" + state;
         }
+        @Override public String authorizeUrl(String redirectUri, String state, String codeChallenge) {
+            return authorizeUrl(redirectUri, state) + "&code_challenge=" + codeChallenge
+                    + "&code_challenge_method=S256";
+        }
         @Override public SsoIdentity exchange(String code, String redirectUri) {
             return new SsoIdentity("oidc", "sub-1", "Ada");
+        }
+        @Override public SsoIdentity exchange(String code, String redirectUri, String codeVerifier) {
+            verifier = codeVerifier;
+            return exchange(code, redirectUri);
         }
     }
 

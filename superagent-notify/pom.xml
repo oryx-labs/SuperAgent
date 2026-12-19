@@ -23,6 +23,10 @@
     </dependency>
     <dependency>
       <groupId>com.superagent</groupId>
+      <artifactId>superagent-cluster</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
       <artifactId>superagent-api</artifactId>
     </dependency>
     <dependency>

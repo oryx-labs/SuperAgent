@@ -118,7 +118,7 @@ public class ChatController {
     @PostMapping(ApiPaths.SESSIONS + "/{id}/stop")
     public ApiResponse<Void> stop(@PathVariable String id, Authentication auth) {
         chatService.requireAccess(id, auth.getName());
-        chatService.stopGeneration(id);
+        chatService.stopGeneration(id, auth.getName());
         return ApiResponse.empty();
     }
 

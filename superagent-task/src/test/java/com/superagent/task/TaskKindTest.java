@@ -28,6 +28,31 @@ class TaskKindTest {
     }
 
     @Test
+    void aPluginTheCompanyTurnedOffIsNotOfferedAndNotAcceptedByName() {
+        java.util.Map<String, String> saved = new java.util.HashMap<>();
+        com.superagent.core.settings.SystemSettingStore store = new com.superagent.core.settings.SystemSettingStore() {
+            @Override public java.util.Map<String, String> all() { return saved; }
+            @Override public void put(String key, String value) { if (value == null) saved.remove(key); else saved.put(key, value); }
+        };
+        PluginAvailability availability = new PluginAvailability(store);
+        TaskKinds kinds = new TaskKinds(List.of(new DemoFlow()), availability);
+        assertThat(kinds.description()).contains("demo = 演示用的插件任务");
+        assertThat(kinds.require(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("kind", "demo")))
+                .isEqualTo("demo");
+
+        availability.set("demo", false);
+        assertThat(availability.enabled("demo")).isFalse();
+        assertThat(kinds.description()).doesNotContain("demo");
+        assertThatThrownBy(() -> kinds.require(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("kind", "demo")))
+                .hasMessageContaining("worktype 或 general").hasMessageNotContaining("demo、");
+        assertThat(store.all().get("plugin.disabled")).isEqualTo("demo");
+
+        availability.set("demo", true);
+        assertThat(kinds.description()).contains("demo = 演示用的插件任务");
+        assertThat(store.all()).doesNotContainKey("plugin.disabled");
+    }
+
+    @Test
     void theKindsToolsOfferComeFromThePluginsThenWorkTypesThenGeneral() {
         TaskKinds kinds = new TaskKinds(List.of(new DemoFlow()));
         com.fasterxml.jackson.databind.node.ObjectNode args = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();

@@ -122,7 +122,7 @@ public final class ModelGateway implements AutoCloseable {
                 }
             });
         } catch (Keys.Refused e) {
-            failed(x, answered, e.status(), e.getMessage());
+            failed(x, answered, e.status(), e.getMessage(), e.retryAfterSeconds());
         } catch (ForbiddenException e) {
             failed(x, answered, 403, e.getMessage());
         } catch (InterruptedException e) {
@@ -136,14 +136,27 @@ public final class ModelGateway implements AutoCloseable {
 
     /** Before the answer started: an error the CLI shows; after: the stream just ends. */
     private static void failed(HttpExchange x, AtomicBoolean answered, int status, String message) throws IOException {
+        failed(x, answered, status, message, 0);
+    }
+
+    private static void failed(HttpExchange x, AtomicBoolean answered, int status, String message, int retryAfterSeconds)
+            throws IOException {
         if (!answered.get()) {
-            error(x, status, message);
+            error(x, status, message, retryAfterSeconds);
         }
     }
 
     /** Anthropic-shaped, so CLIs show {@code error.message} rather than a bare status. */
     static void error(HttpExchange x, int status, String message) throws IOException {
-        String type = status == 401 ? "authentication_error" : status == 403 ? "permission_error" : "api_error";
+        error(x, status, message, 0);
+    }
+
+    static void error(HttpExchange x, int status, String message, int retryAfterSeconds) throws IOException {
+        String type = status == 401 ? "authentication_error" : status == 403 ? "permission_error"
+                : status == 429 ? "rate_limit_error" : "api_error";
+        if (status == 429 && retryAfterSeconds > 0) {
+            x.getResponseHeaders().set("Retry-After", String.valueOf(retryAfterSeconds));
+        }
         byte[] json = ("{\"type\":\"error\",\"error\":{\"type\":\"" + type + "\",\"message\":" + jsonString(message)
                 + "}}").getBytes(StandardCharsets.UTF_8);
         x.getResponseHeaders().set("Content-Type", "application/json");

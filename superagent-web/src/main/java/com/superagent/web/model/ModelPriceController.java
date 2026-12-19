@@ -20,10 +20,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class ModelPriceController {
 
     private final ModelPriceService prices;
-    /** Optional: the shared key pool, used to discover the models the company's keys can reach. */
-    private com.superagent.platform.apikey.ApiKeyService apiKeys;
-    /** Optional: exposes the last manually refreshed local Codex catalogue alongside the API-key catalogue. */
-    private com.superagent.platform.provider.ProviderService providers;
     /** Optional: the price readings the model page shows as recent changes. */
     private com.superagent.cost.ModelPriceWatch priceWatch;
     /** Optional: the company's capability profiles, which the router uses as hard constraints. */
@@ -62,16 +58,6 @@ public class ModelPriceController {
 
     public ModelPriceController(ModelPriceService prices) {
         this.prices = prices;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setApiKeys(com.superagent.platform.apikey.ApiKeyService apiKeys) {
-        this.apiKeys = apiKeys;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setProviders(com.superagent.platform.provider.ProviderService providers) {
-        this.providers = providers;
     }
 
     @GetMapping(ApiPaths.ADMIN_MODEL_PRICES)
@@ -211,32 +197,9 @@ public class ModelPriceController {
         return ApiResponse.ok(prices.overview());
     }
 
-    /** Reads current API-key model lists into the add-model cache; it does not run or probe any CLI. */
+    /** Opens the Models page's catalogue: the available models are already recorded from the API keys. */
     @PostMapping(ApiPaths.ADMIN_MODEL_PRICES + "/discover")
     public ApiResponse<ModelPricesDto> discoverModels() {
-        if (apiKeys != null) {
-            try {
-                java.util.Map<String, String> cliById = new java.util.HashMap<>();
-                java.util.Map<String, java.util.List<String>> keysById = new java.util.HashMap<>();
-                apiKeys.discover().forEach(d -> {
-                    cliById.putIfAbsent(d.id(), d.cli());
-                    if (d.keyName() != null && !d.keyName().isBlank()) {
-                        keysById.computeIfAbsent(d.id(), k -> new java.util.ArrayList<>());
-                        if (!keysById.get(d.id()).contains(d.keyName())) {
-                            keysById.get(d.id()).add(d.keyName());
-                        }
-                    }
-                });
-                if (providers != null && providers.localLogins().stream().anyMatch(l -> "codex".equals(l.cli()) && l.loggedIn())) {
-                    providers.localLoginModels().stream().filter(m -> "ok".equals(m.status())).forEach(m ->
-                            cliById.putIfAbsent(m.id(), "codex"));
-                }
-                prices.setDiscovered(cliById, keysById);
-            } catch (RuntimeException e) {
-                // A failed endpoint is simply absent from this new discovery; do not retain its old models.
-                prices.setDiscovered(java.util.Map.of(), java.util.Map.of());
-            }
-        }
         return ApiResponse.ok(prices.overview());
     }
 

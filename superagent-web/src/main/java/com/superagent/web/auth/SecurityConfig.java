@@ -76,12 +76,23 @@ public class SecurityConfig {
                                     com.superagent.platform.settings.AuditService audit,
                                     LoginAttempts attempts, SessionRegistry sessionRegistry,
                                     SessionDirectory sessions, MfaService mfa, MfaChallenges challenges,
-                                    LoginSettingsService loginSettings) throws Exception {
+                                    LoginSettingsService loginSettings,
+                                    org.springframework.beans.factory.ObjectProvider<com.superagent.cluster.ClusterNodeService> clusterNodes,
+                                    org.springframework.beans.factory.ObjectProvider<com.superagent.core.cluster.ClusterLeaseStore> clusterLeases,
+                                    com.superagent.platform.tenant.CompanyService companies,
+                                    @org.springframework.beans.factory.annotation.Value("${superagent.cluster.secret:}") String clusterSecret,
+                                    @org.springframework.beans.factory.annotation.Value("${superagent.cluster.allow-plain:false}") boolean clusterPlain)
+            throws Exception {
         http
                 .addFilterBefore(new OrgLoginFilter(), UsernamePasswordAuthenticationFilter.class)
+                // A request another router passed on (cluster secret): its user, for this request only.
+                .addFilterBefore(new ClusterPeerFilter(clusterSecret, users, companies), AuthorizationFilter.class)
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
                 .addFilterAfter(new PasswordChangeFilter(account), TenantFilter.class)
                 .addFilterAfter(new GuestAccessFilter(), PasswordChangeFilter.class)
+                // Task requests go to the router that runs tasks (the task scheduler lease's holder).
+                .addFilterAfter(new ClusterTaskForwardFilter(clusterSecret, clusterPlain, clusterNodes.getIfAvailable(),
+                        clusterLeases.getIfAvailable()), GuestAccessFilter.class)
                 .csrf(csrf -> csrf.disable())
                 // The Files drawer shows a PDF in a frame of this same site; other sites still can't frame any page.
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))
@@ -104,6 +115,7 @@ public class SecurityConfig {
                         .requestMatchers("/mcp").permitAll() // gated by X-MCP-Token in McpController
                         .requestMatchers(ApiPaths.WORKER_CONNECT, ApiPaths.WORKER_CONNECT_LEGACY).permitAll() // a Worker's token, checked at the handshake
                         .requestMatchers(ApiPaths.WORKER_TRANSFER + "/**").permitAll() // a Worker's token, checked per request
+                        .requestMatchers(ApiPaths.WORKER_ROUTERS).permitAll() // a Worker's credential, checked per request
                         .requestMatchers("/worker-api/**").permitAll() // a run's own token, checked per request
                         .requestMatchers(ApiPaths.WORKERS, ApiPaths.WORKERS + "/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/wecom/callback/**").permitAll() // signature-checked per company
@@ -190,7 +202,7 @@ public class SecurityConfig {
         return (request, response, exception) -> {
             String key = request.getParameter("username");
             int at = key == null ? -1 : key.indexOf(AppUserDetailsService.KEY_SEPARATOR);
-            String org = at > 0 ? key.substring(0, at).strip() : "";
+            String org = at > 0 ? key.substring(0, at).strip().toLowerCase(java.util.Locale.ROOT) : "";
             String user = at > 0 ? key.substring(at + 1).strip() : (key == null ? "" : key.strip());
             if (at > 0) {
                 attempts.failed(org, user);

@@ -17,6 +17,15 @@ Object.assign(api, {
   updateInboxSettings: body => fetch("/api/v1/settings/inbox", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(r => r.json()),
+  getGatewaySettings: () => fetch("/api/v1/settings/gateway").then(kbJson),
+  putGatewaySettings: body => fetch("/api/v1/settings/gateway", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  getGatewayKeys: () => fetch("/api/v1/settings/gateway/keys").then(kbJson),
+  rotateGatewayKey: userId => fetch("/api/v1/settings/gateway/keys/" + encodeURIComponent(userId) + "/rotate",
+    { method: "POST" }).then(kbJson),
+  revokeGatewayKey: userId => fetch("/api/v1/settings/gateway/keys/" + encodeURIComponent(userId) + "/revoke",
+    { method: "POST" }).then(kbJson),
   getMediaSettings: () => fetch("/api/v1/media/transcribe-settings").then(kbJson),
   putMediaSettings: body => fetch("/api/v1/media/transcribe-settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -164,7 +173,15 @@ agentModelPick.root.addEventListener("keydown", e => {
 });
 
 const sel = {
-  form: document.getElementById("settingsForm"),
+  form: document.getElementById("companyForm"),
+  quotaDefaultSave: document.getElementById("sfQuotaDefaultSave"),
+  quotaCurrencySave: document.getElementById("sfQuotaCurrencySave"),
+  quotaCreditsSave: document.getElementById("sfQuotaCreditsSave"),
+  agentModelsSave: document.getElementById("sfAgentModelsSave"),
+  taskModelsSave: document.getElementById("sfTaskModelsSave"),
+  chatSave: document.getElementById("sfChatSave"),
+  tasksSave: document.getElementById("sfTasksSave"),
+  inboxSave: document.getElementById("sfInboxSave"),
   companyName: document.getElementById("sfCompanyName"),
   logoPreview: document.getElementById("sfLogoPreview"),
   logoInput: document.getElementById("sfLogoInput"),
@@ -204,58 +221,120 @@ const sel = {
   docStyleOn: document.getElementById("sfDocStyleOn"),
   docStyleSkill: document.getElementById("sfDocStyleSkill"),
   mediaAuto: document.getElementById("sfMediaAuto"),
+  mediaIndex: document.getElementById("sfMediaIndex"),
   mediaMaxMinutes: document.getElementById("sfMediaMaxMinutes"),
   mediaSave: document.getElementById("sfMediaSave"),
+  gwReportMode: document.getElementById("sfGwReportMode"),
+  gwUserRpm: document.getElementById("sfGwUserRpm"),
+  gwUserConc: document.getElementById("sfGwUserConc"),
+  gwCompanyRpm: document.getElementById("sfGwCompanyRpm"),
+  gwCompanyConc: document.getElementById("sfGwCompanyConc"),
+  gatewaySave: document.getElementById("sfGatewaySave"),
+  gatewayKeys: document.getElementById("sfGatewayKeys"),
+  gatewayKeySecret: document.getElementById("sfGatewayKeySecret"),
   missing: document.getElementById("sfAgentModelMissing"),
   filtered: document.getElementById("sfAgentModelFiltered"),
   status: document.getElementById("sfStatus"),
 };
 
-// ---------- tabs: one form split by kind; the requirement source tab loads when opened ----------
-const settingsTabs = document.getElementById("settingsTabs");
-let settingsTab = "company";
-
-function showSettingsTab(tab) {
-  if (currentView === "settings") setDetailHash("settings", tab); // a refresh comes back to this tab
-  settingsTab = tab;
-  settingsTabs.querySelectorAll("[data-settings-tab]").forEach(b => {
-    const on = b.dataset.settingsTab === tab;
+// ---------- page tabs: each settings page keeps its tabs, and the tab in the URL hash (#view/tab) ----------
+function showPageTab(tabsId, tabAttr, panelAttr, view, tab) {
+  const tabs = document.getElementById(tabsId);
+  if (!tabs) return;
+  if (currentView === view) setDetailHash(view, tab);
+  tabs.querySelectorAll("[" + tabAttr + "]").forEach(b => {
+    const on = b.getAttribute(tabAttr) === tab;
     b.classList.toggle("is-active", on);
     b.setAttribute("aria-selected", String(on));
   });
-  document.querySelectorAll("[data-settings-panel]").forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
-  document.getElementById("settingsActions").hidden = tab === "notify";
-  if (tab === "notify" && typeof nfLoad === "function") nfLoad();
-  if (tab === "memory") cmemLoad();
+  tabs.closest("[data-pane]").querySelectorAll("[" + panelAttr + "]").forEach(p => {
+    p.hidden = p.getAttribute(panelAttr) !== tab;
+  });
 }
-settingsTabs.addEventListener("click", e => {
-  const b = e.target.closest("[data-settings-tab]");
-  if (b) showSettingsTab(b.dataset.settingsTab);
+function bindPageTabs(tabsId, tabAttr, panelAttr, view) {
+  const tabs = document.getElementById(tabsId);
+  if (!tabs) return;
+  tabs.addEventListener("click", e => {
+    const b = e.target.closest("[" + tabAttr + "]");
+    if (b) showPageTab(tabsId, tabAttr, panelAttr, view, b.getAttribute(tabAttr));
+  });
+}
+bindPageTabs("companyTabs", "data-company-tab", "data-company-panel", "settings");
+bindPageTabs("modelSettingsTabs", "data-model-tab", "data-model-panel", "model-settings");
+bindPageTabs("gatewayTabs", "data-gw-tab", "data-gw-panel", "model-gateway");
+document.getElementById("modelSettingsTabs")?.addEventListener("click", e => {
+  const b = e.target.closest("[data-model-tab]");
+  if (b && b.getAttribute("data-model-tab") === "capability" && typeof mpRenderCapabilities === "function") mpRenderCapabilities();
 });
+bindPageTabs("quotaTabs", "data-quota-tab", "data-quota-panel", "quota-settings");
+bindPageTabs("chatTasksTabs", "data-ct-tab", "data-ct-panel", "chat-tasks");
+bindPageTabs("inboxTabs", "data-inbox-tab", "data-inbox-panel", "inbox-settings");
+bindPageTabs("alertsTabs", "data-alert-tab", "data-alert-panel", "alerts");
+function showSettingsTab(tab) { showPageTab("companyTabs", "data-company-tab", "data-company-panel", "settings", tab); }
+function showModelSettingsTab(tab) {
+  showPageTab("modelSettingsTabs", "data-model-tab", "data-model-panel", "model-settings", tab);
+  if (tab === "capability" && typeof mpRenderCapabilities === "function") mpRenderCapabilities();
+}
+function showGatewayTab(tab) { showPageTab("gatewayTabs", "data-gw-tab", "data-gw-panel", "model-gateway", tab); }
+function showQuotaTab(tab) { showPageTab("quotaTabs", "data-quota-tab", "data-quota-panel", "quota-settings", tab); }
+function showChatTasksTab(tab) { showPageTab("chatTasksTabs", "data-ct-tab", "data-ct-panel", "chat-tasks", tab); }
+function showInboxTab(tab) { showPageTab("inboxTabs", "data-inbox-tab", "data-inbox-panel", "inbox-settings", tab); }
+function showAlertsTab(tab) { showPageTab("alertsTabs", "data-alert-tab", "data-alert-panel", "alerts", tab); }
 
 async function loadSystemSettings() {
   try { const res = await api.getSettings(); systemSettings = (res && res.data) || {}; } catch (e) { systemSettings = {}; }
 }
 
-async function loadSettingsForm() {
+// ---------- company page: name, logo, public address (+ owner and status, read-only) ----------
+async function loadCompanyPage() {
   sel.status.textContent = "";
+  await loadSystemSettings();
+  sel.companyName.value = systemSettings.companyName || "";
+  sel.companyShortName.value = systemSettings.companyShortName || "";
+  sel.publicUrl.value = systemSettings.publicUrl || "";
+  refreshLogo();
+  loadOwnerCard();
+  loadCompanyStatus();
+}
+
+// ---------- model settings page: chat models, task models, voice transcription, the gateway ----------
+async function loadModelSettingsPage() {
   const [{ groups, listed, failed }] = await Promise.all([loadChatModels(), loadSystemSettings()]);
   const ok = groups.reduce((n, g) => n + g.models.length, 0);
   const current = systemSettings.agentDefaultModel || "";
-  sel.companyName.value = systemSettings.companyName || "";
-  loadOrgSuite();
-  loadOwnerCard();
-  loadCompanyStatus();
-  refreshLogo();
-  sel.companyShortName.value = systemSettings.companyShortName || "";
+  renderModelChoices(groups, listed, failed, current);
+  backupModels = (systemSettings.backupModels || []).slice();
+  backupGroups = groups;
+  renderBackupModels();
+  loadFixedModels();
+  if (!failed && !ok) waitForModels();
+  loadMediaSettings();
+  if (typeof mpRenderCapabilities === "function") mpRenderCapabilities();
+}
+
+// ---------- model gateway page: managed CLIs, report mode, limits, internal gateway keys ----------
+async function loadModelGatewayPage() {
+  await loadGatewaySettings();
+}
+
+// ---------- quota & billing page ----------
+async function loadQuotaPage() {
+  await loadSystemSettings();
   sel.userQuota.value = systemSettings.userMonthlyQuotaUsd ?? 500;
   fillDisplayCurrency();
-  sel.publicUrl.value = systemSettings.publicUrl || "";
-  loadPluginSettings();
-  loadMediaSettings();
+}
+
+// ---------- conversations & tasks page ----------
+async function loadChatTasksPage() {
+  await loadSystemSettings();
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
+  loadPluginSettings();
+}
+
+// ---------- inbox page ----------
+async function loadInboxSettingsPage() {
   try {
     const inbox = await api.getInboxSettings();
     const s = (inbox && inbox.data) || {};
@@ -283,13 +362,14 @@ async function loadSettingsForm() {
     sel.inboxMergeWindowDays.value = s.mergeWindowDays ?? 7;
     renderInboxSuggestions();
   } catch (e) { /* keep the defaults */ }
+}
 
-  renderModelChoices(groups, listed, failed, current);
-  backupModels = (systemSettings.backupModels || []).slice();
-  backupGroups = groups;
-  renderBackupModels();
-  loadFixedModels();
-  if (!failed && !ok) waitForModels();
+// ---------- company memory / alerts pages (their own scripts load the data) ----------
+function loadCompanyMemoryPage() {
+  if (typeof cmemLoad === "function") cmemLoad();
+}
+function loadAlertsPage() {
+  if (typeof nfLoad === "function") nfLoad();
 }
 
 /** The default-model dropdown, from the models that pass the check; {@code current} stays selected. */
@@ -326,7 +406,7 @@ let modelWait = null;
 function waitForModels(tries = MODEL_WAIT_TRIES) {
   clearTimeout(modelWait);
   modelWait = setTimeout(async () => {
-    if (document.querySelector('[data-pane="settings"]').hidden) return; // left the page: loading it again restarts this
+    if (document.querySelector('[data-pane="model-settings"]').hidden) return; // left the page: loading it again restarts this
     const { groups, listed, failed } = await loadChatModels();
     if (failed || !groups.length) {
       if (tries > 1) waitForModels(tries - 1);
@@ -539,37 +619,132 @@ function showCnyRate() {
 sel.displayCurrency.addEventListener("change", showCnyRate);
 sel.qoderCredit.addEventListener("input", showCnyRate);
 
+/** A partial settings save: only the fields sent change; null keeps a saved value. */
+async function patchSettings(patch) {
+  const res = await api.updateSettings(patch);
+  if (!res || !res.data) throw new Error((res && res.message) || "no data");
+  systemSettings = res.data;
+  return systemSettings;
+}
+
+// Company profile (name, short name, public address). Logo, owner and status save themselves.
 sel.form.addEventListener("submit", async e => {
   e.preventDefault();
   sel.status.textContent = "";
-  const cny = sel.displayCurrency.value === "CNY" || Number(sel.qoderCredit.value) > 0;
+  try {
+    await patchSettings({
+      companyName: sel.companyName.value.trim(),
+      companyShortName: sel.companyShortName.value.trim(),
+      publicUrl: sel.publicUrl.value.trim(), // "" clears it
+    });
+    if (currentMe) {
+      currentMe.companyName = systemSettings.companyName;
+      currentMe.companyShortName = systemSettings.companyShortName;
+      renderAccount();
+    }
+    if (activeAgent) renderAgentPanel(activeAgent);
+    sel.status.textContent = L("settings.saved");
+  } catch (err) {
+    sel.status.textContent = L("settings.saveFailed") + " " + err.message;
+  }
+});
+
+sel.agentModelsSave.addEventListener("click", async () => {
+  sel.agentModelsSave.disabled = true;
+  try {
+    await patchSettings({ agentDefaultModel: agentModelPick.value, backupModels });
+    backupModels = (systemSettings.backupModels || []).slice();
+    renderBackupModels();
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.agentModelsSave.disabled = false; }
+});
+
+sel.taskModelsSave.addEventListener("click", async () => {
+  sel.taskModelsSave.disabled = true;
+  try {
+    await patchSettings({ taskFixedModelsOn: fixedSelect.on.checked, taskFixedModels: fixedOrder() });
+    fixedModels = (systemSettings.taskFixedModels || []).slice();
+    fixedSelect.on.checked = !!systemSettings.taskFixedModelsOn;
+    fixedSelect.field.hidden = !fixedSelect.on.checked;
+    renderFixedModels();
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.taskModelsSave.disabled = false; }
+});
+
+sel.quotaDefaultSave.addEventListener("click", async () => {
+  sel.quotaDefaultSave.disabled = true;
+  try {
+    await patchSettings({ userMonthlyQuotaUsd: sel.userQuota.value === "" ? null : Number(sel.userQuota.value) });
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.quotaDefaultSave.disabled = false; }
+});
+
+sel.quotaCurrencySave.addEventListener("click", async () => {
+  const cny = sel.displayCurrency.value === "CNY";
   const rate = Number(sel.cnyRate.value);
   if (cny && (sel.cnyRate.value.trim() === "" || !(rate > 0))) {
-    sel.status.textContent = L("settings.saveFailed") + " " + L("settings.cnyRateInvalid");
+    showToast(L("settings.saveFailed") + L("settings.cnyRateInvalid"), true);
     sel.cnyRate.focus();
     return;
   }
+  sel.quotaCurrencySave.disabled = true;
   try {
-    const res = await api.updateSettings({
-      // "" clears; null would keep the saved value
-      agentDefaultModel: agentModelPick.value,
-      companyName: sel.companyName.value.trim(),
-      companyShortName: sel.companyShortName.value.trim(),
-      userMonthlyQuotaUsd: sel.userQuota.value === "" ? null : Number(sel.userQuota.value),
+    await patchSettings({
       displayCurrency: sel.displayCurrency.value,
       cnyExchangeRate: cny ? sel.cnyRate.value.trim() : null, // not in use: the saved rate is kept
-      qoderCreditPriceCny: sel.qoderCredit.value.trim() === "" ? 0 : Number(sel.qoderCredit.value), // 0 clears it
-      publicUrl: sel.publicUrl.value.trim(), // "" clears it
-      backupModels,
-      taskFixedModelsOn: fixedSelect.on.checked,
-      taskFixedModels: fixedOrder(),
+    });
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.quotaCurrencySave.disabled = false; }
+});
+
+sel.quotaCreditsSave.addEventListener("click", async () => {
+  const credit = sel.qoderCredit.value.trim() === "" ? 0 : Number(sel.qoderCredit.value);
+  const rate = Number(sel.cnyRate.value);
+  if (credit > 0 && (sel.cnyRate.value.trim() === "" || !(rate > 0))) {
+    showToast(L("settings.saveFailed") + L("settings.cnyRateInvalid"), true);
+    sel.cnyRate.focus();
+    return;
+  }
+  sel.quotaCreditsSave.disabled = true;
+  try {
+    const patch = { qoderCreditPriceCny: credit }; // 0 clears it
+    if (sel.cnyRate.value.trim() !== "") patch.cnyExchangeRate = sel.cnyRate.value.trim();
+    await patchSettings(patch);
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.quotaCreditsSave.disabled = false; }
+});
+
+sel.chatSave.addEventListener("click", async () => {
+  sel.chatSave.disabled = true;
+  try {
+    await patchSettings({
       chatTurnMaxToolCalls: sel.chatMaxToolCalls.value === "" ? null : Number(sel.chatMaxToolCalls.value),
       docStyleOn: sel.docStyleOn.checked,
       docStyleSkill: sel.docStyleSkill.value,
     });
-    if (!res || !res.data) throw new Error((res && res.message) || "no data");
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.chatSave.disabled = false; }
+});
+
+sel.tasksSave.addEventListener("click", async () => {
+  sel.tasksSave.disabled = true;
+  try {
     await savePluginSettings();
-    // The inbox rules live on their own endpoint; blank digest time restores the default.
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.tasksSave.disabled = false; }
+});
+
+// Inbox rules live on their own endpoint; blank digest time restores the default.
+sel.inboxSave.addEventListener("click", async () => {
+  sel.inboxSave.disabled = true;
+  try {
     const inbox = await api.updateInboxSettings({
       quietMinutes: sel.inboxQuiet.value === "" ? null : Number(sel.inboxQuiet.value),
       digestTime: sel.inboxDigest.value || "",
@@ -600,26 +775,9 @@ sel.form.addEventListener("submit", async e => {
       sel.inboxUpgradeNotify.checked = inbox.data.upgradeNotify !== false;
       sel.inboxUpgradeTodo.checked = inbox.data.upgradeTodo !== false;
     }
-    systemSettings = res.data;
-  sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
-    sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
-    fillDocStyleSkills(systemSettings.docStyleSkill || "");
-    backupModels = (systemSettings.backupModels || []).slice();
-    renderBackupModels();
-    fixedModels = (systemSettings.taskFixedModels || []).slice();
-    fixedSelect.on.checked = !!systemSettings.taskFixedModelsOn;
-    renderFixedModels();
-    fillDisplayCurrency();
-    sel.status.textContent = L("settings.saved");
-      if (currentMe) {
-      currentMe.companyName = systemSettings.companyName;
-      currentMe.companyShortName = systemSettings.companyShortName;
-      renderAccount();
-    }
-    if (activeAgent) renderAgentPanel(activeAgent);
-  } catch (err) {
-    sel.status.textContent = L("settings.saveFailed") + " " + err.message;
-  }
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.inboxSave.disabled = false; }
 });
 
 // ---------- voice transcription: on demand or automatic on arrival, and the length cap ----------
@@ -627,6 +785,7 @@ async function loadMediaSettings() {
   try {
     const s = await api.getMediaSettings();
     sel.mediaAuto.checked = !!s.autoChannel;
+    sel.mediaIndex.checked = !!s.indexFiles;
     sel.mediaMaxMinutes.value = s.maxMinutes;
   } catch (e) { showToast(e.message, true); }
 }
@@ -636,14 +795,119 @@ sel.mediaSave.addEventListener("click", async () => {
   try {
     const s = await api.putMediaSettings({
       autoChannel: sel.mediaAuto.checked,
+      indexFiles: sel.mediaIndex.checked,
       maxMinutes: Number(sel.mediaMaxMinutes.value),
     });
     sel.mediaAuto.checked = !!s.autoChannel;
+    sel.mediaIndex.checked = !!s.indexFiles;
     sel.mediaMaxMinutes.value = s.maxMinutes;
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }
   finally { sel.mediaSave.disabled = false; }
 });
+
+// ---------- model gateway: usage report mode, rate limits, and each person's internal key ----------
+async function loadGatewaySettings() {
+  try {
+    renderGatewaySettings(await api.getGatewaySettings());
+    await loadGatewayKeys();
+  } catch (e) { showToast(e.message, true); }
+}
+
+function renderGatewaySettings(s) {
+  sel.gwReportMode.value = s.reportMode || "LEGACY";
+  sel.gwUserRpm.value = s.limits.userRequestsPerMinute;
+  sel.gwUserConc.value = s.limits.userConcurrency;
+  sel.gwCompanyRpm.value = s.limits.companyRequestsPerMinute;
+  sel.gwCompanyConc.value = s.limits.companyConcurrency;
+}
+
+sel.gatewaySave.addEventListener("click", async () => {
+  sel.gatewaySave.disabled = true;
+  try {
+    const s = await api.putGatewaySettings({
+      reportMode: sel.gwReportMode.value,
+      limits: {
+        userRequestsPerMinute: Number(sel.gwUserRpm.value),
+        userConcurrency: Number(sel.gwUserConc.value),
+        companyRequestsPerMinute: Number(sel.gwCompanyRpm.value),
+        companyConcurrency: Number(sel.gwCompanyConc.value),
+      },
+    });
+    renderGatewaySettings(s);
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { sel.gatewaySave.disabled = false; }
+});
+
+async function loadGatewayKeys() {
+  const res = await api.getGatewayKeys();
+  renderGatewayKeys((res && res.active) || []);
+}
+
+function renderGatewayKeys(keys) {
+  sel.gatewayKeys.replaceChildren();
+  if (!keys.length) {
+    const p = document.createElement("p");
+    p.className = "field-hint";
+    p.textContent = L("settings.gatewayKeysEmpty");
+    sel.gatewayKeys.appendChild(p);
+    return;
+  }
+  const table = document.createElement("table");
+  table.className = "ctable";
+  const head = document.createElement("tr");
+  [L("settings.gatewayKeyUser"), L("settings.gatewayKeyCreated"), L("settings.gatewayKeyLastUsed"), ""]
+    .forEach(h => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
+  table.createTHead().appendChild(head);
+  const body = table.createTBody();
+  keys.forEach(k => {
+    const tr = document.createElement("tr");
+    const who = document.createElement("td");
+    who.textContent = k.userName || k.userId;
+    if (k.userName) who.title = k.userId;
+    tr.appendChild(who);
+    [formatDateTime(new Date(k.createdAt).toISOString()),
+      k.lastUsedAt ? formatDateTime(new Date(k.lastUsedAt).toISOString()) : "—"]
+      .forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    const actions = document.createElement("td");
+    const rotate = document.createElement("button");
+    rotate.type = "button";
+    rotate.className = "link-btn";
+    rotate.textContent = L("settings.gatewayKeyRotate");
+    rotate.addEventListener("click", () => rotateGatewayKey(k.userId));
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.className = "link-btn link-btn--danger";
+    revoke.textContent = L("settings.gatewayKeyRevoke");
+    revoke.addEventListener("click", () => revokeGatewayKey(k.userId));
+    actions.append(rotate, revoke);
+    tr.appendChild(actions);
+    body.appendChild(tr);
+  });
+  sel.gatewayKeys.appendChild(table);
+}
+
+async function rotateGatewayKey(userId) {
+  try {
+    const issued = await api.rotateGatewayKey(userId);
+    sel.gatewayKeySecret.hidden = false;
+    sel.gatewayKeySecret.textContent = L("settings.gatewayKeyIssued", {
+      user: issued.userName || issued.userId, key: issued.plaintext });
+    await loadGatewayKeys();
+    showToast(L("settings.gatewayKeyRotated"));
+  } catch (e) { showToast(e.message, true); }
+}
+
+async function revokeGatewayKey(userId) {
+  if (!window.confirm(L("settings.gatewayKeyRevokeConfirm"))) return;
+  try {
+    await api.revokeGatewayKey(userId);
+    sel.gatewayKeySecret.hidden = true;
+    await loadGatewayKeys();
+    showToast(L("settings.gatewayKeyRevoked"));
+  } catch (e) { showToast(e.message, true); }
+}
 
 // ---------- the company logo ----------// Applied the moment it's chosen (no Save needed); the sign-in page and the top left both show it.
 Object.assign(api, {
@@ -697,7 +961,8 @@ function fillDocStyleSkills(current) {
 }
 
 // A "?" inside a label must only explain, not tick the checkbox or focus the field it labels.
-document.querySelectorAll('[data-pane="settings"] .tip').forEach(t => t.addEventListener("click", e => e.preventDefault()));
+["settings", "model-settings", "quota-settings", "chat-tasks", "inbox-settings"].forEach(pane =>
+  document.querySelectorAll('[data-pane="' + pane + '"] .tip').forEach(t => t.addEventListener("click", e => e.preventDefault())));
 
 
 // ---------- each plugin's settings (System settings → Tasks) ----------
@@ -706,6 +971,9 @@ Object.assign(api, {
   pluginSettings: () => fetch("/api/v1/admin/plugins/settings").then(kbJson),
   savePluginSettings: (kind, values) => fetch("/api/v1/admin/plugins/" + encodeURIComponent(kind) + "/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
+  }).then(kbJson),
+  setPluginEnabled: (kind, enabled) => fetch("/api/v1/admin/plugins/" + encodeURIComponent(kind) + "/enabled", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
   }).then(kbJson),
 });
 
@@ -722,13 +990,30 @@ async function loadPluginSettings() {
   box.replaceChildren(...list.map(p => {
     const card = document.createElement("section");
     card.className = "settings-card";
+    const head = document.createElement("div");
+    head.className = "settings-card__head";
     const title = document.createElement("h3");
     title.className = "settings-card__title";
     title.textContent = pluginText("plugin.label." + p.kind, p.label);
-    const row = document.createElement("div");
-    row.className = "field-row";
-    p.settings.forEach(s => row.appendChild(pluginSettingField(p.kind, s)));
-    card.append(title, row);
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = p.enabled !== false;
+    check.addEventListener("change", async () => {
+      try {
+        await api.setPluginEnabled(p.kind, check.checked);
+        loadPluginSettings();
+      } catch (e) {
+        check.checked = !check.checked;
+      }
+    });
+    head.append(title, toggleControl(check, ""));
+    card.appendChild(head);
+    if (p.enabled !== false && p.settings.length) {
+      const row = document.createElement("div");
+      row.className = "field-row";
+      p.settings.forEach(s => row.appendChild(pluginSettingField(p.kind, s)));
+      card.appendChild(row);
+    }
     return card;
   }));
 }

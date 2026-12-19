@@ -134,7 +134,12 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         for (KnowledgeHit hit : hits) {
             best.merge(hit.ref(), hit, (a, b) -> a.score() >= b.score() ? a : b);
         }
-        List<KnowledgeHit> merged = best.values().stream()
+        Map<String, List<KnowledgeHit>> bySource = new LinkedHashMap<>();
+        for (KnowledgeHit hit : best.values()) {
+            bySource.computeIfAbsent(sourceKey(hit), k -> new ArrayList<>()).add(hit);
+        }
+        List<KnowledgeHit> merged = bySource.values().stream()
+                .map(KnowledgeSearchService::fold)
                 .sorted(Comparator.comparingDouble(KnowledgeHit::score).reversed())
                 .limit(query.limit())
                 .map(h -> truncate(h, limits.snippetChars()))
@@ -145,15 +150,47 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         return new KnowledgeSearchResult(merged, queried, unavailable);
     }
 
-    /** No base's snippet may be longer than the configured cap; the tail is cut with an ellipsis. */
+    /** Snippets kept per source: the best one, plus one more from the same source. */
+    private static final int SNIPPETS_PER_SOURCE = 2;
+
+    /** One source's hits into one: its best match leads, up to one more snippet of it rides along. */
+    private static KnowledgeHit fold(List<KnowledgeHit> group) {
+        if (group.size() == 1) {
+            return group.get(0);
+        }
+        List<KnowledgeHit> sorted = new ArrayList<>(group);
+        sorted.sort(Comparator.comparingDouble(KnowledgeHit::score).reversed());
+        KnowledgeHit lead = sorted.get(0);
+        List<KnowledgeHit.Segment> more = sorted.stream().skip(1).limit(SNIPPETS_PER_SOURCE - 1)
+                .map(h -> new KnowledgeHit.Segment(h.ref(), h.locator(), h.snippet()))
+                .toList();
+        return lead.withMore(more);
+    }
+
+    /** What makes two hits one source: the base, its type, and the source's own id (else its ref without the part). */
+    private static String sourceKey(KnowledgeHit h) {
+        if (h.sourceId() != null && !h.sourceId().isBlank()) {
+            return h.base() + "|" + h.type() + "|" + h.sourceId();
+        }
+        String ref = h.ref() == null ? "" : h.ref();
+        return h.base() + "|" + h.type() + "|" + ref.replaceAll("#\\d+$", "");
+    }
+
+    /** No snippet (the hit's or a folded one's) may be longer than the configured cap; the tail is cut with an ellipsis. */
     private static KnowledgeHit truncate(KnowledgeHit h, int maxChars) {
         String snippet = h.snippet() == null ? "" : h.snippet();
-        if (snippet.length() <= maxChars) {
+        List<KnowledgeHit.Segment> more = h.more().stream().map(m -> {
+            String t = m.snippet() == null ? "" : m.snippet();
+            return t.length() <= maxChars ? m
+                    : new KnowledgeHit.Segment(m.ref(), m.locator(), t.substring(0, Math.max(0, maxChars - 1)) + "…");
+        }).toList();
+        if (snippet.length() <= maxChars && more.equals(h.more())) {
             return h;
         }
-        String cut = snippet.substring(0, Math.max(0, maxChars - 1)) + "…";
+        String cut = snippet.length() <= maxChars ? snippet
+                : snippet.substring(0, Math.max(0, maxChars - 1)) + "…";
         return new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), h.title(), h.locator(), cut, h.url(),
-                h.updatedAt(), h.score());
+                h.updatedAt(), h.score(), h.sourceId(), more);
     }
 
     /** The Agent's own narrowing wins; otherwise its project's (or the queried project's); empty = no narrowing. */
@@ -177,7 +214,7 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         for (int i = 0; i < hits.size(); i++) {
             KnowledgeHit h = hits.get(i);
             out.add(new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), h.title(), h.locator(),
-                    h.snippet(), h.url(), h.updatedAt(), 1.0 / (60 + i)));
+                    h.snippet(), h.url(), h.updatedAt(), 1.0 / (60 + i), h.sourceId(), h.more()));
         }
         return out;
     }

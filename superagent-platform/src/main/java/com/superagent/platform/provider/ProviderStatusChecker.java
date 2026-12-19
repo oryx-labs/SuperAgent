@@ -49,6 +49,13 @@ public class ProviderStatusChecker {
     });
 
     private final CompanyService companies;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
     private final java.util.Set<String> localCodexReady = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public ProviderStatusChecker(CompanyService companies,
@@ -78,21 +85,22 @@ public class ProviderStatusChecker {
             return;
         }
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLocal), 0, localSeconds, TimeUnit.SECONDS);
-        // Startup order is intentional: choose a verified key (or the local Codex login), re-list models through
-        // that credential, then probe them. "Add all runnable" therefore never needs to trust a prior run's key.
-        scheduler.execute(() -> companies.forEach(() -> {
-            checkCredentials();
-            refreshLatest();
-            refreshInference();
-        }));
+        // No sweep at startup: model and key state is kept in the database; the cadences below refresh it on schedule.
         // The embedded Worker connects after the server is ready. Keep retrying until the login can be checked,
         // then refresh once per company; don't repeat paid model checks every polling interval.
         scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLocalCodexOnce),
                 0, 30, TimeUnit.SECONDS);
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshLatest), latestSeconds, latestSeconds, TimeUnit.SECONDS);
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::refreshInference), inferSeconds, inferSeconds, TimeUnit.SECONDS);
+        // The network and paid checks write shared rows: one node does them (the local probe is each node's own).
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:provider-latest",
+                java.time.Duration.ofSeconds(latestSeconds * 3), () -> companies.forEach(this::refreshLatest)),
+                latestSeconds, latestSeconds, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:provider-inference",
+                java.time.Duration.ofSeconds(inferSeconds * 3), () -> companies.forEach(this::refreshInference)),
+                inferSeconds, inferSeconds, TimeUnit.SECONDS);
         // Every key in the pools, failing ones included: a recovered higher-priority key takes over again.
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::checkCredentials), 60, credentialSeconds, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:provider-credentials",
+                java.time.Duration.ofSeconds(credentialSeconds * 3), () -> companies.forEach(this::checkCredentials)),
+                60, credentialSeconds, TimeUnit.SECONDS);
         log.info("provider checker started (local={}s, latest={}s, infer={}s)", localSeconds, latestSeconds, inferSeconds);
     }
 

@@ -1,6 +1,7 @@
 package com.superagent.cost;
 
-import com.superagent.api.provider.ProviderModelDto;
+import com.superagent.api.apikey.ApiKeyDto;
+import com.superagent.api.provider.ModelPricesDto;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.provider.ProviderService;
@@ -26,21 +27,30 @@ import static org.mockito.Mockito.when;
 class ModelPriceServiceTest {
 
     private final Map<String, String> rows = new HashMap<>();
-    private final List<ProviderModelDto> running = new ArrayList<>();
+    /** The recorded available models: what the enabled API keys list. */
+    private final List<ApiKeyDto.Discovered> available = new ArrayList<>();
     private final ModelPriceService prices;
 
     ModelPriceServiceTest() {
         ProviderService providers = mock(ProviderService.class);
-        when(providers.enabled(anyString())).thenReturn(true);
-        when(providers.storedModels(anyString())).thenReturn(List.of());
-        when(providers.storedModels("claude")).thenReturn(running);
-        when(providers.cliFor(any())).thenReturn(Optional.of("claude"));
+        when(providers.localLogins()).thenReturn(List.of());
+        when(providers.installed(anyString())).thenReturn(true);
+        com.superagent.platform.apikey.ApiKeyService apiKeys = mock(com.superagent.platform.apikey.ApiKeyService.class);
+        when(apiKeys.discover()).thenAnswer(inv -> new ArrayList<>(available));
         SystemSettingStore store = new SystemSettingStore() {
             @Override public Map<String, String> all() { return new HashMap<>(rows); }
             // As the JDBC store does: unset is kept as a blank value, not a missing row.
             @Override public void put(String key, String value) { rows.put(key, value == null ? "" : value); }
         };
         prices = new ModelPriceService(null, providers, store, "http://unused", 600);
+        prices.setApiKeys(apiKeys);
+    }
+
+    /** The keys list these models (each on the key named "key"). */
+    private void keysList(String... ids) {
+        for (String id : ids) {
+            available.add(new ApiKeyDto.Discovered(id, "claude", "openai", "ok", "key", null));
+        }
     }
 
     @BeforeEach
@@ -55,9 +65,7 @@ class ModelPriceServiceTest {
 
     @Test
     void listsWhatCanRunCheapestFirstWithTheAdminsPricesAndTaskSwitch() throws Exception {
-        for (String id : List.of("strong", "mid", "fast", "unpriced")) {
-            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
-        }
+        keysList("strong", "mid", "fast", "unpriced");
         prices.useCatalog(ModelCatalog.parse(new ByteArrayInputStream("""
                 {"openai":{"models":{
                   "strong":{"cost":{"input":10,"output":50,"cache_read":1},"release_date":"2026-09-04"},
@@ -84,9 +92,7 @@ class ModelPriceServiceTest {
 
     @Test
     void peopleUseOnlyTheModelsOnTheCompanysListAndSwitchedOn() {
-        for (String id : List.of("a", "b", "c")) {
-            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
-        }
+        keysList("a", "b", "c");
         // Never set up: everything that can run is offered, as before; opening the list writes that down.
         assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactlyInAnyOrder("a", "b", "c");
         assertThat(prices.overview().models()).extracting(m -> m.id()).containsExactlyInAnyOrder("a", "b", "c");
@@ -102,8 +108,8 @@ class ModelPriceServiceTest {
         assertThat(prices.candidates()).filteredOn(c -> c.id().equals("c")).singleElement()
                 .satisfies(c -> assertThat(c.tier()).isEqualTo("advanced"));
 
-        // A listed model that can't run any more stays on the list, marked so, and isn't used.
-        running.removeIf(m -> m.id().equals("a"));
+        // A listed model that is no longer available stays on the list, marked so, and isn't used.
+        available.removeIf(m -> m.id().equals("a"));
         assertThat(prices.overview().models()).filteredOn(m -> m.id().equals("a")).singleElement()
                 .satisfies(m -> assertThat(m.available()).isFalse());
         assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("c");
@@ -112,59 +118,49 @@ class ModelPriceServiceTest {
     }
 
     @Test
-    void aDisabledCliDoesNotOfferItsModelsUnlessAnotherEnabledCliAlsoListsThem() {
-        ProviderService providers = mock(ProviderService.class);
-        when(providers.enabled(anyString())).thenReturn(false);
-        when(providers.enabled("claude")).thenReturn(true);
-        ProviderModelDto shared = new ProviderModelDto("shared", "shared", List.of(), null, "none", null, true)
-                .withInference("ok", null, null);
-        when(providers.storedModels(anyString())).thenReturn(List.of());
-        when(providers.storedModels("claude")).thenReturn(List.of(shared));
-        when(providers.cliFor("shared")).thenReturn(Optional.of("claude"));
-        ModelPriceService onlyClaude = new ModelPriceService(null, providers, new SystemSettingStore() {
-            @Override public Map<String, String> all() { return Map.of(); }
-            @Override public void put(String key, String value) { }
-        }, "http://unused", 600);
-        assertThat(onlyClaude.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("shared");
-        assertThat(onlyClaude.chatModels()).containsExactly("shared");
-        when(providers.enabled("claude")).thenReturn(false);
-        assertThat(onlyClaude.candidates()).isEmpty();
-        assertThat(onlyClaude.chatModels()).isEmpty();
+    void aKeyChangeOnlyChangesAvailabilityAndNeverDropsTheEnabledList() {
+        keysList("shared", "only-one");
+        prices.addModel("shared", null);
+        prices.addModel("only-one", null);
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id)
+                .containsExactlyInAnyOrder("shared", "only-one");
+
+        // The key that listed only-one is removed: it stays on the enabled list, shown unavailable, and is not used.
+        available.removeIf(m -> m.id().equals("only-one"));
+        assertThat(prices.overview().models()).extracting(ModelPricesDto.Model::id).contains("only-one");
+        assertThat(prices.overview().models()).filteredOn(m -> m.id().equals("only-one")).singleElement()
+                .satisfies(m -> {
+                    assertThat(m.available()).isFalse();
+                    assertThat(m.enabled()).isTrue();
+                });
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id).containsExactly("shared");
+        assertThat(prices.overview().addable()).isEmpty();
+
+        // A key lists it again: it is available again without anyone touching the list.
+        keysList("only-one");
+        assertThat(prices.overview().models()).filteredOn(m -> m.id().equals("only-one")).singleElement()
+                .satisfies(m -> assertThat(m.available()).isTrue());
+        assertThat(prices.candidates()).extracting(ModelPriceService.Candidate::id)
+                .containsExactlyInAnyOrder("shared", "only-one");
     }
 
     @Test
-    void anExplicitKeyDiscoveryReplacesRatherThanMergesOldCliModels() {
-        running.add(new ProviderModelDto("old-key-model", "old", List.of(), null, "none", null, true)
-                .withInference("ok", null, null));
+    void modelsComeFromTheKeysAvailableListWithTheirKeyNames() {
+        available.add(new ApiKeyDto.Discovered("shared", "codex", "openai", "ok", "first", null));
+        available.add(new ApiKeyDto.Discovered("shared", "codex", "openai", "ok", "second", null));
+        prices.addModel("shared", null);
 
-        prices.setDiscovered(Map.of("current-key-model", "codex"), Map.of("current-key-model", List.of("current")));
-
-        assertThat(prices.overview().models()).extracting(com.superagent.api.provider.ModelPricesDto.Model::id)
-                .containsExactly("current-key-model");
-    }
-
-    @Test
-    void removingAKeyKeepsSharedModelsAndRemovesOnlyTheLastSource() {
-        var apiKeys = mock(com.superagent.platform.apikey.ApiKeyService.class);
-        prices.setApiKeys(apiKeys);
-        var shared = new com.superagent.api.apikey.ApiKeyDto.Discovered("shared", "codex", "openai", "ok", "second", null);
-        when(apiKeys.discover()).thenReturn(List.of(shared));
-        prices.setDiscovered(Map.of("shared", "codex", "exclusive", "codex"), Map.of());
-        prices.overview();
-        prices.setTier("exclusive", "advanced");
-        prices.onKeyModelsChanged(new com.superagent.platform.apikey.ApiKeyService.ModelsChanged(java.util.Set.of("shared", "exclusive")));
-        assertThat(prices.overview().models()).extracting(m -> m.id()).contains("shared").doesNotContain("exclusive");
-        assertThat(rows.get("cost.tier.exclusive")).isEqualTo("advanced");
-        when(apiKeys.discover()).thenReturn(List.of());
-        prices.onKeyModelsChanged(new com.superagent.platform.apikey.ApiKeyService.ModelsChanged(java.util.Set.of("shared")));
-        assertThat(prices.overview().models()).extracting(m -> m.id()).doesNotContain("shared");
+        assertThat(prices.overview().models()).singleElement().satisfies(m -> {
+            assertThat(m.id()).isEqualTo("shared");
+            assertThat(m.available()).isTrue();
+            assertThat(m.keys()).containsExactly("first", "second");
+            assertThat(m.cli()).isEqualTo("codex");
+        });
     }
 
     @Test
     void conversationsLeaveABrokenDefaultForTheBackupThenTheStrongestAndComeBack() throws Exception {
-        for (String id : List.of("strong", "mid", "fast")) {
-            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
-        }
+        keysList("strong", "mid", "fast");
         prices.useCatalog(ModelCatalog.parse(new ByteArrayInputStream("""
                 {"openai":{"models":{"strong":{"cost":{"input":10,"output":50}},"mid":{"cost":{"input":1,"output":5}},
                   "fast":{"cost":{"input":0.1,"output":0.5}}}}}
@@ -205,9 +201,7 @@ class ModelPriceServiceTest {
 
     @Test
     void anAdminCanPickTheRecommendedModelInATier() throws Exception {
-        for (String id : List.of("cheap", "dear")) {
-            running.add(new ProviderModelDto(id, id, List.of(), null, "none", null, true).withInference("ok", null, null));
-        }
+        keysList("cheap", "dear");
         prices.useCatalog(ModelCatalog.parse(new ByteArrayInputStream("""
                 {"openai":{"models":{"cheap":{"cost":{"input":1,"output":2}},"dear":{"cost":{"input":10,"output":20}}}}}
                 """.getBytes(StandardCharsets.UTF_8))));

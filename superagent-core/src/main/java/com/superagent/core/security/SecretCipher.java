@@ -205,6 +205,9 @@ public class SecretCipher {
             random.nextBytes(fresh);
             Files.createDirectories(file.toAbsolutePath().getParent());
             Files.writeString(file, Base64.getEncoder().encodeToString(fresh));
+            org.slf4j.LoggerFactory.getLogger(SecretCipher.class).warn("Created a new master key at {}. Back it up: "
+                    + "losing it makes stored secrets unreadable, and every node sharing the database must use the same key.",
+                    file.toAbsolutePath());
             try {
                 Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
             } catch (UnsupportedOperationException ignored) {

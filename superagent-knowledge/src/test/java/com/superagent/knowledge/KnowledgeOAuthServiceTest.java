@@ -1,5 +1,6 @@
 package com.superagent.knowledge;
 
+import com.superagent.core.auth.OAuthStateStore;
 import com.superagent.core.knowledge.KnowledgeAuthMode;
 import com.superagent.core.knowledge.KnowledgeBase;
 import com.superagent.core.knowledge.KnowledgeBaseAuth;
@@ -17,6 +18,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -107,6 +110,51 @@ class KnowledgeOAuthServiceTest {
         assertThat(KnowledgeOAuthService.parseTokens("{\"access_token\":\"a\"}", NOW).expiresAt()).isNull();
         assertThatThrownBy(() -> KnowledgeOAuthService.parseTokens("{\"error\":\"invalid_grant\"}", NOW))
                 .isInstanceOf(KnowledgeOAuthService.TokenRefusedException.class);
+    }
+
+    /** The handshake is saved in the shared state store, so the callback can land on another router. */
+    @Test
+    void aSignInStartedOnOneRouterIsFinishedOnAnother() {
+        InMemoryStates states = new InMemoryStates();
+        KnowledgeOAuthService first = new KnowledgeOAuthService(store, cipher) {
+            @Override
+            Tokens requestTokens(KnowledgeOAuthApp app, Map<String, String> grant) {
+                return new KnowledgeOAuthService.Tokens("access-1", "refresh-1", Instant.now().plusSeconds(3600));
+            }
+        };
+        KnowledgeOAuthService second = new KnowledgeOAuthService(store, cipher) {
+            @Override
+            Tokens requestTokens(KnowledgeOAuthApp app, Map<String, String> grant) {
+                return new KnowledgeOAuthService.Tokens("access-1", "refresh-1", Instant.now().plusSeconds(3600));
+            }
+        };
+        first.setStates(states);
+        second.setStates(states);
+        TenantContext.run(COMPANY, () -> {
+            Map<String, String> q = query(first.authorizeUrl("kb", "ada", "https://sa.example.com"));
+            assertThat(states.saved).containsKey(q.get("state"));
+            assertThat(states.saved.get(q.get("state")).kind()).isEqualTo("knowledge");
+            assertThat(second.callback("code-1", q.get("state"), "ada")).isEqualTo("kb");
+            assertThat(states.saved).isEmpty();
+        });
+    }
+
+    private static final class InMemoryStates implements OAuthStateStore {
+        final Map<String, State> saved = new ConcurrentHashMap<>();
+
+        @Override public void save(State s) { saved.put(s.state(), s); }
+
+        @Override
+        public Optional<State> take(String kind, String state, Instant now) {
+            State s = saved.get(state);
+            if (s == null || !s.kind().equals(kind) || !s.expiresAt().isAfter(now)) {
+                return Optional.empty();
+            }
+            saved.remove(state);
+            return Optional.of(s);
+        }
+
+        @Override public void prune(Instant now) { saved.values().removeIf(s -> !s.expiresAt().isAfter(now)); }
     }
 
     private static Map<String, String> query(String url) {

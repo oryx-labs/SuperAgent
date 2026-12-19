@@ -1,6 +1,8 @@
 package com.superagent.knowledge;
 
 import com.superagent.core.settings.SystemSettingStore;
+import com.superagent.core.tenant.Company;
+import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,11 +33,20 @@ public class KnowledgeRetrievalStats {
     static final int KEEP_DAYS = 90;
 
     private final SystemSettingStore store;
+    private final CompanyStore companies;
     /** company|day → [searches, found, hits] */
     private final Map<String, long[]> buffer = new ConcurrentHashMap<>();
 
-    public KnowledgeRetrievalStats(SystemSettingStore store) {
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
+    public KnowledgeRetrievalStats(SystemSettingStore store, CompanyStore companies) {
         this.store = store;
+        this.companies = companies;
     }
 
     /** One search and what it returned. */
@@ -88,7 +99,7 @@ public class KnowledgeRetrievalStats {
                 }
             }
         }
-        prune();
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:knowledge-retrieval-prune", this::pruneAll);
     }
 
     /** One day's searches, how many found anything, their hit rate and the hits returned. */
@@ -118,18 +129,24 @@ public class KnowledgeRetrievalStats {
         return out.size() > keep ? out.subList(0, keep) : out;
     }
 
-    private void prune() {
-        // Rows older than the window are dropped; each write touches only this company's settings.
-        try {
-            String today = LocalDate.now(ZoneOffset.UTC).toString();
-            String cutoff = LocalDate.now(ZoneOffset.UTC).minusDays(KEEP_DAYS).toString();
-            store.all().keySet().stream().filter(k -> k.startsWith(PREFIX))
-                    .map(k -> k.substring(PREFIX.length()))
-                    .filter(d -> d.compareTo(cutoff) < 0 && d.compareTo(today) <= 0)
-                    .forEach(d -> store.put(PREFIX + d, null));
-        } catch (RuntimeException e) {
-            log.warn("could not prune knowledge retrieval rows: {}", e.getMessage());
+    /** Drops rows older than the window, company by company: settings need a company context to be read or cleared. */
+    private void pruneAll() {
+        for (Company company : companies.list()) {
+            try {
+                TenantContext.run(company.id(), this::prune);
+            } catch (RuntimeException e) {
+                log.warn("company {}: could not prune knowledge retrieval rows: {}", company.id(), e.getMessage());
+            }
         }
+    }
+
+    private void prune() {
+        String today = LocalDate.now(ZoneOffset.UTC).toString();
+        String cutoff = LocalDate.now(ZoneOffset.UTC).minusDays(KEEP_DAYS).toString();
+        store.all().keySet().stream().filter(k -> k.startsWith(PREFIX))
+                .map(k -> k.substring(PREFIX.length()))
+                .filter(d -> d.compareTo(cutoff) < 0 && d.compareTo(today) <= 0)
+                .forEach(d -> store.put(PREFIX + d, null));
     }
 
     private static long[] parse(String value) {

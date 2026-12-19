@@ -63,8 +63,10 @@ public class KnowledgeMcpTools implements McpToolProvider {
     public List<ObjectNode> tools() {
         return List.of(McpTools.tool(SEARCH,
                 "Search the company's knowledge bases: built-in files and memories, plus connected MCP / adapter bases. "
-                        + "Returns snippets with their source. Use it when the user mentions earlier work or materials, "
-                        + "or before starting a task.",
+                        + "Returns snippets with their source. A built-in file hit carries its file id (sourceId, also "
+                        + "in ref as file:<id>#<chunk>): read the whole file with file_read or pull it into the "
+                        + "workspace with file_pull. Use it when the user mentions earlier work or materials, or "
+                        + "before starting a task.",
                 McpTools.props(
                         McpTools.req("query", "string", "What to look for"),
                         McpTools.opt("bases", "string", "Comma-separated knowledge base ids; empty for every enabled base"),
@@ -100,6 +102,7 @@ public class KnowledgeMcpTools implements McpToolProvider {
         if (r.hits().isEmpty()) {
             sb.append("没有找到相关资料。");
         } else {
+            boolean file = false;
             for (KnowledgeHit h : r.hits()) {
                 sb.append("- [").append(h.baseName()).append(" · ").append(h.type()).append("] ")
                         .append(h.title() == null ? "(无标题)" : h.title());
@@ -107,6 +110,19 @@ public class KnowledgeMcpTools implements McpToolProvider {
                     sb.append("（").append(h.locator()).append("）");
                 }
                 sb.append(" · ").append(h.ref()).append('\n').append("  ").append(h.snippet()).append('\n');
+                for (KnowledgeHit.Segment m : h.more()) {
+                    sb.append("  · ");
+                    if (m.locator() != null && !m.locator().isBlank()) {
+                        sb.append(m.locator()).append("：");
+                    }
+                    sb.append(m.snippet()).append('\n');
+                }
+                if ("file".equals(h.type()) && h.sourceId() != null && !h.sourceId().isBlank()) {
+                    file = true;
+                }
+            }
+            if (file) {
+                sb.append("\n（内置文件命中的文件 id 在 ref 里 file: 之后；可用 file_read 读全文，或用 file_pull 取到工作区。）");
             }
         }
         if (!r.unavailable().isEmpty()) {

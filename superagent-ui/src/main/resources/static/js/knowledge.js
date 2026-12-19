@@ -39,6 +39,11 @@ Object.assign(api, {
   kbaEmbeddingSave: body => fetch("/api/v1/knowledge/embedding", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
+  kbaVision: () => fetch("/api/v1/knowledge/vision").then(kbJson),
+  kbaVisionSave: body => fetch("/api/v1/knowledge/vision", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  kbaReindex: () => fetch("/api/v1/knowledge/reindex", { method: "POST" }).then(kbJson),
 });
 
 const knPane = document.querySelector('[data-pane="knowledge"]');
@@ -197,9 +202,9 @@ function knGroups(hits) {
   return [...groups.values()];
 }
 
-/** A file hit from the built-in base: "file:<id>#<chunk>". */
-const knFileId = h => (h.base === "builtin" && h.type === "file" && /^file:/.test(h.ref || ""))
-  ? h.ref.slice(5).replace(/#\d+$/, "") : null;
+/** A file hit from the built-in base: its sourceId, or the id in "file:<id>#<chunk>". */
+const knFileId = h => (h.base === "builtin" && h.type === "file")
+  ? (h.sourceId || (/^file:/.test(h.ref || "") ? h.ref.slice(5).replace(/#\d+$/, "") : null)) : null;
 
 function knResult(group, q) {
   const h = group.lead;
@@ -230,6 +235,26 @@ function knResult(group, q) {
   snippet.className = "kn-hit__snippet";
   snippet.append(...knHighlight(h.snippet || "", q));
   li.append(head, snippet);
+  (h.more || []).forEach(seg => {
+    const p = document.createElement("p");
+    p.className = "kn-hit__snippet";
+    if (seg.locator) {
+      const loc = document.createElement("span");
+      loc.className = "kn-hit__meta";
+      loc.textContent = seg.locator + " · ";
+      p.appendChild(loc);
+    }
+    p.append(...knHighlight(seg.snippet || "", q));
+    li.appendChild(p);
+  });
+  if (fileId && h.base === "builtin") {
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "kn-link kn-hit__open";
+    openBtn.textContent = L("kn.openFile");
+    openBtn.addEventListener("click", () => openFile(fileId));
+    li.appendChild(openBtn);
+  }
   if (group.more.length) {
     const more = document.createElement("p");
     more.className = "kn-hit__more";
@@ -294,10 +319,10 @@ knEl.uploadInput.addEventListener("change", async () => {
   const picked = [...knEl.uploadInput.files];
   knEl.uploadInput.value = "";
   if (!picked.length) return;
-  const failed = picked.filter(f => f.size > FW_MAX_BYTES).map(f => L("fw.tooBig", { name: f.name }));
+  const failed = picked.filter(f => f.size > uploadMaxBytes()).map(f => L("fw.tooBig", { name: f.name, mb: maxUploadMb }));
   let done = 0;
   knEl.upload.disabled = true;
-  for (const f of picked.filter(x => x.size <= FW_MAX_BYTES)) {
+  for (const f of picked.filter(x => x.size <= uploadMaxBytes())) {
     knEl.upload.textContent = L("fw.uploading", { n: done + 1, total: picked.length });
     try { await api.uploadFileTo(f, null); done++; } catch (e) { failed.push(f.name + "：" + e.message); }
   }
@@ -407,6 +432,7 @@ knEl.keyForm.addEventListener("submit", async e => {
 // ---------- knowledge bases (admin) ----------
 
 const kbaEl = {
+  tabs: document.getElementById("kbaTabs"),
   rows: document.getElementById("kbaRows"),
   add: document.getElementById("kbaAdd"),
   modal: document.getElementById("kbaModal"),
@@ -430,13 +456,17 @@ const kbaEl = {
   clientId: document.getElementById("kbaClientId"),
   clientSecret: document.getElementById("kbaClientSecret"),
   scopes: document.getElementById("kbaScopes"),
-  embUrl: document.getElementById("kbaEmbUrl"),
   embModel: document.getElementById("kbaEmbModel"),
-  embDim: document.getElementById("kbaEmbDim"),
-  embKey: document.getElementById("kbaEmbKey"),
   embStatus: document.getElementById("kbaEmbStatus"),
+  covStatus: document.getElementById("kbaCovStatus"),
   textIndex: document.getElementById("kbaTextIndex"),
   embSave: document.getElementById("kbaEmbSave"),
+  rebuild: document.getElementById("kbaRebuild"),
+  visUrl: document.getElementById("kbaVisUrl"),
+  visModel: document.getElementById("kbaVisModel"),
+  visKey: document.getElementById("kbaVisKey"),
+  visStatus: document.getElementById("kbaVisStatus"),
+  visSave: document.getElementById("kbaVisSave"),
   retrievalBox: document.getElementById("kbaRetrievalBox"),
   limVector: document.getElementById("kbaLimVector"),
   limMaxHits: document.getElementById("kbaLimMaxHits"),
@@ -450,6 +480,20 @@ const kbaEl = {
   syncRun: document.getElementById("kbaSyncRun"),
 };
 let kbaAdapterList = []; // KnowledgeAdapterDto, loaded with the list
+
+function kbaShowTab(tab) {
+  kbaEl.tabs.querySelectorAll("[data-kba-tab]").forEach(b => {
+    const on = b.dataset.kbaTab === tab;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  kbaPane.querySelectorAll("[data-kba-panel]").forEach(p => { p.hidden = p.dataset.kbaPanel !== tab; });
+}
+kbaEl.tabs.addEventListener("click", e => {
+  const b = e.target.closest("[data-kba-tab]");
+  if (b) kbaShowTab(b.dataset.kbaTab);
+});
+
 /** The form follows the choice: an adapter picker, an address only when needed, no way in for connector adapters. */
 function kbaSyncForm() {
   const isAdapter = kbaEl.kind.value === "adapter";
@@ -472,6 +516,7 @@ async function loadKnowledgeBases() {
   try {
     [kbaList, kbaAdapterList] = await Promise.all([api.kbaList(), api.kbaAdapters()]);
     renderEmbedding(await api.kbaEmbedding());
+    renderVision(await api.kbaVision());
   } catch (e) { showToast(e.message, true); return; }
   renderKnowledgeBases();
   loadRetrieval();
@@ -625,27 +670,62 @@ async function loadRetrieval() {
   kbaEl.retrievalBox.replaceChildren(table);
 }
 
-/** The company's embedding model (never the key) and whether the text index is really indexed. */
+/** The company's embedding model and whether the text index is really indexed. */
 function renderEmbedding(e) {
-  kbaEl.embUrl.value = e.url || "";
-  kbaEl.embModel.value = e.model || "";
-  kbaEl.embDim.value = e.dim || "";
+  const models = e.models || [];
+  const defLabel = e.defaultModel
+    ? L("kb2.embDefaultOpt", { model: e.defaultModel })
+    : L("kb2.embDefault");
+  const opts = [new Option(defLabel, "")];
+  models.forEach(m => opts.push(new Option(m, m)));
+  if (e.chosen && !models.includes(e.chosen)) opts.push(new Option(e.chosen, e.chosen));
+  kbaEl.embModel.replaceChildren(...opts);
+  kbaEl.embModel.value = e.chosen || "";
   kbaEl.embStatus.textContent = e.configured
-    ? L("kb2.embOn", { model: e.model, dim: e.dim })
+    ? L("kb2.embOn", { model: e.model })
     : L("kb2.embOff");
   kbaEl.textIndex.textContent = e.textIndexed ? L("kb2.embTextIndexed") : L("kb2.embTextLike");
+  kbaEl.covStatus.textContent = e.chunks > 0
+    ? (e.configured ? L("kb2.embCoverage", { embedded: e.embedded, total: e.chunks })
+      : L("kb2.embChunks", { total: e.chunks }))
+    : "";
 }
+
+/** The company's vision model for images and scanned PDFs (never the key). */
+function renderVision(v) {
+  kbaEl.visUrl.value = v.url || "";
+  kbaEl.visModel.value = v.model || "";
+  kbaEl.visStatus.textContent = v.configured ? L("kb2.visOn", { model: v.model }) : L("kb2.visOff");
+}
+
+kbaEl.visSave.addEventListener("click", async () => {
+  kbaEl.visSave.disabled = true;
+  try {
+    renderVision(await api.kbaVisionSave({
+      url: kbaEl.visUrl.value.trim(),
+      model: kbaEl.visModel.value.trim(),
+      key: kbaEl.visKey.value,
+    }));
+    kbaEl.visKey.value = "";
+    showToast(L("common.saved"));
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.visSave.disabled = false; }
+});
+
+kbaEl.rebuild.addEventListener("click", async () => {
+  kbaEl.rebuild.disabled = true;
+  try {
+    const r = await api.kbaReindex();
+    showToast(L("kb2.rebuildDone", { reindexed: r.reindexed, removed: r.removed }));
+    renderEmbedding(await api.kbaEmbedding());
+  } catch (e) { showToast(e.message, true); }
+  finally { kbaEl.rebuild.disabled = false; }
+});
 
 kbaEl.embSave.addEventListener("click", async () => {
   kbaEl.embSave.disabled = true;
   try {
-    renderEmbedding(await api.kbaEmbeddingSave({
-      url: kbaEl.embUrl.value.trim(),
-      model: kbaEl.embModel.value.trim(),
-      dim: kbaEl.embDim.value ? Number(kbaEl.embDim.value) : null,
-      key: kbaEl.embKey.value,
-    }));
-    kbaEl.embKey.value = "";
+    renderEmbedding(await api.kbaEmbeddingSave({ model: kbaEl.embModel.value }));
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }
   finally { kbaEl.embSave.disabled = false; }
@@ -691,7 +771,7 @@ function renderKnowledgeBases() {
       try { await api.kbaUpdate(b.id, { enabled: toggle.checked }); await loadKnowledgeBases(); }
       catch (e) { toggle.checked = !toggle.checked; showToast(e.message, true); }
     });
-    enabled.appendChild(toggle);
+    enabled.appendChild(toggleControl(toggle, ""));
     const actions = document.createElement("td");
     actions.className = "ctable__actions";
     if (!b.builtin) {

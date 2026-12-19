@@ -38,6 +38,19 @@ public class SettingsService {
     private final SystemSettingStore store;
     private final ProviderService providerService;
 
+    // Deploy-wide defaults for these company settings; a value the company saved always wins.
+    @org.springframework.beans.factory.annotation.Value("${superagent.quota.default-user-monthly-usd:500}")
+    private double defaultUserMonthlyQuota = DEFAULT_USER_MONTHLY_QUOTA;
+    @org.springframework.beans.factory.annotation.Value("${superagent.usage.default-display-currency:USD}")
+    private String defaultDisplayCurrency = USD;
+    @org.springframework.beans.factory.annotation.Value("${superagent.usage.default-cny-rate:7.2}")
+    private java.math.BigDecimal defaultCnyRate = DEFAULT_CNY_RATE;
+    @org.springframework.beans.factory.annotation.Value("${superagent.inbox.cluster-retention-days:180}")
+    private int defaultClusterRetentionDays = com.superagent.core.inbox.InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS;
+    @org.springframework.beans.factory.annotation.Value("${superagent.inbox.notification-retention-days:90}")
+    private int defaultNotificationRetentionDays =
+            com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS;
+
     public SettingsService(SystemSettingStore store, ProviderService providerService) {
         this.store = store;
         this.providerService = providerService;
@@ -78,7 +91,7 @@ public class SettingsService {
                 "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS),
                 trimToNull(all.get(CODEBUDDY_INTERNET_ENV)) == null ? "internal" : all.get(CODEBUDDY_INTERNET_ENV).strip(),
                 !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
-                number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA),
+                number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, userMonthlyDefault()),
                 currency(all), cnyRate(all), positive(all.get(QODER_CREDIT_CNY)));
     }
 
@@ -113,18 +126,33 @@ public class SettingsService {
         return value.signum() == 0 ? null : value.setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
-    private static String currency(Map<String, String> all) {
-        return CNY.equals(trimToNull(all.get(DISPLAY_CURRENCY))) ? CNY : USD;
+    private String currency(Map<String, String> all) {
+        String saved = trimToNull(all.get(DISPLAY_CURRENCY));
+        if (saved != null) {
+            return CNY.equals(saved) ? CNY : USD;
+        }
+        return CNY.equalsIgnoreCase(defaultDisplayCurrency == null ? "" : defaultDisplayCurrency.strip()) ? CNY : USD;
     }
 
-    private static java.math.BigDecimal cnyRate(Map<String, String> all) {
+    private java.math.BigDecimal cnyRate(Map<String, String> all) {
         try {
             String v = trimToNull(all.get(CNY_RATE));
             java.math.BigDecimal rate = v == null ? null : new java.math.BigDecimal(v);
-            return rate == null || rate.signum() <= 0 ? DEFAULT_CNY_RATE : rate;
-        } catch (NumberFormatException e) {
-            return DEFAULT_CNY_RATE;
+            if (rate != null && rate.signum() > 0) {
+                return rate;
+            }
+        } catch (NumberFormatException ignored) {
+            // unreadable saved value: use the deploy default
         }
+        java.math.BigDecimal fallback = defaultCnyRate;
+        return fallback == null || fallback.signum() <= 0 || fallback.compareTo(new java.math.BigDecimal("1000")) > 0
+                ? DEFAULT_CNY_RATE : fallback;
+    }
+
+    /** The deploy default for each person's monthly quota, kept inside the range an admin may save. */
+    private double userMonthlyDefault() {
+        double v = defaultUserMonthlyQuota;
+        return Double.isFinite(v) && v >= 0 && v <= 1_000_000 ? v : DEFAULT_USER_MONTHLY_QUOTA;
     }
 
     private static String requireCurrency(String value) {
@@ -275,7 +303,7 @@ public class SettingsService {
     /** One chat reply stops after this many tool calls (0 = no limit). */
     /** Each person's monthly limit in USD unless set apart for them; 0 = no limit. */
     public double userMonthlyQuotaUsd() {
-        return decimal(store.all(), USER_MONTHLY_QUOTA, DEFAULT_USER_MONTHLY_QUOTA);
+        return decimal(store.all(), USER_MONTHLY_QUOTA, userMonthlyDefault());
     }
 
     /** The inbox's quiet window and daily digest time, as the administrator set them (defaults when unset). */
@@ -294,9 +322,9 @@ public class SettingsService {
                 com.superagent.core.inbox.InboxSettings.autoTaskKeywords(all),
                 com.superagent.core.inbox.InboxSettings.autoTaskMax(all),
                 com.superagent.core.inbox.InboxSettings.clusterRetentionDays(all,
-                        com.superagent.core.inbox.InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS),
+                        Math.max(0, defaultClusterRetentionDays)),
                 com.superagent.core.inbox.InboxSettings.notificationRetentionDays(all,
-                        com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS),
+                        Math.max(0, defaultNotificationRetentionDays)),
                 csvList(all, com.superagent.core.inbox.InboxSettings.IMPORTANT_PEOPLE),
                 csvList(all, com.superagent.core.inbox.InboxSettings.URGENT_WORDS),
                 trimToNull(all.get(com.superagent.core.inbox.InboxSettings.DND_START)),

@@ -79,6 +79,10 @@ class FileServiceTest {
             fileIds.stream().filter(refs::containsKey).forEach(id -> out.put(id, new ArrayList<>(refs.get(id))));
             return out;
         }
+        @Override public List<WorkFile> listAll() {
+            return rows.values().stream().filter(f -> !f.deleted())
+                    .sorted(Comparator.comparing(WorkFile::updatedAt).reversed()).toList();
+        }
     }
 
     @TempDir
@@ -195,6 +199,52 @@ class FileServiceTest {
         assertThat(svc.list("bob", null)).extracting(WorkFileDto::id).containsExactly(adas.id());
     }
 
+    @Test
+    void fileAccessAnswersWhoMayReadAndWhoMayManage() {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        WorkFile bobs = svc.writeText(chat("bob", "dev", "m1"), "讲义.md", "内容", null);
+        WorkFile adas = svc.writeText(chat("ada", "dev", "m2"), "提纲.md", "提纲", null);
+
+        // ada owns agent "dev", bob is its member, carl is an outsider.
+        assertThat(svc.canRead(bobs.id(), "bob")).isTrue();
+        assertThat(svc.canRead(bobs.id(), "ada")).isTrue();
+        assertThat(svc.canRead(bobs.id(), "carl")).isFalse();
+        assertThat(svc.canRead(bobs.id(), null)).isFalse();
+        assertThat(svc.canManage(bobs.id(), "bob")).as("the instruction's giver").isTrue();
+        assertThat(svc.canManage(bobs.id(), "ada")).as("the agent's owner").isTrue();
+        assertThat(svc.canManage(bobs.id(), "carl")).isFalse();
+        assertThat(svc.canManage(adas.id(), "bob")).as("a member who did not give the instruction").isFalse();
+
+        svc.delete(bobs.id(), "bob");
+        assertThat(svc.canRead(bobs.id(), "bob")).isFalse();
+        assertThat(svc.canManage(bobs.id(), "bob")).isFalse();
+    }
+
+    @Test
+    void anotherModulesTextIsUsedWhenTheDocumentReaderCannotReadTheFile() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+        List<String> asked = new ArrayList<>();
+        svc.setExtraText(List.of((file, content) -> {
+            asked.add(file.name());
+            return "会议.m4a".equals(file.name()) ? Optional.of("会议纪要") : Optional.empty();
+        }));
+
+        WorkFile md = svc.writeText(chat("bob", "dev", "m0"), "说明.md", "正文", null);
+        WorkFile audio = svc.writeText(chat("bob", "dev", "m1"), "会议.m4a", "abc", null);
+        WorkFile bin = svc.writeText(chat("bob", "dev", "m2"), "数据.bin", "abc", null);
+
+        assertThat(asked).as("a Markdown file is read by the document reader, not asked of extra sources")
+                .containsExactly("会议.m4a", "数据.bin");
+        assertThat(svc.get(audio.id(), "ada").knowledgeStatus()).isEqualTo("indexed");
+        assertThat(svc.get(bin.id(), "ada").knowledgeStatus()).isEqualTo("name_only");
+        assertThat(index.changes).containsExactly(md.id() + "|说明.md|content", audio.id() + "|会议.m4a|content",
+                bin.id() + "|数据.bin|name");
+    }
+
     /** v0.4 §3: what a task's runs fetch or read is recorded on the control plane, per company, for its materials check. */
     @Test
     void aTaskRunsFetchesAreRecordedPerCompany() throws Exception {
@@ -289,6 +339,15 @@ class FileServiceTest {
         java.io.InputStream big = new java.io.ByteArrayInputStream(new byte[1024 * 1024 + 1]); // the limit here: 1 MB
         assertThatThrownBy(() -> svc.saveStream(chat("bob", "dev", "m1"), "大.bin", big, null, null))
                 .hasMessageContaining("MB 上限");
+    }
+
+    @Test
+    void anUploadOverTheConfiguredFileLimitIsRefused() {
+        FileService svc = service(new InMemoryFiles()); // service(): max-mb = 1
+        byte[] big = new byte[1024 * 1024 + 1];
+        assertThatThrownBy(() -> svc.upload("bob", "dev", null, "大.bin", new java.io.ByteArrayInputStream(big)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("单个文件不能超过 1 MB");
     }
 
     @Test
@@ -541,6 +600,151 @@ class FileServiceTest {
         assertThatThrownBy(() -> svc.read(f.id(), "ada", 4)).isInstanceOf(IllegalArgumentException.class); // too big here
         assertThatThrownBy(() -> svc.read(f.id(), "carl", 1024))
                 .isInstanceOf(com.superagent.core.error.NotFoundException.class); // can't see it, can't read it
+    }
+
+    /** Records what a file's indexing did: the states it kept, the sources it holds, the failures reported. */
+    static final class RecordedIndex implements com.superagent.core.knowledge.KnowledgeIndex {
+        final Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = new LinkedHashMap<>();
+        final Set<String> indexed = new LinkedHashSet<>();
+        final List<String> changes = new ArrayList<>();
+        final List<String> failures = new ArrayList<>();
+        boolean failOnChange;
+
+        @Override public void changed(String type, String id, String title, String text, String owner, String agentId,
+                                      String projectId, Instant at) {
+            changed(type, id, title, text, owner, agentId, projectId, at, true);
+        }
+
+        @Override public void changed(String type, String id, String title, String text, String owner, String agentId,
+                                      String projectId, Instant at, boolean fromContent) {
+            if (failOnChange) {
+                throw new IllegalStateException("index down");
+            }
+            changes.add(id + "|" + title + "|" + (fromContent ? "content" : "name"));
+            indexed.add(id);
+            states.put(id, new com.superagent.core.knowledge.KnowledgeSourceState(type, id,
+                    fromContent ? com.superagent.core.knowledge.KnowledgeSourceState.Status.INDEXED
+                            : com.superagent.core.knowledge.KnowledgeSourceState.Status.NAME_ONLY,
+                    null, 1, Instant.now()));
+        }
+
+        @Override public void removed(String type, String id) {
+            changes.add("removed|" + id);
+            indexed.remove(id);
+            states.remove(id);
+        }
+
+        @Override public void failed(String type, String id, String error) {
+            failures.add(id + "|" + error);
+            states.put(id, new com.superagent.core.knowledge.KnowledgeSourceState(type, id,
+                    com.superagent.core.knowledge.KnowledgeSourceState.Status.FAILED, error, 0, Instant.now()));
+        }
+
+        @Override public java.util.Optional<com.superagent.core.knowledge.KnowledgeSourceState> state(String type,
+                                                                                                       String id) {
+            return java.util.Optional.ofNullable(states.get(id));
+        }
+
+        @Override public Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states(
+                String type, Collection<String> ids) {
+            Map<String, com.superagent.core.knowledge.KnowledgeSourceState> out = new LinkedHashMap<>();
+            for (String id : ids) {
+                if (states.containsKey(id)) {
+                    out.put(id, states.get(id));
+                }
+            }
+            return out;
+        }
+
+        @Override public Set<String> indexedSources(String type) {
+            return Set.copyOf(indexed);
+        }
+    }
+
+    @Test
+    void renamingAFileReindexesItUnderItsNewNameAndTheDtoShowsTheState() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+
+        WorkFile f = svc.writeText(chat("bob", "dev", "m1"), "旧名.md", "部署步骤", null);
+        assertThat(index.changes).containsExactly(f.id() + "|旧名.md|content");
+        assertThat(svc.get(f.id(), "ada").knowledgeStatus()).isEqualTo("indexed");
+
+        svc.rename(f.id(), "bob", "新名.md");
+        assertThat(index.changes).hasSize(2);
+        assertThat(index.changes.get(1)).isEqualTo(f.id() + "|新名.md|content");
+        assertThat(svc.list("ada", null).get(0).knowledgeStatus()).isEqualTo("indexed");
+    }
+
+    @Test
+    void filesWithoutReadableTextAreIndexedByNameOnlyAndAFailureCanBeRetried() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+
+        WorkFile bin = svc.writeText(chat("bob", "dev", "m1"), "数据.bin", "abc", null);
+        assertThat(index.changes.get(0)).endsWith("|name");
+        assertThat(svc.get(bin.id(), "ada").knowledgeStatus()).isEqualTo("name_only");
+
+        index.failOnChange = true;
+        WorkFile md = svc.writeText(chat("bob", "dev", "m2"), "手册.md", "部署步骤", null);
+        assertThat(svc.content(md.id(), "ada").name()).isEqualTo("手册.md"); // saved despite the failure
+        assertThat(index.failures).containsExactly(md.id() + "|index down");
+        assertThat(svc.get(md.id(), "ada").knowledgeStatus()).isEqualTo("failed");
+        assertThat(svc.get(md.id(), "ada").knowledgeError()).isEqualTo("index down");
+
+        index.failOnChange = false;
+        WorkFileDto retried = svc.reindex(md.id(), "bob");
+        assertThat(retried.knowledgeStatus()).isEqualTo("indexed");
+        assertThat(retried.knowledgeError()).isNull();
+        assertThatThrownBy(() -> svc.reindex(md.id(), "carl")).isInstanceOf(WorkFileNotFoundException.class); // can't see it
+    }
+
+    @Test
+    void reconcileRestoresMissingAndStaleFilesAndRemovesOrphans() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+        FileKnowledgeIndex task = new FileKnowledgeIndex(null, store, svc);
+        task.setKnowledgeIndex(index);
+
+        WorkFile fine = svc.writeText(chat("bob", "dev", "m1"), "好.md", "正常", null);
+        WorkFile lost = svc.writeText(chat("bob", "dev", "m2"), "丢块.md", "被清掉的块", null);
+        WorkFile failedFile = svc.writeText(chat("bob", "dev", "m3"), "失败.md", "上一次失败", null);
+        WorkFile stale = svc.writeText(chat("bob", "dev", "m4"), "过期.md", "变更后没索引", null);
+        index.changes.clear();
+
+        index.indexed.remove(lost.id()); // its chunks are gone
+        index.states.put(failedFile.id(), new com.superagent.core.knowledge.KnowledgeSourceState("file",
+                failedFile.id(), com.superagent.core.knowledge.KnowledgeSourceState.Status.FAILED, "index down", 0,
+                Instant.now()));
+        index.states.put(stale.id(), new com.superagent.core.knowledge.KnowledgeSourceState("file", stale.id(),
+                com.superagent.core.knowledge.KnowledgeSourceState.Status.INDEXED, null, 1, Instant.EPOCH));
+        index.indexed.add("gone-file");
+        index.states.put("gone-file", new com.superagent.core.knowledge.KnowledgeSourceState("file", "gone-file",
+                com.superagent.core.knowledge.KnowledgeSourceState.Status.INDEXED, null, 1, Instant.now()));
+
+        FileKnowledgeIndex.Report report = task.reconcile();
+
+        assertThat(report.removed()).isEqualTo(1);
+        assertThat(report.reindexed()).isEqualTo(3);
+        assertThat(index.changes).containsExactlyInAnyOrder("removed|gone-file",
+                lost.id() + "|丢块.md|content", failedFile.id() + "|失败.md|content", stale.id() + "|过期.md|content");
+        assertThat(index.states.get(failedFile.id()).status())
+                .isEqualTo(com.superagent.core.knowledge.KnowledgeSourceState.Status.INDEXED);
+        assertThat(index.indexedSources("file")).contains(fine.id(), lost.id(), failedFile.id(), stale.id())
+                .doesNotContain("gone-file");
+
+        index.changes.clear();
+        assertThat(task.reconcile()).isEqualTo(new FileKnowledgeIndex.Report(0, 0));
+        assertThat(index.changes).isEmpty();
+
+        assertThat(task.rebuild().reindexed()).isEqualTo(4);
+        assertThat(index.changes).hasSize(4);
     }
 
     private static String read(FileService svc, String id) throws Exception {

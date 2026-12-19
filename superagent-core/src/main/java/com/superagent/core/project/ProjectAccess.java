@@ -44,11 +44,24 @@ public interface ProjectAccess {
     /** Whether the user is an active member of the project. */
     boolean member(String projectId, String user);
 
+    /** Whether the user may read the project: a member, or in one of the departments it is visible to. */
+    default boolean visible(String projectId, String user) {
+        return member(projectId, user);
+    }
+
     /** Whether the user owns (is in charge of) the project. */
     boolean owns(String projectId, String user);
 
     /** Whether the project is archived (then everything in it is read-only). */
     boolean projectArchived(String projectId);
+
+    /**
+     * Why the project may not start new work now (its monthly budget is used up), or null when it may: no budget set,
+     * or this month's spend is still under it.
+     */
+    default String budgetRefusal(String projectId) {
+        return null;
+    }
 
     /** Whether the user is one of the project's reviewers (may merge code). */
     default boolean reviewer(String projectId, String user) {

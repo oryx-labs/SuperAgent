@@ -119,6 +119,12 @@ public class PgWorkFileStore implements WorkFileStore {
                 + ") ORDER BY updated_at DESC", mapper, args.toArray());
     }
 
+    @Override
+    public List<WorkFile> listAll() {
+        return jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND NOT deleted ORDER BY updated_at DESC",
+                mapper, TenantSchema.company());
+    }
+
     /** Insert-if-absent, so a reply that revises a file twice keeps its first position in the order. */
     @Override
     public void link(String fileId, String sessionId, String messageId) {

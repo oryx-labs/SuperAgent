@@ -51,6 +51,17 @@ public class ConnectorOAuthService {
     private final IntegrationService integrations;
 
     private final Map<String, StateEntry> pendingStates = new ConcurrentHashMap<>();
+    /** One-time handshake states in the database when wired, so the callback can land on any router. */
+    private com.superagent.core.auth.OAuthStateStore states;
+    private static final String STATE_KIND = "connector";
+    private final com.fasterxml.jackson.databind.ObjectMapper json =
+            new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setStates(com.superagent.core.auth.OAuthStateStore states) {
+        this.states = states;
+    }
+
     /** One refresh at a time per credential: a refresh token may be good for one use only. */
     private final Map<String, Object> refreshLocks = new ConcurrentHashMap<>();
 
@@ -95,7 +106,14 @@ public class ConnectorOAuthService {
         purgeExpiredStates();
         String state = UUID.randomUUID().toString().replace("-", "");
         String redirectUri = IntegrationService.callbackUrl(provider, baseUrl);
-        pendingStates.put(state, new StateEntry(connectorId, owner, redirectUri, Instant.now()));
+        StateEntry entry = new StateEntry(connectorId, owner, redirectUri, Instant.now());
+        if (states != null) {
+            states.save(new com.superagent.core.auth.OAuthStateStore.State(state, STATE_KIND,
+                    com.superagent.core.tenant.TenantContext.require(), json(entry),
+                    entry.createdAt().plus(STATE_TTL), entry.createdAt()));
+        } else {
+            pendingStates.put(state, entry);
+        }
         return p.authorizeUrl(clientId(provider), redirectUri, state);
     }
 
@@ -105,7 +123,10 @@ public class ConnectorOAuthService {
      * another's account.
      */
     public String handleCallback(String provider, String code, String state, String caller) {
-        StateEntry entry = state == null ? null : pendingStates.remove(state);
+        StateEntry entry = state == null ? null
+                : states != null
+                        ? states.take(STATE_KIND, state, Instant.now()).map(s -> decode(s.payload())).orElse(null)
+                        : pendingStates.remove(state);
         if (entry == null || Instant.now().isAfter(entry.createdAt().plus(STATE_TTL)) || !entry.owner().equals(caller)
                 || !provider.equals(providerFor(entry.connectorId()))) {
             throw new OAuthException("invalid_state");
@@ -209,7 +230,28 @@ public class ConnectorOAuthService {
     }
 
     private void purgeExpiredStates() {
-        Instant cutoff = Instant.now().minus(STATE_TTL);
+        Instant now = Instant.now();
+        if (states != null) {
+            states.prune(now);
+            return;
+        }
+        Instant cutoff = now.minus(STATE_TTL);
         pendingStates.values().removeIf(e -> e.createdAt().isBefore(cutoff));
+    }
+
+    private String json(StateEntry entry) {
+        try {
+            return json.writeValueAsString(entry);
+        } catch (Exception e) {
+            throw new IllegalStateException("could not write the OAuth state", e);
+        }
+    }
+
+    private StateEntry decode(String payload) {
+        try {
+            return json.readValue(payload, StateEntry.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

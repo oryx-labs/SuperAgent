@@ -1,5 +1,6 @@
 package com.superagent.web.settings;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.gateway.GatewaySettingsDtos;
@@ -18,11 +19,11 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -32,41 +33,52 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class GatewaySettingsControllerTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     @Test
-    void putEmptyDisablesGatewayForCallerCompanyOnly() {
+    void putLimitsSavesThemForTheCallerCompanyOnly() throws Exception {
         TenantStore store = new TenantStore();
-        GatewayPolicyService policy = new GatewayPolicyService(store, "deepseek");
+        GatewayPolicyService policy = new GatewayPolicyService(store);
         GatewaySettingsController controller = new GatewaySettingsController(policy);
 
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+                .addFilters(new FixedTenantFilter("co-a"))
+                .build();
+        mvc.perform(put(ApiPaths.SETTINGS_GATEWAY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"limits\":{\"userRequestsPerMinute\":20,\"userConcurrency\":2,"
+                                + "\"companyRequestsPerMinute\":200,\"companyConcurrency\":8}}"))
+                .andExpect(status().isOk());
         TenantContext.run("co-a", () -> {
-            var before = controller.get().data();
-            assertThat(before.inherited()).isTrue();
-            assertThat(before.managedClis()).containsExactly("deepseek");
-            assertThat(before.eligibleClis()).containsExactly("deepseek", "claude", "kimi");
-
-            var after = controller.update(new GatewaySettingsDtos.Update(List.of())).data();
-            assertThat(after.inherited()).isFalse();
-            assertThat(after.managedClis()).isEmpty();
+            var view = controller.get().data();
+            assertThat(view.limits()).isEqualTo(new GatewaySettingsDtos.Limits(20, 2, 200, 8));
+            assertThat(view.limitsInherited()).isFalse();
+            assertThat(view.reportMode()).isEqualTo("LEGACY");
+        });
+        TenantContext.run("co-b", () -> {
+            assertThat(controller.get().data().limitsInherited()).isTrue();
+            assertThat(controller.get().data().reportMode()).isEqualTo("LEGACY");
         });
 
-        TenantContext.run("co-b", () -> {
-            var peer = controller.get().data();
-            assertThat(peer.inherited()).isTrue();
-            assertThat(peer.managedClis()).containsExactly("deepseek");
+        TenantContext.run("co-a", () -> {
+            var switched = controller.update(new GatewaySettingsDtos.Update("gateway_primary", null)).data();
+            assertThat(switched.reportMode()).isEqualTo("GATEWAY_PRIMARY");
+            assertThat(switched.limits()).isEqualTo(new GatewaySettingsDtos.Limits(20, 2, 200, 8));
+            assertThatThrownBy(() -> controller.update(new GatewaySettingsDtos.Update("bogus", null)))
+                    .isInstanceOf(IllegalArgumentException.class);
         });
     }
 
     @Test
-    void jsonOmitNullAndEmptyArrayMapToPartialUpdateSemantics() throws Exception {
+    void jsonOmitNullAndUnknownFieldsAreHarmless() throws Exception {
         TenantStore store = new TenantStore();
-        GatewayPolicyService policy = new GatewayPolicyService(store, "deepseek");
+        GatewayPolicyService policy = new GatewayPolicyService(store);
         GatewaySettingsController controller = new GatewaySettingsController(policy);
 
-        assertThat(mapper.readValue("{}", GatewaySettingsDtos.Update.class).managedClis()).isNull();
-        assertThat(mapper.readValue("{\"managedClis\":null}", GatewaySettingsDtos.Update.class).managedClis()).isNull();
-        assertThat(mapper.readValue("{\"managedClis\":[]}", GatewaySettingsDtos.Update.class).managedClis()).isEmpty();
+        assertThat(mapper.readValue("{}", GatewaySettingsDtos.Update.class).reportMode()).isNull();
+        assertThat(mapper.readValue("{\"reportMode\":null}", GatewaySettingsDtos.Update.class).reportMode()).isNull();
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
@@ -78,25 +90,16 @@ class GatewaySettingsControllerTest {
                         .content("{}"))
                 .andExpect(status().isOk());
         TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isTrue();
-            assertThat(store.all()).doesNotContainKey("gateway.managed-clis");
-            assertThat(policy.get().managedClis()).containsExactly("deepseek");
+            assertThat(policy.limitsInherited()).isTrue();
+            assertThat(policy.get().reportMode().name()).isEqualTo("LEGACY");
         });
 
+        // Old clients may still send managedClis: ignored, nothing written.
         mvc.perform(put(ApiPaths.SETTINGS_GATEWAY)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"managedClis\":null}"))
+                        .content("{\"managedClis\":[\"claude\"],\"reportMode\":\"SHADOW\"}"))
                 .andExpect(status().isOk());
-        TenantContext.run("co-a", () -> assertThat(policy.managedClisInherited()).isTrue());
-
-        mvc.perform(put(ApiPaths.SETTINGS_GATEWAY)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"managedClis\":[]}"))
-                .andExpect(status().isOk());
-        TenantContext.run("co-a", () -> {
-            assertThat(policy.managedClisInherited()).isFalse();
-            assertThat(policy.get().managedClis()).isEmpty();
-        });
+        TenantContext.run("co-a", () -> assertThat(policy.get().reportMode().name()).isEqualTo("SHADOW"));
     }
 
     /** Standalone MockMvc requests need a company for {@link GatewayPolicyService}. */

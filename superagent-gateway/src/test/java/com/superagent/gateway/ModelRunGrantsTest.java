@@ -8,7 +8,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,7 +18,7 @@ class ModelRunGrantsTest {
     @Test
     void twoEmployeesGetDistinctTokensSameCompany() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
+        ModelRunGrants grants = new ModelRunGrants(clock);
 
         ModelRunLease a = TenantContext.call("co1",
                 () -> grants.issue("turn-a", "run-a", "alice", "deepseek", "deepseek-chat", Duration.ofMinutes(10)));
@@ -36,7 +35,7 @@ class ModelRunGrantsTest {
     @Test
     void revokeMakesTokenUnusable() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
+        ModelRunGrants grants = new ModelRunGrants(clock);
         ModelRunLease lease = TenantContext.call("co1",
                 () -> grants.issue("t1", "r1", "alice", "deepseek", "m", Duration.ofMinutes(5)));
         grants.revoke(lease.token());
@@ -47,7 +46,7 @@ class ModelRunGrantsTest {
     @Test
     void expiredTokenRejected() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
+        ModelRunGrants grants = new ModelRunGrants(clock);
         ModelRunLease lease = TenantContext.call("co1",
                 () -> grants.issue("t1", "r1", "alice", "deepseek", "m", Duration.ofMinutes(1)));
         clock.set(Instant.parse("2026-11-24T00:02:00Z"));
@@ -58,7 +57,7 @@ class ModelRunGrantsTest {
     @Test
     void sweepRemovesExpiredAndRevokedTokens() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-24T00:00:00Z"));
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), clock);
+        ModelRunGrants grants = new ModelRunGrants(clock);
         ModelRunLease live = TenantContext.call("co1",
                 () -> grants.issue("t-live", "r-live", "alice", "deepseek", "m", Duration.ofMinutes(10)));
         ModelRunLease expired = TenantContext.call("co1",
@@ -75,16 +74,20 @@ class ModelRunGrantsTest {
     }
 
     @Test
-    void managedOnlyListedClis() {
-        ModelRunGrants grants = new ModelRunGrants(Set.of("deepseek"), Clock.systemUTC());
-        assertThat(grants.managed("deepseek")).isTrue();
-        assertThat(grants.managed("DEEPSEEK")).isTrue();
-        assertThat(grants.managed("claude")).isFalse();
+    void servesClisWhoseProtocolTheGatewayProxies() {
+        ModelRunGrants grants = new ModelRunGrants(Clock.systemUTC());
+        assertThat(grants.serves("deepseek")).isTrue();
+        assertThat(grants.serves("DEEPSEEK")).isTrue();
+        assertThat(grants.serves("claude")).isTrue();
+        assertThat(grants.serves("kimi")).isTrue();
+        assertThat(grants.serves("gemini")).isFalse();
+        assertThat(grants.serves("codebuddy")).isFalse();
+        assertThat(grants.serves(null)).isFalse();
     }
 
     @Test
     void eachRunIsToldItsOwnWorkersGatewayByProtocol() {
-        ModelRunGrants grants = new ModelRunGrants(Set.of("claude", "codex"), Clock.systemUTC());
+        ModelRunGrants grants = new ModelRunGrants(Clock.systemUTC());
         ModelRunLease anthropic = TenantContext.call("co1",
                 () -> grants.issue("t", "r1", "alice", "claude", "opus", Duration.ofMinutes(5)));
         ModelRunLease openai = TenantContext.call("co1",

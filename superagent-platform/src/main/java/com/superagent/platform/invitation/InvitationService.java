@@ -35,7 +35,7 @@ import java.util.UUID;
 public class InvitationService {
 
     public static final Duration TTL = Duration.ofDays(7);
-    static final int MIN_PASSWORD = 8;
+    static final int MIN_PASSWORD = com.superagent.platform.user.PasswordPolicy.MIN_LENGTH;
 
     private final InvitationStore invitations;
     private final UserStore users;
@@ -101,9 +101,7 @@ public class InvitationService {
     /** Makes the account: the invitation names it, the person chooses the password. */
     public void accept(String token, String password) {
         InvitationStore.CompanyInvitation found = active(token);
-        if (password == null || password.length() < MIN_PASSWORD) {
-            throw new IllegalArgumentException("密码至少 " + MIN_PASSWORD + " 位");
-        }
+        com.superagent.platform.user.PasswordPolicy.require(password, "密码");
         TenantContext.run(found.companyId(), () -> {
             Invitation invitation = invitations.find(found.invitation().id())
                     .orElseThrow(() -> new IllegalArgumentException("邀请已失效"));

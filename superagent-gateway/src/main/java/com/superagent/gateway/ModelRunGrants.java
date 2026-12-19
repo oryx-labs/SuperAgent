@@ -2,10 +2,12 @@ package com.superagent.gateway;
 
 import com.superagent.core.gateway.ModelRunLease;
 import com.superagent.core.gateway.ModelRunLeaseService;
+import com.superagent.core.gateway.RunAttribution;
 import com.superagent.core.tenant.TenantContext;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -19,19 +21,17 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Predicate;
 
 /**
  * In-memory {@link ModelRunLeaseService}: model-run tokens (same lifecycle idea as MCP grants) issued per CLI process,
- * revoked when the run ends, never shared across companies. The address a CLI is given is its Worker's own gateway
- * ({@code ${model-gateway}}, 12-06: the gateway is in the Worker), and a token is good only on the Worker its run was
- * sent to ({@link #bind}). Managed-CLI membership comes from company {@link GatewayPolicyService} (or the process env
- * default). Expired / revoked entries are swept on a timer so the map cannot grow without bound.
+ * revoked when the run ends, never shared across companies. Every CLI whose protocol the gateway proxies runs through
+ * it. The address a CLI is given is its Worker's own gateway ({@code ${model-gateway}}, 12-06: the gateway is in the
+ * Worker), and a token is good only on the Worker its run was sent to ({@link #bind}). Expired / revoked entries are
+ * swept on a timer so the map cannot grow without bound.
  */
 @Component
 public class ModelRunGrants implements ModelRunLeaseService {
@@ -48,7 +48,10 @@ public class ModelRunGrants implements ModelRunLeaseService {
     private final Map<String, String> standIns = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final Clock clock;
-    private final Predicate<String> managedCheck;
+    /** Null in tests: a grant then carries no user key id. */
+    private final ObjectProvider<GatewayUserKeys> userKeys;
+    /** The control plane's own loopback gateway, for small calls; null in tests / when the gateway doesn't run here. */
+    private ObjectProvider<ControlModelGateway> controlGateway;
     private final boolean sweepEnabled;
     private final long sweepIntervalSeconds;
     private final ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -59,28 +62,30 @@ public class ModelRunGrants implements ModelRunLeaseService {
 
     @Autowired
     public ModelRunGrants(
-            GatewayPolicyService policy,
             Clock clock,
+            ObjectProvider<GatewayUserKeys> userKeys,
             @Value("${superagent.gateway.token-sweep.enabled:true}") boolean sweepEnabled,
             @Value("${superagent.gateway.token-sweep.interval-seconds:60}") long sweepIntervalSeconds) {
-        this(policy::managed, clock, sweepEnabled, sweepIntervalSeconds);
-    }
-
-    /** Test / explicit wiring with a fixed managed set (no scheduled sweep). */
-    public ModelRunGrants(Set<String> managedClis, Clock clock) {
-        this(cli -> cli != null && Set.copyOf(managedClis).contains(cli.toLowerCase(Locale.ROOT)), clock, false, 60);
-    }
-
-    /** Tests: policy-driven managed check (no scheduled sweep). */
-    ModelRunGrants(Predicate<String> managedCheck, Clock clock) {
-        this(managedCheck, clock, false, 60);
-    }
-
-    private ModelRunGrants(Predicate<String> managedCheck, Clock clock, boolean sweepEnabled, long sweepIntervalSeconds) {
         this.clock = clock;
-        this.managedCheck = managedCheck;
+        this.userKeys = userKeys;
         this.sweepEnabled = sweepEnabled;
         this.sweepIntervalSeconds = Math.max(5, sweepIntervalSeconds);
+    }
+
+    /** Tests (no scheduled sweep, no user-key source). */
+    public ModelRunGrants(Clock clock) {
+        this(clock, null, false, 60);
+    }
+
+    /** Tests: with a user-key source, so issued grants carry their person's key id. */
+    ModelRunGrants(Clock clock, ObjectProvider<GatewayUserKeys> userKeys) {
+        this(clock, userKeys, false, 60);
+    }
+
+    /** Wired lazily: the gateway itself asks this for keys, so an eager reference would be a cycle. */
+    @Autowired(required = false)
+    void setControlGateway(ObjectProvider<ControlModelGateway> controlGateway) {
+        this.controlGateway = controlGateway;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -126,12 +131,18 @@ public class ModelRunGrants implements ModelRunLeaseService {
     }
 
     @Override
-    public boolean managed(String cli) {
-        return managedCheck.test(cli);
+    public boolean serves(String cli) {
+        return cli != null && !cli.isBlank() && gatewayServed(cli.strip().toLowerCase(Locale.ROOT));
     }
 
     @Override
     public ModelRunLease issue(String turnId, String runId, String payerUserId, String cli, String model, Duration ttl) {
+        return issue(turnId, runId, payerUserId, cli, model, ttl, RunAttribution.NONE);
+    }
+
+    @Override
+    public ModelRunLease issue(String turnId, String runId, String payerUserId, String cli, String model, Duration ttl,
+                               RunAttribution attribution) {
         String companyId = TenantContext.require();
         if (turnId == null || turnId.isBlank() || runId == null || runId.isBlank()) {
             throw new IllegalArgumentException("turnId and runId are required");
@@ -142,10 +153,42 @@ public class ModelRunGrants implements ModelRunLeaseService {
         Duration life = ttl == null || ttl.isNegative() || ttl.isZero() ? Duration.ofHours(1) : ttl;
         String token = newToken();
         Instant exp = clock.instant().plus(life);
-        ModelRunGrant grant = new ModelRunGrant(token, companyId, payerUserId, turnId, runId, cli,
-                model == null ? "" : model, exp, false);
+        GatewayUserKeys keys = userKeys == null ? null : userKeys.getIfAvailable();
+        String userKeyId = keys == null ? null : keys.ensure(payerUserId).id();
+        ModelRunGrant grant = new ModelRunGrant(token, companyId, payerUserId, userKeyId, turnId, runId, cli,
+                model == null ? "" : model, attribution == null ? RunAttribution.NONE : attribution, exp, false);
         byToken.put(token, grant);
         return new ModelRunLease(token, gatewayBaseUrlFor(cli), runId, turnId, cli, grant.model());
+    }
+
+    /**
+     * A run token for one small call made by the control plane itself, bound to {@link ControlModelGateway#WORKER}
+     * and addressed at the control plane's own loopback gateway. Null when the CLI's protocol isn't one the gateway
+     * proxies (Gemini and other APIs stay direct).
+     */
+    @Override
+    public ModelRunLease issueLocal(String turnId, String runId, String payerUserId, String cli, String model,
+                                    Duration ttl, RunAttribution attribution) {
+        if (!serves(cli)) {
+            return null;
+        }
+        ControlModelGateway gateway = controlGateway == null ? null : controlGateway.getIfAvailable();
+        String address = gateway == null ? null : gateway.address();
+        if (address == null) {
+            return null;
+        }
+        ModelRunLease lease = issue(turnId, runId, payerUserId, cli, model, ttl, attribution);
+        bind(lease.token(), ControlModelGateway.WORKER);
+        return new ModelRunLease(lease.token(), address + "/model/" + protocolFor(cli), lease.runId(), lease.turnId(),
+                lease.cli(), lease.model());
+    }
+
+    /** Whether the gateway proxies this CLI's wire protocol (Anthropic / OpenAI; Gemini and other APIs are not). */
+    static boolean gatewayServed(String cli) {
+        return com.superagent.core.provider.ProviderCatalog.find(cli)
+                .map(e -> e.access().protocol())
+                .filter(p -> PROTOCOL_ANTHROPIC.equals(p) || PROTOCOL_OPENAI.equals(p))
+                .isPresent();
     }
 
     @Override
@@ -174,6 +217,14 @@ public class ModelRunGrants implements ModelRunLeaseService {
         }
         String now = standIns.get(com.superagent.core.process.RunAdoption.hash(token));
         return now != null ? now : token;
+    }
+
+    /** The person's internal key was revoked or rotated: every token issued under it ends. */
+    void revokeByUserKey(String userKeyId) {
+        if (userKeyId == null) {
+            return;
+        }
+        byToken.replaceAll((k, g) -> userKeyId.equals(g.userKeyId()) ? g.revoke() : g);
     }
 
     @Override

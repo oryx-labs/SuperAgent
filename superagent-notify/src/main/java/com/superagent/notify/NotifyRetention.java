@@ -31,8 +31,21 @@ public class NotifyRetention {
         this.props = props;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(cron = "${superagent.notify.retention-cron:0 30 3 * * *}")
     public void tick() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:notify-retention",
+                java.time.Duration.ofMinutes(30), this::tickOnce);
+    }
+
+    private void tickOnce() {
         if (!props.isEnabled() || props.getRetentionDays() <= 0) {
             return;
         }

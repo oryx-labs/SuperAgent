@@ -729,6 +729,36 @@ class TaskServiceTest {
     }
 
     @Test
+    void aTurnedOffPluginTakesNoNewTaskAndStopsItsWaitingOnes() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done."), tasks);
+        service.setHarnesses(List.of(new com.superagent.task.plugin.DemoFlow()));
+        java.util.Map<String, String> saved = new java.util.HashMap<>();
+        com.superagent.core.settings.SystemSettingStore store = new com.superagent.core.settings.SystemSettingStore() {
+            @Override public java.util.Map<String, String> all() { return saved; }
+            @Override public void put(String key, String value) { if (value == null) saved.remove(key); else saved.put(key, value); }
+        };
+        PluginAvailability availability = new PluginAvailability(store);
+        PluginSettings settings = new PluginSettings(store, List.of(new com.superagent.task.plugin.DemoFlow()), availability);
+        service.setPluginAvailability(availability);
+        service.setPluginSettings(settings);
+
+        // A task created while the plugin is on stops waiting; turning the plugin off ends it instead of continuing.
+        String id = service.create(new CreateTaskRequest("x", "做", null, "/code/app", null, null, null, null, null)).id();
+        awaitStatus(tasks, id, "NEEDS_CONFIRMATION");
+        availability.set("demo", false);
+        assertThatThrownBy(() -> settings.save("demo", java.util.Map.of("rounds", "3"))).hasMessageContaining("已停用");
+        service.sendMessage(id, "tester", "继续");
+        awaitStatus(tasks, id, "STOPPED");
+
+        // Creating one by name is refused; one that would have been claimed is created as general.
+        assertThatThrownBy(() -> service.create(new CreateTaskRequest("x", "做", null, "/code/app", null, null, null, null, "demo")))
+                .hasMessageContaining("已被管理员停用：demo");
+        String general = service.create(new CreateTaskRequest("y", "做", null, "/code/other", null, null, null, null, null)).id();
+        assertThat(tasks.findTask(general).orElseThrow().flow()).isNotEqualTo("demo");
+    }
+
+    @Test
     void steeringImagesGoToTheNextTurnOnlyAndShowOnTheMessage() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         RecordingRunner runner = new RecordingRunner(0);

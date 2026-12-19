@@ -1,6 +1,7 @@
 package com.superagent.api.worker;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * A Worker as the platform's admins see it. {@code state}: ONLINE, LOST, DRAINING or REVOKED; {@code online}: connected
@@ -11,7 +12,16 @@ import java.time.Instant;
  */
 public record WorkerDto(String id, String kind, String name, String state, boolean online, String isolation, int capacity,
                         int running, String version, String info, Instant lastSeenAt, Instant createdAt, Load load,
-                        String company, String owner, boolean manageable) {
+                        String company, String owner, boolean manageable, String desiredIsolation,
+                        List<String> supported) {
+
+    /** The shape before isolation levels were reported, so older callers keep compiling. */
+    public WorkerDto(String id, String kind, String name, String state, boolean online, String isolation, int capacity,
+                     int running, String version, String info, Instant lastSeenAt, Instant createdAt, Load load,
+                     String company, String owner, boolean manageable) {
+        this(id, kind, name, state, online, isolation, capacity, running, version, info, lastSeenAt, createdAt, load,
+                company, owner, manageable, null, List.of());
+    }
 
     /**
      * {@code cpu}: the share in use, 0 to 1; the rest in bytes (disk: where its workspaces are). Each null if unknown.

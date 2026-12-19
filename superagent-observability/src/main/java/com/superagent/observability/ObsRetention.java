@@ -31,8 +31,21 @@ public class ObsRetention {
         this.settings = settings;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(cron = "${superagent.observability.retention-cron:0 40 3 * * *}")
     public void tick() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:obs-retention", java.time.Duration.ofMinutes(30),
+                this::tickOnce);
+    }
+
+    private void tickOnce() {
         if (!props.isEnabled()) {
             return;
         }

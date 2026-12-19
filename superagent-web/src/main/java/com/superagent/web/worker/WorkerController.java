@@ -28,11 +28,59 @@ public class WorkerController {
     private final WorkerService workers;
     private final WorkerRegistry registry;
     private final com.superagent.core.user.UserStore users;
+    /** Isolation policy (platform default + company minimum); null only in a test that builds this controller alone. */
+    private com.superagent.worker.hub.IsolationSettings isolation;
 
     public WorkerController(WorkerService workers, WorkerRegistry registry, com.superagent.core.user.UserStore users) {
         this.workers = workers;
         this.registry = registry;
         this.users = users;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setIsolation(com.superagent.worker.hub.IsolationSettings isolation) {
+        this.isolation = isolation;
+    }
+
+    /** The isolation policy: the platform's default expected level, and this company's minimum (if any). */
+    @GetMapping(ApiPaths.WORKERS + "/isolation")
+    public ApiResponse<com.superagent.api.worker.IsolationPolicyDto> isolationPolicy(Authentication auth) {
+        requireAdmin(auth);
+        return ApiResponse.ok(new com.superagent.api.worker.IsolationPolicyDto(
+                isolation == null ? null : isolation.platformDefault(),
+                isolation == null ? null : isolation.companyMin()));
+    }
+
+    /**
+     * Changes the isolation policy: {@code defaultLevel} (the platform's default expected level; operator only) and
+     * {@code companyMin} (this company's minimum). A key left out keeps its value; null or blank clears it.
+     */
+    @PutMapping(ApiPaths.WORKERS + "/isolation")
+    public ApiResponse<com.superagent.api.worker.IsolationPolicyDto> updateIsolationPolicy(
+            @RequestBody java.util.Map<String, String> body, Authentication auth) {
+        requireAdmin(auth);
+        if (isolation == null) {
+            throw new IllegalStateException("isolation settings are not available");
+        }
+        if (body != null && body.containsKey("defaultLevel")) {
+            if (!operator()) {
+                throw new com.superagent.core.error.ForbiddenException("默认隔离级别是平台的设置，由平台运营方管理");
+            }
+            isolation.setPlatformDefault(body.get("defaultLevel"));
+        }
+        if (body != null && body.containsKey("companyMin")) {
+            isolation.setCompanyMin(body.get("companyMin"));
+        }
+        return isolationPolicy(auth);
+    }
+
+    /** The operator's desired isolation level for this Worker; null or blank: follow the platform default. */
+    @PutMapping(ApiPaths.WORKERS + "/{id}/isolation")
+    public ApiResponse<WorkerDto> setIsolation(@PathVariable String id, @RequestBody java.util.Map<String, String> body,
+                                               Authentication auth) {
+        requireAdmin(auth);
+        Worker w = workers.setDesiredIsolation(id, body == null ? null : body.get("desiredIsolation"), auth.getName());
+        return ApiResponse.ok(dto(w, registry.online().contains(w.id()), true));
     }
 
     @GetMapping(ApiPaths.WORKERS)
@@ -125,7 +173,8 @@ public class WorkerController {
                 registry.running(w.id()), w.version(), w.info(), w.lastSeenAt(), w.createdAt(),
                 registry.lastBeat(w.id()).filter(h -> h.memoryTotal() != null || h.cpu() != null || h.diskTotal() != null)
                         .map(h -> new WorkerDto.Load(h.cpu(), h.memoryFree(), h.memoryTotal(), h.diskFree(), h.diskTotal(), h.idle()))
-                        .orElse(null), w.companyId(), owner(w), manageable);
+                        .orElse(null), w.companyId(), owner(w), manageable, w.desiredIsolation(),
+                com.superagent.worker.hub.IsolationSettings.supported(w));
     }
 
     private static boolean operator() {

@@ -18,6 +18,9 @@ public class ChannelComplianceService {
 
     private final InboxEventStore events;
     private final SystemSettingStore settings;
+    /** Deploy default when the company has not saved its own; the same key as InboxService's cleanup. */
+    @org.springframework.beans.factory.annotation.Value("${superagent.inbox.retention-days:30}")
+    private int defaultRetentionDays = InboxSettings.DEFAULT_RETENTION_DAYS;
     private AuditRecorder audit; // null in tests
 
     public ChannelComplianceService(InboxEventStore events, SystemSettingStore settings) {
@@ -31,7 +34,7 @@ public class ChannelComplianceService {
     }
 
     public int retentionDays() {
-        return InboxSettings.retentionDays(settings.all(), InboxSettings.DEFAULT_RETENTION_DAYS);
+        return InboxSettings.retentionDays(settings.all(), defaultRetentionDays);
     }
 
     public int setRetentionDays(Integer days, String actor) {

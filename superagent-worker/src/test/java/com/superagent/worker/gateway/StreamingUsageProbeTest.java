@@ -61,6 +61,18 @@ class StreamingUsageProbeTest {
         assertThat(probe.total()).isEmpty();
     }
 
+    @Test
+    void keepsCacheReadAndWriteSplitFromTheFinalUsage() {
+        StreamingUsageProbe probe = new StreamingUsageProbe();
+        feed(probe, "data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":12,"
+                + "\"cache_read_input_tokens\":300,\"cache_creation_input_tokens\":40,\"output_tokens\":7}}\n\n");
+        feed(probe, "data: {\"type\":\"message_stop\"}\n\n");
+        probe.finish();
+        assertThat(probe.total()).hasValue(12 + 300 + 40 + 7);
+        assertThat(probe).extracting(StreamingUsageProbe::inputTokens, StreamingUsageProbe::cacheReadTokens,
+                StreamingUsageProbe::cacheWriteTokens, StreamingUsageProbe::outputTokens).containsExactly(12L, 300L, 40L, 7L);
+    }
+
     private static void feed(StreamingUsageProbe probe, String s) {
         byte[] b = s.getBytes(StandardCharsets.UTF_8);
         // split mid-buffer to exercise decoder/line assembly

@@ -103,9 +103,10 @@ public class ObservabilityController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @RequestParam(required = false) String userId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String isolation,
             @RequestParam(defaultValue = "100") int limit) {
         ObsStatus parsed = status == null || status.isBlank() ? null
                 : ObsStatus.valueOf(status.strip().toUpperCase(java.util.Locale.ROOT));
-        return ApiResponse.ok(obs.search(from, to, userId, parsed, limit));
+        return ApiResponse.ok(obs.search(from, to, userId, parsed, isolation, limit));
     }
 }

@@ -32,7 +32,7 @@ import java.util.Optional;
 public class AccountService {
 
     public static final int AVATAR_MAX_BYTES = 1024 * 1024;
-    static final int MIN_PASSWORD = 8;
+    static final int MIN_PASSWORD = PasswordPolicy.MIN_LENGTH;
 
     private final UserStore users;
     private final PasswordEncoder encoder;
@@ -63,9 +63,7 @@ public class AccountService {
         if (current == null || !encoder.matches(current, user.passwordHash())) {
             throw new IllegalArgumentException("当前密码不正确");
         }
-        if (next == null || next.length() < MIN_PASSWORD) {
-            throw new IllegalArgumentException("新密码至少 " + MIN_PASSWORD + " 位");
-        }
+        PasswordPolicy.require(next, "新密码");
         if (next.equals(current)) {
             throw new IllegalArgumentException("新密码不能与当前密码相同");
         }

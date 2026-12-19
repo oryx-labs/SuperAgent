@@ -55,6 +55,16 @@ public class KnowledgeOAuthService {
     private final SecretCipher cipher;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    /** One-time handshake states in the database when wired, so the callback can land on any router. */
+    private com.superagent.core.auth.OAuthStateStore states;
+    private static final String STATE_KIND = "knowledge";
+    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setStates(com.superagent.core.auth.OAuthStateStore states) {
+        this.states = states;
+    }
+
     /** One refresh at a time per authorisation: a refresh token may be good for one use only. */
     private final Map<String, Object> refreshLocks = new ConcurrentHashMap<>();
     private EgressGuard egress = EgressGuard.PUBLIC_ONLY; // tests point it elsewhere
@@ -84,7 +94,13 @@ public class KnowledgeOAuthService {
         String state = token(32);
         String verifier = token(48);
         String redirectUri = trimSlash(baseUrl) + CALLBACK_PATH;
-        pending.put(state, new Pending(TenantContext.require(), base.id(), owner, redirectUri, verifier, Instant.now()));
+        Pending p = new Pending(TenantContext.require(), base.id(), owner, redirectUri, verifier, Instant.now());
+        if (states != null) {
+            states.save(new com.superagent.core.auth.OAuthStateStore.State(state, STATE_KIND, p.company(),
+                    json(p), p.createdAt().plus(STATE_TTL), p.createdAt()));
+        } else {
+            pending.put(state, p);
+        }
         Map<String, String> q = new LinkedHashMap<>();
         q.put("response_type", "code");
         q.put("client_id", app.clientId());
@@ -103,7 +119,10 @@ public class KnowledgeOAuthService {
 
     /** Finishes a sign-in for {@code caller}; returns the base now authorised. */
     public String callback(String code, String state, String caller) {
-        Pending p = state == null ? null : pending.remove(state);
+        Pending p = state == null ? null
+                : states != null
+                        ? states.take(STATE_KIND, state, Instant.now()).map(s -> decode(s.payload())).orElse(null)
+                        : pending.remove(state);
         if (p == null || Instant.now().isAfter(p.createdAt().plus(STATE_TTL)) || !p.owner().equals(caller)
                 || !p.company().equals(TenantContext.current().orElse(null))) {
             throw new KnowledgeOAuthException("invalid_state");
@@ -328,7 +347,28 @@ public class KnowledgeOAuthService {
     }
 
     private void purge() {
-        Instant cutoff = Instant.now().minus(STATE_TTL);
+        Instant now = Instant.now();
+        if (states != null) {
+            states.prune(now);
+            return;
+        }
+        Instant cutoff = now.minus(STATE_TTL);
         pending.values().removeIf(p -> p.createdAt().isBefore(cutoff));
+    }
+
+    private String json(Pending p) {
+        try {
+            return json.writeValueAsString(p);
+        } catch (Exception e) {
+            throw new IllegalStateException("could not write the sign-in state", e);
+        }
+    }
+
+    private Pending decode(String payload) {
+        try {
+            return json.readValue(payload, Pending.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

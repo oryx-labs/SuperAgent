@@ -15,14 +15,23 @@ public interface WorkerGateway {
     void sentTo(String worker, LaunchSpec spec);
 
     /**
-     * The key for one model call {@code worker} took with {@code token}. {@code failed} and {@code reason}: the key that
-     * call just failed on, asking for the next; empty when there's no other one. Throws {@link BadToken} for a token
-     * that isn't good there, a {@link com.superagent.core.error.ForbiddenException} when the company has no key.
+     * The key for one model call {@code worker} took with {@code token}. {@code callId} names the call (the same on
+     * every ask for it; null from a Worker that doesn't send one). {@code failed} and {@code reason}: the key that call
+     * just failed on, asking for the next; empty when there's no other one. Throws {@link BadToken} for a token that
+     * isn't good there, a {@link com.superagent.core.error.ForbiddenException} when the company has no key, a
+     * {@link RateLimited} when the person or company is over its gateway limits.
      */
-    Optional<Key> key(String worker, String token, String failed, String reason);
+    Optional<Key> key(String worker, String token, String callId, String failed, String reason);
 
-    /** What one finished call {@code worker} took with {@code token} used, as the vendor reported it. */
-    void used(String worker, String token, String model, long input, long output);
+    /** The call named {@code callId} is over (whatever its outcome): its concurrency slot goes. Nothing to answer. */
+    default void callEnded(String worker, String token, String callId) {
+    }
+
+    /**
+     * What one finished call {@code worker} took with {@code token} used, as the vendor reported it:
+     * {@code input} uncached, {@code cacheRead} / {@code cacheWrite} split out.
+     */
+    void used(String worker, String token, String model, long input, long output, long cacheRead, long cacheWrite);
 
     /** One key for one call: {@code id} names it (to ask past it), {@code baseUrl} the vendor's address. */
     record Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer) {
@@ -36,6 +45,20 @@ public interface WorkerGateway {
     final class BadToken extends RuntimeException {
         public BadToken(String message) {
             super(message);
+        }
+    }
+
+    /** Over the person's or the company's gateway limits: the CLI is answered 429, told how long to wait. */
+    final class RateLimited extends RuntimeException {
+        private final int retryAfterSeconds;
+
+        public RateLimited(int retryAfterSeconds, String message) {
+            super(message);
+            this.retryAfterSeconds = Math.max(0, retryAfterSeconds);
+        }
+
+        public int retryAfterSeconds() {
+            return retryAfterSeconds;
         }
     }
 }

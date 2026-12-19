@@ -38,6 +38,12 @@ public class ObsSettingsService {
     private final SecretCipher cipher;
     private AuditRecorder audit; // null in tests
 
+    // Deploy defaults used until the company saves its own retention.
+    @org.springframework.beans.factory.annotation.Value("${superagent.observability.retention-detail-days:30}")
+    private int defaultDetailDays = ObsCompanySettings.DEFAULT_DETAIL_DAYS;
+    @org.springframework.beans.factory.annotation.Value("${superagent.observability.retention-rollup-days:396}")
+    private int defaultRollupDays = ObsCompanySettings.DEFAULT_ROLLUP_DAYS;
+
     public ObsSettingsService(SystemSettingStore settings, SecretCipher cipher) {
         this.settings = settings;
         this.cipher = cipher;
@@ -53,7 +59,8 @@ public class ObsSettingsService {
         return new ObsCompanySettings(dbl(all.get(COST)), dbl(all.get(COST_RISE)), dbl(all.get(TASK_COST)),
                 dbl(all.get(FAILURE)), integer(all.get(MIN_TRACES)),
                 dbl(all.get(LATENCY)), dbl(all.get(PROVIDER)), Boolean.parseBoolean(all.get(OTLP_ENABLED)), all.get(OTLP_ENDPOINT), headers(all.get(OTLP_HEADERS)),
-                integer(all.get(DETAIL_DAYS)), integer(all.get(ROLLUP_DAYS)), dbl(all.get(STORAGE_PRICE)),
+                days(all.get(DETAIL_DAYS), defaultDetailDays), days(all.get(ROLLUP_DAYS), defaultRollupDays),
+                dbl(all.get(STORAGE_PRICE)),
                 dbl(all.get(EXTERNAL_PRICE)), dbl(all.get(QUALITY_DROP)));
     }
 
@@ -122,5 +129,14 @@ public class ObsSettingsService {
         } catch (NumberFormatException e) {
             return 0;
         }
+    }
+
+    /** A saved retention in days; unset or unreadable falls back to the deploy default (at least 1). */
+    private static int days(String v, int fallback) {
+        int days = integer(v);
+        if (days > 0) {
+            return days;
+        }
+        return fallback > 0 ? fallback : ObsCompanySettings.DEFAULT_DETAIL_DAYS;
     }
 }

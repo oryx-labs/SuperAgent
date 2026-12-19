@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -222,6 +223,26 @@ public class PgKnowledgeChunkStore implements KnowledgeChunkStore {
         sql.append("LIMIT ?");
         args.add(limit);
         return jdbc.query(sql.toString(), mapper, args.toArray());
+    }
+
+    @Override
+    public List<String> sources(String sourceType) {
+        return jdbc.queryForList("SELECT DISTINCT source_id FROM knowledge_chunk WHERE company_id = ? "
+                + "AND source_type = ? ORDER BY source_id", String.class, TenantSchema.company(), sourceType);
+    }
+
+    @Override
+    public VectorCoverage coverage(String model) {
+        if (model == null || model.isBlank()) {
+            Long total = jdbc.queryForObject("SELECT COUNT(*) FROM knowledge_chunk WHERE company_id = ?", Long.class,
+                    TenantSchema.company());
+            return new VectorCoverage(total == null ? 0 : total, 0);
+        }
+        Map<String, Object> row = jdbc.queryForMap("SELECT COUNT(*) AS total, COUNT(e.chunk_id) AS embedded "
+                + "FROM knowledge_chunk c LEFT JOIN knowledge_embedding e ON e.company_id = c.company_id "
+                + "AND e.chunk_id = c.id AND e.model = ? WHERE c.company_id = ?", model, TenantSchema.company());
+        return new VectorCoverage(((Number) row.get("total")).longValue(),
+                ((Number) row.get("embedded")).longValue());
     }
 
     /** The query's words, lower-cased, without boolean-mode operators. */

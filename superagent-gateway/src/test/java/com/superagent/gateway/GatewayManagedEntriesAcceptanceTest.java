@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +28,7 @@ class GatewayManagedEntriesAcceptanceTest {
         CredentialService credentials = mock(CredentialService.class);
         when(credentials.current(eq("deepseek")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
-        ModelRunGrants grants = grantsFor(Set.of("deepseek"));
+        ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
         factory.setLeases(grants);
 
@@ -60,7 +59,7 @@ class GatewayManagedEntriesAcceptanceTest {
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
         when(credentials.current(eq("claude")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k2", "https://api", "sk2", false)));
-        ModelRunGrants grants = grantsFor(Set.of("deepseek", "claude"));
+        ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
         factory.setLeases(grants);
 
@@ -88,7 +87,7 @@ class GatewayManagedEntriesAcceptanceTest {
         CredentialService credentials = mock(CredentialService.class);
         when(credentials.current(eq("deepseek")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
-        ModelRunGrants grants = grantsFor(Set.of("deepseek"));
+        ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
         factory.setLeases(grants);
 
@@ -101,7 +100,7 @@ class GatewayManagedEntriesAcceptanceTest {
         run.close(grants);
     }
 
-    private static ModelRunGrants grantsFor(Set<String> managed) {
-        return new ModelRunGrants(managed, Clock.systemUTC());
+    private static ModelRunGrants grantsFor() {
+        return new ModelRunGrants(Clock.systemUTC());
     }
 }

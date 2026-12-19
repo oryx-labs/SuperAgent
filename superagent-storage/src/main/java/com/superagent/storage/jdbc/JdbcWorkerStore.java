@@ -18,7 +18,7 @@ import java.util.Optional;
 public class JdbcWorkerStore implements WorkerStore {
 
     private static final String SELECT = "SELECT id, kind, name, isolation, capacity, state, version, info, last_seen_at, "
-            + "created_at, company_id, owner_id FROM worker";
+            + "created_at, company_id, owner_id, desired_isolation FROM worker";
     private static final String SELECT_TOKEN = "SELECT id, name, token_hash, disabled, created_by, created_at, "
             + "last_used_at, company_id FROM worker_registration_token";
 
@@ -31,9 +31,11 @@ public class JdbcWorkerStore implements WorkerStore {
     @Override
     public void create(Worker w, String credentialHash) {
         jdbc.update("INSERT INTO worker (id, kind, name, credential, isolation, capacity, state, version, info, "
-                        + "last_seen_at, created_at, company_id, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "last_seen_at, created_at, company_id, owner_id, desired_isolation) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 w.id(), w.kind().name(), w.name(), credentialHash, w.isolation(), w.capacity(), w.state().name(), w.version(),
-                w.info(), PgTime.ts(w.lastSeenAt()), PgTime.ts(w.createdAt()), w.companyId(), w.ownerId());
+                w.info(), PgTime.ts(w.lastSeenAt()), PgTime.ts(w.createdAt()), w.companyId(), w.ownerId(),
+                w.desiredIsolation());
     }
 
     @Override
@@ -71,6 +73,12 @@ public class JdbcWorkerStore implements WorkerStore {
     public void registered(String id, String name, String isolation, int capacity, String version, String info, Instant at) {
         jdbc.update("UPDATE worker SET name = ?, isolation = ?, capacity = ?, version = ?, info = ?, last_seen_at = ? "
                 + "WHERE id = ?", name, isolation, capacity, version, info, PgTime.ts(at), id);
+    }
+
+    @Override
+    public void setDesiredIsolation(String id, String level) {
+        jdbc.update("UPDATE worker SET desired_isolation = ? WHERE id = ?",
+                level == null || level.isBlank() ? null : level, id);
     }
 
     @Override
@@ -144,6 +152,7 @@ public class JdbcWorkerStore implements WorkerStore {
     private static Worker worker(ResultSet rs) throws SQLException {
         return new Worker(rs.getString(1), Worker.Kind.valueOf(rs.getString(2)), rs.getString(3), rs.getString(4),
                 rs.getInt(5), Worker.State.valueOf(rs.getString(6)), rs.getString(7), rs.getString(8),
-                PgTime.instant(rs, "last_seen_at"), PgTime.instant(rs, "created_at"), rs.getString(11), rs.getString(12));
+                PgTime.instant(rs, "last_seen_at"), PgTime.instant(rs, "created_at"), rs.getString(11), rs.getString(12),
+                rs.getString(13));
     }
 }

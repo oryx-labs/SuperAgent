@@ -41,6 +41,13 @@ public class ChannelAlertService implements SmartLifecycle {
     });
     private volatile boolean running;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public ChannelAlertService(ChannelHealthService health, IntegrationService integrations,
                                CompanyService companies, ApplicationEventPublisher events) {
         this.health = health;
@@ -70,13 +77,14 @@ public class ChannelAlertService implements SmartLifecycle {
     @Override
     public void start() {
         running = true;
-        ticker.scheduleWithFixedDelay(() -> companies.forEach(() -> {
+        ticker.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:channel-alerts", Duration.ofMinutes(12),
+                () -> companies.forEach(() -> {
             try {
                 check();
             } catch (RuntimeException e) {
                 log.warn("channel alert check failed: {}", e.getMessage());
             }
-        }), 1, 5, TimeUnit.MINUTES);
+        })), 1, 5, TimeUnit.MINUTES);
     }
 
     @Override

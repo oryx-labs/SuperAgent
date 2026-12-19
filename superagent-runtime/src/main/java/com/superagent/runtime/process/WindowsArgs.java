@@ -11,13 +11,13 @@ import java.util.Locale;
  * (the CLI then reads one piece as the whole prompt). Quoted here by the C runtime's rules instead; Java passes an
  * argument that is already in quotes through unchanged.
  */
-final class WindowsArgs {
+public final class WindowsArgs {
 
     private WindowsArgs() {
     }
 
     /** {@code argv} with every argument after the program quoted; as it is for a batch file, which cmd.exe parses. */
-    static List<String> quote(List<String> argv) {
+    public static List<String> quote(List<String> argv) {
         if (argv.isEmpty() || batch(argv.get(0))) {
             return argv;
         }
@@ -34,7 +34,7 @@ final class WindowsArgs {
      * with one, in quotes, each quote escaped and the backslashes before it doubled. (One that also ends in a backslash
      * ends in {@code \\"}, which Java takes for unquoted and quotes again: not seen in a prompt.)
      */
-    static String quote(String arg) {
+    public static String quote(String arg) {
         if (arg.indexOf('"') < 0) {
             return arg;
         }

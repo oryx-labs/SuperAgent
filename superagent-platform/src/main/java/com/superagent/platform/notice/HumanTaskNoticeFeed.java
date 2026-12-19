@@ -46,6 +46,13 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     });
     private volatile boolean running;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public HumanTaskNoticeFeed(CompanyService companies, TaskStore tasks, ApplicationEventPublisher events,
                                @Value("${superagent.notice.human-task-interval-seconds:30}") long intervalSeconds) {
         this.companies = companies;
@@ -79,13 +86,14 @@ public class HumanTaskNoticeFeed implements SmartLifecycle {
     @Override
     public void start() {
         running = true;
-        ticker.scheduleWithFixedDelay(() -> companies.forEach(() -> {
+        ticker.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:human-task-notices",
+                Duration.ofSeconds(intervalSeconds * 3), () -> companies.forEach(() -> {
             try {
                 check();
             } catch (RuntimeException e) {
                 log.warn("human task notices failed (will retry next tick): {}", e.getMessage());
             }
-        }), 5, intervalSeconds, TimeUnit.SECONDS);
+        })), 5, intervalSeconds, TimeUnit.SECONDS);
     }
 
     @Override

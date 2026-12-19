@@ -114,6 +114,21 @@ class ModelGatewayTest {
     }
 
     @Test
+    void overTheGatewayLimitIsAnswered429WithRetryAfterAndNeverReachesTheVendor() throws Exception {
+        FakeKeys local = new FakeKeys();
+        local.pool("claude", "k1", "http://127.0.0.1:" + vendor.getAddress().getPort(), KEY);
+        local.refuse = new Keys.Refused(429, "该用户每分钟模型调用次数已达上限（120）", 23);
+        try (ModelGateway g = ModelGateway.start(local, GatewayProxyTimeouts.TESTS)) {
+            FakeKeys.Lease run = local.issue("claude", "claude-sonnet-4", g.address());
+            HttpResponse<String> r = call(run, run.token(), "{\"model\":\"claude-sonnet-4\"}");
+            assertThat(r.statusCode()).isEqualTo(429);
+            assertThat(r.headers().firstValue("Retry-After")).contains("23");
+            assertThat(r.body()).contains("rate_limit_error").contains("每分钟模型调用次数已达上限");
+            assertThat(seen).isEmpty();
+        }
+    }
+
+    @Test
     void aVendorBaseEndingInV1TakesThePathOnce() {
         assertThat(UpstreamProxy.joinUrl("https://api.example.com/v1", "/v1/chat/completions"))
                 .isEqualTo("https://api.example.com/v1/chat/completions");

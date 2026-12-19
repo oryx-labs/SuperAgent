@@ -25,6 +25,11 @@ public interface WorkFileStore {
     /** Live files nobody has tagged yet (oldest first), for the tagger. */
     List<WorkFile> untagged(int limit);
 
+    /** Every live file of the company (for reconciling the knowledge index against them). */
+    default List<WorkFile> listAll() {
+        return List.of();
+    }
+
 
     /** Records that the chat reply {@code messageId} produced (or revised) {@code fileId}. Idempotent. */
     void link(String fileId, String sessionId, String messageId);

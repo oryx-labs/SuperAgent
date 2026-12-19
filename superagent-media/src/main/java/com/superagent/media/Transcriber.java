@@ -111,7 +111,6 @@ public class Transcriber {
     /** The company's scratch on a Worker that has ffmpeg; empty: none has, or in tests. */
     private java.util.function.Supplier<java.util.Optional<WorkspaceRef>> cutting = java.util.Optional::empty;
     private UsageRecorder usage; // null in tests
-    private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases; // null / unmanaged: legacy OpenAI path
     private MediaSettings mediaSettings; // null in tests: defaults apply
     private com.superagent.platform.provider.SpeechProbes speechProbes; // null in tests: whisper-1
 
@@ -151,11 +150,6 @@ public class Transcriber {
     }
 
     @Autowired(required = false)
-    void setModelRunLeases(com.superagent.core.gateway.ModelRunLeaseService modelRunLeases) {
-        this.modelRunLeases = modelRunLeases;
-    }
-
-    @Autowired(required = false)
     void setMediaSettings(MediaSettings mediaSettings) {
         this.mediaSettings = mediaSettings;
     }
@@ -188,16 +182,6 @@ public class Transcriber {
         int minutes = mediaSettings == null ? MediaSettings.DEFAULTS.maxMinutes()
                 : mediaSettings.current().maxMinutes();
         return minutes <= 0 ? 0 : minutes * 60.0;
-    }
-
-    /**
-     * #34 PR-02: media transcription is not yet adapted to the model gateway. When Codex is on the company's
-     * managed-CLI list, refuse before any vendor call so the company Key never leaves the control plane here.
-     */
-    private void refuseIfManaged() {
-        if (modelRunLeases != null && modelRunLeases.managed(PROVIDER)) {
-            throw new NeedsUserException("语音转写尚未接入模型网关：受管试点下已禁用，请先在额度页关掉 codex，或等待媒体路径适配");
-        }
     }
 
     /**
@@ -360,10 +344,6 @@ public class Transcriber {
 
     /** Whether each OpenAI transcription model answers on the company's key; empty-handed results without one. */
     List<com.superagent.core.media.SpeechEngine.Probe> probe(java.util.function.BiConsumer<RunCredential, String> send) {
-        if (modelRunLeases != null && modelRunLeases.managed(PROVIDER)) {
-            return USD_PER_MINUTE.keySet().stream().sorted().map(m -> new com.superagent.core.media.SpeechEngine.Probe(m,
-                    timed(m), false, "受管试点下语音转写已禁用（未适配模型网关）")).toList();
-        }
         CredentialService.Choice choice;
         try {
             choice = credentials.current(PROVIDER);
@@ -383,7 +363,6 @@ public class Transcriber {
     }
 
     private Piece call(Path piece, Request request) {
-        refuseIfManaged();
         CredentialService.Choice choice;
         try {
             choice = credentials.current(PROVIDER);

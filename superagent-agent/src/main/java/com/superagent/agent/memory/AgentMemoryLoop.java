@@ -34,6 +34,14 @@ public class AgentMemoryLoop {
     });
 
     private final CompanyService companies;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     private volatile long lastCleanup; // process-wide: the loop visits every company each tick
 
     public AgentMemoryLoop(CompanyService companies, AgentMemoryService service,
@@ -62,7 +70,9 @@ public class AgentMemoryLoop {
             log.info("agent memory disabled");
             return;
         }
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::tick), intervalMinutes, intervalMinutes, TimeUnit.MINUTES);
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:agent-memory",
+                Duration.ofMinutes(30), () -> companies.forEach(this::tick)), intervalMinutes, intervalMinutes,
+                TimeUnit.MINUTES);
         log.info("agent memory job started (every {} min)", intervalMinutes);
     }
 

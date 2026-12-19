@@ -22,6 +22,13 @@ import java.util.concurrent.TimeUnit;
 class TaskScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(TaskScheduler.class);
+    /**
+     * Tasks are admitted, run and watched on one node: the holder of this lease (the session pool, queues and running
+     * turns are in its memory). Others only record tasks; the holder picks them up on its next pass.
+     */
+    static final String LEASE = com.superagent.cluster.ClusterJobs.TASK_SCHEDULER;
+    /** How long the holder keeps it between passes: past the sweep (30s), and the failover delay. */
+    static final java.time.Duration HOLD = java.time.Duration.ofSeconds(90);
 
     private final TaskService tasks;
     private final long sweepSeconds;
@@ -29,6 +36,13 @@ class TaskScheduler {
     private volatile boolean running = true;
 
     private final CompanyService companies;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
 
     TaskScheduler(CompanyService companies, TaskService tasks, @Value("${superagent.task.scheduler.sweep-seconds:30}") long sweepSeconds) {
         this.companies = companies;
@@ -53,12 +67,12 @@ class TaskScheduler {
     private void loop() {
         while (running) {
             try {
-                companies.forEach(() -> {
+                com.superagent.cluster.ClusterJobs.run(cluster, LEASE, HOLD, () -> companies.forEach(() -> {
                     tasks.sumUpFinished(); // complex tasks whose subtasks are all done carry on
                     for (var task : tasks.awaitingAdmission()) {
                         tasks.admit(task);
                     }
-                });
+                }));
             } catch (RuntimeException e) {
                 log.warn("task scheduler pass failed", e);
             }

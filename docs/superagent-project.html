@@ -395,8 +395,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>人类任务</td><td><b>已实现</b>：负责人把项目任务派给成员（SuperAgent 的派活工具以负责人的身份做同一件事）；被派的人在我的待办里接受 / 拒绝 / 标阻塞 / 完成；调度器不领人类任务。</td></tr>
         <tr><td>合并门槛</td><td><b>已实现</b>：仓库设置里有合并门槛开关（负责人或评审人 / 只有负责人 / 只有评审人 / 关闭），新建仓库默认人合并，存量仓库保持自动交付直到手动打开；编码插件在交付前停住，任务进评审队列，负责人或评审人合并 / 退回，<code>mergedBy</code> 必须是人。</td></tr>
         <tr><td>项目 SuperAgent 按需创建项目内的 Agent</td><td><b>规划中</b>：现在只有一个主 Agent，没有「由它创建并管理项目内 Agent」这件事。</td></tr>
-        <tr><td>项目概览、成本与预算</td><td><b>部分实现</b>：用量记录带项目字段，用量页的项目维度能看每个项目花了多少；项目页还没有概览与成本视图，也没有项目预算。</td></tr>
-        <tr><td>渠道绑定与项目收件箱</td><td><b>部分实现</b>：群会话可以在管理员页面绑到一个项目，飞书 / 钉钉 / 企微里绑定的群消息直接进这个项目的事件簇，项目简报发给成员；项目页还没有收件箱视图，绑定也不在项目设置里。</td></tr>
+        <tr><td>项目概览、成本与预算</td><td><b>已实现</b>：项目面板「概览」显示任务 / 需求状态计数、本月花费、按天 / 按 Agent / 按任务的花费（<code>GET /api/v1/projects/{id}/overview</code>）；所有者可设月度预算（<code>PUT /api/v1/projects/{id}/budget</code>，存 <code>project.budget.&lt;id&gt;</code>），本月花费达到预算后不再新建任务（在跑的跑完），<code>ProjectAccess.budgetRefusal</code> 在 <code>TaskService.create</code> 拦截。</td></tr>
+        <tr><td>渠道绑定与项目收件箱</td><td><b>已实现</b>：群会话绑定既可在管理员页面按公司维护，也在项目设置「群会话」里由所有者增删（<code>/api/v1/projects/{id}/channels</code>）；项目面板「收件箱」显示绑定群发来的项目消息（<code>GET /api/v1/projects/{id}/inbox</code>，成员与可见部门可读）。</td></tr>
       </tbody>
     </table></div>
 
@@ -675,7 +675,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>页面</th><th>内容</th><th>现状</th></tr></thead>
       <tbody>
-        <tr><td><b>概览</b></td><td>目标与背景、项目 SuperAgent、成员、最近进展、成本摘要、绑定会话</td><td>未有</td></tr>
+        <tr><td><b>概览</b></td><td>目标与背景、项目 SuperAgent、成员、最近进展、成本摘要、绑定会话</td><td>已有「概览」与「收件箱」标签（计数、成本、预算）；目标与背景仍在项目说明与设置里</td></tr>
         <tr><td><b>需求</b></td><td>项目需求看板（待做/进行中/完成），优先级与顺序，「需要你」提示</td><td>已有：项目面板「需求」标签，拖拽与上下移改顺序，卡片上改优先级</td></tr>
         <tr><td><b>任务</b></td><td>项目任务列表与详情；执行者区分 Agent 与人；编码任务的仓库与交付</td><td>已有：项目面板「任务」，详情页有执行者与合并状态</td></tr>
         <tr><td><b>我的项目待办</b></td><td>派给我的人类任务：接受 / 拒绝 / 标阻塞 / 完成；按项目分组</td><td>已有：项目面板「我的待办」只列本项目的；跨项目看 <code>GET /api/v1/me/project-tasks</code> 与待办页通知</td></tr>
@@ -684,12 +684,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><b>仓库</b></td><td>项目登记的仓库与默认交付</td><td>已有：项目详情「仓库」，可以设置合并门槛（负责人或评审人 / 只有负责人 / 只有评审人 / 关闭）</td></tr>
         <tr><td><b>Agents</b></td><td>项目内的 Agent（含 SuperAgent）、角色、状态</td><td>部分：详情里的「主 Agent」只有一个，没有项目内 Agent</td></tr>
         <tr><td><b>成员</b></td><td>所有者、成员与评审人；邀请/移除、指定评审人</td><td>已有：详情「成员」，可邀请、移除、设评审人</td></tr>
-        <tr><td><b>设置</b></td><td>名称、说明、归档/恢复、预算、渠道绑定</td><td>部分：项目设置里有名称、说明、归档/恢复、可见部门；没有预算与渠道绑定</td></tr>
+        <tr><td><b>设置</b></td><td>名称、说明、归档/恢复、预算、渠道绑定</td><td>名称、说明、归档/恢复、可见部门已有；预算在「概览」里由所有者设置；渠道绑定在项目设置「群会话」里</td></tr>
         <tr><td><b>对话</b></td><td>和项目 SuperAgent 的对话：下指令、确认、澄清</td><td>已有：项目面板右侧就是和主 Agent 的对话</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p class="note">这一节写的是目标页面结构，第三列是现状：项目面板现在是「任务 / 我的待办 / 评审队列 / 产出 / 资料 / 需求 / 自动化」七个标签，右边是和主 Agent 的对话，详情里另有「主 Agent / 仓库 / 说明与记忆 / 成员 / 需求来源」；「概览」和「设置」里的成本、预算、渠道绑定还属规划。已实现的接口以第 2 节列出的为准。</p>
+      <p class="note">这一节写的是目标页面结构，第三列是现状：项目面板是「概览 / 任务 / 收件箱 / 我的待办 / 评审队列 / 产出 / 资料 / 需求 / 自动化」标签，右边是和主 Agent 的对话，设置弹窗里有「主 Agent / 仓库 / 说明与记忆 / 成员 / 需求来源 / 群会话」；预算在「概览」里由所有者设置。已实现的接口以第 2 节列出的为准。</p>
     </div>
 
     <h3>新增接口</h3>
@@ -767,9 +767,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>阶段</th><th>内容</th><th>状态</th></tr></thead>
       <tbody>
         <tr><td>第一步</td><td>模型对齐：项目 SuperAgent 成为唯一推动者；项目内 Agent 由它创建；人类任务与评审人合并；需求优先级；确认按角色；项目成本归集</td><td><b>部分完成</b>：人类任务、评审人合并、需求优先级与顺序已做；唯一推动者、项目内 Agent、按角色确认、项目成本归集未做</td></tr>
-        <tr><td>第二步</td><td>项目页成形：需求看板、任务、我的项目待办、评审队列、文件、仓库、Agents、成员、成本</td><td><b>部分完成</b>：需求看板、任务、我的待办、评审队列、文件、仓库、主 Agent、成员已有；概览与项目成本未有</td></tr>
-        <tr><td>第三步</td><td>项目收件箱：绑定多个会话、消息分发、项目分拣与推进接通</td><td><b>部分完成</b>：绑定、分发、项目事件簇与项目简报已通；项目页的收件箱视图与项目 SuperAgent 独立推进未做</td></tr>
-        <tr><td>第四步</td><td>预算与归档恢复；跨项目能力按需要再评估（当前不做）</td><td><b>部分完成</b>：归档与恢复已做；预算未做；跨项目仍不做</td></tr>
+        <tr><td>第二步</td><td>项目页成形：需求看板、任务、我的项目待办、评审队列、文件、仓库、Agents、成员、成本</td><td><b>已完成</b>：需求看板、任务、我的待办、评审队列、文件、仓库、主 Agent、成员、概览与项目成本 / 预算已有</td></tr>
+        <tr><td>第三步</td><td>项目收件箱：绑定多个会话、消息分发、项目分拣与推进接通</td><td><b>部分完成</b>：绑定（项目设置里也可维护）、分发、项目事件簇与项目简报、项目页收件箱视图已通；项目 SuperAgent 独立推进（除需求转任务外的规划类动作）未做</td></tr>
+        <tr><td>第四步</td><td>预算与归档恢复；跨项目能力按需要再评估（当前不做）</td><td><b>部分完成</b>：归档与恢复、月度预算与超额拦新任务已做；项目 SuperAgent 建项目内 Agent、按角色确认仍待做；跨项目仍不做</td></tr>
       </tbody>
     </table></div>
   </section>

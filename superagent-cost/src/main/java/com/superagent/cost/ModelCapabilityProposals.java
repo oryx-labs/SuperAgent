@@ -43,6 +43,13 @@ public class ModelCapabilityProposals {
     private final SystemSettingStore store;
     private final ModelCapabilities capabilities;
     private final ObjectMapper json = new ObjectMapper();
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
     private ObsStatsStore stats; // null in tests: nothing to propose from
     private CompanyStore companies; // null in tests: no weekly run
     private ModelEvaluations evaluations; // null in tests: no gate
@@ -84,6 +91,10 @@ public class ModelCapabilityProposals {
         if (companies == null || stats == null) {
             return;
         }
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:model-proposals", Duration.ofMinutes(10), this::weeklyOnce);
+    }
+
+    private void weeklyOnce() {
         for (Company company : companies.list()) {
             try {
                 TenantContext.run(company.id(), () -> {

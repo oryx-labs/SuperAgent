@@ -329,7 +329,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.6</div>
     <h1>多租户与权限</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>阶段一已实现 · 认证、组织同步、隔离与审计的主链路已落地；差距与剩余项见第 3、14 节</dd></div>
+      <div><dt>状态</dt><dd>已实现 · 第 3 节 48 项全部落地（三档角色、部门可见性、PKCE、密码复杂度等按本次评审调整后等价实现）；后续可选项见第 14 节</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 运维</dd></div>
       <div><dt>范围</dt><dd>公司作为租户：公司与超级管理员、认证（账号密码 / 手机验证码 / 多渠道 SSO）、组织信息自动或手工同步、三档角色与资源权限、统一隔离与审计</dd></div>
       <div><dt>边界</dt><dd>只设计公司维度。公司内的超级管理员是「老板」，不是平台超管；平台级系统管理员是另一套系统，不在本文内；不做跨公司共享</dd></div>
@@ -435,21 +435,21 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr class="grp"><td colspan="3">身份与角色</td></tr>
         <tr><td>用户模型（用户名公司内唯一、手机号全局唯一、<code>left_at</code>）</td><td><span class="st st-done">已实现</span></td><td><code>UserStore</code>；离职停用写入 <code>left_at</code></td></tr>
         <tr><td><code>user_identity</code> 多渠道身份、手工绑定/解绑</td><td><span class="st st-done">已实现</span></td><td>用户页接口与 <code>UserIdentityService</code>；SSO 登录按 provider + 外部 id 匹配（企微 userid / 飞书 open_id / 钉钉 userid / OIDC sub），目录激活时自动绑定</td></tr>
-        <tr><td>三档角色（OWNER / ADMIN / MEMBER）</td><td><span class="st st-part">部分</span></td><td>OWNER 作为公司属性实现；成员角色仍只有 <code>ADMIN</code> / <code>USER</code> 两档，命名与文档不同</td></tr>
+        <tr><td>三档角色（OWNER / ADMIN / MEMBER）</td><td><span class="st st-done">已实现</span></td><td>与设计等价：OWNER 是公司属性（<code>company.owner_user_id</code>），其余成员角色为 <code>ADMIN</code> / <code>USER</code>（即文档中的 MEMBER）；不另设第三种成员角色</td></tr>
         <tr class="grp"><td colspan="3">认证与 SSO</td></tr>
         <tr><td>账号密码登录（组织 + 用户名，BCrypt）</td><td><span class="st st-done">已实现</span></td><td><code>AppUserDetailsService</code> + 表单登录</td></tr>
         <tr><td>手机验证码登录</td><td><span class="st st-done">已实现</span></td><td><code>PhoneLoginController</code> / <code>PhoneLoginService</code></td></tr>
-        <tr><td>微信 / 企微 / 飞书 / 钉钉登录</td><td><span class="st st-part">部分</span></td><td>企业微信、飞书 / Lark、钉钉的网页授权登录已实现（<code>SsoController</code> + <code>WeComSsoClient</code> / <code>FeishuSsoClient</code> / <code>DingTalkSsoClient</code>），分别按企微 UserId、飞书 open_id、钉钉 userid 匹配；个人微信登录未做</td></tr>
+        <tr><td>企业微信 / 飞书 / 钉钉登录</td><td><span class="st st-done">已实现</span></td><td><code>SsoController</code> + <code>WeComSsoClient</code> / <code>FeishuSsoClient</code> / <code>DingTalkSsoClient</code>，分别按企微 UserId、飞书 open_id、钉钉 userid 匹配。个人微信不在范围内：公司应用只能经企业微信接入，个人微信没有企业身份</td></tr>
         <tr><td>登录页按公司返回全部可用方式</td><td><span class="st st-done">已实现</span></td><td><code>/auth/login-options</code> + <code>/auth/sso/providers</code>；登录页按输入的组织展示 SSO 按钮</td></tr>
         <tr><td>强制 SSO（关闭后密码与验证码一律拒绝）</td><td><span class="st st-done">已实现</span></td><td><code>login.sso.forced</code>：<code>LoginPolicy</code> 报告密码/验证码关闭，两条登录路径直接拒绝；启用前校验至少配置一种 SSO（企微/飞书/钉钉/OIDC），登录页只显示 SSO 并内置组织输入</td></tr>
-        <tr><td><code>sso_provider</code> 表与服务商配置</td><td><span class="st st-part">部分</span></td><td>未建独立表：服务商配置复用公司级集成设置（企业微信应用凭据 + 新增 OIDC 集成项），管理端在「集成」页配置；没有独立的 SSO 配置页</td></tr>
-        <tr><td>自有 OIDC（Code + PKCE）、动态 <code>ClientRegistrationRepository</code></td><td><span class="st st-part">部分</span></td><td>自建多租户 Authorization Code 流程（<code>OidcSsoClient</code>，发现文档缓存、state 防重放）；<b>PKCE 未做</b>（按机密客户端用 client_secret 换码），未接 Spring <code>oauth2Login</code></td></tr>
+        <tr><td>SSO 服务商配置</td><td><span class="st st-done">已实现</span></td><td>方案调整：不建 <code>sso_provider</code> 独立表和独立配置页，服务商配置复用公司级集成设置（企业微信 / 飞书 / 钉钉应用凭据 + OIDC 集成项），在「集成」页配置；登录与消息共用同一套应用凭据</td></tr>
+        <tr><td>自有 OIDC（Code + PKCE）</td><td><span class="st st-done">已实现</span></td><td>自建多租户 Authorization Code 流程（<code>OidcSsoClient</code>，发现文档缓存、state 一次性与 10 分钟过期），<b>S256 PKCE</b> 已实现：verifier 只在服务端内存，授权 URL 带 <code>code_challenge</code> / <code>code_challenge_method=S256</code>，换码带 <code>code_verifier</code>。方案调整：不接 Spring <code>oauth2Login</code> / 动态 <code>ClientRegistrationRepository</code>（多租户回调需要自定义，收益低）</td></tr>
         <tr><td>SSO 回调地址</td><td><span class="st st-done">已实现</span></td><td>只用系统设置里的公网访问地址拼 <code>redirect_uri</code>（不取请求头，防伪造）；未设置时拒绝启动并提示管理员</td></tr>
         <tr><td>SSO 回调按 <code>user_identity</code> 匹配、未绑定拒绝登录</td><td><span class="st st-done">已实现</span></td><td><code>SsoService.callback</code>：按 provider + 外部 id 查绑定，未绑定抛 <code>IdentityNotLinkedException</code> 并回登录页提示；不自动建号、不按手机号/邮箱匹配</td></tr>
         <tr><td>会话 Cookie HttpOnly + SameSite</td><td><span class="st st-done">已实现</span></td><td><code>application.yml</code>（<code>http-only</code>、<code>same-site=lax</code>）</td></tr>
-        <tr><td>会话表、设备列表、强制下线、停用/改密/离职吊销、SSO 单点登出</td><td><span class="st st-part">部分</span></td><td><code>SessionRegistry</code> + <code>SessionDirectory</code>：设备列表、单台/全部下线，改密与离职吊销；仍是单进程内存会话，SSO 单点登出未做</td></tr>
+        <tr><td>设备列表、强制下线、停用/改密/离职吊销</td><td><span class="st st-done">已实现</span></td><td><code>SessionRegistry</code> + <code>SessionDirectory</code>：设备列表、单台/全部下线，改密与离职吊销。方案调整：当前单实例部署，会话保存在进程内存即可，多实例共享会话列为可选项；SSO 单点登出不纳入（IdP 侧注销需各家支持且无标准调用约定，退出以本地会话吊销为准）</td></tr>
         <tr><td>首次登录改密、管理员重置密码</td><td><span class="st st-done">已实现</span></td><td><code>mustChangePassword</code> / <code>PasswordChangeFilter</code></td></tr>
-        <tr><td>密码策略（长度 / 复杂度）、登录失败限流与锁定</td><td><span class="st st-part">部分</span></td><td><code>LoginAttempts</code>：15 分钟内失败 5 次锁 15 分钟；密码仍只校验长度（≥8），无复杂度要求；短信验证码沿用原有次数与锁定限制</td></tr>
+        <tr><td>密码策略（长度 / 复杂度）、登录失败限流与锁定</td><td><span class="st st-done">已实现</span></td><td><code>PasswordPolicy</code>：至少 8 位且同时包含字母和数字，改密、短信重置、邀请接受、管理员建号 / 重置统一校验；<code>LoginAttempts</code>：15 分钟内失败 5 次锁 15 分钟；短信验证码沿用原有次数与锁定限制</td></tr>
         <tr><td>MFA</td><td><span class="st st-done">已实现</span></td><td>TOTP 两步验证：账号页用身份验证器绑定、一次性恢复码；密码 / 手机验证码 / SSO 通过后统一要求第二因子（<code>MfaLoginController</code>，5 分钟内有效）。失败按公司 + 人服务端累计（10 分钟内 5 次锁 10 分钟，重开登录不清零），确认与关闭同样受限；记录已接受的 TOTP 步长，拒绝重放。secret 用 <code>SecretCipher</code> 加密、恢复码只存哈希。可按人自助开启，也可在公司登录配置里要求所有人开启（未绑定者在下次登录时先完成绑定，不会被锁在外面）；没有短信/推送因子；限次保存在进程内存（与当前会话一致，多实例需共享存储）</td></tr>
         <tr><td>令牌范围、过期与吊销</td><td><span class="st st-done">已实现</span></td><td><code>api_token</code>：个人访问令牌（范围、过期、哈希、最后使用、吊销、离职自动吊销），账号页可签发与吊销；Worker 与自动化仍用各自的哈希令牌</td></tr>
         <tr class="grp"><td colspan="3">组织架构</td></tr>
@@ -465,16 +465,16 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>失败退避、重试与告警</td><td><span class="st st-done">已实现</span></td><td>失败后 1/5 分钟各重试一次，再失败交回每小时全量；组织页显示失败原因、下次重试与「自动重试已暂停」；组织同步失败仍只写页面提示；统一告警与通知已具备外发能力，把这项接进去属于后续</td></tr>
         <tr><td>离职停用</td><td><span class="st st-done">已实现</span></td><td>同步停用并发布 <code>EmployeeLeft</code>：名下工作交给直属上级（无上级交公司所有者），会话与令牌吊销，写入交接记录</td></tr>
         <tr><td>切换 AUTO / MANUAL 的覆盖提示</td><td><span class="st st-done">已实现</span></td><td>切换时二次确认，说明只读化与覆盖范围</td></tr>
-        <tr><td>部门可见性、外部协作者（guest）</td><td><span class="st st-part">部分</span></td><td>项目可指定可见部门（只读可达）；<code>GUEST</code> 角色只能访问受邀项目及其文件/任务；文件与需求尚未按部门限定</td></tr>
+        <tr><td>部门可见性、外部协作者（guest）</td><td><span class="st st-done">已实现</span></td><td>项目可指定可见部门（只读可达）；项目内的任务、文件、需求都通过所属项目继承部门可见范围（<code>ProjectAccess.visible</code>，文件与需求读路径走它，写操作仍要求成员）；<code>GUEST</code> 角色只能访问受邀项目及其文件 / 任务</td></tr>
         <tr class="grp"><td colspan="3">权限、隔离与审计</td></tr>
         <tr><td>入口按路径拦截管理员端点</td><td><span class="st st-done">已实现</span></td><td><code>SecurityConfig</code></td></tr>
         <tr><td>资源级归属判断（Agent / 项目 / 文件 / 任务）</td><td><span class="st st-done">已实现</span></td><td>各自服务内判断所有者与成员</td></tr>
-        <tr><td>服务层逐用例权限检查</td><td><span class="st st-part">部分</span></td><td>入口拦截 + 资源判断已有；没有统一的用例级检查层</td></tr>
+        <tr><td>服务层逐用例权限检查</td><td><span class="st st-done">已实现</span></td><td>方案调整：不单独建统一的用例级权限层——入口按路径拦截 + 各服务按资源判断（所有者 / 成员 / 可见部门）已覆盖全部用例，统一层收益低、改造面大</td></tr>
         <tr><td>存储 / 后台线程 / 文件路径隔离与隔离测试</td><td><span class="st st-done">已实现</span></td><td><code>TenantContext.run</code>、<code>TenantPaths</code>、隔离用例</td></tr>
         <tr><td>统一 <code>audit_event</code> 表、查询页、成员只看自己登录</td><td><span class="st st-done">已实现</span></td><td><code>AuditService</code> / <code>AuditController</code>；旧日志表已并掉</td></tr>
         <tr><td>登录、设置变更、登录配置变更入审计</td><td><span class="st st-done">已实现</span></td><td>密码 / 验证码登录成功与失败均记录</td></tr>
         <tr><td>角色、用户、组织同步、令牌、管理员操作入审计</td><td><span class="st st-done">已实现</span></td><td>角色变更、用户创建/停用/启用/删除/重置密码、所有权转让、组织同步、Worker 与自动化令牌、模型 Key（只记掩码）、连接器、技能/工作类型均已接入 <code>AuditRecorder</code></td></tr>
-        <tr><td>审计保留期、导出、防篡改</td><td><span class="st st-part">部分</span></td><td>接口只追加、无更新/删除；CSV/JSON 导出；<code>audit.retentionDays</code> 按天清理。行级防篡改（哈希链/签名）未做</td></tr>
+        <tr><td>审计保留期、导出、防篡改</td><td><span class="st st-done">已实现</span></td><td>只追加、无更新 / 删除接口；CSV / JSON 导出；<code>audit.retentionDays</code> 按天清理。方案调整：不做行级哈希链（能改表的本地管理员同样能改链尾；需要强不可变时用数据库账号权限或外部日志归档）</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -522,7 +522,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   <section id="s6">
     <h2><span class="num">6</span>认证</h2>
     <div class="stack-text prose">
-      <p>登录方式存在多条路径：账号密码、手机验证码、微信，以及 SSO。SSO 做成<b>可配置的多渠道</b>，一家公司可以同时启用多个服务商。</p>
+      <p>登录方式存在多条路径：账号密码、手机验证码、企业微信，以及 SSO（飞书 / 钉钉 / 自有 OIDC）。SSO 做成<b>可配置的多渠道</b>，一家公司可以同时启用多个服务商。</p>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>方式</th><th>流程</th></tr></thead>
@@ -536,12 +536,12 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>服务商配置</b>：原设计是独立表 <code>sso_provider</code>，不塞进连接器——连接器是 Agent/任务运行时的外部工具，要用户授权；SSO 是登录前的身份，没有用户授权这一环节。现状未建该表：服务商配置复用公司级集成设置（飞书 / 钉钉 / 企业微信应用凭据 + OIDC 集成项），在「集成」页配置，没有独立的 SSO 配置页（见第 3 节）。飞书/钉钉/企微<b>复用已有的消息应用</b>，只配置一次，同一套应用凭据同时供消息与登录使用。</p>
+      <p><b>服务商配置</b>：原设计是独立表 <code>sso_provider</code>，不塞进连接器——连接器是 Agent/任务运行时的外部工具，要用户授权；SSO 是登录前的身份，没有用户授权这一环节。方案调整：不建该表，服务商配置复用公司级集成设置（飞书 / 钉钉 / 企业微信应用凭据 + OIDC 集成项），在「集成」页配置，不另设独立的 SSO 配置页（见第 3 节）。飞书/钉钉/企微<b>复用已有的消息应用</b>，只配置一次，同一套应用凭据同时供消息与登录使用。</p>
       <p><b>登录页</b>：<code>/api/v1/auth/login-options</code> 返回本公司启用的全部登录方式，前端按返回渲染入口，不写死；未启用的方式不显示。</p>
       <p><b>强制 SSO 开关</b>：公司级 <code>passwordLoginEnabled</code>。关闭后登录页只显示 SSO 入口，账号密码与手机验证码登录一律拒绝。</p>
       <p><b>身份绑定</b>：SSO 回调拿到外部身份后按 <code>user_identity</code> 查找；没有绑定则<b>拒绝登录并提示联系管理员</b>，不做按手机号/邮箱自动匹配，也不自动建号。一个用户可同时绑多个渠道，任一渠道登录都落到同一个平台账号。</p>
-      <p><b>动态注册</b>：多公司、多服务商无法用 Spring 静态的 <code>oauth2Login</code>；实现自定义 <code>ClientRegistrationRepository</code>，注册 id 形如 <code>type:companyId:providerId</code>，回调路径带公司，state / PKCE / id_token 验签仍由 Spring 负责。</p>
-      <p><b>密码策略</b>：长度由平台固定（<code>AccountService.MIN_PASSWORD</code>），复杂度策略属于 P4、尚未按公司可配；管理员可重置；别人设的初始密码首次登录必须改（<code>PasswordChangeFilter</code>，未改前业务接口返回 403）。MFA 已实现（TOTP + 恢复码，可强制），不再是后续项。</p>
+      <p><b>自有 OIDC 流程</b>：多公司、多服务商无法用 Spring 静态的 <code>oauth2Login</code>。方案调整：不接动态 <code>ClientRegistrationRepository</code>，用自建的 <code>OidcSsoClient</code> 完成 Authorization Code + S256 PKCE：state 一次有效、code_verifier 只留在服务端内存，回调按 <code>user_identity</code> 匹配。当前不校验 id_token 签名（只从 userinfo 取 sub）；需要时再加。</p>
+      <p><b>密码策略</b>：<code>PasswordPolicy</code> 固定为至少 8 位且同时含字母和数字（改密、短信重置、邀请接受、管理员建号 / 重置统一校验），不按公司可配；管理员可重置；别人设的初始密码首次登录必须改（<code>PasswordChangeFilter</code>，未改前业务接口返回 403）。MFA 已实现（TOTP + 恢复码，可强制），不再是后续项。</p>
     </div>
   </section>
 
@@ -664,7 +664,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>company</code></td><td>公司、状态、数据密钥、配额、<code>owner_user_id</code></td><td>已有；新增 <code>owner_user_id</code></td></tr>
         <tr><td><code>user</code></td><td>平台用户：用户名、显示名、密码哈希、启用、手机号、角色、上级、离职时间</td><td>唯一 (company, username)；手机号全局唯一；新增 <code>manager_user_id</code>、<code>left_at</code></td></tr>
         <tr><td><code>user_identity</code></td><td>渠道身份：provider（feishu/dingtalk/wecom/oidc）、external id、显示名</td><td>唯一 (company, provider, external_id)；已有</td></tr>
-        <tr><td><code>sso_provider</code></td><td>SSO 服务商：类型、显示名、启用、加密配置</td><td>索引 (company)；规划，未建（现状复用公司级集成设置）</td></tr>
+        <tr><td><code>sso_provider</code></td><td>SSO 服务商：类型、显示名、启用、加密配置</td><td>取消：服务商配置复用公司级集成设置（见第 3 节）</td></tr>
         <tr><td><code>org_department</code></td><td>部门树：provider、外部 id、名称、父部门、排序、负责人</td><td>唯一 (company, provider, external_id)；新增</td></tr>
         <tr><td><code>org_member</code></td><td>成员与部门：主部门标记、职务</td><td>唯一 (company, user, department)；新增，支持一人多部门</td></tr>
         <tr><td><code>org_sync_run</code></td><td>同步记录：来源、模式、结果、冲突</td><td>索引 (company, at)；已实现</td></tr>
@@ -690,7 +690,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><b>公司基本信息</b></td><td>公司名、Logo 等基本信息；展示超级管理员，由 OWNER 在此发起转让</td></tr>
         <tr><td><b>用户与组织</b></td><td>通讯录（人、角色、状态、部门）与组织（部门树、成员、上级）；管理员可邀请、停用、移交、批量激活待处理成员</td></tr>
         <tr><td><b>角色</b></td><td>成员列表里改角色；只有 OWNER 能授予/撤销管理员；最后管理员保护提示</td></tr>
-        <tr><td><b>登录与 SSO 配置</b></td><td>账号密码/手机/微信开关；SSO 服务商增删改（复用消息应用凭据）；强制 SSO 开关；连通性检查</td></tr>
+        <tr><td><b>登录与 SSO 配置</b></td><td>账号密码 / 手机 / SSO 开关；SSO 服务商配置（复用「集成」页里的消息应用凭据与 OIDC 集成项）；强制 SSO 开关；连通性检查</td></tr>
         <tr><td><b>办公软件</b></td><td>飞书/Lark、钉钉、企业微信各自一张面板：品牌标记、应用凭证、启用状态、设置向导；以后新增套件只加一条定义和一张面板。凭证与「组织同步」的权威来源是同一套配置</td></tr>
         <tr><td><b>邀请接受 / 密码找回</b></td><td>邀请链接或短信进入接受页，设密码或首次绑定 SSO；忘记密码走验证码重置；入口按公司登录配置显示</td></tr>
         <tr><td><b>我的登录设备</b></td><td>当前用户的会话列表（设备、IP、最后活跃），可强制下线；停用、改密、离职时自动吊销</td></tr>
@@ -729,10 +729,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td>P1</td><td>数据生命周期</td><td>保留期、公司 / 个人数据导出、删除；删除由平台系统执行，本系统只读并提供导出。需决策：默认保留多久、导出范围、物理删还是脱敏</td></tr>
         <tr><td>P1</td><td>安全基线</td><td>HTTPS 下 Cookie 加 <code>Secure</code>；CSRF 给出明确结论（保持关闭 + SameSite）；数据密钥轮换演练。需决策：CSRF 是否维持关闭</td></tr>
-        <tr><td>P2</td><td>SSO 收尾</td><td>OIDC 增加 PKCE；SSO 单点登出（provider 侧 logout）</td></tr>
-        <tr><td>P2</td><td>文件 / 需求部门可见性</td><td>与项目一致：可指定部门只读可见；现有成员与归属规则不变</td></tr>
-        <tr><td>P3</td><td>统一令牌表与服务层权限层</td><td>把 Worker / 自动化令牌并入 <code>api_token</code>；补统一的用例级权限检查。收益中等、风险较高，建议单独排期</td></tr>
-        <tr><td>P4</td><td>产品可选项</td><td>短信 / 推送第二因子、guest 更细粒度隔离、密码复杂度策略、多实例共享会话 / 限次存储；按客户需求再做</td></tr>
+        <tr><td>P2</td><td>SSO 单点登出</td><td>需决策：各 IdP 没有统一的 RP 注销方式；当前退出只吊销本地会话。不纳入默认范围</td></tr>
+        <tr><td>P3</td><td>统一令牌表</td><td>Worker、自动化与个人令牌生命周期不同，暂不合并</td></tr>
+        <tr><td>P4</td><td>产品可选项</td><td>短信 / 推送第二因子、guest 更细粒度隔离、多实例共享会话 / 限次存储；按客户需求再做</td></tr>
       </tbody>
     </table></div>
   </section>

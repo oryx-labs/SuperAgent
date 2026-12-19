@@ -48,6 +48,11 @@ class OidcSsoClient implements SsoClient {
 
     @Override
     public String authorizeUrl(String redirectUri, String state) {
+        return authorizeUrl(redirectUri, state, null);
+    }
+
+    @Override
+    public String authorizeUrl(String redirectUri, String state, String codeChallenge) {
         JsonNode doc = discovery();
         String endpoint = doc.path("authorization_endpoint").asText(null);
         if (endpoint == null) {
@@ -55,15 +60,29 @@ class OidcSsoClient implements SsoClient {
         }
         String clientId = integrations.value(IntegrationService.OIDC, "clientId").orElseThrow();
         String scopes = scopes();
+        return authorizeEndpoint(endpoint, clientId, redirectUri, scopes, state, codeChallenge);
+    }
+
+    /** The authorization URL; with a challenge it asks for PKCE (S256), which the token exchange then proves. */
+    static String authorizeEndpoint(String endpoint, String clientId, String redirectUri, String scopes, String state,
+                                    String codeChallenge) {
         return endpoint + (endpoint.contains("?") ? "&" : "?")
                 + "response_type=code&client_id=" + SsoHttp.enc(clientId)
                 + "&redirect_uri=" + SsoHttp.enc(redirectUri)
                 + "&scope=" + SsoHttp.enc(scopes)
-                + "&state=" + SsoHttp.enc(state);
+                + "&state=" + SsoHttp.enc(state)
+                + (codeChallenge == null || codeChallenge.isBlank() ? ""
+                : "&code_challenge=" + SsoHttp.enc(codeChallenge) + "&code_challenge_method=S256");
     }
 
     @Override
     public SsoIdentity exchange(String code, String redirectUri) throws IOException, InterruptedException {
+        return exchange(code, redirectUri, null);
+    }
+
+    @Override
+    public SsoIdentity exchange(String code, String redirectUri, String codeVerifier)
+            throws IOException, InterruptedException {
         JsonNode doc = discovery();
         String tokenEndpoint = doc.path("token_endpoint").asText(null);
         String userinfoEndpoint = doc.path("userinfo_endpoint").asText(null);
@@ -76,7 +95,9 @@ class OidcSsoClient implements SsoClient {
                 + "&code=" + SsoHttp.enc(code)
                 + "&redirect_uri=" + SsoHttp.enc(redirectUri)
                 + "&client_id=" + SsoHttp.enc(clientId)
-                + "&client_secret=" + SsoHttp.enc(secret));
+                + "&client_secret=" + SsoHttp.enc(secret)
+                + (codeVerifier == null || codeVerifier.isBlank() ? ""
+                : "&code_verifier=" + SsoHttp.enc(codeVerifier)));
         String accessToken = token.path("access_token").asText(null);
         if (accessToken == null) {
             throw new IOException("身份提供方没有返回 access_token");

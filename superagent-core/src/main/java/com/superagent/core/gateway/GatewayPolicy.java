@@ -1,25 +1,23 @@
 package com.superagent.core.gateway;
 
-import java.util.List;
-
 /**
- * Per-company model-gateway policy. Each deploying company edits {@code managedClis};
- * empty means the gateway is off for that company (CLI processes still get company keys).
+ * Per-company model-gateway policy: which usage source reports read, and the gateway's rate and concurrency limits.
+ * There is no per-company or per-CLI switch: every CLI whose protocol the gateway proxies runs through it.
  *
- * @param reportMode  which usage source reports treat as primary (shadow rows are always written)
- * @param managedClis CLI keys whose runs go through the gateway (empty = none)
+ * @param reportMode which usage source reports treat as primary (shadow rows are always written)
+ * @param limits     rate and concurrency limits checked by the gateway
  */
 public record GatewayPolicy(
         GatewayReportMode reportMode,
-        List<String> managedClis) {
+        GatewayLimits limits) {
 
     public static final GatewayReportMode DEFAULT_REPORT_MODE = GatewayReportMode.LEGACY;
 
     public GatewayPolicy {
-        managedClis = managedClis == null ? List.of() : List.copyOf(managedClis);
+        limits = limits == null ? GatewayLimits.DEFAULTS : limits;
     }
 
     public static GatewayPolicy defaults() {
-        return new GatewayPolicy(DEFAULT_REPORT_MODE, List.of());
+        return new GatewayPolicy(DEFAULT_REPORT_MODE, GatewayLimits.DEFAULTS);
     }
 }

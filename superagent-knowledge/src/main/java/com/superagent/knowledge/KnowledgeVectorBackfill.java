@@ -33,6 +33,13 @@ public class KnowledgeVectorBackfill {
     private final UsageRecorder usage;
     private KnowledgeSearchSettings settings; // optional: vectors off means nothing to backfill
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public KnowledgeVectorBackfill(CompanyStore companies, KnowledgeChunkStore chunks,
                                    KnowledgeEmbeddingService embeddings, UsageRecorder usage) {
         this.companies = companies;
@@ -49,6 +56,11 @@ public class KnowledgeVectorBackfill {
     @Scheduled(fixedDelayString = "${superagent.knowledge.vector-backfill-ms:600000}",
             initialDelayString = "${superagent.knowledge.vector-backfill-initial-ms:120000}")
     public void run() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:knowledge-vector-backfill",
+                java.time.Duration.ofMinutes(10), this::runOnce);
+    }
+
+    private void runOnce() {
         for (Company company : companies.list()) {
             try {
                 TenantContext.run(company.id(), this::oneBatch);
@@ -75,7 +87,8 @@ public class KnowledgeVectorBackfill {
                 embeddings.embedAll(missing.stream().map(KnowledgeChunk::text).toList());
         List<ChunkVector> out = new ArrayList<>(missing.size());
         for (int i = 0; i < missing.size(); i++) {
-            out.add(new ChunkVector(missing.get(i).id(), config.model(), config.dim(), embedded.vectors().get(i)));
+            float[] vector = embedded.vectors().get(i);
+            out.add(new ChunkVector(missing.get(i).id(), config.model(), vector.length, vector));
         }
         chunks.saveVectors(out);
         if (embedded.tokens() > 0) {

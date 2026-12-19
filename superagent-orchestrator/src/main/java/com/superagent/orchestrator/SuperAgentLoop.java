@@ -35,6 +35,13 @@ public class SuperAgentLoop {
 
     private final CompanyService companies;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public SuperAgentLoop(CompanyService companies, SuperAgentService service,
                           @Value("${superagent.superagent.enabled:true}") boolean enabled,
                           @Value("${superagent.superagent.tick-seconds:3}") long tickSeconds) {
@@ -50,7 +57,9 @@ public class SuperAgentLoop {
             log.info("superagent loop disabled");
             return;
         }
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::tick), tickSeconds, tickSeconds, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:superagent-loop",
+                java.time.Duration.ofMinutes(2), () -> companies.forEach(this::tick)), tickSeconds, tickSeconds,
+                TimeUnit.SECONDS);
         log.info("superagent loop started (every {}s)", tickSeconds);
     }
 

@@ -28,7 +28,11 @@ final class GatewayAsks implements WorkerLink.Asks {
         return switch (ask) {
             case Message.GatewayKeyAsk a -> key(worker, a);
             case Message.GatewayUsed u -> {
-                gateway.used(worker, u.token(), u.model(), u.input(), u.output());
+                gateway.used(worker, u.token(), u.model(), u.input(), u.output(), u.cacheRead(), u.cacheWrite());
+                yield null;
+            }
+            case Message.GatewayCallEnd e -> {
+                gateway.callEnded(worker, e.token(), e.callId());
                 yield null;
             }
             default -> null;
@@ -40,7 +44,7 @@ final class GatewayAsks implements WorkerLink.Asks {
             if (workers != null && workers.find(worker).filter(Worker::personal).isPresent()) {
                 return refused(a, Message.ErrorCode.invalid, "员工自己的电脑不用公司的 Key");
             }
-            Optional<WorkerGateway.Key> k = gateway.key(worker, a.token(), a.failed(), a.reason());
+            Optional<WorkerGateway.Key> k = gateway.key(worker, a.token(), a.callId(), a.failed(), a.reason());
             if (k.isEmpty()) {
                 return refused(a, Message.ErrorCode.not_found, "没有别的 Key 可以换了");
             }
@@ -51,6 +55,9 @@ final class GatewayAsks implements WorkerLink.Asks {
             return refused(a, Message.ErrorCode.revoked, e.getMessage());
         } catch (ForbiddenException e) {
             return refused(a, Message.ErrorCode.invalid, e.getMessage());
+        } catch (WorkerGateway.RateLimited e) {
+            return new Message.GatewayKey(a.id(), new Message.ErrorBody(Message.ErrorCode.busy, e.getMessage(), true),
+                    null, null, null, null, null, null, null, e.retryAfterSeconds());
         }
     }
 

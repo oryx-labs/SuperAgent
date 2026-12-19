@@ -52,8 +52,21 @@ public class NotifyDetectors {
         this.props = props;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(fixedDelayString = "${superagent.notify.detector-ms:60000}")
     public void tick() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:notify-detectors",
+                java.time.Duration.ofMinutes(5), this::tickOnce);
+    }
+
+    private void tickOnce() {
         if (!props.isEnabled()) {
             return;
         }

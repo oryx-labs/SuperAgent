@@ -63,7 +63,8 @@ public final class RemoteProcessLauncher implements ProcessLauncher {
                 s.company() != null ? s.company() : TenantContext.current().orElse(null),
                 s.files().isEmpty() ? null : s.files().stream().map(f -> new Message.Staged(f.path(), Wire.bytes(f.content()))).toList(),
                 s.collect().isEmpty() ? null : s.collect().stream()
-                        .map(c -> new Message.Collect(c.env(), c.home(), c.glob(), c.match(), c.tail())).toList());
+                        .map(c -> new Message.Collect(c.env(), c.home(), c.glob(), c.match(), c.tail())).toList(),
+                s.isolation());
     }
 
     private static Message.Output output(LaunchSpec.Output o) {

@@ -72,6 +72,23 @@ class KnowledgeVectorStoreTest {
         assertThat(store.searchVector(new float[]{1, 0}, "m", 2, "ada", null, null, 10)).isEmpty();
     }
 
+    @Test
+    void sourcesAndVectorCoverageTellWhatIsIndexedAndWhatStillNeedsAVector() {
+        store.replaceSource("builtin", "file", "f-1", List.of(chunk("1", "ada"), chunk("1b", "ada")));
+        store.replaceSource("builtin", "file", "f-2", List.of(chunk("2", "ada")));
+        store.replaceSource("builtin", "memory_fact", "m-1", List.of(
+                new KnowledgeChunk("3", "builtin", "memory_fact", "m-1", 0, "记忆", null, "事实", "ada", null, null,
+                        Instant.now())));
+        store.saveVectors(List.of(new ChunkVector("1", "m", 2, new float[]{1, 0})));
+
+        assertThat(store.sources("file")).containsExactly("f-1", "f-1b", "f-2");
+        assertThat(store.sources("memory_fact")).containsExactly("m-1");
+        assertThat(store.coverage("m")).isEqualTo(new com.superagent.core.knowledge.KnowledgeChunkStore.VectorCoverage(4, 1));
+        assertThat(store.coverage("other-model")).isEqualTo(
+                new com.superagent.core.knowledge.KnowledgeChunkStore.VectorCoverage(4, 0));
+        assertThat(store.coverage(null)).isEqualTo(new com.superagent.core.knowledge.KnowledgeChunkStore.VectorCoverage(4, 0));
+    }
+
     private long vectors() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM knowledge_embedding WHERE company_id = ?", Long.class,
                 TenantSchema.company());

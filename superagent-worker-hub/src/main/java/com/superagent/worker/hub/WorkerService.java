@@ -238,6 +238,9 @@ public class WorkerService {
         if (secret == null) {
             return Optional.empty();
         }
+        if (secret.startsWith(CLUSTER)) {
+            return clusterCaller(secret);
+        }
         if (secret.startsWith(CREDENTIAL)) {
             return store.byCredentialHash(hash(secret)).filter(w -> w.state() != Worker.State.REVOKED).map(Caller::new);
         }
@@ -341,11 +344,85 @@ public class WorkerService {
     public static final String EMBEDDED = "embedded";
 
     /**
+     * This node's embedded Worker: {@link #EMBEDDED} on a single node; {@code embedded-<node>} in a cluster
+     * (superagent.node.id set), so two router+worker nodes don't replace each other's credential.
+     */
+    private static volatile String embeddedId = EMBEDDED;
+
+    public static String embeddedId() {
+        return embeddedId;
+    }
+
+    /** Set once at start from superagent.node.id; blank keeps {@link #EMBEDDED}. */
+    static void useNodeId(String nodeId) {
+        embeddedId = embeddedIdFor(nodeId);
+    }
+
+    static String embeddedIdFor(String nodeId) {
+        return nodeId == null || nodeId.isBlank() ? EMBEDDED : EMBEDDED + "-" + nodeId.strip();
+    }
+
+    /** Its display name: with the node id in a cluster, so nodes don't all show as "内置 Worker". */
+    public static String embeddedName() {
+        return embeddedName(embeddedId);
+    }
+
+    static String embeddedName(String id) {
+        return id == null || EMBEDDED.equals(id) || !id.startsWith(EMBEDDED + "-")
+                ? "内置 Worker" : "内置 Worker（" + id.substring(EMBEDDED.length() + 1) + "）";
+    }
+
+    /** A cluster Worker (a worker-only node trusted by the cluster secret) is {@code node-<node id>}. */
+    static final String CLUSTER = "cluster:";
+    private static final java.util.regex.Pattern NODE_ID = java.util.regex.Pattern.compile("[A-Za-z0-9._-]{1,100}");
+    private volatile String clusterSecret = "";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCluster(@org.springframework.beans.factory.annotation.Value("${superagent.cluster.secret:}") String secret,
+                    @org.springframework.beans.factory.annotation.Value("${superagent.node.id:}") String nodeId) {
+        this.clusterSecret = secret == null ? "" : secret.strip();
+        useNodeId(nodeId);
+    }
+
+    /** Tests: the deployment's cluster secret. */
+    void clusterSecret(String secret) {
+        this.clusterSecret = secret == null ? "" : secret.strip();
+    }
+
+    /**
+     * {@code cluster:<node>:<secret>}: a Worker of this deployment, trusted by the cluster secret (no registration
+     * token). Its record is {@code node-<node>}, made the first time; a revoked one stays out.
+     */
+    private Optional<Caller> clusterCaller(String given) {
+        String rest = given.substring(CLUSTER.length());
+        int colon = rest.indexOf(':');
+        if (clusterSecret.isEmpty() || colon <= 0) {
+            return Optional.empty();
+        }
+        String node = rest.substring(0, colon);
+        byte[] secret = rest.substring(colon + 1).getBytes(StandardCharsets.UTF_8);
+        if (!NODE_ID.matcher(node).matches()
+                || !MessageDigest.isEqual(secret, clusterSecret.getBytes(StandardCharsets.UTF_8))) {
+            return Optional.empty();
+        }
+        String id = "node-" + node;
+        Optional<Worker> known = store.find(id);
+        if (known.isEmpty()) {
+            Instant now = Instant.now();
+            store.create(new Worker(id, Worker.Kind.SHARED, node, "none", 1, Worker.State.LOST, null, "{}", now, now),
+                    hash(secret(CREDENTIAL))); // never handed out: it connects with the cluster secret
+            known = store.find(id);
+        }
+        return known.filter(w -> w.state() != Worker.State.REVOKED).map(Caller::new);
+    }
+
+    /**
      * A new credential for the embedded Worker, made on every start of it (no registration token: v0.4 §2); its record
      * is made the first time. Empty when the operator revoked it.
      */
     public Optional<String> embeddedCredential() {
-        Optional<Worker> known = store.find(EMBEDDED);
+        String embedded = embeddedId();
+        Optional<Worker> known = store.find(embedded);
         if (known.filter(w -> w.state() == Worker.State.REVOKED).isPresent()) {
             return Optional.empty();
         }
@@ -357,10 +434,10 @@ public class WorkerService {
                 log.warn("embedded Worker is still online and its credential is being replaced: another SuperAgent "
                         + "instance is probably running on this machine; stop it before starting a new one");
             }
-            store.setCredential(EMBEDDED, hash(credential));
+            store.setCredential(embedded, hash(credential));
         } else {
             Instant now = Instant.now();
-            store.create(new Worker(EMBEDDED, Worker.Kind.SHARED, "内置 Worker", "none", 1, Worker.State.LOST, null, "{}",
+            store.create(new Worker(embedded, Worker.Kind.SHARED, embeddedName(), "none", 1, Worker.State.LOST, null, "{}",
                     now, now), hash(credential));
         }
         return Optional.of(credential);
@@ -398,6 +475,10 @@ public class WorkerService {
 
     void seen(String id) {
         store.seen(id, Instant.now());
+        // Connected to several routers: one losing it marked it lost; a heartbeat on another says it's still here.
+        if (registry.link(id).isPresent()) {
+            store.find(id).filter(w -> w.state() == Worker.State.LOST).ifPresent(w -> store.setState(id, Worker.State.ONLINE));
+        }
     }
 
     /** Not connected any more (unless it was draining or revoked, which it stays). */
@@ -429,6 +510,20 @@ public class WorkerService {
         requireOperator();
         require(id);
         store.setState(id, Worker.State.DRAINING);
+    }
+
+    /**
+     * The operator's desired isolation level for this Worker's runs; null or blank: follow the platform default. It
+     * only changes what later runs are expected to use; the Worker itself isn't restarted or asked.
+     */
+    public Worker setDesiredIsolation(String id, String level, String actor) {
+        requireOperator();
+        require(id);
+        String valid = com.superagent.core.worker.IsolationLevel.check(level, true);
+        store.setDesiredIsolation(id, valid);
+        record(actor, "worker.isolation", id, store.find(id).map(Worker::name).orElse(id),
+                valid == null ? "follow default" : "desired=" + valid);
+        return store.find(id).orElseThrow(() -> new NotFoundException("no such Worker: " + id));
     }
 
     /** A disabled Worker takes work again: online if it's connected, else lost until it is. */

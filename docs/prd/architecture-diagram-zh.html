@@ -295,7 +295,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
                 <div class="group">
                   <div class="group-name">存储</div>
                   <div class="row" style="--n:4">
-                    <div class="cell cell--new"><b>MySQL</b><span>一个库，所有表带公司字段</span></div>
+                    <div class="cell cell--new"><b>PostgreSQL</b><span>一个库，所有表带公司字段；行级安全兜底</span></div>
                     <div class="cell"><b>ClickHouse</b><span>可选，用于用量分析</span></div>
                     <div class="cell"><b>对象存储</b><span>文件、工作区快照（本地盘或 S3 兼容）</span></div>
                     <div class="cell"><b>主密钥</b><span>KMS 或本地密钥文件</span></div>
@@ -431,7 +431,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     </div>
     <figure>
       <div class="canvas">
-        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="多机部署：控制面多副本与 MySQL、对象存储、模型网关在可信区；三台物理机各有 Worker、出口代理和沙箱；Worker 主动长连接控制面，沙箱只回调 MCP 和模型网关，出网经出口代理，模型网关连模型上游，控制面连飞书钉钉。">
+        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="多机部署：控制面多副本与 PostgreSQL、对象存储、模型网关在可信区；三台物理机各有 Worker、出口代理和沙箱；Worker 主动长连接控制面，沙箱只回调 MCP 和模型网关，出网经出口代理，模型网关连模型上游，控制面连飞书钉钉。">
           <defs>
             <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 10 5 0 10z"/></marker>
             <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-brand" d="M0 0 10 5 0 10z"/></marker>
@@ -449,7 +449,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
           <text class="t-s" x="175" y="200" text-anchor="middle">无状态，可以水平扩展</text>
 
           <rect class="box" x="320" y="100" width="170" height="120" rx="2"/>
-          <text class="t-b" x="405" y="140" text-anchor="middle">MySQL</text>
+          <text class="t-b" x="405" y="140" text-anchor="middle">PostgreSQL</text>
           <text class="t-s" x="405" y="164" text-anchor="middle">一个库</text>
           <text class="t-s" x="405" y="184" text-anchor="middle">表带公司字段</text>
 
@@ -662,7 +662,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
       </div>
       <div class="mode">
         <h3>多机</h3>
-        <p>控制面至少两个实例，共用 MySQL 和对象存储。每台物理机跑一个 Worker，由调度器统一安排任务放在哪台机器上。</p>
+        <p>控制面至少两个实例，共用 PostgreSQL 和对象存储。每台物理机跑一个 Worker，由调度器统一安排任务放在哪台机器上。</p>
       </div>
       <div class="mode">
         <h3>SaaS 与私有化</h3>

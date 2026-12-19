@@ -337,12 +337,11 @@ function nfRenderDetectors(list) {
   box.replaceChildren();
   (list || []).forEach(d => {
     const row = nfEl("div", "nf-detector");
-    const label = document.createElement("label");
-    label.className = "nf-check";
     const on = document.createElement("input");
     on.type = "checkbox";
     on.checked = d.enabled;
-    label.append(on, nfEl("strong", null, L("nf.detector." + d.key)));
+    const label = nfEl("strong", null, L("nf.detector." + d.key));
+    const toggle = toggleControl(on, "");
     const threshold = document.createElement("input");
     threshold.value = d.thresholdJson || "{}";
     threshold.className = "nf-threshold";
@@ -362,7 +361,7 @@ function nfRenderDetectors(list) {
         showToast(e.message, true);
       }
     });
-    row.append(label, threshold, interval, save, value);
+    row.append(label, toggle, threshold, interval, save, value);
     box.append(row);
   });
 }
@@ -495,6 +494,6 @@ document.getElementById("nfSilenceAdd").addEventListener("click", nfAddSilence);
 document.getElementById("nfInboundAdd").addEventListener("click", nfAddInbound);
 nfTypeChanged();
 
-// A refresh can land straight on this tab (the hash remembers it); views.js may run before this file.
-const nfPanel = document.querySelector('[data-settings-panel="notify"]');
+// A refresh can land straight on this page (the hash remembers it); views.js may run before this file.
+const nfPanel = document.querySelector('[data-pane="alerts"]');
 if (nfPanel && !nfPanel.hidden) nfLoad();

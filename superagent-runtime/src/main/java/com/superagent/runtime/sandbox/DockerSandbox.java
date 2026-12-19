@@ -38,55 +38,154 @@ final class DockerSandbox implements Sandbox {
     static final String OWNER = "org.superagent.sandbox.owner";
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
+    /** The Docker runtime gVisor registers itself as ({@code --runtime runsc}). */
+    static final String GVISOR_RUNTIME = "runsc";
+    /** The Docker runtime Kata registers itself as ({@code --runtime kata}): a microVM per run. */
+    static final String MICROVM_RUNTIME = "kata";
+
+    /** Where a warm container's slot directory (its run spec) is in a container. */
+    static final String SLOT = "/run/superagent-slot";
+    static final String WARM_PREFIX = "superagent-warm-";
+    static final String WARM_LABEL = "org.superagent.sandbox.warm";
+    /** How many warm containers a sandbox keeps (its deployment's {@code SUPERAGENT_SANDBOX_WARM_POOL}); 0 turns it off. */
+    static final String WARM_POOL_ENV = "SUPERAGENT_SANDBOX_WARM_POOL";
+    static final int DEFAULT_WARM_POOL = 2;
+    static final java.time.Duration WARM_TTL = java.time.Duration.ofMinutes(30);
+
+    /** Defaults for one run container: 2 cores, 2 GB of memory and no swap, 512 processes, 4096 open files, 512 MB /tmp. */
+    static final String DEFAULT_CPUS = "2", DEFAULT_MEMORY_MB = "2048", DEFAULT_PIDS = "512",
+            DEFAULT_NOFILE = "4096", DEFAULT_TMP_MB = "512";
+
+    /** Resource limits of one run container (cgroups), from the deployment or the defaults above. */
+    record Limits(String cpus, String memoryMb, String pids, String nofile, String tmpMb) {
+        static Limits of(java.util.Map<String, String> env) {
+            return new Limits(positive(env.get("SUPERAGENT_SANDBOX_CPUS"), DEFAULT_CPUS),
+                    positive(env.get("SUPERAGENT_SANDBOX_MEMORY_MB"), DEFAULT_MEMORY_MB),
+                    positive(env.get("SUPERAGENT_SANDBOX_PIDS"), DEFAULT_PIDS),
+                    positive(env.get("SUPERAGENT_SANDBOX_NOFILE"), DEFAULT_NOFILE),
+                    positive(env.get("SUPERAGENT_SANDBOX_TMP_MB"), DEFAULT_TMP_MB));
+        }
+
+        private static String positive(String value, String fallback) {
+            if (value == null || value.isBlank()) {
+                return fallback;
+            }
+            String v = value.strip();
+            return v.matches("[0-9]+(\\.[0-9]+)?") && Double.parseDouble(v) > 0 ? v : fallback;
+        }
+    }
+
+    private final Limits limits = Limits.of(System.getenv());
+
     private final String docker;
     private final Path dir; // the Worker's sandbox directory: <data-dir>/sandbox
+    private final Path warmDir; // warm containers' slot directories: <data-dir>/warm (outside the sandbox dir runs see)
     private final String owner;
     private final String user;
     private final Map<String, String> client; // what the docker client itself needs: its config, its daemon
+    private final String isolation; // docker or gvisor
+    private final String runtime; // the container runtime flag value; null: Docker's default (runc)
     private volatile Egress egress;
     private PortBridge bridge;
+    private final WarmPool warm;
+    private final java.util.concurrent.ExecutorService warmer;
 
     DockerSandbox(String docker, Path dataDir, String user, Map<String, String> client) {
+        this(docker, dataDir, user, client, "docker", null);
+    }
+
+    DockerSandbox(String docker, Path dataDir, String user, Map<String, String> client, String isolation,
+                  String runtime) {
         this.docker = docker;
         this.dir = dataDir.toAbsolutePath().normalize().resolve("sandbox");
+        this.warmDir = dataDir.toAbsolutePath().normalize().resolve("warm");
         this.owner = dataDir.toAbsolutePath().normalize().toString();
         this.user = user;
         this.client = client;
+        this.isolation = isolation;
+        this.runtime = runtime;
+        this.warm = new WarmPool(warmPoolSize(System.getenv(WARM_POOL_ENV)), WARM_TTL);
+        this.warmer = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "sandbox-warm-pool");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    private static int warmPoolSize(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_WARM_POOL;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(raw.strip()));
+        } catch (NumberFormatException e) {
+            log.warn("{}={} is not a number: keeping {}", WARM_POOL_ENV, raw, DEFAULT_WARM_POOL);
+            return DEFAULT_WARM_POOL;
+        }
     }
 
     /** Docker as found here, its image made, and what this Worker left running last time removed. */
     static DockerSandbox start(Path dataDir) {
+        return start(dataDir, "docker");
+    }
+
+    /**
+     * Starts the Docker-backed driver for {@code isolation}: {@code docker} (runC), {@code gvisor} (the same image,
+     * mounts and relay, run by {@code runsc}) or {@code microvm} (the same, run by Kata: a microVM per run, needing
+     * {@code /dev/kvm}). The runtime must be registered with Docker.
+     */
+    static DockerSandbox start(Path dataDir, String isolation) {
+        String level = com.superagent.core.worker.IsolationLevel.of(isolation);
+        if (level == null) {
+            level = "docker";
+        }
+        String runtime = switch (level) {
+            case "gvisor" -> GVISOR_RUNTIME;
+            case "microvm" -> MICROVM_RUNTIME;
+            default -> null;
+        };
         String docker = onPath("docker");
         if (docker == null || run(List.of(docker, "version", "--format", "{{.Server.Version}}"), null, 30) != 0) {
-            throw new IllegalStateException("--sandbox docker, but Docker isn't usable here: install it, start its "
-                    + "daemon, and let this Worker's user use it");
+            throw new IllegalStateException("--sandbox " + level + ", but Docker isn't usable here: install it, "
+                    + "start its daemon, and let this Worker's user use it");
+        }
+        if (runtime != null && !hasRuntime(docker, runtime)) {
+            throw new IllegalStateException("--sandbox " + level + ", but Docker has no " + runtime + " runtime: install "
+                    + ("gvisor".equals(level) ? "runsc and register it with Docker (runsc install)"
+                            : "Kata (kata-runtime) and register it with Docker"));
+        }
+        if ("microvm".equals(level) && !Files.exists(Path.of("/dev/kvm"))) {
+            throw new IllegalStateException("--sandbox microvm, but this machine has no /dev/kvm: a microVM needs it "
+                    + "(a physical host or a VM with nested virtualisation)");
         }
         if (run(List.of(docker, "image", "inspect", IMAGE), null, 30) != 0
                 && run(List.of(docker, "build", "-q", "-t", IMAGE, "-"),
                 "FROM scratch\nLABEL org.superagent.sandbox=1\n", 120) != 0) {
-            throw new IllegalStateException("--sandbox docker, but its empty image " + IMAGE + " couldn't be built");
+            throw new IllegalStateException("--sandbox " + level + ", but its empty image " + IMAGE + " couldn't be built");
         }
-        DockerSandbox box = new DockerSandbox(docker, dataDir, user(), client());
+        DockerSandbox box = new DockerSandbox(docker, dataDir, user(), client(), level, runtime);
         box.removeLeftovers();
         return box;
     }
 
+    /** Whether {@code docker} has the runtime {@code name} registered (its {@code docker info} output names it). */
+    static boolean hasRuntime(String docker, String name) {
+        String info = output(List.of(docker, "info", "--format", "{{json .Runtimes}}"), 30);
+        return info != null && info.contains("\"" + name + "\"");
+    }
+
     @Override
     public String isolation() {
-        return "docker";
+        return isolation;
     }
 
     /** The bridge opened and the relay's class put where containers find it. */
     @Override
     public synchronized void egress(Egress egress) {
         try {
-            Path classFile = dir.resolve("classes").resolve(RunRelay.class.getName().replace('.', '/') + ".class");
-            Files.createDirectories(classFile.getParent());
-            try (var in = RunRelay.class.getResourceAsStream(RunRelay.class.getSimpleName() + ".class")) {
-                if (in == null) {
-                    throw new IOException("the relay's class isn't on the classpath");
-                }
-                Files.write(classFile, in.readAllBytes());
+            Path classes = dir.resolve("classes");
+            for (Class<?> c : List.of(RunRelay.class, RunEntry.class, RunSpec.class)) {
+                copyClass(c, classes);
             }
             if (bridge != null) {
                 bridge.close();
@@ -99,16 +198,199 @@ final class DockerSandbox implements Sandbox {
         }
     }
 
+    /** One of our classes beside the others, as a file containers run on their own JVM (single class, no nested). */
+    static void copyClass(Class<?> c, Path classesDir) throws IOException {
+        Path classFile = classesDir.resolve(c.getName().replace('.', '/') + ".class");
+        Files.createDirectories(classFile.getParent());
+        try (var in = c.getResourceAsStream(c.getSimpleName() + ".class")) {
+            if (in == null) {
+                throw new IOException("the class " + c.getName() + " isn't on the classpath");
+            }
+            Files.write(classFile, in.readAllBytes());
+        }
+    }
+
     @Override
     public Runnable confine(ProcessBuilder pb, Path workdir, List<String> writable) {
         Egress e = egress;
         if (e != null) {
             Sandbox.proxyEnv(pb.environment(), e);
         }
+        List<String> cmd = List.copyOf(pb.command());
+        Map<String, String> env = new LinkedHashMap<>(pb.environment());
+        env.put("TMPDIR", "/tmp"); // as cold runs get it (--tmpfs /tmp); the warm entry sets it this way too
+        if (e != null && warm.max() > 0) {
+            Runnable fromWarm = warmRun(pb, cmd, env, workdir, writable);
+            if (fromWarm != null) {
+                return fromWarm;
+            }
+        }
         String name = "superagent-run-" + UUID.randomUUID();
-        pb.command(command(name, pb.command(), pb.environment(), workdir, writable, e));
+        pb.command(command(name, cmd, env, workdir, writable, e));
         pb.environment().putAll(client);
+        if (e != null && warm.max() > 0) {
+            offerWarm(cmd, env, workdir, writable);
+        }
         return () -> run(List.of(docker, "rm", "-f", name), null, 30);
+    }
+
+    /**
+     * Starts {@code pb} in a warm container made ahead for this shape of run: its command and environment go into the
+     * container's slot as a run spec, and {@code docker start} runs its entry ({@link RunEntry}). Null when none is
+     * ready (the run starts cold).
+     */
+    private Runnable warmRun(ProcessBuilder pb, List<String> cmd, Map<String, String> env, Path workdir,
+                             List<String> writable) {
+        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable);
+        String key = poolKey(mounts, workdir);
+        removeExpiredWarm();
+        WarmPool.Entry entry = warm.take(key);
+        while (entry != null && !"created".equals(output(List.of(docker, "container", "inspect", "--format",
+                "{{.State.Status}}", entry.name()), 15))) {
+            discard(entry);
+            entry = warm.take(key);
+        }
+        if (entry == null) {
+            return null;
+        }
+        try {
+            writeSpec(entry.slot().resolve("spec"), workdir, cmd, env);
+        } catch (IOException ex) {
+            log.debug("warm container {} couldn't take its run spec: {}", entry.name(), ex.getMessage());
+            discard(entry);
+            return null;
+        }
+        pb.command(List.of(docker, "start", "-a", "-i", entry.name()));
+        pb.environment().clear();
+        pb.environment().putAll(client);
+        offerWarm(cmd, env, workdir, writable); // one ready for the next run of this shape
+        WarmPool.Entry taken = entry;
+        return () -> {
+            run(List.of(docker, "rm", "-f", taken.name()), null, 30);
+            deleteTree(taken.slot());
+        };
+    }
+
+    /** Makes one container ahead for runs shaped like this one (same mounts, workdir, runtime). */
+    private void offerWarm(List<String> cmd, Map<String, String> env, Path workdir, List<String> writable) {
+        Egress e = egress;
+        if (e == null || warm.max() <= 0) {
+            return;
+        }
+        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable);
+        String key = poolKey(mounts, workdir);
+        removeExpiredWarm();
+        if (warm.size() >= warm.max()) {
+            return;
+        }
+        warmer.submit(() -> {
+            Path slot = warmDir.resolve("slot-" + UUID.randomUUID());
+            try {
+                Files.createDirectories(slot);
+                String name = WARM_PREFIX + UUID.randomUUID();
+                if (run(createCommand(name, slot, mounts, workdir, e), null, 60) != 0) {
+                    deleteTree(slot);
+                    return;
+                }
+                warm.put(new WarmPool.Entry(key, name, slot, System.currentTimeMillis())).forEach(this::discard);
+            } catch (IOException | RuntimeException ex) {
+                log.debug("couldn't make a warm run container: {}", ex.toString());
+            }
+        });
+    }
+
+    /** {@code docker create} of a warm container: the run's mounts and limits; its entry reads the run from its slot. */
+    private List<String> createCommand(String name, Path slot, List<RunView.Mount> mounts, Path workdir, Egress e) {
+        List<String> args = new ArrayList<>(List.of(docker, "create", "--rm", "-i", "--init", "--name", name,
+                "--label", OWNER + "=" + owner, "--label", WARM_LABEL + "=1", "--user", user, "--network", "none",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--pids-limit", limits.pids(), "--cpus", limits.cpus(),
+                "--memory", limits.memoryMb() + "m", "--memory-swap", limits.memoryMb() + "m",
+                "--ulimit", "nofile=" + limits.nofile() + ":" + limits.nofile(),
+                "--tmpfs", "/tmp:size=" + limits.tmpMb() + "m", "-e", "TMPDIR=/tmp", "-w", workdir.toString()));
+        if (runtime != null) {
+            args.addAll(List.of("--runtime", runtime));
+        }
+        for (RunView.Mount m : mounts) {
+            args.addAll(m.isEmpty() ? List.of("--tmpfs", m.target().toString())
+                    : List.of("-v", m.source() + ":" + m.target() + (m.writable() ? "" : ":ro")));
+        }
+        args.addAll(List.of("-v", slot + ":" + SLOT));
+        Path java = Path.of(System.getProperty("java.home"));
+        args.addAll(List.of(IMAGE, java.resolve("bin/java").toString(), "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+                "-Xmx32m", "-XX:-UsePerfData", "-XX:+DisplayVMOutputToStderr", "-cp", INSIDE + "/classes",
+                RunEntry.class.getName(), SLOT, INSIDE + "/bridge.sock",
+                String.join(",", e.ports().stream().sorted().map(String::valueOf).toList())));
+        return args;
+    }
+
+    /** The mounts a run's container gets: the run's view plus the Worker's sandbox directory and JVM when relayed. */
+    private List<RunView.Mount> mountsFor(List<String> cmd, Map<String, String> env, Path workdir,
+                                          List<String> writable) {
+        RunView view = RunView.of(cmd, env, workdir, writable);
+        List<RunView.Mount> extra = new ArrayList<>();
+        Path java = Path.of(System.getProperty("java.home"));
+        if (egress != null) {
+            extra.add(new RunView.Mount(dir, Path.of(INSIDE), false));
+            extra.add(new RunView.Mount(java, java, false));
+        }
+        return mounts(view, extra);
+    }
+
+    /** What a warm container keeps: the same mounts, working directory, runtime and relay ports. */
+    private String poolKey(List<RunView.Mount> mounts, Path workdir) {
+        Egress e = egress;
+        StringBuilder sb = new StringBuilder(isolation).append('\n').append(runtime).append('\n').append(workdir);
+        if (e != null) {
+            sb.append('\n').append(String.join(",", e.ports().stream().sorted().map(String::valueOf).toList()));
+        }
+        for (RunView.Mount m : mounts) {
+            sb.append('\n').append(m.isEmpty() ? "" : m.source()).append('\t').append(m.target()).append('\t')
+                    .append(m.writable());
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sb.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            return sb.toString();
+        }
+    }
+
+    /** The run's working directory, command and environment for its container's entry, readable only by this user. */
+    static void writeSpec(Path spec, Path workdir, List<String> cmd, Map<String, String> env) throws IOException {
+        Files.createDirectories(spec.getParent());
+        Path tmp = spec.resolveSibling("spec.tmp");
+        Files.writeString(tmp, RunSpec.encode(workdir, cmd, env), StandardCharsets.UTF_8);
+        try {
+            Files.setPosixFilePermissions(tmp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        } catch (UnsupportedOperationException ignored) {
+            // not a POSIX filesystem: the data directory's own permissions stand
+        }
+        Files.move(tmp, spec, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private void removeExpiredWarm() {
+        warm.expire(System.currentTimeMillis()).forEach(this::discard);
+    }
+
+    private void discard(WarmPool.Entry e) {
+        run(List.of(docker, "rm", "-f", e.name()), null, 30);
+        deleteTree(e.slot());
+    }
+
+    static void deleteTree(Path dir) {
+        try {
+            if (Files.exists(dir)) {
+                com.superagent.runtime.cli.CliHomes.deleteTree(dir);
+            }
+        } catch (IOException ignored) {
+            // swept with the warm directory at the next start
+        }
     }
 
     List<String> command(String name, List<String> cmd, Map<String, String> env, Path workdir, List<String> writable,
@@ -122,8 +404,14 @@ final class DockerSandbox implements Sandbox {
         }
         List<String> args = new ArrayList<>(List.of(docker, "run", "--rm", "-i", "--init", "--name", name,
                 "--label", OWNER + "=" + owner, "--user", user, "--network", "none",
-                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "4096",
-                "--tmpfs", "/tmp", "-e", "TMPDIR=/tmp", "-w", view.workdir.toString()));
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--pids-limit", limits.pids(), "--cpus", limits.cpus(),
+                "--memory", limits.memoryMb() + "m", "--memory-swap", limits.memoryMb() + "m",
+                "--ulimit", "nofile=" + limits.nofile() + ":" + limits.nofile(),
+                "--tmpfs", "/tmp:size=" + limits.tmpMb() + "m", "-e", "TMPDIR=/tmp", "-w", view.workdir.toString()));
+        if (runtime != null) {
+            args.addAll(List.of("--runtime", runtime));
+        }
         for (RunView.Mount m : mounts(view, extra)) {
             args.addAll(m.isEmpty() ? List.of("--tmpfs", m.target().toString())
                     : List.of("-v", m.source() + ":" + m.target() + (m.writable() ? "" : ":ro")));
@@ -147,7 +435,7 @@ final class DockerSandbox implements Sandbox {
      * (Docker would make a missing source as root), none with a {@code :} or {@code ,} it would misread. Not
      * {@code /sbin}: {@code --init} puts its reaper there (on most systems it's only a link to {@code /usr/sbin}).
      */
-    private static List<RunView.Mount> mounts(RunView view, List<RunView.Mount> extra) {
+    static List<RunView.Mount> mounts(RunView view, List<RunView.Mount> extra) {
         Map<Path, RunView.Mount> byTarget = new LinkedHashMap<>();
         List<RunView.Mount> all = new ArrayList<>(view.mounts);
         all.addAll(extra);
@@ -175,6 +463,7 @@ final class DockerSandbox implements Sandbox {
                 run(rm, null, 60);
                 log.info("Removed {} run container(s) left from this Worker's last start", ids.size());
             }
+            deleteTree(warmDir); // warm containers' slots: their containers were among the leftovers
         } catch (IOException e) {
             log.warn("Couldn't list this Worker's leftover run containers: {}", e.getMessage());
         } catch (InterruptedException e) {
@@ -183,7 +472,7 @@ final class DockerSandbox implements Sandbox {
     }
 
     /** The Worker's own user and group: what the run writes in its workspace stays the Worker's. */
-    private static String user() {
+    static String user() {
         try {
             Path self = Path.of("/proc/self");
             return Files.getAttribute(self, "unix:uid") + ":" + Files.getAttribute(self, "unix:gid");
@@ -193,7 +482,7 @@ final class DockerSandbox implements Sandbox {
     }
 
     /** The docker client's own setup, kept whatever HOME the run is given. */
-    private static Map<String, String> client() {
+    static Map<String, String> client() {
         Map<String, String> c = new LinkedHashMap<>();
         for (String k : List.of("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")) {
             String v = System.getenv(k);
@@ -208,7 +497,7 @@ final class DockerSandbox implements Sandbox {
         return Map.copyOf(c);
     }
 
-    private static String onPath(String program) {
+    static String onPath(String program) {
         for (String dir : System.getenv().getOrDefault("PATH", "").split(File.pathSeparator)) {
             Path p = Path.of(dir.isEmpty() ? "." : dir, program);
             if (Files.isExecutable(p)) {
@@ -218,8 +507,26 @@ final class DockerSandbox implements Sandbox {
         return null;
     }
 
+    /** Runs a docker command and returns its output, or null when it failed or took too long. */
+    static String output(List<String> cmd, int seconds) {
+        try {
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+            if (!p.waitFor(seconds, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            return p.exitValue() == 0 ? out : null;
+        } catch (IOException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
     /** Runs a docker command to its end; its exit code, or -1 when it couldn't run or took too long. */
-    private static int run(List<String> cmd, String stdin, int seconds) {
+    static int run(List<String> cmd, String stdin, int seconds) {
         try {
             Process p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start();

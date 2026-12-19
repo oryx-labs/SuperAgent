@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.2 · 2026-12-02</div>
     <h1>运行时隔离</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案待评审 · 部分已实现（bubblewrap、Docker）；后台可配隔离级别、能力握手、gVisor / microVM 驱动为待办（见 2.3）；原《运行时插件与沙箱》已并入第 16 节</dd></div>
+      <div><dt>状态</dt><dd>方案 · 已实现（bubblewrap、Docker、gVisor、microVM、Kubernetes Pod、Windows WSL2 驱动；后台配置隔离级别与能力握手、公司最低隔离级别、cgroups 配额、工作区磁盘软上限、Docker 系暖池、按隔离级别筛选运行与审计）；剩余 macOS / Windows 非 WSL2 本机强隔离（见 2.3）；原《运行时插件与沙箱》已并入第 16 节</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>Agent CLI、构建命令、MCP 临时进程在 Worker / 本机上的隔离：现状、可插拔机制、各级别（none / bwrap / Docker / microVM / gVisor）</dd></div>
       <div><dt>前提</dt><dd>启用 <code>superagent.worker.sandbox</code> 的同一套运行路径；Worker 路由按注册的能力选择机器</dd></div>
@@ -382,7 +382,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>工作目录与家目录。</b>每次运行只在自己的 workspace（<code>&lt;data-dir&gt;/workspaces/&lt;公司&gt;/&lt;员工&gt;/&lt;领域&gt;/&lt;id&gt;</code>）里可写，别的任务、别家公司的工作区都不在视图里；HOME 是公司自己的一份，不是启动 Worker 那个人的家目录（只有内置公司——单机部署，本机就是运营方——保留本机的 CLI 登录和 Maven 缓存）。员工自己的电脑可以用 <code>SUPERAGENT_ALLOWED_DIRS</code> 再把能用的目录收紧，任务指向列表外的仓库会被拒绝。</p>
       <p><b>进程结束。</b>取消、超时、Worker 关闭都结束整棵进程树：先记下 descendants 再强制结束（bwrap 另有 <code>--die-with-parent</code>），Docker 下再补一条 <code>docker rm -f</code>，因为杀掉 docker 客户端不会带走容器。每个运行有自己的超时（<code>timeout-seconds</code>，默认 3600 秒）。</p>
       <p><b>网络与 Key。</b>Worker 上有一个出口代理：公司 Worker 默认放行到任何地方（只记录去了哪），用 <code>SUPERAGENT_EGRESS_ALLOW</code> 列了主机之后只放行这些，加上各家模型的地址、包仓库、GitHub 和控制面。Docker 下这是硬限制（容器没有自己的网络）；bwrap 下只是把 <code>HTTPS_PROXY</code> 指过去，绕得过。模型的 Key 不再发到 Worker：运行里拿到的是一个运行令牌，Worker 的模型网关在回环上按次向控制面要 Key，只用这一次、只在内存里；员工自己电脑上的一轮不带公司的 Key。</p>
-      <p><b>规划中的（代码里还没有）。</b>隔离级别改为后台配置（系统设置下拉 + 单台期望级别 + Worker 上报支持级别，派活前校验、不静默降级）；gVisor、microVM（代码里只有 <code>none</code> / <code>bwrap</code> / <code>docker</code>；决定「不同公司能不能同时跑在一台机器上」的判断只认 <code>gvisor</code>，是给以后留的口子）、cgroup 的 CPU / 内存配额（现在只有进程数上限）、按公司最低隔离级别选机器、按隔离级别筛选运行与审计页面，以及 macOS / Windows 上的强隔离（那里只有 CLI 自带的沙箱）。完整清单和顺序见 2.3。</p>
+      <p><b>后台配置与能力握手（已实现）。</b>隔离级别不写死在部署命令里：运营方在「执行机器」页设平台默认期望级别，每台 Worker 可单独设期望级别（或跟随默认），公司可设最低隔离级别；Worker 注册时上报自己能跑哪些级别（<code>supported</code>）与探测结果；派活前选机器与出口各校验一次，满足不了就不接活并写明原因，绝不静默降级；期望级别随运行参数交给 Worker，Worker 按级别选驱动（<code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code>）。可选级别里 gVisor 与 microVM（Kata）复用 Docker 驱动，<code>gvisor</code> / <code>microvm</code> 可跨公司混跑；Docker 系沙箱带 cgroups 限额（CPU / 内存 / 进程数 / 文件句柄 / <code>/tmp</code>），工作区目录有每人软上限。运行记录带本次隔离级别，运行列表可按级别筛选，派活被隔离级别拒绝会写审计事件。Docker 系沙箱带暖池：按运行形状提前创建容器，同一工作区的下一次运行直接启动预热好的容器。Kubernetes 集群上可以用 <code>--sandbox k8s</code>：每次运行一个 Pod，RuntimeClass 决定隔离级别（gVisor / Kata microVM，没有则共享内核的 docker），工作区等挂载以宿主机路径卷挂到 Worker 所在节点，命令经 Pod exec 执行。Windows 上可以用 <code>--sandbox wsl</code>：在 WSL2 发行版里用 bubblewrap 做同样的挂载 / 进程隔离（Windows 路径翻成 <code>/mnt/&lt;盘符&gt;/…</code>，对外上报 <code>bwrap</code> 级别，环境与命令写进 slot 脚本、不上命令行）。macOS 上只有 CLI 自带的沙箱。完整清单和顺序见 2.3。</p>
     </div>
 
     <h3>2.2 怎么验证</h3>
@@ -418,15 +418,19 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>bubblewrap 沙箱</td><td><span class="pill pill--hi">已实现</span></td><td>Linux 共享 Worker 的一档；挂载视图、进程树、HOME 隔离见 2.1</td></tr>
         <tr><td>Docker 沙箱</td><td><span class="pill pill--hi">已实现</span></td><td>每次运行一个容器，<code>--network none</code>，经 relay 连 Worker 自己的端口；结束后删除</td></tr>
         <tr><td>本机进程（不隔离）</td><td><span class="pill pill--hi">已实现</span></td><td><code>off</code> 和 macOS / Windows 的默认；只适合员工自己的电脑</td></tr>
-        <tr><td>注册上报隔离方式</td><td><span class="pill pill--hi">已实现</span></td><td>只上报当前用的这一级（<code>isolation</code>），不是「支持哪些」</td></tr>
-        <tr><td>后台配置隔离级别</td><td><span class="pill pill--low">未实现</span></td><td>系统设置里一个下拉（<code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code>）作默认；「执行机器」页可改单台；改完对新运行生效，不用重启 Worker</td></tr>
-        <tr><td>Worker 能力上报</td><td><span class="pill pill--low">未实现</span></td><td>注册时上报 <code>supported: [bwrap, docker, …]</code> 和探测结果（<code>runsc</code> 在不在、microVM 设备有没有），控制面存下来；重连时重报</td></tr>
-        <tr><td>派活前校验、不静默降级</td><td><span class="pill pill--low">未实现</span></td><td>期望级别不在机器的 <code>supported</code> 里就拒绝或排队，写一条事件并在页面上显示原因；不会悄悄降成 docker 或 none</td></tr>
-        <tr><td>gVisor 驱动</td><td><span class="pill pill--low">未实现</span></td><td>复用 Docker 的镜像、挂载和 relay，只换 runtime（<code>--runtime=runsc</code>）；启动时探测 <code>runsc</code>；作为可跨公司混跑的第一档</td></tr>
-        <tr><td>microVM 驱动</td><td><span class="pill pill--low">未实现</span></td><td>Firecracker 或 Kata 的外部 runner 接口（拉起、attach、销毁），先接一种；跨公司混跑只认它和 gVisor</td></tr>
-        <tr><td>按公司最低隔离级别选机器</td><td><span class="pill pill--low">未实现</span></td><td>路由已预留「混跑只认 gvisor」的判断，还没有按公司策略过滤</td></tr>
-        <tr><td>cgroups 资源配额</td><td><span class="pill pill--mid">部分</span></td><td>Docker 只有 <code>--pids-limit</code>；CPU、内存、磁盘配额未接</td></tr>
-        <tr><td>按隔离级别筛选运行与审计</td><td><span class="pill pill--low">未实现</span></td><td>运行日志里还没有本次隔离级别字段；「执行机器」页只显示当前级别</td></tr>
+        <tr><td>注册上报隔离方式</td><td><span class="pill pill--hi">已实现</span></td><td>注册与重连时上报当前默认级别（<code>isolation</code>）、能运行的级别（<code>supported</code>）与探测结果（<code>isolationChecks</code>），控制面存进 Worker 的 info</td></tr>
+        <tr><td>后台配置隔离级别</td><td><span class="pill pill--hi">已实现</span></td><td>平台默认期望级别（运营方在「执行机器」页设：<code>isolation.default-level</code>），每台 Worker 的期望级别（「执行机器」页可改，或跟随默认：<code>worker.desired_isolation</code>），公司最低隔离级别（<code>isolation.company-min</code>）都有接口与页面；每次派活时现取，改完对新运行生效，不用重启 Worker</td></tr>
+        <tr><td>Worker 能力上报</td><td><span class="pill pill--hi">已实现</span></td><td><code>supported: [none, bwrap, docker, …]</code> 与各档探测结果随注册信息上报；<code>auto</code> 模式下 Worker 保留所有本机可用的驱动，由控制面按期望级别选用；旧版 Worker 未报 <code>supported</code> 时按它上报的单一级别算</td></tr>
+        <tr><td>派活前校验、不静默降级</td><td><span class="pill pill--hi">已实现</span></td><td>选机器时跳过满足不了期望级别的 Worker，没有可用机器时抛出写明原因的忙异常（「没有满足隔离期望级别（gvisor）的执行机器：在线的机器只能运行 docker」）；派活出口再校验一次（已有工作区也拦住），把期望级别写进运行参数，Worker 按级别选驱动，不能跑就拒绝，绝不降级</td></tr>
+        <tr><td>按公司最低隔离级别选机器</td><td><span class="pill pill--hi">已实现</span></td><td>公司最低隔离级别设好后，级别比它弱的机器（含员工自己的电脑）不接该公司的活；未设则不限制</td></tr>
+        <tr><td>gVisor 驱动</td><td><span class="pill pill--hi">已实现</span></td><td>复用 Docker 的镜像、挂载和 relay，容器加 <code>--runtime runsc</code>；启动时探测 Docker 是否注册了 <code>runsc</code>（<code>--sandbox gvisor</code> 缺了就拒绝启动，<code>auto</code> 探测到才带这一档）；路由把 <code>gvisor</code> 当作可跨公司混跑的级别</td></tr>
+        <tr><td>microVM 驱动</td><td><span class="pill pill--hi">已实现</span></td><td>经 Docker 的 Kata 运行时（<code>--runtime kata</code>，每次运行一台 microVM），要求 Docker 注册了 <code>kata</code> 且本机有 <code>/dev/kvm</code>；<code>--sandbox microvm</code> 不满足就拒绝启动，<code>auto</code> 探测到才带这一档；同样可跨公司混跑</td></tr>
+        <tr><td>Kubernetes Pod 驱动</td><td><span class="pill pill--hi">已实现</span></td><td><code>--sandbox k8s</code>：每次运行一个 Pod，Worker 用 <code>kubectl</code> 操作集群；<code>SUPERAGENT_K8S_RUNTIME_CLASS</code> 指定 RuntimeClass，按名字决定上报的隔离级别（<code>runsc</code>/<code>gvisor</code> → gvisor，<code>kata</code>/<code>microvm</code> → microvm，不设或其余 → docker 共享内核），启动时用 <code>kubectl get runtimeclass</code> 探测，没有就拒绝启动。Pod 钉在 Worker 所在节点（<code>nodeName</code>，<code>SUPERAGENT_K8S_NODE</code> 可覆盖），工作区、公司 CLI 状态、系统程序与 Worker 的 sandbox 目录按宿主机路径卷挂载，<code>/tmp</code> 是 512 MB 的 memory emptyDir；容器去全部 capability、不允许提权、只读根文件系统、非 root、资源限额 2 核 / 2 GB。Pod 主进程只等待（<code>RunWait</code>），每次运行经 <code>kubectl exec</code> 启动 <code>RunEntry</code>，命令与含 Key 的环境变量走 slot 的运行说明，不上命令行；stdin / stdout / 退出码即 exec 的，删除 Pod 结束运行。其它配置：<code>SUPERAGENT_K8S_IMAGE</code>（默认 <code>superagent-run:1</code>）、<code>SUPERAGENT_K8S_NAMESPACE</code>；Pod 名 <code>superagent-run-&lt;uuid&gt;</code>，按 owner 标签在重启时清理遗留 Pod</td></tr>
+        <tr><td>Windows WSL2 驱动</td><td><span class="pill pill--hi">已实现</span></td><td><code>--sandbox wsl</code>（<code>wsl2</code>）：Windows 上每次运行在 WSL2 发行版里经 <code>wsl.exe</code> 用 bubblewrap 隔离，与 Linux 的 bwrap 同一套挂载视图，对外上报 <code>bwrap</code> 级别；<code>SUPERAGENT_WSL_DISTRO</code> 选发行版，启动时探测发行版内 <code>bwrap --unshare-pid</code> 可用，不行就拒绝启动。Windows 驱动路径翻成 <code>/mnt/&lt;盘符&gt;/…</code>，命令行里 Windows 的程序按同名在发行版 PATH 里找（<code>claude.cmd</code> → <code>claude</code>），参数和环境里的盘符路径一起翻译；环境（含 Key）写进每轮 slot 的 <code>run.sh</code>（<code>export</code> + 单引号转义），命令行只带脚本路径；脚本写 pid 后 <code>exec</code>，停止按 pid 杀（只杀 wsl.exe 客户端可能留下 Linux 进程）。需要 WSL2 镜像网络（Windows 11 22H2+，<code>networkingMode=mirrored</code>）才能访问 Worker 在 <code>127.0.0.1</code> 上的模型网关等本机服务；未在 Windows 实机验证</td></tr>
+        <tr><td>cgroups 资源配额</td><td><span class="pill pill--hi">已实现</span></td><td>Docker 系（docker / gvisor / microvm）每次运行带限额：<code>--cpus 2</code>、<code>--memory 2048m</code> 且不给 swap（<code>--memory-swap</code> 同值）、<code>--pids-limit 512</code>、<code>--ulimit nofile=4096:4096</code>、<code>/tmp</code> tmpfs 512 MB；可用部署环境变量 <code>SUPERAGENT_SANDBOX_CPUS</code> / <code>MEMORY_MB</code> / <code>PIDS</code> / <code>NOFILE</code> / <code>TMP_MB</code> 调整</td></tr>
+        <tr><td>暖池（Docker 系）</td><td><span class="pill pill--hi">已实现</span></td><td>每次冷启动的容器（docker / gvisor / microvm）之后，沙箱按「运行形状」（挂载集合、工作目录、runtime、relay 端口）在后台 <code>docker create</code> 一个未启动的容器；同一工作区的下一次运行直接 <code>docker start -ai</code>，跳过容器创建与挂载解析。命令、环境变量（含 Key）写在只挂给该容器的 slot 目录里的运行说明中（权限 600，容器入口 <code>RunEntry</code> 读完即删），不上命令行；未启动的容器不占内存、不起 microVM，空闲 30 分钟回收，启动时随遗留容器一起清掉。数量由部署环境变量 <code>SUPERAGENT_SANDBOX_WARM_POOL</code> 控制（默认 2，<code>0</code> 关闭）。microVM 的 VM 冷启动仍需 Kata 自身的模板/快照配置，暖池不涵盖</td></tr>
+        <tr><td>工作区磁盘软上限</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 在每次运行开始前量一次该员工的工作区目录（<code>&lt;workspaces&gt;/&lt;公司&gt;/&lt;员工&gt;</code>），超过软上限（默认 5 GB，部署环境变量 <code>SUPERAGENT_WORKSPACE_QUOTA_MB</code> 可调，<code>0</code> 关闭）就拒绝新运行并说明原因（哪个人、用了多少、上限多少）；已有文件不删，清理后下一次运行立即恢复；平台 scratch 与非员工目录不计入</td></tr>
+        <tr><td>按隔离级别筛选运行与审计</td><td><span class="pill pill--hi">已实现</span></td><td>任务运行的 Worker span 带本次隔离级别（<code>worker.isolation</code>）；可观测性「运行」列表可按隔离级别筛选（<code>GET /api/v1/observability/traces?isolation=…</code> 与页面下拉框）；派活被隔离级别拒绝时写一条审计事件（<code>isolation.refuse</code>），审计页可按「隔离级别拒绝」筛选</td></tr>
         <tr><td>macOS / Windows 强隔离</td><td><span class="pill pill--low">未实现</span></td><td>只有 CLI 自带的沙箱；共享部署不依赖这两级</td></tr>
       </tbody>
     </table></div>
@@ -445,7 +449,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <li><b>读写</b>：公司的 CLI 状态目录（会话、配置、带 Key 的临时文件）、runner 通过环境变量指名的状态目录（<code>CLAUDE_CONFIG_DIR</code>、<code>CODEX_HOME</code> 等）、公司自己的 HOME（内置公司保留操作者本机的 CLI 登录）、任务的 workspace、workspace 所属仓库的 git 目录（只认 git 自己写下的 back-pointer，防止 Agent 把 <code>.git</code> 指到任意目录）、管理员开放的代码目录。</li>
       </ul>
       <p>隔离参数：<code>--die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --proc /proc --dev /dev --tmpfs /tmp</code>。网络<b>不隔离</b>：CLI 要连模型，也要连平台的 MCP。</p>
-      <p><b>macOS / Windows：没有 bwrap</b>。<code>auto</code> 模式下降级为不隔离；Claude 走它自己的 Seatbelt 沙箱（<code>claudeOwnSandbox()</code>），Codex 用它自己的 <code>-s read-only / workspace-write</code>。这一层只适合员工自己的电脑，不能用于共享部署。</p>
+      <p><b>macOS / Windows：没有 bwrap</b>。<code>auto</code> 模式下降级为不隔离；Claude 走它自己的 Seatbelt 沙箱（<code>claudeOwnSandbox()</code>），Codex 用它自己的 <code>-s read-only / workspace-write</code>。这一层只适合员工自己的电脑，不能用于共享部署。Windows 上如需隔离可用 <code>--sandbox wsl</code>：在 WSL2 发行版内用 bubblewrap（上报 <code>bwrap</code> 级别），需要启动时探测通过。</p>
       <p><b>Linux：Docker（可选）</b>。<code>--sandbox docker</code> 时每次运行一个容器（<code>DockerSandbox</code>）：镜像由 Worker 在本机用 <code>FROM scratch</code> 自建，挂同一份视图，<code>--network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096</code>；Worker 自己的服务经容器里的 relay 走 Unix socket 转进去。细节见第 2 节。</p>
       <p><b>模式</b>：<code>superagent.worker.sandbox</code>（环境变量 <code>SUPERAGENT_SANDBOX_MODE</code>）= <code>auto</code>（有 bwrap 就用，没有就警告）、<code>bwrap</code> / <code>docker</code>（强制：起不来就拒绝启动）、<code>off</code>。Docker 不会被 <code>auto</code> 选中，要显式指定。</p>
       <p><b>已有的边界</b>：共享内核、共享网络、没有 CPU/内存限额、进程与服务器同 uid。能挡住「读到服务器密钥和其他公司工作区」，挡不住内核逃逸、资源耗尽和内网横向移动。</p>
@@ -507,7 +511,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </table></div>
     <div class="stack-text prose">
       <p><b>成本</b>：none ≈ 0；bwrap 是毫秒级；Docker 起停百毫秒到秒级（暖池可摊薄）；microVM 冷启动最贵，需要快照预热池；gVisor 介于两者之间。选择级别的第一原则是「公司要求的最低强度」，第二才是成本。</p>
-      <p><b>以后</b>：Kubernetes Pod（每 Pod 一个运行）、Windows 的 WSL2/Job Object、云厂商的托管沙箱。接口不变，只是多一个实现。</p>
+      <p><b>以后</b>：Windows 的 Job Object、云厂商的托管沙箱。接口不变，只是多一个实现（Kubernetes Pod 已作为 <code>--sandbox k8s</code> 实现，Windows WSL2 已作为 <code>--sandbox wsl</code> 实现）。</p>
     </div>
   </section>
 
@@ -608,11 +612,13 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="table-wrap"><table>
       <thead><tr><th>配置</th><th>取值</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td><code>superagent.worker.sandbox</code></td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>microvm</code> / <code>off</code></td><td>部署时的本机取值，只决定这台 Worker 实际能起哪一级；当前只有 <code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>off</code>，<code>bwrap</code> 和 <code>docker</code> 是强制，探测失败拒绝启动</td></tr>
-        <tr><td>系统设置「运行隔离级别」</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code></td><td><b>已定方向、未实现</b>：新 Worker 的默认期望级别，也是公司策略的默认值；管理员随时可改</td></tr>
-        <tr><td>每台 Worker 的期望级别</td><td>同上，另可「跟随默认」</td><td><b>已定方向、未实现</b>：「执行机器」页上单独改，只影响之后派给它的运行，不改这台机器的部署配置</td></tr>
-        <tr><td>公司最低隔离级别</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code></td><td>系统设置里的公司策略；个人 Worker 是否可用也受它约束；与期望级别取更严的那个</td></tr>
-        <tr><td>Worker 声明的能力</td><td><code>isolation</code> + <code>supported</code></td><td>现在只有 <code>isolation</code>（当前级别）；<code>supported</code>（这台机器能起哪些）待加，路由按「期望级别 ∈ supported」过滤</td></tr>
+        <tr><td><code>superagent.worker.sandbox</code></td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code> / <code>k8s</code> / <code>wsl</code> / <code>off</code></td><td>部署时的本机取值，决定这台 Worker 实际带哪些驱动：<code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code> / <code>k8s</code> / <code>wsl</code> 是强制（探测失败拒绝启动）；<code>auto</code> 探测本机可用的驱动全部保留（默认仍用 bwrap，没有则 none）</td></tr>
+        <tr><td><code>SUPERAGENT_WSL_DISTRO</code></td><td>发行版名，不设用默认发行版</td><td><b>已实现</b>：<code>--sandbox wsl</code> 时运行所在的 WSL2 发行版；需在发行版里装 bubblewrap 并允许非特权 user namespace；<code>.wslconfig</code> 里开 <code>networkingMode=mirrored</code> 才能连 Worker 的 <code>127.0.0.1</code> 服务</td></tr>
+        <tr><td>系统设置「运行隔离级别」</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code></td><td><b>已实现</b>：平台默认的期望级别（运营方在「执行机器」页设置，存平台运营方公司的设置 <code>isolation.default-level</code>）；不设则各 Worker 用自己的默认级别</td></tr>
+        <tr><td>每台 Worker 的期望级别</td><td>同上，另可「跟随默认」</td><td><b>已实现</b>：「执行机器」页上单独改（<code>worker.desired_isolation</code>），只影响之后派给它的运行，不改这台机器的部署配置</td></tr>
+        <tr><td>公司最低隔离级别</td><td><code>none</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code></td><td><b>已实现</b>：系统设置里的公司策略（<code>isolation.company-min</code>）；比它弱的 Worker 不接该公司的活，个人 Worker 也受它约束；未设则不限制</td></tr>
+        <tr><td>Worker 声明的能力</td><td><code>isolation</code> + <code>supported</code></td><td><b>已实现</b>：<code>isolation</code> 是当前默认级别，<code>supported</code> 是这台机器能起哪些（连同 <code>isolationChecks</code> 探测结果）；路由按「期望级别 ∈ supported」过滤</td></tr>
+        <tr><td><code>SUPERAGENT_SANDBOX_WARM_POOL</code></td><td>数字，默认 <code>2</code>，<code>0</code> 关闭</td><td><b>已实现</b>：Docker 系沙箱最多保留几个预热容器（<code>docker create</code> 好、未启动，每个按运行形状放；满了先淘汰最旧的，空闲 30 分钟回收）。与 <code>SUPERAGENT_SANDBOX_CPUS</code> / <code>MEMORY_MB</code> / <code>PIDS</code> / <code>NOFILE</code> / <code>TMP_MB</code> 一起在 Worker 环境里设</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
@@ -626,10 +632,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <ol class="phases">
       <li><span class="ph">P1</span><div><b>收敛现状（已完成）</b><span>抽出 <code>RunSandbox</code> 与 <code>none</code> / <code>bwrap</code> 两个实现；macOS 记录 Claude / Codex 自带沙箱的能力；隔离测试覆盖读不到、写不到、进程随父结束。Docker 一并落地。</span></div></li>
       <li><span class="ph">P2</span><div><b>Docker（已完成第一版）</b><span>基础镜像（各 CLI + 运行时）、workspace / 状态目录挂载、<code>--network none</code>、经 relay 连 Worker 自己的端口、<code>--pids-limit</code>、结束即删。验收：同一套隔离测试在 Docker 下通过，内网访问被拒。CPU / 内存配额和暖池留到 P6。</span></div></li>
-      <li><span class="ph">P3</span><div><b>后台配置与能力握手（下一步）</b><span>系统设置加「运行隔离级别」下拉（部署默认），「执行机器」页可改单台期望级别；Worker 注册 / 重连上报 <code>supported</code> 和探测结果；控制面派活前校验「期望级别 ∈ supported」，不满足拒绝或排队并写事件；运行记录带本次隔离级别。验收：期望设成 <code>gvisor</code> 而只有 Docker 机器时任务排队并显示原因，不会静默降级；改回 <code>docker</code> 后立即恢复。</span></div></li>
-      <li><span class="ph">P4</span><div><b>gVisor</b><span>复用 Docker 的镜像、挂载和 relay，只换 runtime（<code>--runtime=runsc</code>），启动时探测 <code>runsc</code>；路由把 <code>gvisor</code> 当作可混跑的级别。验收：同一套隔离测试在 gVisor 下通过，两家公司同时跑在一台公共 Worker 上。</span></div></li>
-      <li><span class="ph">P5</span><div><b>microVM</b><span>Firecracker 或 Kata，定义外部 runner 接口（拉起、attach、销毁），快照预热；workspace 共享、网络网关。验收：隔离测试通过，冷启动与预热启动的耗时达标。</span></div></li>
-      <li><span class="ph">P6</span><div><b>观测与更多级别</b><span>cgroups 的 CPU / 内存 / 磁盘配额、暖池；每次运行记录隔离级别与耗时，页面上能按级别筛选；Kubernetes Pod、Windows（WSL2）按需要接入。验收：降级与拒绝都有审计，资源超限能结束本次运行而不影响别人。</span></div></li>
+      <li><span class="ph">P3</span><div><b>后台配置与能力握手（已完成）</b><span>平台默认期望级别、「执行机器」页单台期望级别与公司最低级别都有接口与页面；Worker 注册 / 重连上报 <code>supported</code> 与探测结果；选机器与派活前校验「期望级别 ∈ supported」（派活出口把期望级别写进运行参数，Worker 按级别选驱动，不能跑就拒绝）；不满足时不静默降级并写明原因；任务运行记录（Worker span）带本次隔离级别。验收：期望设成 <code>gvisor</code> 而只有 Docker 机器时任务排队并显示原因；改回 <code>docker</code> 后立即恢复。</span></div></li>
+      <li><span class="ph">P4</span><div><b>gVisor（已完成）</b><span>复用 Docker 的镜像、挂载和 relay，只换 runtime（<code>--runtime runsc</code>），启动时探测 <code>runsc</code>；路由把 <code>gvisor</code> 当作可混跑的级别。</span></div></li>
+      <li><span class="ph">P5</span><div><b>microVM（已完成）</b><span>经 Docker 的 Kata 运行时（<code>--runtime kata</code>），要求 <code>/dev/kvm</code> 与 Docker 已注册 <code>kata</code>；可跨公司混跑，<code>auto</code> 探测到才带这一档。</span></div></li>
+      <li><span class="ph">P6</span><div><b>观测与更多级别（部分完成）</b><span><b>已完成</b>：Docker 系沙箱的 CPU / 内存 / 进程数 / 文件句柄 / <code>/tmp</code> 大小配额；工作区磁盘软上限（每人 5 GB，超过拒绝新运行并说明原因）；Docker 系暖池（按运行形状提前创建容器，下次同一工作区直接启动）；任务运行的 Worker span 带本次隔离级别；运行列表与审计页按隔离级别筛选；派活被隔离级别拒绝写审计事件。<b>还差</b>：macOS / Windows 非 WSL2 的本机强隔离（平台受限，共享部署不依赖这一步）。</span></div></li>
     </ol>
   </section>
 
@@ -742,7 +748,7 @@ interface LaunchedProcess {                    // 和 java.lang.Process 一样�
         <tr><td><code>docker</code></td><td>SHARED_KERNEL</td><td>Docker 20+、cgroup v2</td><td>可用</td><td>容器 + 资源限制 + 只读根文件系统 + 去掉全部 capability + no-new-privileges + 非 root；通过 Docker Engine API 操作，不调命令行。</td></tr>
         <tr><td><code>gvisor</code></td><td>STRONG</td><td>Docker + <code>runsc</code> 注册为运行时；不需要 KVM</td><td>可用（装 runsc 后）</td><td>和 docker 插件同一份代码，建容器时指定 <code>runtime=runsc</code>；没有 KVM 时用 systrap 模式。</td></tr>
         <tr><td><code>kata</code>（microVM）</td><td>STRONG</td><td>Docker 或 containerd + Kata；需要 <code>/dev/kvm</code></td><td>不可用</td><td>复用 docker 插件，<code>runtime=kata</code>；底下可选 Firecracker、Cloud Hypervisor 或 QEMU。不单独对接 Firecracker。</td></tr>
-        <tr><td><code>k8s</code>（以后）</td><td>由 RuntimeClass 决定</td><td>Kubernetes 集群</td><td>—</td><td>一个沙箱 = 一个 Pod，RuntimeClass 选 gvisor 或 kata；执行走 Pod exec；工作区用卷。第二步 b 之后才有意义。</td></tr>
+        <tr><td><code>k8s</code></td><td>由 RuntimeClass 决定</td><td>Kubernetes 集群</td><td>已实现（未在真集群验证）</td><td>一个沙箱 = 一个 Pod，RuntimeClass 选 gvisor 或 kata（没有则共享内核）；执行走 Pod exec（<code>RunEntry</code> + slot 运行说明）；工作区等用宿主机路径卷，Pod 钉在 Worker 节点。配置见 2.3 与第 12 节。</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
@@ -778,7 +784,7 @@ interface LaunchedProcess {                    // 和 java.lang.Process 一样�
       <thead><tr><th>项</th><th>默认值</th><th>说明</th></tr></thead>
       <tbody>
         <tr><td>单个沙箱</td><td>2 核、2 GB 内存（不给 swap）、512 个进程、文件句柄 4096</td><td>一个 Claude Code 加 MCP、npm、构建命令常见 0.5–1.5 GB；2 GB 留余量，跑飞了只杀它自己。</td></tr>
-        <tr><td>工作区磁盘</td><td>每人 5 GB 软上限</td><td>overlay/ext4 没有通用目录配额，先定时统计，超了提示并拒绝新运行。</td></tr>
+        <tr><td>工作区磁盘</td><td>每人 5 GB 软上限</td><td>overlay/ext4 没有通用目录配额，Worker 在每次运行开始前走一遍该员工的工作区目录统计大小，超了拒绝新运行并说明原因（<code>SUPERAGENT_WORKSPACE_QUOTA_MB</code> 可调，0 关闭）；已有文件不删，清理后下次运行即可恢复。</td></tr>
         <tr><td>单机容量</td><td>同时运行沙箱数 =（总内存 − 预留）÷ 单沙箱内存；预留默认 4 GB</td><td>117：(15 − 4) ÷ 2 ≈ 5 个。</td></tr>
         <tr><td>空闲回收</td><td>15 分钟没有执行就停掉（数据保留）</td><td>常驻 Claude Code 进程 10 分钟空闲退出，沙箱再晚一点停；下次用到再启动，Docker 系 1–2 秒。</td></tr>
         <tr><td>满了怎么办</td><td>先停最久没用的空闲沙箱；没有空闲就排队</td><td>任务本来就排队；对话最多等 60 秒，仍没位置就报「运行环境忙」。</td></tr>

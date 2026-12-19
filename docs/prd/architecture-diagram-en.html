@@ -295,7 +295,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
                 <div class="group">
                   <div class="group-name">Storage</div>
                   <div class="row" style="--n:4">
-                    <div class="cell cell--new"><b>MySQL</b><span>One database, company column on every table</span></div>
+                    <div class="cell cell--new"><b>PostgreSQL</b><span>One database, company column on every table; row-level security as a backstop</span></div>
                     <div class="cell"><b>ClickHouse</b><span>Optional, for usage analytics</span></div>
                     <div class="cell"><b>Object storage</b><span>Files, workspace snapshots (local disk or S3-compatible)</span></div>
                     <div class="cell"><b>Master key</b><span>KMS or a local key file</span></div>
@@ -431,7 +431,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     </div>
     <figure>
       <div class="canvas">
-        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="Multi-machine deployment: replicated control plane, MySQL, object storage and model gateway in the trusted zone; three machines each with a Worker, an egress proxy and sandboxes. Workers hold a connection to the control plane, sandboxes call back only to MCP and the model gateway, traffic out goes through the egress proxy, the model gateway reaches model upstreams, and the control plane reaches Feishu and DingTalk.">
+        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="Multi-machine deployment: replicated control plane, PostgreSQL, object storage and model gateway in the trusted zone; three machines each with a Worker, an egress proxy and sandboxes. Workers hold a connection to the control plane, sandboxes call back only to MCP and the model gateway, traffic out goes through the egress proxy, the model gateway reaches model upstreams, and the control plane reaches Feishu and DingTalk.">
           <defs>
             <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 10 5 0 10z"/></marker>
             <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-brand" d="M0 0 10 5 0 10z"/></marker>
@@ -448,7 +448,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
           <text class="t-s" x="175" y="200" text-anchor="middle">Stateless, scales out</text>
 
           <rect class="box" x="320" y="100" width="170" height="120" rx="2"/>
-          <text class="t-b" x="405" y="140" text-anchor="middle">MySQL</text>
+          <text class="t-b" x="405" y="140" text-anchor="middle">PostgreSQL</text>
           <text class="t-s" x="405" y="164" text-anchor="middle">One database</text>
           <text class="t-s" x="405" y="184" text-anchor="middle">Company column</text>
 
@@ -648,7 +648,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
       </div>
       <div class="mode">
         <h3>Many machines</h3>
-        <p>At least two control-plane instances sharing MySQL and object storage. Each machine runs one Worker, and the scheduler decides which machine each run goes to.</p>
+        <p>At least two control-plane instances sharing PostgreSQL and object storage. Each machine runs one Worker, and the scheduler decides which machine each run goes to.</p>
       </div>
       <div class="mode">
         <h3>SaaS and on-premises</h3>

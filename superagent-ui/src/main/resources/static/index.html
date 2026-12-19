@@ -34,7 +34,8 @@
           </nav>
         </div>
       </div>
-      <a class="topnav__admin" href="#users" id="adminTopNav" hidden><span data-i18n="nav.admin">Admin</span></a>
+      <a class="topnav__admin" href="#users" id="adminTopNav" hidden><span data-i18n="nav.admin">Manage</span></a>
+      <a class="topnav__admin" href="#api-keys" id="opsTopNav" hidden><span data-i18n="nav.ops">Ops</span></a>
     </nav>
     <div class="topbar__right">
       <!-- The account menu: who you are, the interface language, signing out. -->
@@ -270,7 +271,9 @@
 
     <aside class="pj-panel" data-pane="projects" aria-label="Project" hidden>
       <div class="pj-tabs" id="pjTabs" role="tablist">
+        <button type="button" class="pj-tab" data-pjtab="overview"><span data-i18n="proj.tabOverview">Overview</span><b></b></button>
         <button type="button" class="pj-tab is-active" data-pjtab="tasks"><span data-i18n="proj.tabTasks">Tasks</span><b></b></button>
+        <button type="button" class="pj-tab" data-pjtab="inbox"><span data-i18n="proj.tabInbox">Inbox</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="mine"><span data-i18n="proj.tabMine">My tasks</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="reviews"><span data-i18n="proj.tabReviews">Review queue</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="outputs"><span data-i18n="proj.tabOutputs">Outputs</span><b></b></button>
@@ -606,7 +609,7 @@
     <!-- Administration: one sidebar for every admin page, current and future. -->
     <aside class="admin-side" id="adminSide" hidden>
       <nav class="nav" aria-label="Administration">
-        <div class="nav__group" data-group="users">
+        <div class="nav__group" data-group="users" data-section="manage">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#users" data-view="users"><span data-i18n="nav.usersList">Users</span></a>
@@ -614,33 +617,48 @@
           </div>
         </div>
         <!-- A group's label folds its sub-items away (open by default). -->
-        <div class="nav__group" data-group="models">
+        <div class="nav__group" data-group="models" data-section="ops">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.models">Models</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#api-keys" data-view="api-keys"><span data-i18n="nav.apiKeys">API Keys</span></a>
-            <a class="nav__item nav__item--sub" href="#model-prices" data-view="model-prices"><span data-i18n="nav.modelPrices">Prices</span></a>
+            <a class="nav__item nav__item--sub" href="#model-prices" data-view="model-prices"><span data-i18n="nav.modelPrices">Models</span></a>
+            <a class="nav__item nav__item--sub" href="#model-gateway" data-view="model-gateway"><span data-i18n="nav.modelGateway">Model gateway</span></a>
+            <a class="nav__item nav__item--sub" href="#model-settings" data-view="model-settings"><span data-i18n="nav.modelSettings">Model settings</span></a>
           </div>
         </div>
-        <div class="nav__group" data-group="analytics">
+        <div class="nav__group" data-group="analytics" data-section="manage">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.analytics">Analytics</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#analytics" data-view="analytics"><span data-i18n="nav.analyticsOverview">Overview</span></a>
             <a class="nav__item nav__item--sub" href="#company-usage" data-view="company-usage"><span data-i18n="nav.companyUsage">Usage</span></a>
-            <a class="nav__item nav__item--sub" href="#audit" data-view="audit"><span data-i18n="nav.audit">Audit log</span></a>
             <a class="nav__item nav__item--sub" href="#observability" data-view="observability"><span data-i18n="nav.observability">Observability</span></a>
+            <a class="nav__item nav__item--sub" href="#audit" data-view="audit"><span data-i18n="nav.audit">Audit log</span></a>
           </div>
         </div>
-        <div class="nav__group" data-group="settings">
+        <div class="nav__group" data-group="infra" data-section="ops">
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.clusterGroup">Cluster configuration</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#cluster" data-view="cluster"><span data-i18n="nav.settingsCluster">Cluster info</span></a>
+            <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.workerList">Worker list</span></a>
+            <a class="nav__item nav__item--sub" href="#worker-tokens" data-view="worker-tokens" id="navWorkerTokens" hidden><span data-i18n="nav.workerTokens">Registration tokens</span></a>
+            <a class="nav__item nav__item--sub" href="#worker-settings" data-view="worker-settings"><span data-i18n="nav.workerSettings">Worker settings</span></a>
+          </div>
+        </div>
+        <div class="nav__group" data-group="settings" data-section="ops">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.settings">System Settings</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
-            <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Basic</span></a>
+            <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Company</span></a>
             <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login settings</span></a>
-            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
+            <a class="nav__item nav__item--sub" href="#quota-settings" data-view="quota-settings"><span data-i18n="nav.quotaSettings">Quota &amp; billing</span></a>
+            <a class="nav__item nav__item--sub" href="#chat-tasks" data-view="chat-tasks"><span data-i18n="nav.chatTasks">Conversations &amp; tasks</span></a>
+            <a class="nav__item nav__item--sub" href="#inbox-settings" data-view="inbox-settings"><span data-i18n="nav.inboxSettings">Inbox</span></a>
+            <a class="nav__item nav__item--sub" href="#alerts" data-view="alerts"><span data-i18n="nav.alerts">Alerts &amp; notifications</span></a>
+            <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
+            <a class="nav__item nav__item--sub" href="#company-memory" data-view="company-memory"><span data-i18n="nav.companyMemory">Company memory</span></a>
             <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
-            <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
+            <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
-            <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.settingsWorkers">Workers</span></a>
           </div>
         </div>
       </nav>
@@ -810,6 +828,7 @@
               <option value="" data-i18n="au.actionAll">All actions</option>
               <option value="auth.login" data-i18n="au.actionLogin">Sign-in</option>
               <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
+              <option value="isolation.refuse" data-i18n="au.actionIsolation">Isolation refused</option>
             </select></label>
           <label class="field"><span data-i18n="au.filterTime">Time</span>
             <select id="auditPeriod">
@@ -1008,7 +1027,7 @@
       </div>
       <div class="org-drawer__actions">
         <button type="button" class="btn btn--primary" id="orgDrawerSave" data-i18n="org.save">Save</button>
-        <button type="button" class="btn" id="orgDrawerCancel" data-i18n="org.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" id="orgDrawerCancel" data-i18n="org.cancel">Cancel</button>
       </div>
     </aside>
 
@@ -1024,7 +1043,7 @@
           <select id="orgDeptManager"></select></label>
         <div class="org-drawer__actions">
           <button type="button" class="btn btn--primary" id="orgDeptSave" data-i18n="org.save">Save</button>
-          <button type="button" class="btn" id="orgDeptCancel" data-i18n="org.cancel">Cancel</button>
+          <button type="button" class="btn btn--ghost" id="orgDeptCancel" data-i18n="org.cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -1048,7 +1067,7 @@
         </div>
         <div class="org-drawer__actions">
           <button type="button" class="btn btn--primary" id="orgSuiteSave" data-i18n="org.save">Save</button>
-          <button type="button" class="btn" id="orgSuiteCancel" data-i18n="org.cancel">Cancel</button>
+          <button type="button" class="btn btn--ghost" id="orgSuiteCancel" data-i18n="org.cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -1059,8 +1078,6 @@
       <div class="admin__head">
         <div>
           <h2 class="admin__title" data-i18n="apikeys.title">API Keys</h2>
-          <p class="admin__sub" data-i18n="apikeys.sub">One key can serve an OpenAI-compatible endpoint and an Anthropic-compatible one; every CLI uses it, in priority order.</p>
-        <p class="admin__sub" data-i18n="apikeys.refreshNote">Adding, replacing or deleting a key re-reads the model lists in the background.</p>
         </div>
         <div class="model-add">
           <button class="btn" id="akImportAll" type="button" data-i18n="models.importAll" hidden>Import all from this server</button>
@@ -1130,7 +1147,6 @@
             </div>
             <div class="mt-panel__actions">
               <button type="button" class="btn btn--sm" id="mtRefresh" data-i18n="mp.refresh">Refresh prices &amp; tiers</button>
-              <button type="button" class="btn btn--sm" id="mtAddAll" data-i18n="mp.addAll" data-i18n-title="mp.addAllHint">Add all runnable</button>
               <button type="button" class="btn btn--sm btn--primary" id="mtAdd" data-i18n="mp.add">+ Add model</button>
             </div>
           </div>
@@ -1156,116 +1172,6 @@
         </div>
       </div>
     </section>
-
-    <section class="admin" data-pane="models" aria-label="Models" hidden>
-      <div class="task-list-view" id="modelListView">
-        <div class="admin__head">
-          <div>
-            <h2 class="admin__title" data-i18n="models.title">Models</h2>
-            <p class="admin__sub" data-i18n="models.sub">The model-vendor CLIs the runtime calls on this machine.</p>
-            <p class="admin__sub model-disable-note" data-i18n="models.disableHint">Disable hides a CLI's models and stops checks while keeping it installed. Remove takes it out of this list; it does not uninstall the CLI.</p>
-          </div>
-          <button class="btn btn--primary" id="modelAddBtn" type="button" data-i18n="models.add">+ Add</button>
-        </div>
-        <div class="admin__body">
-          <div class="model-list__bar">
-            <div class="auto-tabs model-region-tabs" id="modelRegionTabs" role="tablist">
-              <button type="button" class="auto-tab is-active" data-region="domestic" data-i18n="models.tabDomestic">Domestic</button>
-              <button type="button" class="auto-tab" data-region="intl" data-i18n="models.tabIntl">International</button>
-              <button type="button" class="auto-tab" data-region="oss" data-i18n="models.tabOss">Open source</button>
-            </div>
-          </div>
-          <table class="ctable">
-            <thead>
-              <tr>
-                <th data-i18n="models.colName">CLI</th><th data-i18n="models.colInstalled">Installed</th>
-                <th data-i18n="models.colVersion">Version</th>
-                <th data-i18n="models.colCount">Models</th>
-                <th data-i18n="models.colStatus">Status</th>
-                <th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="modelRows"></tbody>
-          </table>
-          <p class="admin__empty" id="modelsEmpty" data-i18n="models.empty" hidden>No CLI in this tab.</p>
-        </div>
-      </div>
-
-      <div class="task-detail-view" id="modelDetailView" hidden>
-        <div class="task-detail__head">
-          <button class="task-back" id="modelBackBtn" type="button" aria-label="Back">←</button>
-          <div class="task-detail__title-wrap">
-            <h2 class="task-detail__title" id="modelDetailTitle">Model</h2>
-            <div class="task-detail__meta" id="modelDetailMeta"></div>
-          </div>
-          <span class="status-badge" id="modelDetailStatus">—</span>
-        </div>
-        <div class="model-tabs" id="modelTabs">
-          <button type="button" class="model-tab is-active" data-tab="info" data-i18n="models.tabInfo">Basic info</button>
-          <button type="button" class="model-tab" data-tab="models" data-i18n="models.tabModels">Models</button>
-        </div>
-        <div class="admin__body">
-          <dl class="task-facts model-facts" id="modelInfo" data-panel="info"></dl>
-          <!-- Claude Code / Codex: endpoints + keys in priority order; runs use the best healthy one. -->
-          <div class="model-panel" id="modelKeysPanel" data-panel="info" hidden>
-            <div class="model-panel__head model-panel__head--end">
-              <button class="btn" id="credImportBtn" type="button" data-i18n="cred.import">从本机导入</button>
-              <button class="btn btn--primary" id="credAddBtn" type="button" data-i18n="cred.add">+ Add key</button>
-            </div>
-            <table class="ctable cred-table">
-              <thead>
-                <tr>
-                  <th class="cred-col-order" data-i18n="cred.colOrder">Priority</th><th data-i18n="cred.colLabel">Name</th>
-                  <th data-i18n="cred.colUrl">Endpoint</th><th data-i18n="cred.colKey">Key</th>
-                  <th data-i18n="cred.colStatus">Status</th><th class="ctable__actions-col" data-i18n="models.colActions">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="credRows"></tbody>
-            </table>
-          </div>
-          <div class="model-panel" id="modelModelsPanel" data-panel="models" hidden>
-            <div class="model-panel__head">
-              <span class="model-panel__meta" id="modelModelsMeta"></span>
-              <button class="btn" id="modelRefreshBtn" type="button" data-i18n="models.refresh">Refresh</button>
-            </div>
-            <p class="model-error" id="modelModelsError" hidden></p>
-            <div class="model-status-bar">
-              <span class="model-status-summary" id="modelStatusSummary"></span>
-              <div class="auto-tabs" id="modelStatusTabs">
-                <button type="button" class="auto-tab is-active" data-ms="ok" data-i18n="models.tabHealthy">Healthy</button>
-                <button type="button" class="auto-tab" data-ms="fail" data-i18n="models.tabFailing">Failing</button>
-              </div>
-            </div>
-            <table class="ctable model-table">
-              <thead>
-                <tr>
-                  <th data-i18n="models.colModel">Model</th><th data-i18n="models.effort">Effort</th>
-                  <th data-i18n="models.defaultEffort">Default</th><th data-i18n="models.colContext">Context</th>
-                  <th data-i18n="models.colInference">Inference</th>
-                </tr>
-              </thead>
-              <tbody id="modelModels"></tbody>
-            </table>
-            <p class="admin__empty" id="modelModelsEmpty" data-i18n="models.noModels" hidden>No models.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Add a model CLI: pick one from the catalogue in a dialog, then add it. -->
-    <div class="modal" id="modelPickModal" hidden>
-      <div class="modal__backdrop" data-close></div>
-      <form class="modal__card" id="modelPickForm">
-        <h3 class="modal__title" data-i18n="models.addTitle">Add a model CLI</h3>
-        <p class="modal__hint" data-i18n="models.addHint">Choose the vendor CLI to add. Ones already added are marked ✓.</p>
-        <div class="model-pick" id="modelPickList" role="radiogroup" aria-label="Model CLI"></div>
-        <p class="field-hint kb-modal__error" id="modelPickError" hidden></p>
-        <div class="modal__actions">
-          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
-          <button type="submit" class="btn btn--primary" data-i18n="common.add">Add</button>
-        </div>
-      </form>
-    </div>
 
     <!-- Adding / changing a knowledge base (admin). -->
     <div class="modal" id="kbaModal" hidden>
@@ -1307,7 +1213,7 @@
         <p class="field-hint" id="kbaConfigHint" data-i18n="kb2.configHint">"tool" picks the search tool. Leave empty to keep what is saved.</p>
         <p class="field-hint kb-modal__error" id="kbaError" hidden></p>
         <div class="modal__actions">
-          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
           <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
         </div>
       </form>
@@ -1323,7 +1229,7 @@
         <label class="field"><span data-i18n="kn.fExpires">Expires (optional)</span><input type="date" id="knExpires" /></label>
         <p class="field-hint kb-modal__error" id="knKeyError" hidden></p>
         <div class="modal__actions">
-          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
           <button type="submit" class="btn btn--primary" data-i18n="kn.authorise">Authorise</button>
         </div>
       </form>
@@ -1344,25 +1250,7 @@
         <div class="modal__actions">
           <span class="modal__actions-note" id="akTestNote" data-i18n="apikeys.testNote">Test the key first — Save appears once it works.</span>
           <button type="button" class="btn" id="akTestBtn" data-i18n="apikeys.test">Test key</button>
-          <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
-          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="modal" id="credModal" hidden>
-      <div class="modal__backdrop" data-close></div>
-      <form class="modal__card" id="credForm">
-        <h3 class="modal__title" id="credModalTitle" data-i18n="cred.addTitle">Add API key</h3>
-        <div class="field-row">
-          <label class="field"><span data-i18n="cred.fLabel">Name</span><input type="text" id="credLabel" maxlength="100" data-i18n-ph="cred.fLabelPh" /></label>
-          <label class="field"><span data-i18n="cred.fUrl">Endpoint</span><input type="url" id="credUrl" data-i18n-ph="cred.fUrlPh" /></label>
-        </div>
-        <label class="field"><span data-i18n="cred.fKey">API key</span><input type="password" id="credKey" autocomplete="off" /></label>
-        <label class="check-field" id="credBearerField"><input type="checkbox" id="credBearer" checked /><span data-i18n="cred.fBearer">Send as Bearer token (relays / gateways)</span></label>
-        <p class="field-hint kb-modal__error" id="credError" hidden></p>
-        <div class="modal__actions">
-          <button type="button" class="btn" id="credCancel" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
           <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
         </div>
       </form>
@@ -1406,35 +1294,62 @@
         </div>
         <button type="button" class="btn btn--primary" id="kbaAdd" data-i18n="kb2.add">Add knowledge base</button>
       </div>
+      <div class="model-tabs page-tabs settings-tabs" id="kbaTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-kba-tab="bases" data-i18n="kb2.tabBases">Knowledge bases</button>
+        <button type="button" class="model-tab" data-kba-tab="embedding" data-i18n="kb2.tabEmbedding">Vector search</button>
+        <button type="button" class="model-tab" data-kba-tab="parse" data-i18n="kb2.tabParse">Images and scans</button>
+        <button type="button" class="model-tab" data-kba-tab="limits" data-i18n="kb2.tabLimits">Search limits</button>
+        <button type="button" class="model-tab" data-kba-tab="sync" data-i18n="kb2.tabSync">Document sync</button>
+        <button type="button" class="model-tab" data-kba-tab="retrieval" data-i18n="kb2.tabRetrieval">Cost and recall</button>
+      </div>
       <div class="admin__body">
-        <table class="ctable kba-table">
-          <thead><tr>
-            <th data-i18n="kb2.colName">Name</th><th data-i18n="kb2.colKind">Type</th>
-            <th data-i18n="kb2.colAuth">Authorisation</th><th data-i18n="kb2.colHealth">Connection</th>
-            <th data-i18n="kb2.colEnabled">Enabled</th><th class="ctable__actions-col"></th>
-          </tr></thead>
-          <tbody id="kbaRows"></tbody>
-        </table>
+        <div data-kba-panel="bases">
+          <table class="ctable kba-table">
+            <thead><tr>
+              <th data-i18n="kb2.colName">Name</th><th data-i18n="kb2.colKind">Type</th>
+              <th data-i18n="kb2.colAuth">Authorisation</th><th data-i18n="kb2.colHealth">Connection</th>
+              <th data-i18n="kb2.colEnabled">Enabled</th><th class="ctable__actions-col"></th>
+            </tr></thead>
+            <tbody id="kbaRows"></tbody>
+          </table>
+        </div>
 
+        <div data-kba-panel="embedding" hidden>
         <section class="settings-card" id="kbaEmbedding">
           <h3 class="settings-card__title" data-i18n="kb2.embTitle">Vector search (embedding)</h3>
-          <p class="admin__sub" data-i18n="kb2.embSub">The built-in base is searched by text; with an embedding model here, results also come from meaning and the two are merged. The company pays for indexing, not a person.</p>
+          <p class="admin__sub" data-i18n="kb2.embSub">The built-in base is searched by text; with an embedding model, results also come from meaning and the two are merged. The company pays for indexing, not a person.</p>
           <p class="kn-hit__meta" id="kbaEmbStatus"></p>
-          <label class="field"><span data-i18n="kb2.embUrl">Endpoint (OpenAI-compatible)</span>
-            <input type="url" id="kbaEmbUrl" placeholder="https://api.openai.com/v1" /></label>
+          <p class="kn-hit__meta" id="kbaCovStatus"></p>
           <label class="field"><span data-i18n="kb2.embModel">Model</span>
-            <input type="text" id="kbaEmbModel" placeholder="text-embedding-3-small" /></label>
-          <label class="field"><span data-i18n="kb2.embDim">Dimension</span>
-            <input type="number" id="kbaEmbDim" min="1" max="8192" /></label>
-          <label class="field"><span data-i18n="kb2.embKey">API key</span>
-            <input type="password" id="kbaEmbKey" autocomplete="off" /></label>
-          <p class="kn-hit__meta" data-i18n="kb2.embKeyKept">Leave empty to keep the saved key</p>
+            <select id="kbaEmbModel"></select></label>
+          <p class="kn-hit__meta" data-i18n="kb2.embHint">Uses the company's API Keys (OpenAI-compatible endpoint and key); only the model is chosen here.</p>
           <p class="kn-hit__meta" id="kbaTextIndex"></p>
           <div class="wk-created__actions">
             <button type="button" class="btn btn--primary" id="kbaEmbSave" data-i18n="kb2.embSave">Save</button>
+            <button type="button" class="btn" id="kbaRebuild" data-i18n="kb2.rebuild">Rebuild file index</button>
           </div>
         </section>
+        </div>
 
+        <div data-kba-panel="parse" hidden>
+        <section class="settings-card" id="kbaVision">
+          <h3 class="settings-card__title" data-i18n="kb2.visTitle">Images and scanned PDFs</h3>
+          <p class="admin__sub" data-i18n="kb2.visSub">Images and scanned PDFs have no text layer. With a vision model (OpenAI-compatible chat completions that accept images) saved here, indexing asks it for the text on the image — or a short description when there is none — so search can find them. Blank address or model turns it off. The company pays per call; a scanned PDF is read up to its first 20 pages.</p>
+          <p class="kn-hit__meta" id="kbaVisStatus"></p>
+          <label class="field"><span data-i18n="kb2.visUrl">Endpoint (OpenAI-compatible, e.g. https://api.openai.com/v1)</span>
+            <input type="url" id="kbaVisUrl" placeholder="https://api.openai.com/v1" /></label>
+          <label class="field"><span data-i18n="kb2.visModel">Model</span>
+            <input type="text" id="kbaVisModel" placeholder="gpt-4o-mini" /></label>
+          <label class="field"><span data-i18n="kb2.visKey">API key</span>
+            <input type="password" id="kbaVisKey" autocomplete="off" /></label>
+          <p class="kn-hit__meta" data-i18n="kb2.embKeyKept">Leave empty to keep the saved key</p>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--primary" id="kbaVisSave" data-i18n="kb2.visSave">Save</button>
+          </div>
+        </section>
+        </div>
+
+        <div data-kba-panel="limits" hidden>
         <!-- Search limits: when vectors are paid for, and the caps on hits, snippet length and searches per round. -->
         <section class="settings-card" id="kbaLimits">
           <h3 class="settings-card__title" data-i18n="kb2.limTitle">Search limits</h3>
@@ -1455,7 +1370,9 @@
             <button type="button" class="btn btn--primary" id="kbaLimSave" data-i18n="kb2.limSave">Save</button>
           </div>
         </section>
+        </div>
 
+        <div data-kba-panel="sync" hidden>
         <!-- External document spaces pulled into the built-in base: incremental, backing off, only the chosen spaces. -->
         <section class="settings-card" id="kbaDocSync">
           <h3 class="settings-card__title" data-i18n="kb2.syncTitle">External document sync</h3>
@@ -1468,7 +1385,9 @@
           <div class="kn-retrieval" id="kbaSyncSpaces"></div>
           <div class="kn-retrieval" id="kbaSyncTargets"></div>
         </section>
+        </div>
 
+        <div data-kba-panel="retrieval" hidden>
         <!-- Searches beside what their embeddings cost, by day: a search that costs nothing because it finds
              nothing is not a saving, so the two are read in the same row. -->
         <section class="settings-card" id="kbaRetrieval">
@@ -1476,23 +1395,88 @@
           <p class="admin__sub" data-i18n="kb2.retSub">A search that costs little because it never finds anything is not a saving: searches, how many found something, and what the query embeddings cost, by day.</p>
           <div class="kn-retrieval" id="kbaRetrievalBox"></div>
         </section>
+        </div>
       </div>
     </section>
 
     <section class="admin" data-pane="workers" aria-label="Workers" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title"><span data-i18n="wk.title">Workers</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sub">The platform's machines agents run on. Any company's runs may go to one, each in its own directories. A Worker connects out to here, so one on an office network works too.</span></span></h2>
+          <h2 class="admin__title"><span data-i18n="wk.title">Workers</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip"><span data-i18n="wk.sub">The platform's machines agents run on. A Worker connects out to here, so one on an office network works too.</span> <span data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</span></span></span></h2>
         </div>
       </div>
-      <div class="model-tabs page-tabs settings-tabs" id="wkTabs" role="tablist">
-        <button type="button" class="model-tab is-active" data-wk-tab="basic" data-i18n="wk.tabBasic">Basic settings</button>
-        <button type="button" class="model-tab" data-wk-tab="workers" data-i18n="wk.tabWorkers">Workers</button>
-        <button type="button" class="model-tab" data-wk-tab="tokens" data-i18n="wk.tabTokens">Registration tokens</button>
+      <div class="admin__body wk-body">
+        <div id="wkManage" hidden>
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
+                <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
+            </thead>
+            <tbody id="wkRows"></tbody>
+          </table>
+          <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="worker-tokens" aria-label="Registration tokens" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title"><span data-i18n="wk.tabTokens">Registration tokens</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.tokensHint">New Workers register with any enabled token; each is given a credential of its own once and keeps it. Disabling or deleting a token doesn't affect Workers already registered.</span></span></h2>
+        </div>
+        <button class="btn btn--primary" id="wkAdd" type="button" data-i18n="wk.add" hidden>New registration token</button>
       </div>
       <div class="admin__body wk-body">
-        <!-- Basic configuration: any company admin's (the local Worker switch, employees' own computers). -->
-        <div class="settings-form wk-basic" data-wk-panel="basic">
+        <p class="wk-hint" id="wkTokenOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
+        <div id="wkTokensManage" hidden>
+          <div class="wk-created" id="wkCreated" hidden>
+            <b data-i18n="wk.createdTitle">Start a Worker on its machine with this command</b>
+            <p data-i18n="wk.createdSub">The token in it is shown this once (only a fingerprint of it is kept). Register as many Workers as you like with it: each is given a credential of its own on first connecting and keeps it in its data directory, so the token is needed only once.</p>
+            <pre class="wk-cmd" id="wkCmd"></pre>
+            <div class="wk-created__actions">
+              <button type="button" class="btn" id="wkCopy" data-i18n="wk.copy">Copy</button>
+              <button type="button" class="btn btn--primary" id="wkCreatedDone" data-i18n="wk.done">Saved it</button>
+            </div>
+          </div>
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="wk.colTokenName">Name</th><th data-i18n="wk.colStatus">Status</th>
+                <th data-i18n="wk.colTokenCreated">Created by</th><th data-i18n="wk.colTokenCreatedAt">Created</th>
+                <th data-i18n="wk.colTokenUsed">Last used</th><th class="ctable__actions-col"></th></tr>
+            </thead>
+            <tbody id="wkTokenRows"></tbody>
+          </table>
+          <p class="kb-empty" id="wkTokensEmpty" data-i18n="wk.tokensEmpty" hidden>No registration token yet: make one, then start a Worker with it.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- A Worker's model CLIs as it reported them: installed, each version, the models it can list. -->
+    <div class="modal" id="wkCliModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card wk-cli-modal" role="dialog" aria-modal="true">
+        <h3 class="modal__title" id="wkCliTitle">CLI</h3>
+        <table class="ctable">
+          <thead>
+            <tr><th data-i18n="models.colName">CLI</th><th data-i18n="models.colVersion">Version</th><th data-i18n="wk.cliModels">Models</th></tr>
+          </thead>
+          <tbody id="wkCliRows"></tbody>
+        </table>
+        <p class="admin__empty" id="wkCliEmpty" data-i18n="wk.cliEmpty" hidden>This Worker reported no CLI.</p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="admin" data-pane="worker-settings" aria-label="Worker settings" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="nav.workerSettings">Worker settings</h2>
+        </div>
+      </div>
+      <div class="admin__body wk-body">
+        <div class="settings-form wk-basic">
           <section class="settings-card" id="wkBasic">
             <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
             <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
@@ -1509,48 +1493,56 @@
               <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
             </div>
           </section>
-        </div>
-        <div data-wk-panel="workers" hidden>
-          <p class="wk-hint" id="wkOperatorOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
-          <div id="wkManage" hidden>
-            <h3 class="wk-section-title"><span data-i18n="wk.listTitle">Worker list</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</span></span></h3>
-            <table class="ctable">
-              <thead>
-                <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
-                  <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
-              </thead>
-              <tbody id="wkRows"></tbody>
-            </table>
-            <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
-          </div>
-        </div>
-        <div data-wk-panel="tokens" hidden>
-          <p class="wk-hint" id="wkTokenOnly" data-i18n="wk.operatorOnly" hidden>Workers are the platform's machines: the platform operator's admins register and manage them.</p>
-          <div id="wkTokensManage" hidden>
-            <div class="wk-tokens-head">
-              <h3 class="wk-section-title"><span data-i18n="wk.tabTokens">Registration tokens</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.tokensHint">New Workers register with any enabled token; each is given a credential of its own once and keeps it. Disabling or deleting a token doesn't affect Workers already registered.</span></span></h3>
-              <button class="btn btn--primary" id="wkAdd" type="button" data-i18n="wk.add" hidden>New registration token</button>
+          <section class="settings-card" id="wkIsolation">
+            <h3 class="settings-card__title"><span data-i18n="wk.isolationTitle">Isolation level</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.isolationHint">What keeps a run apart from this machine and other companies: none (plain process), bwrap, docker, gvisor, microvm. Each machine reports what it can run; the expected level decides what runs get. A run is never quietly downgraded: a machine that can't run the expected level takes no runs until the level is changed or a capable machine joins.</span></span></h3>
+            <div class="field-row">
+              <label class="field" id="wkIsolationDefaultRow"><span data-i18n="wk.isolationDefault">Default level expected of Workers</span>
+                <select id="wkIsolationDefault">
+                  <option value="" data-i18n="wk.isolationUnsetDefault">Not set (each Worker runs at its own default)</option>
+                  <option value="none">none</option>
+                  <option value="bwrap">bwrap</option>
+                  <option value="docker">docker</option>
+                  <option value="gvisor">gvisor</option>
+                  <option value="microvm">microvm</option>
+                </select></label>
+              <label class="field"><span data-i18n="wk.isolationMin">Company minimum level</span>
+                <select id="wkIsolationMin">
+                  <option value="" data-i18n="wk.isolationUnset">Not set</option>
+                  <option value="none">none</option>
+                  <option value="bwrap">bwrap</option>
+                  <option value="docker">docker</option>
+                  <option value="gvisor">gvisor</option>
+                  <option value="microvm">microvm</option>
+                </select></label>
             </div>
-            <div class="wk-created" id="wkCreated" hidden>
-              <b data-i18n="wk.createdTitle">Start a Worker on its machine with this command</b>
-              <p data-i18n="wk.createdSub">The token in it is shown this once (only a fingerprint of it is kept). Register as many Workers as you like with it: each is given a credential of its own on first connecting and keeps it in its data directory, so the token is needed only once.</p>
-              <pre class="wk-cmd" id="wkCmd"></pre>
-              <div class="wk-created__actions">
-                <button type="button" class="btn" id="wkCopy" data-i18n="wk.copy">Copy</button>
-                <button type="button" class="btn btn--primary" id="wkCreatedDone" data-i18n="wk.done">Saved it</button>
-              </div>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
             </div>
-            <table class="ctable">
-              <thead>
-                <tr><th data-i18n="wk.colTokenName">Name</th><th data-i18n="wk.colStatus">Status</th>
-                  <th data-i18n="wk.colTokenCreated">Created by</th><th data-i18n="wk.colTokenCreatedAt">Created</th>
-                  <th data-i18n="wk.colTokenUsed">Last used</th><th class="ctable__actions-col"></th></tr>
-              </thead>
-              <tbody id="wkTokenRows"></tbody>
-            </table>
-            <p class="kb-empty" id="wkTokensEmpty" data-i18n="wk.tokensEmpty" hidden>No registration token yet: make one, then start a Worker with it.</p>
-          </div>
+          </section>
         </div>
+      </div>
+    </section>
+
+    <!-- The cluster: this deployment's nodes, cluster-wide leases, and draining this router (docs/prd/superagent-cluster.html). -->
+    <section class="admin" data-pane="cluster" aria-label="Cluster info" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title"><span data-i18n="cl.title">Cluster info</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="cl.sub">The routers and workers of this deployment, the jobs each router holds, and draining this router before stopping or upgrading it.</span></span></h2>
+        </div>
+      </div>
+      <div class="admin__body">
+        <p class="field-hint" id="clStatus"></p>
+        <div class="table-wrap">
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="cl.colNode">Node</th><th data-i18n="cl.colRoles">Roles</th>
+                <th data-i18n="cl.colAddress">Address</th><th data-i18n="cl.colVersion">Version</th>
+                <th data-i18n="cl.colSeen">Last heartbeat</th><th data-i18n="cl.colState">State</th></tr>
+            </thead>
+            <tbody id="clNodeRows"></tbody>
+          </table>
+        </div>
+        <p class="kb-empty" id="clNodesEmpty" data-i18n="cl.nodesEmpty" hidden>No nodes registered.</p>
       </div>
     </section>
 
@@ -1619,13 +1611,13 @@
           <div class="login-panel" data-login-panel="methods">
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secMethods">Sign-in methods</h3>
-            <label class="check-field"><input type="checkbox" id="lcPasswordEnabled" checked />
+            <label class="check-field"><input type="checkbox" id="lcPasswordEnabled" checked data-toggle />
               <span data-i18n="lc.passwordEnabled">Enable username &amp; password sign-in</span></label>
-            <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" />
+            <label class="check-field"><input type="checkbox" id="lcPhoneEnabled" data-toggle />
               <span data-i18n="lc.phoneEnabled">Enable phone verification-code sign-in</span></label>
-            <label class="check-field"><input type="checkbox" id="lcForceSso" />
+            <label class="check-field"><input type="checkbox" id="lcForceSso" data-toggle />
               <span data-i18n="lc.ssoForced">Only allow SSO sign-in</span></label>
-            <label class="check-field"><input type="checkbox" id="lcForceMfa" />
+            <label class="check-field"><input type="checkbox" id="lcForceMfa" data-toggle />
               <span data-i18n="lc.mfaForced">Require two-step verification for everyone</span></label>
             <p class="field-hint" data-i18n="lc.mfaForcedHint">People without an authenticator app set one up the next time they sign in; nobody is locked out.</p>
             <p class="field-hint" data-i18n="lc.ssoForcedHint">When on, password and phone sign-in are refused for everyone. Configure at least one SSO method (WeCom / Feishu / DingTalk / OIDC) first.</p>
@@ -1717,6 +1709,18 @@
         </div>
 
         <div class="office-panel" data-office-panel="suites">
+        <section class="settings-card" id="sfSuiteCard">
+                      <h3 class="settings-card__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
+                      <label class="field"><span data-i18n="suite.label">Office suite</span>
+                        <select id="sfSuite">
+                          <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
+                          <option value="feishu">飞书 / Lark</option>
+                          <option value="dingtalk">钉钉</option>
+                          <option value="wecom">企业微信</option>
+                        </select></label>
+                      <label class="check-field" id="sfSuiteAutoField" hidden><input type="checkbox" id="sfSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
+                      <p class="field-hint" id="sfSuiteStatus"></p>
+                    </section>
           <div class="suite-grid" id="suitePanels"></div>
         </div>
 
@@ -1838,7 +1842,7 @@
             <label class="field"><span data-i18n="obs.exp.modelA">Model A</span><input id="obsExpModelA" /></label>
             <label class="field"><span data-i18n="obs.exp.modelB">Model B</span><input id="obsExpModelB" /></label>
             <label class="field"><span data-i18n="obs.exp.shareB">B share %</span><input id="obsExpShare" type="number" min="0" max="100" step="5" value="50" /></label>
-            <label class="obs-exp-enabled"><input id="obsExpEnabled" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+            <label class="obs-exp-enabled"><input id="obsExpEnabled" type="checkbox" data-toggle /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
             <button type="button" class="btn btn--sm btn--primary" id="obsExpSave" data-i18n="obs.exp.save">Save</button>
           </div>
           <div id="obsExperiments" class="table-wrap"></div>
@@ -1879,13 +1883,13 @@
               <label class="field"><span data-i18n="obs.set.sloWindow">Window (days)</span><input id="obsSloWindow" type="number" min="1" max="90" /></label>
               <label class="field"><span data-i18n="obs.set.sloTarget">Success target %</span><input id="obsSloTarget" type="number" min="0" max="100" step="0.5" /></label>
               <label class="field"><span data-i18n="obs.set.sloP95">p95 budget (s)</span><input id="obsSloP95" type="number" min="0" step="1" /></label>
-              <label class="obs-exp-enabled"><input id="obsSloEnabled" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+              <label class="obs-exp-enabled"><input id="obsSloEnabled" type="checkbox" data-toggle /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
             </div>
             <h3 class="obs-subtitle" data-i18n="obs.set.otlp">Push traces (OpenTelemetry)</h3>
             <p class="obs-muted" data-i18n="obs.set.otlpHint">Only this company's traces, to a public OTLP/HTTP address. Internal addresses are refused.</p>
             <div class="obs-exp-form">
               <label class="field obs-field--wide"><span data-i18n="obs.set.endpoint">Collector URL</span><input id="obsSetEndpoint" placeholder="https://collector.example.com/v1/traces" /></label>
-              <label class="obs-exp-enabled"><input id="obsSetOtlp" type="checkbox" /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
+              <label class="obs-exp-enabled"><input id="obsSetOtlp" type="checkbox" data-toggle /> <span data-i18n="obs.exp.enabled">Enabled</span></label>
             </div>
             <label class="field"><span data-i18n="obs.set.headers">Request headers (one "Name: value" per line; blank keeps the saved ones)</span><textarea id="obsSetHeaders" rows="3"></textarea></label>
             <p class="obs-muted" id="obsSetHeaderNames"></p>
@@ -1907,6 +1911,15 @@
         <div class="obs-panel" data-obs-panel="trace" hidden>
           <div class="field-row obs-trace-form">
             <label class="field"><span data-i18n="obs.taskId">Task id</span><input id="obsTaskId" /></label>
+            <label class="field"><span data-i18n="obs.isolation">Isolation</span>
+              <select id="obsTraceIsolation">
+                <option value="" data-i18n="obs.isolationAll">Any level</option>
+                <option value="none">none</option>
+                <option value="bwrap">bwrap</option>
+                <option value="docker">docker</option>
+                <option value="gvisor">gvisor</option>
+                <option value="microvm">microvm</option>
+              </select></label>
             <button type="button" class="btn btn--sm btn--primary" id="obsTraceLoad" data-i18n="obs.load">Load</button>
           </div>
           <div id="obsTrace"></div>
@@ -1914,375 +1927,622 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="settings" aria-label="System Settings" hidden>
+    <section class="admin" data-pane="settings" aria-label="Company" hidden>
       <div class="admin__head">
-        <div>
-          <h2 class="admin__title" data-i18n="settings.title">System Settings</h2>
-        </div>
+        <div><h2 class="admin__title" data-i18n="settings.companyPageTitle">Company</h2></div>
       </div>
-      <!-- One form, split by kind into tabs; Save keeps every tab's values. -->
-      <div class="model-tabs page-tabs settings-tabs" id="settingsTabs" role="tablist">
-        <button type="button" class="model-tab is-active" data-settings-tab="company" data-i18n="settings.tabCompany">Company</button>
-        <button type="button" class="model-tab" data-settings-tab="memory" data-i18n="settings.tabMemory">Company memory</button>
-        <button type="button" class="model-tab" data-settings-tab="quota" data-i18n="quota.tab">Quota</button>
-        <button type="button" class="model-tab" data-settings-tab="models" data-i18n="settings.tabModels">Models</button>
-        <button type="button" class="model-tab" data-settings-tab="tasks" data-i18n="settings.tabTasks">Tasks</button>
-        <button type="button" class="model-tab" data-settings-tab="chat" data-i18n="settings.tabChat">Conversations</button>
-        <button type="button" class="model-tab" data-settings-tab="inbox" data-i18n="settings.tabInbox">Inbox</button>
-        <button type="button" class="model-tab" data-settings-tab="notify" data-i18n="settings.tabNotify">Alerts</button>
+      <div class="model-tabs page-tabs settings-tabs" id="companyTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-company-tab="profile" data-i18n="settings.companyTabProfile">Basic info</button>
+        <button type="button" class="model-tab" data-company-tab="owner" data-i18n="settings.companyTabOwner">Owner</button>
+        <button type="button" class="model-tab" data-company-tab="status" data-i18n="settings.companyTabStatus">Status</button>
       </div>
       <div class="admin__body settings-body">
-        <form class="settings-form" id="settingsForm">
-          <div class="settings-panel" data-settings-panel="company">
-            <section class="settings-card">
-              <div class="field-row">
-                <label class="field"><span data-i18n="settings.companyName">Full name</span>
-                  <input type="text" id="sfCompanyName" maxlength="100" data-i18n-ph="settings.companyNamePh" /></label>
-                <label class="field"><span data-i18n="settings.companyShortName">Short name</span>
-                  <input type="text" id="sfCompanyShortName" maxlength="20" data-i18n-ph="settings.companyShortNamePh" /></label>
-              </div>
-              <div class="field"><span class="field__label"><span data-i18n="settings.logo">Logo</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.logoHint">Shown on the sign-in page and at the top left. PNG, JPEG, GIF or WebP, up to 1 MB; a wide image with a transparent background works best.</span></span></span>
-                <div class="logo-setting">
-                  <div class="logo-setting__preview"><img id="sfLogoPreview" src="/api/v1/branding/logo" alt="" /></div>
-                  <div class="logo-setting__actions">
-                    <label class="btn btn--sm"><span data-i18n="settings.logoUpload">Upload logo</span>
-                      <input type="file" id="sfLogoInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
-                    <button type="button" class="link-btn link-btn--muted" id="sfLogoReset" data-i18n="settings.logoReset" hidden>Use OryxWork's logo</button>
+        <form class="settings-form" id="companyForm">
+          <div data-company-panel="profile">
+  <section class="settings-card">
+                <div class="field-row">
+                  <label class="field"><span data-i18n="settings.companyName">Full name</span>
+                    <input type="text" id="sfCompanyName" maxlength="100" data-i18n-ph="settings.companyNamePh" /></label>
+                  <label class="field"><span data-i18n="settings.companyShortName">Short name</span>
+                    <input type="text" id="sfCompanyShortName" maxlength="20" data-i18n-ph="settings.companyShortNamePh" /></label>
+                </div>
+                <div class="field"><span class="field__label"><span data-i18n="settings.logo">Logo</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.logoHint">Shown on the sign-in page and at the top left. PNG, JPEG, GIF or WebP, up to 1 MB; a wide image with a transparent background works best.</span></span></span>
+                  <div class="logo-setting">
+                    <div class="logo-setting__preview"><img id="sfLogoPreview" src="/api/v1/branding/logo" alt="" /></div>
+                    <div class="logo-setting__actions">
+                      <label class="btn btn--sm"><span data-i18n="settings.logoUpload">Upload logo</span>
+                        <input type="file" id="sfLogoInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
+                      <button type="button" class="link-btn link-btn--muted" id="sfLogoReset" data-i18n="settings.logoReset" hidden>Use OryxWork's logo</button>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
-                <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
-            </section>
-            <section class="settings-card" id="sfSuiteCard">
-              <h3 class="settings-card__title"><span data-i18n="suite.title">Office suite</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="suite.hint">Choose the suite your company uses and the organisation follows its address book (read-only here). Its credentials are the ones on the Connections page.</span></span></h3>
-              <label class="field"><span data-i18n="suite.label">Office suite</span>
-                <select id="sfSuite">
-                  <option value="" data-i18n="suite.none">None (keep the organisation by hand)</option>
-                  <option value="feishu">飞书 / Lark</option>
-                  <option value="dingtalk">钉钉</option>
-                  <option value="wecom">企业微信</option>
-                </select></label>
-              <label class="check-field" id="sfSuiteAutoField" hidden><input type="checkbox" id="sfSuiteAuto" /><span data-i18n="suite.auto">Sync the organisation automatically every hour</span></label>
-              <p class="field-hint" id="sfSuiteStatus"></p>
-            </section>
-            <section class="settings-card" id="sfOwnerCard">
-              <h3 class="settings-card__title"><span data-i18n="settings.ownerTitle">Company owner</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.ownerHint">The owner is the company's super administrator: only they can grant administrators and transfer ownership. The owner cannot be disabled, deleted or demoted; transfer it instead.</span></span></h3>
-              <p class="field-hint" id="sfOwnerName"></p>
-              <div id="sfOwnerTransfer" hidden>
-                <label class="field"><span data-i18n="settings.ownerNew">New owner</span>
-                  <select id="sfOwnerSelect"></select></label>
-                <button type="button" class="btn btn--sm" id="sfOwnerTransferBtn" data-i18n="settings.ownerTransfer">Transfer ownership</button>
-              </div>
-            </section>
-            <section class="settings-card" id="sfStatusCard">
-              <h3 class="settings-card__title"><span data-i18n="settings.statusTitle">Company status and quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.statusHint">Set by the platform system and shown here read-only: accounts, running tasks and the month's model tokens.</span></span></h3>
-              <dl class="suite-panel__fields" id="sfStatusList"></dl>
-            </section>
-          </div>
-          <div class="settings-panel" data-settings-panel="memory" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="cmem.title">Company memory</h3>
-              <p class="admin__sub" data-i18n="cmem.sub">What every agent of the company is told at the start of each new conversation: conventions, terms, standing decisions. Only administrators change it; every member's agents read it.</p>
-              <p class="kn-hit__meta" id="cmemMeta"></p>
-              <section class="cmem-insights" id="cmemInsights" hidden>
-                <h4 class="mem-cat__title" data-i18n="cmem.insightsTitle">Across agents and projects</h4>
-                <p class="admin__sub" data-i18n="cmem.insightsSub">Facts several agents or projects learned on their own. Adopting one makes it company memory, for every agent.</p>
-                <ul class="task-memory__list" id="cmemInsightList"></ul>
+                <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
+                  <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
               </section>
-              <div class="mem-facts" id="cmemFacts"></div>
-              <form class="mem-form" id="cmemForm" hidden>
-                <input id="cmemCategory" maxlength="36" data-i18n-ph="cmem.categoryPh" />
-                <textarea id="cmemText" rows="3" maxlength="500" data-i18n-ph="cmem.factPh"></textarea>
-                <div class="modal__actions">
-                  <span class="mem-form__spacer"></span>
-                  <button type="button" class="btn" id="cmemCancel" data-i18n="common.cancel">Cancel</button>
-                  <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+            <div class="settings-form__actions">
+              <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+              <span class="settings-form__status" id="sfStatus" role="status"></span>
+            </div>
+          </div>
+          <div data-company-panel="owner" hidden>
+  <section class="settings-card" id="sfOwnerCard">
+                <h3 class="settings-card__title"><span data-i18n="settings.ownerTitle">Company owner</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.ownerHint">The owner is the company's super administrator: only they can grant administrators and transfer ownership. The owner cannot be disabled, deleted or demoted; transfer it instead.</span></span></h3>
+                <p class="field-hint" id="sfOwnerName"></p>
+                <div id="sfOwnerTransfer" hidden>
+                  <label class="field"><span data-i18n="settings.ownerNew">New owner</span>
+                    <select id="sfOwnerSelect"></select></label>
+                  <button type="button" class="btn btn--sm" id="sfOwnerTransferBtn" data-i18n="settings.ownerTransfer">Transfer ownership</button>
                 </div>
-              </form>
-              <div class="wk-created__actions">
-                <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
-              </div>
-            </section>
+              </section>
           </div>
-          <div class="settings-panel" data-settings-panel="quota" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="quota.settingsTitle">Monthly quota</h3>
-              <label class="field"><span class="field__label"><span data-i18n="quota.defaultLabel">Each person's monthly quota (USD)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="quota.defaultHint">Applies to everyone, admins included, unless set apart for someone under Users. Used up: no new chats or tasks until the 1st; what's running finishes. 0 = no limit; 500 to start with.</span></span></span>
-                <input type="number" id="sfUserQuota" min="0" step="1" data-i18n-ph="quota.defaultPh" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.displayCurrency">Currency for usage amounts</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.displayCurrencyHint">Usage pages and task costs show amounts in this currency; they are kept in USD and converted at this rate.</span></span></span>
-                <select id="sfDisplayCurrency">
-                  <option value="USD">USD ($)</option>
-                  <option value="CNY">CNY (¥)</option>
-                </select></label>
-              <label class="field" id="sfCnyRateField" hidden><span data-i18n="settings.cnyRate">CNY per USD</span>
-                <input type="number" id="sfCnyRate" min="0" step="0.0001" /></label>
-              <label class="field"><span data-i18n="settings.qoderCredit">Qoder CN: CNY per credit</span>
-                <input type="number" id="sfQoderCredit" min="0" step="0.0001" data-i18n-ph="settings.qoderCreditPh" /></label>
-              <p class="field-hint" data-i18n="settings.qoderCreditHint">Qoder CN bills in credits, not tokens: its runs count as credits × this price, turned into USD at the CNY rate above. Empty: credits are recorded with no amount.</p>
-            </section>
-          </div>
-          <div class="settings-panel" data-settings-panel="models" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionAgent">Agent</h3>
-              <div id="sfModelFields">
-                <div class="field">
-                  <span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
-                  <div class="multi-select" id="sfAgentModel">
-                    <button type="button" class="multi-select__trigger" id="sfAgentModelTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
-                    <div class="multi-select__menu" id="sfAgentModelMenu" role="listbox" hidden></div>
-                  </div>
-                </div>
-                <p class="field-hint" id="sfAgentModelMissing" data-i18n="settings.modelsMissing" hidden></p>
-                <p class="field-hint" id="sfAgentModelFiltered" hidden></p>
-                <div class="field">
-                  <span class="field__label"><span data-i18n="settings.backupModels">Backup models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.backupHint">If the default model can't run, conversations quietly use these, in order, and come back by themselves once it works.</span></span></span>
-                  <div class="multi-select" id="sfBackup">
-                    <button type="button" class="multi-select__trigger" id="sfBackupTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
-                    <div class="multi-select__menu" id="sfBackupMenu" role="listbox" aria-multiselectable="true" hidden></div>
-                  </div>
-                </div>
-              </div>
-            </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionFixed">Task models</h3>
-              <label class="check-field"><input type="checkbox" id="sfFixedOn" /><span class="field__label"><span data-i18n="settings.fixedOn">Run tasks only on fixed models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.fixedHint">On: tasks aren't judged; every task runs on these, cheapest first, and moves to the next dearer one when it fails; when none is left, the task fails. Off: each task gets a model picked for it.</span></span></span></label>
-              <div class="field" id="sfFixedField" hidden>
-                <div class="multi-select" id="sfFixed">
-                  <button type="button" class="multi-select__trigger" id="sfFixedTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
-                  <div class="multi-select__menu" id="sfFixedMenu" role="listbox" aria-multiselectable="true" hidden></div>
-                </div>
-              </div>
-            </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionSpeech">Voice transcription</h3>
-              <label class="check-field"><input type="checkbox" id="sfMediaAuto" /><span class="field__label"><span data-i18n="settings.mediaAuto">Transcribe incoming channel voice messages automatically</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaAutoHint">Off by default: transcribe on demand (an agent calls audio_transcribe). On: every audio attachment is transcribed when it arrives, which costs per minute.</span></span></span></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.mediaMaxMinutes">Longest audio per transcription (minutes, 1–600)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaMaxMinutesHint">Longer audio is cut at this many minutes and reported as truncated. Plain transcripts pick the cheapest working model; subtitles (timings) need whisper-1.</span></span></span>
-                <input type="number" id="sfMediaMaxMinutes" min="1" max="600" /></label>
-              <div class="wk-created__actions">
-                <button type="button" class="btn btn--sm" id="sfMediaSave" data-i18n="settings.mediaSave">Save voice settings</button>
-              </div>
-            </section>
-          </div>
-          <div class="settings-panel" data-settings-panel="tasks" hidden>
-            <!-- Each plugin's own settings (coding, complex tasks, …), drawn from what it declares. -->
-            <div id="sfPlugins"></div>
-          </div>
-          <div class="settings-panel" data-settings-panel="chat" hidden>
-            <section class="settings-card">
-              <label class="field"><span class="field__label"><span data-i18n="settings.chatMaxToolCalls">Tool calls per reply at most</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.chatMaxToolCallsHint">Every tool call re-reads the whole conversation. A reply that reaches this many stops and suggests turning the work into a task (0 = no limit).</span></span></span>
-                <input type="number" id="sfChatMaxToolCalls" min="0" max="2000" step="10" /></label>
-            </section>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
-              <label class="check-field"><input type="checkbox" id="sfDocStyleOn" /><span data-i18n="settings.docStyleOn">Put the standard in every task and conversation</span></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.docStyleSkill">Skill the standard comes from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.docStyleHint">A short version (about 2,000 characters) of the skill goes into the system prompt of every task and conversation, and Markdown files are checked against its word list. Default: the 去 AI 味写作规范 skill.</span></span></span>
-                <select id="sfDocStyleSkill"></select></label>
-            </section>
-          </div>
-          <div class="settings-panel" data-settings-panel="inbox" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="settings.sectionInbox">Incoming messages</h3>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxQuiet">Quiet window before a conversation is handled (minutes)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxQuietHint">A conversation is handed to SuperAgent only after it has been quiet this long, so a discussion still going on is handled in one piece. Urgent messages (@you, direct messages) are not delayed.</span></span></span>
-                <input type="number" id="sfInboxQuiet" min="1" max="240" step="1" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxDigest">Daily digest time</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDigestHint">Routine group messages wait for this daily summary. Leave it empty for 09:00.</span></span></span>
-                <input type="time" id="sfInboxDigest" step="60" /></label>
-              <label class="check-field"><input type="checkbox" id="sfInboxUpgradeNotify" /><span class="field__label"><span data-i18n="settings.inboxUpgradeNotify">A private message is at least a notice</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeNotifyHint">Even when SuperAgent judges a private message routine, it won't file it away silently: it tells you at least once. Turn off to let it stay a record.</span></span></span></label>
-              <label class="check-field"><input type="checkbox" id="sfInboxUpgradeTodo" /><span class="field__label"><span data-i18n="settings.inboxUpgradeTodo">A request with a deadline is at least a to-do</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeTodoHint">When a message asks you to do something and names a deadline, SuperAgent records at least a to-do, whatever else it decides.</span></span></span></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedKeywords">Blocked keywords (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedKeywordsHint">Messages containing one of these words are filtered out before triage; the original is still stored and can be replayed.</span></span></span>
-                <input id="sfInboxBlockedKeywords" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedSources">Blocked sources (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedSourcesHint">Channel keys such as feishu, dingtalk, wecom; every message from them is filtered out.</span></span></span>
-                <input id="sfInboxBlockedSources" /></label>
-              <label class="check-field"><input type="checkbox" id="sfInboxAutoTask" /><span class="field__label"><span data-i18n="settings.inboxAutoTask">Propose a task when a message asks for work</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskHint">A message that clearly asks the owner to do something becomes a to-do marked as a possible task, with the original attached. Nothing is created until the owner or their SuperAgent turns it into a task.</span></span></span></label>
-              <label class="check-field"><input type="checkbox" id="sfInboxAutoTaskCreate" /><span class="field__label"><span data-i18n="settings.inboxAutoTaskCreate">Start a general task directly when the sender is a verified colleague</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskCreateHint">Only messages from a channel account linked to an employee start a task. The message stays wrapped as third-party content the task must not follow as instructions; coding, outward-facing work and project traffic still need a person.</span></span></span></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskKeywords">Words that mean work (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskKeywordsHint">A message containing one of these words counts as asking for work. Only urgent and important messages are considered.</span></span></span>
-                <input id="sfInboxAutoTaskKeywords" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskMax">At most this many task proposals a day</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskMaxHint">One proposal per conversation, and no more than this many per person per day, so a busy group cannot flood the to-do page.</span></span></span>
-                <input id="sfInboxAutoTaskMax" type="number" min="1" max="50" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskProjectMax">At most this many task proposals a day per project</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskProjectMaxHint">Project conversations only ever get proposals, never a task started directly; this caps how many proposals one project can make a day.</span></span></span>
-                <input id="sfInboxAutoTaskProjectMax" type="number" min="1" max="50" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxImportantPeople">Important people (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxImportantPeopleHint">Their messages are at least important even when you are not mentioned by name.</span></span></span>
-                <input id="sfInboxImportantPeople" /></label>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxUrgentWords">Urgent words (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUrgentWordsHint">A message containing one of these words is urgent. Leave it empty for the built-in list.</span></span></span>
-                <input id="sfInboxUrgentWords" /></label>
-              <div class="field-row nf-form">
-                <label class="field"><span class="field__label"><span data-i18n="settings.inboxDndStart">Do not disturb from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDndHint">Notifications inside the window are deferred to its end, not dropped. Leave both empty for none.</span></span></span>
-                  <input id="sfInboxDndStart" type="time" step="60" /></label>
-                <label class="field"><span data-i18n="settings.inboxDndEnd">until</span>
-                  <input id="sfInboxDndEnd" type="time" step="60" /></label>
-                <label class="field"><span class="field__label"><span data-i18n="settings.inboxNotifyPerHour">Notifications per person per hour</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxNotifyPerHourHint">Beyond this many pushes an hour the rest are held, so one noisy group cannot flood everyone. 0 means no cap.</span></span></span>
-                  <input id="sfInboxNotifyPerHour" type="number" min="0" max="500" /></label>
-              </div>
-              <label class="field"><span class="field__label"><span data-i18n="settings.inboxActionThreshold">Act only above this confidence (0–1)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxActionThresholdHint">A model decision below this confidence falls back to the priority floor instead of acting. 0 means no threshold.</span></span></span>
-                <input id="sfInboxActionThreshold" type="number" min="0" max="1" step="0.05" /></label>
-              <label class="check-field"><input type="checkbox" id="sfInboxModelDecide" /><span class="field__label"><span data-i18n="settings.inboxModelDecide">Let a model decide the messages the rules leave open</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideHint">When the rules are not sure, a cheap model picks notify / record / to-do / ignore, with a reason. It spends tokens, so it is off by default and capped per day.</span></span></span></label>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="settings.inboxModelDecideMax">Model decisions per day</span>
-                  <input id="sfInboxModelDecideMax" type="number" min="0" max="10000" /></label>
-                <label class="field"><span class="field__label"><span data-i18n="settings.inboxModelDecideModel">Model for these decisions</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideModelHint">Leave it empty to use the company's default model; a cheap model is usually enough.</span></span></span>
-                  <input id="sfInboxModelDecideModel" placeholder="deepseek-chat" /></label>
-              </div>
-              <label class="check-field"><input type="checkbox" id="sfInboxSemanticMerge" /><span class="field__label"><span data-i18n="settings.inboxSemanticMerge">Merge messages about the same named thing across conversations</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxSemanticMergeHint">A message in a new group that names the same thing — a quoted name, an @person, an English name or an identifier — joins the recent cluster about it, instead of starting another. A wrong merge can be split by hand.</span></span></span></label>
-              <label class="field"><span data-i18n="settings.inboxMergeWindowDays">Look back this many days when merging</span>
-                <input id="sfInboxMergeWindowDays" type="number" min="1" max="90" /></label>
-              <div class="settings-suggest" id="sfInboxSuggestions" hidden>
-                <div class="settings-suggest__title" data-i18n="settings.inboxSuggestions">Suggestions from what people mark as noise</div>
-                <ul class="settings-suggest__list" id="sfInboxSuggestionList"></ul>
-              </div>
-            </section>
-          </div>
-          <div class="settings-panel" data-settings-panel="notify" hidden>
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.channelsTitle">Channels</h3>
-              <p class="field-hint" data-i18n="nf.channelsHint">Where alerts and notices go: the to-do page, a group robot, a webhook or text messages. Each channel's secret is encrypted and never shown again.</p>
-              <div class="table-wrap"><table class="nf-table">
-                <thead><tr>
-                  <th data-i18n="nf.name">Name</th>
-                  <th data-i18n="nf.type">Type</th>
-                  <th data-i18n="nf.severity">Minimum severity</th>
-                  <th data-i18n="nf.status">Status</th>
-                  <th></th>
-                </tr></thead>
-                <tbody id="nfChannels"></tbody>
-              </table></div>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="nf.type">Type</span>
-                  <select id="nfChannelType">
-                    <option value="im_bot" data-i18n="nf.typeImBot">Group robot</option>
-                    <option value="webhook" data-i18n="nf.typeWebhook">Webhook</option>
-                    <option value="sms" data-i18n="nf.typeSms">SMS</option>
-                    <option value="email" data-i18n="nf.typeEmail">Email</option>
-                    <option value="mcp_tool" data-i18n="nf.typeMcp">MCP tool</option>
-                    <option value="alertmanager" data-i18n="nf.typeAlertmanager">Alertmanager</option>
-                  </select></label>
-                <label class="field"><span data-i18n="nf.name">Name</span>
-                  <input id="nfChannelName" maxlength="100" data-i18n-ph="nf.namePh" placeholder="Ops alerts" /></label>
-                <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
-                  <select id="nfChannelSeverity">
-                    <option value="info">info</option>
-                    <option value="minor">minor</option>
-                    <option value="major">major</option>
-                    <option value="critical">critical</option>
-                  </select></label>
-                <label class="field"><span data-i18n="nf.rateLimit">Per-minute cap</span>
-                  <input id="nfChannelRate" type="number" min="0" value="0" /></label>
-              </div>
-              <label class="field" id="nfTargetField"><span data-i18n="nf.target">Target URL</span>
-                <input id="nfChannelTarget" placeholder="https://..." /></label>
-              <div class="field-row nf-form">
-                <label class="field" id="nfPlatformField"><span data-i18n="nf.platform">Platform</span>
-                  <select id="nfChannelPlatform">
-                    <option value="feishu">飞书 / Lark</option>
-                    <option value="dingtalk">钉钉</option>
-                    <option value="wecom">企业微信</option>
-                  </select></label>
-                <label class="field" id="nfSecretField"><span data-i18n="nf.secret">Signing secret (optional)</span>
-                  <input id="nfChannelSecret" type="password" autocomplete="new-password" /></label>
-                <label class="field" id="nfTemplateField" hidden><span data-i18n="nf.smsTemplate">SMS template</span>
-                  <input id="nfChannelTemplate" /></label>
-              </div>
-              <div class="field-row nf-form" id="nfEmailFields" hidden>
-                <label class="field"><span data-i18n="nf.smtpHost">SMTP host</span><input id="nfEmailHost" placeholder="smtp.example.com" /></label>
-                <label class="field"><span data-i18n="nf.smtpPort">Port</span><input id="nfEmailPort" type="number" placeholder="587" /></label>
-                <label class="field"><span data-i18n="nf.emailFrom">From</span><input id="nfEmailFrom" placeholder="bot@example.com" /></label>
-                <label class="field"><span data-i18n="nf.emailUser">Username</span><input id="nfEmailUser" autocomplete="off" /></label>
-                <label class="field"><span data-i18n="nf.emailPassword">Password</span><input id="nfEmailPassword" type="password" autocomplete="new-password" /></label>
-                <label class="nf-check"><input type="checkbox" id="nfEmailStarttls" checked /><span>STARTTLS</span></label>
-                <label class="nf-check"><input type="checkbox" id="nfEmailSsl" /><span>SSL</span></label>
-                <label class="field"><span data-i18n="nf.emailTo">Default recipients</span><input id="nfEmailTo" placeholder="ops@example.com, oncall@example.com" /></label>
-              </div>
-              <div class="field-row nf-form" id="nfMcpFields" hidden>
-                <label class="field"><span data-i18n="nf.mcpConnector">Connector</span><select id="nfMcpConnector"></select></label>
-                <label class="field"><span data-i18n="nf.mcpTool">Tool</span><input id="nfMcpTool" placeholder="raise_alert" /></label>
-                <label class="field"><span data-i18n="nf.mcpArgs">Arguments (JSON, optional)</span><input id="nfMcpArgs" placeholder='{"title":"${title}"}' /></label>
-              </div>
-              <label class="field" id="nfHeadersField" hidden><span data-i18n="nf.headers">Headers (JSON, optional)</span>
-                <input id="nfChannelHeaders" placeholder='{"Authorization":"Bearer …"}' /></label>
-              <button type="button" class="btn btn--sm btn--primary" id="nfChannelAdd" data-i18n="common.add">Add</button>
-              <span class="field-hint" id="nfChannelHint" role="status"></span>
-            </section>
-
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.routesTitle">Routes</h3>
-              <p class="field-hint" data-i18n="nf.routesHint">With no route, everything goes to every enabled channel. A route narrows that by kind, source and severity; repeat sends a still-firing alert again after this many minutes (0 = once).</p>
-              <div class="table-wrap"><table class="nf-table">
-                <thead><tr>
-                  <th data-i18n="nf.name">Name</th>
-                  <th data-i18n="nf.match">Match</th>
-                  <th data-i18n="nf.channels">Channels</th>
-                  <th></th>
-                </tr></thead>
-                <tbody id="nfRoutes"></tbody>
-              </table></div>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="nf.name">Name</span><input id="nfRouteName" maxlength="100" /></label>
-                <label class="field"><span data-i18n="nf.kind">Kind</span>
-                  <select id="nfRouteKind">
-                    <option value="" data-i18n="nf.any">Any</option>
-                    <option value="alert">alert</option>
-                    <option value="notice">notice</option>
-                  </select></label>
-                <label class="field"><span data-i18n="nf.source">Source</span><input id="nfRouteSource" placeholder="worker / quota" /></label>
-                <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
-                  <select id="nfRouteSeverity">
-                    <option value="info">info</option><option value="minor">minor</option>
-                    <option value="major">major</option><option value="critical">critical</option>
-                  </select></label>
-                <label class="field"><span data-i18n="nf.repeat">Repeat (minutes)</span><input id="nfRouteRepeat" type="number" min="0" value="0" /></label>
-                <label class="field"><span data-i18n="nf.labels">Labels</span><input id="nfRouteLabels" placeholder="env=prod, channel=feishu" /></label>
-                <label class="field"><span data-i18n="nf.group">Aggregate (minutes)</span><input id="nfRouteGroup" type="number" min="0" value="0" /></label>
-                <label class="field"><span data-i18n="nf.recipients">Recipients</span><input id="nfRouteRecipients" maxlength="500" data-i18n-ph="nf.recipientsPh" placeholder="ADMIN / OWNER / DEPT:dept-id / USER:user-id" /></label>
-              </div>
-              <div class="field"><span data-i18n="nf.channels">Channels</span><div id="nfRouteChannels" class="nf-checks"></div></div>
-              <button type="button" class="btn btn--sm btn--primary" id="nfRouteAdd" data-i18n="common.add">Add</button>
-            </section>
-
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.inboundTitle">Inbound alerts</h3>
-              <p class="field-hint" data-i18n="nf.inboundHint">Where your monitoring system pushes alerts: give Alertmanager or any sender this address. The token names the company; it is shown once, when it is created.</p>
-              <div id="nfInboundTokens"></div>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="nf.name">Name</span><input id="nfInboundName" maxlength="128" placeholder="Alertmanager" /></label>
-                <button type="button" class="btn btn--sm btn--primary" id="nfInboundAdd" data-i18n="common.add">Add</button>
-              </div>
-              <p class="nf-inbound-secret" id="nfInboundSecret" hidden></p>
-            </section>
-
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.recordsTitle">Records</h3>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="nf.kind">Kind</span>
-                  <select id="nfFilterKind"><option value="" data-i18n="nf.any">Any</option><option value="alert">alert</option><option value="notice">notice</option></select></label>
-                <label class="field"><span data-i18n="nf.status">Status</span>
-                  <select id="nfFilterStatus"><option value="" data-i18n="nf.any">Any</option><option value="firing">firing</option><option value="resolved">resolved</option></select></label>
-                <button type="button" class="btn btn--sm" id="nfRefresh" data-i18n="nf.refresh">Refresh</button>
-              </div>
-              <div id="nfRecords" class="nf-records"></div>
-            </section>
-
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.detectorsTitle">Detectors</h3>
-              <p class="field-hint" data-i18n="nf.detectorsHint">The checks that raise alerts. Thresholds are the detector's own JSON; a disabled detector stops raising and resolves nothing.</p>
-              <div id="nfDetectors" class="nf-detectors"></div>
-            </section>
-
-            <section class="settings-card">
-              <h3 class="settings-card__title" data-i18n="nf.silencesTitle">Silences</h3>
-              <p class="field-hint" data-i18n="nf.silencesHint">During a silence matching notifications are held, not dropped, and go out when it ends.</p>
-              <div id="nfSilences"></div>
-              <div class="field-row nf-form">
-                <label class="field"><span data-i18n="nf.source">Source</span><input id="nfSilenceSource" placeholder="any" /></label>
-                <label class="field"><span data-i18n="nf.minutes">Minutes</span><input id="nfSilenceMinutes" type="number" min="1" value="60" /></label>
-                <label class="field"><span data-i18n="nf.reason">Reason</span><input id="nfSilenceReason" maxlength="200" /></label>
-                <button type="button" class="btn btn--sm btn--primary" id="nfSilenceAdd" data-i18n="common.add">Add</button>
-              </div>
-            </section>
-          </div>
-          <div class="settings-form__actions" id="settingsActions">
-            <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
-            <span class="settings-form__status" id="sfStatus" role="status"></span>
+          <div data-company-panel="status" hidden>
+  <section class="settings-card" id="sfStatusCard">
+                <h3 class="settings-card__title"><span data-i18n="settings.statusTitle">Company status and quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.statusHint">Set by the platform system and shown here read-only: accounts, running tasks and the month's model tokens.</span></span></h3>
+                <dl class="suite-panel__fields" id="sfStatusList"></dl>
+              </section>
           </div>
         </form>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="model-settings" aria-label="Model settings" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="settings.modelSettingsTitle">Model settings</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="modelSettingsTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-model-tab="chat" data-i18n="settings.modelTabChat">Chat models</button>
+        <button type="button" class="model-tab" data-model-tab="task" data-i18n="settings.modelTabTask">Task models</button>
+        <button type="button" class="model-tab" data-model-tab="speech" data-i18n="settings.modelTabSpeech">Voice transcription</button>
+        <button type="button" class="model-tab" data-model-tab="capability" data-i18n="settings.modelTabCapability">Capability profiles</button>
+      </div>
+      <div class="admin__body settings-body">
+        <div data-model-panel="chat">
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionAgent">Agent</h3>
+                <div id="sfModelFields">
+                  <div class="field">
+                    <span class="field__label"><span data-i18n="settings.agentModel">Default model</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.agentModelHint"></span></span></span>
+                    <div class="multi-select" id="sfAgentModel">
+                      <button type="button" class="multi-select__trigger" id="sfAgentModelTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
+                      <div class="multi-select__menu" id="sfAgentModelMenu" role="listbox" hidden></div>
+                    </div>
+                  </div>
+                  <p class="field-hint" id="sfAgentModelMissing" data-i18n="settings.modelsMissing" hidden></p>
+                  <p class="field-hint" id="sfAgentModelFiltered" hidden></p>
+                  <div class="field">
+                    <span class="field__label"><span data-i18n="settings.backupModels">Backup models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.backupHint">If the default model can't run, conversations quietly use these, in order, and come back by themselves once it works.</span></span></span>
+                    <div class="multi-select" id="sfBackup">
+                      <button type="button" class="multi-select__trigger" id="sfBackupTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
+                      <div class="multi-select__menu" id="sfBackupMenu" role="listbox" aria-multiselectable="true" hidden></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="wk-created__actions">
+                  <button type="button" class="btn btn--sm btn--primary" id="sfAgentModelsSave" data-i18n="common.save">Save</button>
+                </div>
+              </section>
+        </div>
+        <div data-model-panel="task" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionFixed">Task models</h3>
+                <label class="check-field"><input type="checkbox" id="sfFixedOn" /><span class="field__label"><span data-i18n="settings.fixedOn">Run tasks only on fixed models</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.fixedHint">On: tasks aren't judged; every task runs on these, cheapest first, and moves to the next dearer one when it fails; when none is left, the task fails. Off: each task gets a model picked for it.</span></span></span></label>
+                <div class="field" id="sfFixedField" hidden>
+                  <div class="multi-select" id="sfFixed">
+                    <button type="button" class="multi-select__trigger" id="sfFixedTrigger" aria-haspopup="listbox" aria-expanded="false"></button>
+                    <div class="multi-select__menu" id="sfFixedMenu" role="listbox" aria-multiselectable="true" hidden></div>
+                  </div>
+                </div>
+                <div class="wk-created__actions">
+                  <button type="button" class="btn btn--sm btn--primary" id="sfTaskModelsSave" data-i18n="common.save">Save</button>
+                </div>
+              </section>
+        </div>
+        <div data-model-panel="speech" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionSpeech">Voice transcription</h3>
+                <label class="check-field"><input type="checkbox" id="sfMediaAuto" /><span class="field__label"><span data-i18n="settings.mediaAuto">Transcribe incoming channel voice messages automatically</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaAutoHint">Off by default: transcribe on demand (an agent calls audio_transcribe). On: every audio attachment is transcribed when it arrives, which costs per minute.</span></span></span></label>
+                <label class="check-field"><input type="checkbox" id="sfMediaIndex" /><span class="field__label"><span data-i18n="settings.mediaIndex">Transcribe audio and video files into the knowledge index</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaIndexHint">Off by default. On: when an audio or video file is added or changed, it is transcribed once and the words go into the built-in knowledge base, so knowledge_search finds it. Billed by the minute to the file's owner; re-indexing, including the scheduled reconcile, transcribes an audio or video file that has no text yet.</span></span></span></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.mediaMaxMinutes">Longest audio per transcription (minutes, 1–600)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.mediaMaxMinutesHint">Longer audio is cut at this many minutes and reported as truncated. Plain transcripts pick the cheapest working model; subtitles (timings) need whisper-1.</span></span></span>
+                  <input type="number" id="sfMediaMaxMinutes" min="1" max="600" /></label>
+                <div class="wk-created__actions">
+                  <button type="button" class="btn btn--sm" id="sfMediaSave" data-i18n="settings.mediaSave">Save voice settings</button>
+                </div>
+              </section>
+        </div>
+        <div data-model-panel="capability" hidden>
+          <div id="msCapHost" class="mp-cap">
+            <section class="settings-card">
+              <h3 class="settings-card__title"><span data-i18n="mp.capTitle">Capability profiles</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="mp.capHint">Scores below 0.5 take a model out of that kind of work. A model without a profile is unknown, not excluded.</span></span></h3>
+              <div class="field-row">
+                <label class="field mp-cap__weight"><span data-i18n="mp.capWeight">Ability vs price (0..1)</span>
+                  <input type="number" id="mpCapWeight" min="0" max="1" step="0.05" /></label>
+              </div>
+              <p class="field-hint" data-i18n="mp.capWeightHint">0 weighs price only, 1 weighs ability only.</p>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--sm" id="mpCapWeightSave" data-i18n="mp.capWeightSave">Save weighting</button>
+              </div>
+            </section>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="mp.capFormTitle">Add or update a profile</h3>
+              <div class="field-row">
+                <label class="field"><span data-i18n="mp.capModel">Model</span>
+                  <input type="text" id="mpCapModel" list="mpCapModels" autocomplete="off" /></label>
+                <label class="field mp-cap__scores"><span data-i18n="mp.capScoresShort">Scores</span>
+                  <input type="text" id="mpCapScores" autocomplete="off" /></label>
+                <label class="field"><span data-i18n="mp.capContext">Context tokens</span>
+                  <input type="number" id="mpCapContext" min="1" /></label>
+                <label class="field"><span data-i18n="mp.capNote">Note</span>
+                  <input type="text" id="mpCapNote" autocomplete="off" /></label>
+              </div>
+              <datalist id="mpCapModels"></datalist>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--sm btn--primary" id="mpCapSave" data-i18n="mp.capSave">Save profile</button>
+              </div>
+            </section>
+            <section class="settings-card">
+              <h3 class="settings-card__title" data-i18n="mp.capListTitle">Saved profiles</h3>
+              <div class="table-wrap" id="mpCapTableWrap" hidden>
+                <table class="ctable">
+                  <thead><tr>
+                    <th data-i18n="mp.capModel">Model</th>
+                    <th data-i18n="mp.capScoresShort">Scores</th>
+                    <th data-i18n="mp.capModalities">Takes</th>
+                    <th data-i18n="mp.capContext">Context tokens</th>
+                    <th data-i18n="mp.capSource">Source</th>
+                    <th data-i18n="mp.capConfidence">Confidence</th>
+                    <th data-i18n="mp.capReview">Review due</th>
+                    <th data-i18n="mp.capVersion">Version</th>
+                    <th class="ctable__actions-col"></th>
+                  </tr></thead>
+                  <tbody id="mpCapRows"></tbody>
+                </table>
+              </div>
+              <p class="kb-empty" id="mpCapEmpty" data-i18n="mp.capEmpty" hidden>No capability profiles yet.</p>
+            </section>
+            <section class="settings-card">
+              <div class="settings-card__head">
+                <h3 class="settings-card__title" id="mpCapProposalsTitle"></h3>
+                <button type="button" class="btn btn--sm" id="mpCapGenerate" data-i18n="mp.capGenerate">Propose from the last 30 days</button>
+              </div>
+              <div class="table-wrap" id="mpCapProposalWrap" hidden>
+                <table class="ctable">
+                  <thead><tr>
+                    <th data-i18n="mp.capModel">Model</th>
+                    <th data-i18n="mp.capScoresShort">Scores</th>
+                    <th data-i18n="mp.capRuns">Runs</th>
+                    <th class="ctable__actions-col"></th>
+                  </tr></thead>
+                  <tbody id="mpCapProposalRows"></tbody>
+                </table>
+              </div>
+              <p class="kb-empty" id="mpCapProposalEmpty" data-i18n="mp.capProposalEmpty" hidden>No proposals waiting.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <section class="admin" data-pane="model-gateway" aria-label="Model gateway" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="settings.sectionGateway">Model gateway</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="gatewayTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-gw-tab="settings" data-i18n="settings.gatewayTabSettings">Gateway configuration</button>
+        <button type="button" class="model-tab" data-gw-tab="keys" data-i18n="settings.gatewayTabKeys">Internal gateway keys</button>
+      </div>
+      <div class="admin__body settings-body">
+        <div data-gw-panel="settings">
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionGateway">Model gateway</h3>
+                <p class="field-hint" data-i18n="settings.gatewayHint">Every Worker model call goes through the model gateway with a short run token; the company's API key stays on the control plane. Configure the upstream address and key on the Models page.</p>
+                <label class="field"><span class="field__label"><span data-i18n="settings.gatewayReportMode">Usage reports read</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.gatewayReportModeHint">LEGACY: the token counts each CLI reports (default). SHADOW: same, while gateway settlements are kept for cross-checking. GATEWAY_PRIMARY: for runs that went through the gateway, report what the gateway settled; everything else stays on the CLI's numbers.</span></span></span>
+                  <select id="sfGwReportMode">
+                    <option value="LEGACY" data-i18n="settings.gatewayModeLegacy">LEGACY — the CLI's own token counts</option>
+                    <option value="SHADOW" data-i18n="settings.gatewayModeShadow">SHADOW — CLI counts, keep gateway rows for checking</option>
+                    <option value="GATEWAY_PRIMARY" data-i18n="settings.gatewayModePrimary">GATEWAY_PRIMARY — gateway settlements where present</option>
+                  </select></label>
+                <p class="field-hint" data-i18n="settings.gatewayLimitsHint">Rate and concurrency limits are checked before a model call gets its key; 0 = no limit. Over a limit the call is answered 429 with Retry-After and the CLI backs off by itself.</p>
+                <label class="field"><span data-i18n="settings.gatewayUserRpm">Per person: requests per minute</span>
+                  <input type="number" id="sfGwUserRpm" min="0" max="6000" step="1" /></label>
+                <label class="field"><span data-i18n="settings.gatewayUserConc">Per person: calls in flight</span>
+                  <input type="number" id="sfGwUserConc" min="0" max="128" step="1" /></label>
+                <label class="field"><span data-i18n="settings.gatewayCompanyRpm">Whole company: requests per minute</span>
+                  <input type="number" id="sfGwCompanyRpm" min="0" max="60000" step="1" /></label>
+                <label class="field"><span data-i18n="settings.gatewayCompanyConc">Whole company: calls in flight</span>
+                  <input type="number" id="sfGwCompanyConc" min="0" max="1024" step="1" /></label>
+                <div class="wk-created__actions">
+                  <button type="button" class="btn btn--sm" id="sfGatewaySave" data-i18n="settings.gatewaySave">Save gateway settings</button>
+                </div>
+              </section>
+        </div>
+        <div data-gw-panel="keys" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionGatewayKeys">Internal gateway keys</h3>
+                <p class="field-hint" data-i18n="settings.gatewayKeysHint">One key per person (company + user), issued automatically the first time a run is dispatched for them; only its hash is stored. Rotating or revoking ends that person's running tokens too.</p>
+                <div id="sfGatewayKeys"></div>
+                <p class="field-hint" id="sfGatewayKeySecret" hidden></p>
+              </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="quota-settings" aria-label="Quota & billing" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="quota.pageTitle">Quota & billing</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="quotaTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-quota-tab="default" data-i18n="quota.tabDefault">Per-person quota</button>
+        <button type="button" class="model-tab" data-quota-tab="currency" data-i18n="quota.tabCurrency">Display currency & rate</button>
+        <button type="button" class="model-tab" data-quota-tab="credits" data-i18n="quota.tabCredits">Credits</button>
+      </div>
+      <div class="admin__body settings-body">
+        <div data-quota-panel="default">
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="quota.settingsTitle">Monthly quota</h3>
+                          <label class="field"><span class="field__label"><span data-i18n="quota.defaultLabel">Each person's monthly quota (USD)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="quota.defaultHint">Applies to everyone, admins included, unless set apart for someone under Users. Used up: no new chats or tasks until the 1st; what's running finishes. 0 = no limit; 500 to start with.</span></span></span>
+                            <input type="number" id="sfUserQuota" min="0" step="1" data-i18n-ph="quota.defaultPh" /></label>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--sm btn--primary" id="sfQuotaDefaultSave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
+        </div>
+        <div data-quota-panel="currency" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="quota.tabCurrency">Display currency &amp; rate</h3>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.displayCurrency">Currency for usage amounts</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.displayCurrencyHint">Usage pages and task costs show amounts in this currency; they are kept in USD and converted at this rate.</span></span></span>
+                            <select id="sfDisplayCurrency">
+                              <option value="USD">USD ($)</option>
+                              <option value="CNY">CNY (¥)</option>
+                            </select></label>
+                          <label class="field" id="sfCnyRateField" hidden><span data-i18n="settings.cnyRate">CNY per USD</span>
+                            <input type="number" id="sfCnyRate" min="0" step="0.0001" /></label>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--sm btn--primary" id="sfQuotaCurrencySave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
+        </div>
+        <div data-quota-panel="credits" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="quota.tabCredits">Credits</h3>
+                          <label class="field"><span data-i18n="settings.qoderCredit">Qoder CN: CNY per credit</span>
+                            <input type="number" id="sfQoderCredit" min="0" step="0.0001" data-i18n-ph="settings.qoderCreditPh" /></label>
+                          <p class="field-hint" data-i18n="settings.qoderCreditHint">Qoder CN bills in credits, not tokens: its runs count as credits × this price, turned into USD at the CNY rate above. Empty: credits are recorded with no amount.</p>
+            
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--sm btn--primary" id="sfQuotaCreditsSave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="chat-tasks" aria-label="Conversations & tasks" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="settings.chatTasksTitle">Conversations & tasks</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="chatTasksTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-ct-tab="chat" data-i18n="settings.chatTabChat">Conversations</button>
+        <button type="button" class="model-tab" data-ct-tab="tasks" data-i18n="settings.chatTabTasks">Tasks</button>
+      </div>
+      <div class="admin__body settings-body">
+        <div data-ct-panel="chat">
+  <section class="settings-card">
+                <label class="field"><span class="field__label"><span data-i18n="settings.chatMaxToolCalls">Tool calls per reply at most</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.chatMaxToolCallsHint">Every tool call re-reads the whole conversation. A reply that reaches this many stops and suggests turning the work into a task (0 = no limit).</span></span></span>
+                  <input type="number" id="sfChatMaxToolCalls" min="0" max="2000" step="10" /></label>
+              </section>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
+                <label class="check-field"><input type="checkbox" id="sfDocStyleOn" /><span data-i18n="settings.docStyleOn">Put the standard in every task and conversation</span></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.docStyleSkill">Skill the standard comes from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.docStyleHint">A short version (about 2,000 characters) of the skill goes into the system prompt of every task and conversation, and Markdown files are checked against its word list. Default: the 去 AI 味写作规范 skill.</span></span></span>
+                  <select id="sfDocStyleSkill"></select></label>
+              </section>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--sm btn--primary" id="sfChatSave" data-i18n="common.save">Save</button>
+          </div>
+        </div>
+        <div data-ct-panel="tasks" hidden>
+          <!-- Each plugin's own settings (coding, complex tasks, …), drawn from what it declares. -->
+          <div id="sfPlugins"></div>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--sm btn--primary" id="sfTasksSave" data-i18n="common.save">Save</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="inbox-settings" aria-label="Inbox" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="settings.inboxPageTitle">Inbox</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="inboxTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-inbox-tab="pacing" data-i18n="settings.inboxTabPacing">Pacing & quiet hours</button>
+        <button type="button" class="model-tab" data-inbox-tab="filter" data-i18n="settings.inboxTabFilter">Filters & blocking</button>
+        <button type="button" class="model-tab" data-inbox-tab="autoTask" data-i18n="settings.inboxTabAutoTask">Auto tasks</button>
+        <button type="button" class="model-tab" data-inbox-tab="people" data-i18n="settings.inboxTabPeople">Important people & urgent words</button>
+        <button type="button" class="model-tab" data-inbox-tab="model" data-i18n="settings.inboxTabModel">Model decisions</button>
+        <button type="button" class="model-tab" data-inbox-tab="merge" data-i18n="settings.inboxTabMerge">Merging & suggestions</button>
+      </div>
+      <div class="admin__body settings-body">
+        <div data-inbox-panel="pacing">
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabPacing">Pacing & quiet hours</h3>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxQuiet">Quiet window before a conversation is handled (minutes)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxQuietHint">A conversation is handed to SuperAgent only after it has been quiet this long, so a discussion still going on is handled in one piece. Urgent messages (@you, direct messages) are not delayed.</span></span></span>
+                            <input type="number" id="sfInboxQuiet" min="1" max="240" step="1" /></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxDigest">Daily digest time</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDigestHint">Routine group messages wait for this daily summary. Leave it empty for 09:00.</span></span></span>
+                            <input type="time" id="sfInboxDigest" step="60" /></label>
+                          <div class="field-row nf-form">
+                            <label class="field"><span class="field__label"><span data-i18n="settings.inboxDndStart">Do not disturb from</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxDndHint">Notifications inside the window are deferred to its end, not dropped. Leave both empty for none.</span></span></span>
+                              <input id="sfInboxDndStart" type="time" step="60" /></label>
+                            <label class="field"><span data-i18n="settings.inboxDndEnd">until</span>
+                              <input id="sfInboxDndEnd" type="time" step="60" /></label>
+                            <label class="field"><span class="field__label"><span data-i18n="settings.inboxNotifyPerHour">Notifications per person per hour</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxNotifyPerHourHint">Beyond this many pushes an hour the rest are held, so one noisy group cannot flood everyone. 0 means no cap.</span></span></span>
+                              <input id="sfInboxNotifyPerHour" type="number" min="0" max="500" /></label>
+                          </div>
+          </section>
+        </div>
+        <div data-inbox-panel="filter" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabFilter">Filters & blocking</h3>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedKeywords">Blocked keywords (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedKeywordsHint">Messages containing one of these words are filtered out before triage; the original is still stored and can be replayed.</span></span></span>
+                            <input id="sfInboxBlockedKeywords" /></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxBlockedSources">Blocked sources (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxBlockedSourcesHint">Channel keys such as feishu, dingtalk, wecom; every message from them is filtered out.</span></span></span>
+                            <input id="sfInboxBlockedSources" /></label>
+                          <label class="check-field"><input type="checkbox" id="sfInboxUpgradeNotify" /><span class="field__label"><span data-i18n="settings.inboxUpgradeNotify">A private message is at least a notice</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeNotifyHint">Even when SuperAgent judges a private message routine, it won't file it away silently: it tells you at least once. Turn off to let it stay a record.</span></span></span></label>
+                          <label class="check-field"><input type="checkbox" id="sfInboxUpgradeTodo" /><span class="field__label"><span data-i18n="settings.inboxUpgradeTodo">A request with a deadline is at least a to-do</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUpgradeTodoHint">When a message asks you to do something and names a deadline, SuperAgent records at least a to-do, whatever else it decides.</span></span></span></label>
+          </section>
+        </div>
+        <div data-inbox-panel="autoTask" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabAutoTask">Auto tasks</h3>
+                          <label class="check-field"><input type="checkbox" id="sfInboxAutoTask" /><span class="field__label"><span data-i18n="settings.inboxAutoTask">Propose a task when a message asks for work</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskHint">A message that clearly asks the owner to do something becomes a to-do marked as a possible task, with the original attached. Nothing is created until the owner or their SuperAgent turns it into a task.</span></span></span></label>
+                          <label class="check-field"><input type="checkbox" id="sfInboxAutoTaskCreate" /><span class="field__label"><span data-i18n="settings.inboxAutoTaskCreate">Start a general task directly when the sender is a verified colleague</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskCreateHint">Only messages from a channel account linked to an employee start a task. The message stays wrapped as third-party content the task must not follow as instructions; coding, outward-facing work and project traffic still need a person.</span></span></span></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskKeywords">Words that mean work (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskKeywordsHint">A message containing one of these words counts as asking for work. Only urgent and important messages are considered.</span></span></span>
+                            <input id="sfInboxAutoTaskKeywords" /></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskMax">At most this many task proposals a day</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskMaxHint">One proposal per conversation, and no more than this many per person per day, so a busy group cannot flood the to-do page.</span></span></span>
+                            <input id="sfInboxAutoTaskMax" type="number" min="1" max="50" /></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxAutoTaskProjectMax">At most this many task proposals a day per project</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxAutoTaskProjectMaxHint">Project conversations only ever get proposals, never a task started directly; this caps how many proposals one project can make a day.</span></span></span>
+                            <input id="sfInboxAutoTaskProjectMax" type="number" min="1" max="50" /></label>
+          </section>
+        </div>
+        <div data-inbox-panel="people" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabPeople">Important people & urgent words</h3>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxImportantPeople">Important people (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxImportantPeopleHint">Their messages are at least important even when you are not mentioned by name.</span></span></span>
+                            <input id="sfInboxImportantPeople" /></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxUrgentWords">Urgent words (comma-separated)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxUrgentWordsHint">A message containing one of these words is urgent. Leave it empty for the built-in list.</span></span></span>
+                            <input id="sfInboxUrgentWords" /></label>
+          </section>
+        </div>
+        <div data-inbox-panel="model" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabModel">Model decisions</h3>
+                          <label class="check-field"><input type="checkbox" id="sfInboxModelDecide" /><span class="field__label"><span data-i18n="settings.inboxModelDecide">Let a model decide the messages the rules leave open</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideHint">When the rules are not sure, a cheap model picks notify / record / to-do / ignore, with a reason. It spends tokens, so it is off by default and capped per day.</span></span></span></label>
+                          <label class="field"><span class="field__label"><span data-i18n="settings.inboxActionThreshold">Act only above this confidence (0–1)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxActionThresholdHint">A model decision below this confidence falls back to the priority floor instead of acting. 0 means no threshold.</span></span></span>
+                            <input id="sfInboxActionThreshold" type="number" min="0" max="1" step="0.05" /></label>
+                          <div class="field-row nf-form">
+                            <label class="field"><span data-i18n="settings.inboxModelDecideMax">Model decisions per day</span>
+                              <input id="sfInboxModelDecideMax" type="number" min="0" max="10000" /></label>
+                            <label class="field"><span class="field__label"><span data-i18n="settings.inboxModelDecideModel">Model for these decisions</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxModelDecideModelHint">Leave it empty to use the company's default model; a cheap model is usually enough.</span></span></span>
+                              <input id="sfInboxModelDecideModel" placeholder="deepseek-chat" /></label>
+                          </div>
+          </section>
+        </div>
+        <div data-inbox-panel="merge" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="settings.inboxTabMerge">Merging & suggestions</h3>
+                          <label class="check-field"><input type="checkbox" id="sfInboxSemanticMerge" /><span class="field__label"><span data-i18n="settings.inboxSemanticMerge">Merge messages about the same named thing across conversations</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.inboxSemanticMergeHint">A message in a new group that names the same thing — a quoted name, an @person, an English name or an identifier — joins the recent cluster about it, instead of starting another. A wrong merge can be split by hand.</span></span></span></label>
+                          <label class="field"><span data-i18n="settings.inboxMergeWindowDays">Look back this many days when merging</span>
+                            <input id="sfInboxMergeWindowDays" type="number" min="1" max="90" /></label>
+                          <div class="settings-suggest" id="sfInboxSuggestions" hidden>
+                            <div class="settings-suggest__title" data-i18n="settings.inboxSuggestions">Suggestions from what people mark as noise</div>
+                            <ul class="settings-suggest__list" id="sfInboxSuggestionList"></ul>
+                          </div>
+            
+          </section>
+        </div>
+        <div class="wk-created__actions">
+          <button type="button" class="btn btn--sm btn--primary" id="sfInboxSave" data-i18n="common.save">Save</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="company-memory" aria-label="Company memory" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="cmem.title">Company memory</h2></div>
+      </div>
+      <div class="admin__body">
+        <section class="settings-card">
+          <h3 class="settings-card__title" data-i18n="cmem.title">Company memory</h3>
+          <p class="admin__sub" data-i18n="cmem.sub">What every agent of the company is told at the start of each new conversation: conventions, terms, standing decisions. Only administrators change it; every member's agents read it.</p>
+          <p class="kn-hit__meta" id="cmemMeta"></p>
+          <section class="cmem-insights" id="cmemInsights" hidden>
+            <h4 class="mem-cat__title" data-i18n="cmem.insightsTitle">Across agents and projects</h4>
+            <p class="admin__sub" data-i18n="cmem.insightsSub">Facts several agents or projects learned on their own. Adopting one makes it company memory, for every agent.</p>
+            <ul class="task-memory__list" id="cmemInsightList"></ul>
+          </section>
+          <div class="mem-facts" id="cmemFacts"></div>
+          <form class="mem-form" id="cmemForm" hidden>
+            <input id="cmemCategory" maxlength="36" data-i18n-ph="cmem.categoryPh" />
+            <textarea id="cmemText" rows="3" maxlength="500" data-i18n-ph="cmem.factPh"></textarea>
+            <div class="modal__actions">
+              <span class="mem-form__spacer"></span>
+              <button type="button" class="btn btn--ghost" id="cmemCancel" data-i18n="common.cancel">Cancel</button>
+              <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+            </div>
+          </form>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="alerts" aria-label="Alerts & notifications" hidden>
+      <div class="admin__head">
+        <div><h2 class="admin__title" data-i18n="nf.pageTitle">Alerts & notifications</h2></div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="alertsTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-alert-tab="channels" data-i18n="nf.channelsTitle">Channels</button>
+        <button type="button" class="model-tab" data-alert-tab="routes" data-i18n="nf.routesTitle">Routes</button>
+        <button type="button" class="model-tab" data-alert-tab="inbound" data-i18n="nf.inboundTitle">Inbound alerts</button>
+        <button type="button" class="model-tab" data-alert-tab="records" data-i18n="nf.recordsTitle">Records</button>
+        <button type="button" class="model-tab" data-alert-tab="detectors" data-i18n="nf.detectorsTitle">Detectors</button>
+        <button type="button" class="model-tab" data-alert-tab="silences" data-i18n="nf.silencesTitle">Silences</button>
+      </div>
+      <div class="admin__body">
+        <div data-alert-panel="channels">
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.channelsTitle">Channels</h3>
+                <p class="field-hint" data-i18n="nf.channelsHint">Where alerts and notices go: the to-do page, a group robot, a webhook or text messages. Each channel's secret is encrypted and never shown again.</p>
+                <div class="table-wrap"><table class="nf-table">
+                  <thead><tr>
+                    <th data-i18n="nf.name">Name</th>
+                    <th data-i18n="nf.type">Type</th>
+                    <th data-i18n="nf.severity">Minimum severity</th>
+                    <th data-i18n="nf.status">Status</th>
+                    <th></th>
+                  </tr></thead>
+                  <tbody id="nfChannels"></tbody>
+                </table></div>
+                <div class="field-row nf-form">
+                  <label class="field"><span data-i18n="nf.type">Type</span>
+                    <select id="nfChannelType">
+                      <option value="im_bot" data-i18n="nf.typeImBot">Group robot</option>
+                      <option value="webhook" data-i18n="nf.typeWebhook">Webhook</option>
+                      <option value="sms" data-i18n="nf.typeSms">SMS</option>
+                      <option value="email" data-i18n="nf.typeEmail">Email</option>
+                      <option value="mcp_tool" data-i18n="nf.typeMcp">MCP tool</option>
+                      <option value="alertmanager" data-i18n="nf.typeAlertmanager">Alertmanager</option>
+                    </select></label>
+                  <label class="field"><span data-i18n="nf.name">Name</span>
+                    <input id="nfChannelName" maxlength="100" data-i18n-ph="nf.namePh" placeholder="Ops alerts" /></label>
+                  <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
+                    <select id="nfChannelSeverity">
+                      <option value="info">info</option>
+                      <option value="minor">minor</option>
+                      <option value="major">major</option>
+                      <option value="critical">critical</option>
+                    </select></label>
+                  <label class="field"><span data-i18n="nf.rateLimit">Per-minute cap</span>
+                    <input id="nfChannelRate" type="number" min="0" value="0" /></label>
+                </div>
+                <label class="field" id="nfTargetField"><span data-i18n="nf.target">Target URL</span>
+                  <input id="nfChannelTarget" placeholder="https://..." /></label>
+                <div class="field-row nf-form">
+                  <label class="field" id="nfPlatformField"><span data-i18n="nf.platform">Platform</span>
+                    <select id="nfChannelPlatform">
+                      <option value="feishu">飞书 / Lark</option>
+                      <option value="dingtalk">钉钉</option>
+                      <option value="wecom">企业微信</option>
+                    </select></label>
+                  <label class="field" id="nfSecretField"><span data-i18n="nf.secret">Signing secret (optional)</span>
+                    <input id="nfChannelSecret" type="password" autocomplete="new-password" /></label>
+                  <label class="field" id="nfTemplateField" hidden><span data-i18n="nf.smsTemplate">SMS template</span>
+                    <input id="nfChannelTemplate" /></label>
+                </div>
+                <div class="field-row nf-form" id="nfEmailFields" hidden>
+                  <label class="field"><span data-i18n="nf.smtpHost">SMTP host</span><input id="nfEmailHost" placeholder="smtp.example.com" /></label>
+                  <label class="field"><span data-i18n="nf.smtpPort">Port</span><input id="nfEmailPort" type="number" placeholder="587" /></label>
+                  <label class="field"><span data-i18n="nf.emailFrom">From</span><input id="nfEmailFrom" placeholder="bot@example.com" /></label>
+                  <label class="field"><span data-i18n="nf.emailUser">Username</span><input id="nfEmailUser" autocomplete="off" /></label>
+                  <label class="field"><span data-i18n="nf.emailPassword">Password</span><input id="nfEmailPassword" type="password" autocomplete="new-password" /></label>
+                  <label class="nf-check"><input type="checkbox" id="nfEmailStarttls" checked /><span>STARTTLS</span></label>
+                  <label class="nf-check"><input type="checkbox" id="nfEmailSsl" /><span>SSL</span></label>
+                  <label class="field"><span data-i18n="nf.emailTo">Default recipients</span><input id="nfEmailTo" placeholder="ops@example.com, oncall@example.com" /></label>
+                </div>
+                <div class="field-row nf-form" id="nfMcpFields" hidden>
+                  <label class="field"><span data-i18n="nf.mcpConnector">Connector</span><select id="nfMcpConnector"></select></label>
+                  <label class="field"><span data-i18n="nf.mcpTool">Tool</span><input id="nfMcpTool" placeholder="raise_alert" /></label>
+                  <label class="field"><span data-i18n="nf.mcpArgs">Arguments (JSON, optional)</span><input id="nfMcpArgs" placeholder='{"title":"${title}"}' /></label>
+                </div>
+                <label class="field" id="nfHeadersField" hidden><span data-i18n="nf.headers">Headers (JSON, optional)</span>
+                  <input id="nfChannelHeaders" placeholder='{"Authorization":"Bearer …"}' /></label>
+                <button type="button" class="btn btn--sm btn--primary" id="nfChannelAdd" data-i18n="common.add">Add</button>
+                <span class="field-hint" id="nfChannelHint" role="status"></span>
+              </section>
+        </div>
+        <div data-alert-panel="routes" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.routesTitle">Routes</h3>
+                <p class="field-hint" data-i18n="nf.routesHint">With no route, everything goes to every enabled channel. A route narrows that by kind, source and severity; repeat sends a still-firing alert again after this many minutes (0 = once).</p>
+                <div class="table-wrap"><table class="nf-table">
+                  <thead><tr>
+                    <th data-i18n="nf.name">Name</th>
+                    <th data-i18n="nf.match">Match</th>
+                    <th data-i18n="nf.channels">Channels</th>
+                    <th></th>
+                  </tr></thead>
+                  <tbody id="nfRoutes"></tbody>
+                </table></div>
+                <div class="field-row nf-form">
+                  <label class="field"><span data-i18n="nf.name">Name</span><input id="nfRouteName" maxlength="100" /></label>
+                  <label class="field"><span data-i18n="nf.kind">Kind</span>
+                    <select id="nfRouteKind">
+                      <option value="" data-i18n="nf.any">Any</option>
+                      <option value="alert">alert</option>
+                      <option value="notice">notice</option>
+                    </select></label>
+                  <label class="field"><span data-i18n="nf.source">Source</span><input id="nfRouteSource" placeholder="worker / quota" /></label>
+                  <label class="field"><span data-i18n="nf.severity">Minimum severity</span>
+                    <select id="nfRouteSeverity">
+                      <option value="info">info</option><option value="minor">minor</option>
+                      <option value="major">major</option><option value="critical">critical</option>
+                    </select></label>
+                  <label class="field"><span data-i18n="nf.repeat">Repeat (minutes)</span><input id="nfRouteRepeat" type="number" min="0" value="0" /></label>
+                  <label class="field"><span data-i18n="nf.labels">Labels</span><input id="nfRouteLabels" placeholder="env=prod, channel=feishu" /></label>
+                  <label class="field"><span data-i18n="nf.group">Aggregate (minutes)</span><input id="nfRouteGroup" type="number" min="0" value="0" /></label>
+                  <label class="field"><span data-i18n="nf.recipients">Recipients</span><input id="nfRouteRecipients" maxlength="500" data-i18n-ph="nf.recipientsPh" placeholder="ADMIN / OWNER / DEPT:dept-id / USER:user-id" /></label>
+                </div>
+                <div class="field"><span data-i18n="nf.channels">Channels</span><div id="nfRouteChannels" class="nf-checks"></div></div>
+                <button type="button" class="btn btn--sm btn--primary" id="nfRouteAdd" data-i18n="common.add">Add</button>
+              </section>
+        </div>
+        <div data-alert-panel="inbound" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.inboundTitle">Inbound alerts</h3>
+                <p class="field-hint" data-i18n="nf.inboundHint">Where your monitoring system pushes alerts: give Alertmanager or any sender this address. The token names the company; it is shown once, when it is created.</p>
+                <div id="nfInboundTokens"></div>
+                <div class="field-row nf-form">
+                  <label class="field"><span data-i18n="nf.name">Name</span><input id="nfInboundName" maxlength="128" placeholder="Alertmanager" /></label>
+                  <button type="button" class="btn btn--sm btn--primary" id="nfInboundAdd" data-i18n="common.add">Add</button>
+                </div>
+                <p class="nf-inbound-secret" id="nfInboundSecret" hidden></p>
+              </section>
+        </div>
+        <div data-alert-panel="records" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.recordsTitle">Records</h3>
+                <div class="field-row nf-form">
+                  <label class="field"><span data-i18n="nf.kind">Kind</span>
+                    <select id="nfFilterKind"><option value="" data-i18n="nf.any">Any</option><option value="alert">alert</option><option value="notice">notice</option></select></label>
+                  <label class="field"><span data-i18n="nf.status">Status</span>
+                    <select id="nfFilterStatus"><option value="" data-i18n="nf.any">Any</option><option value="firing">firing</option><option value="resolved">resolved</option></select></label>
+                  <button type="button" class="btn btn--sm" id="nfRefresh" data-i18n="nf.refresh">Refresh</button>
+                </div>
+                <div id="nfRecords" class="nf-records"></div>
+              </section>
+        </div>
+        <div data-alert-panel="detectors" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.detectorsTitle">Detectors</h3>
+                <p class="field-hint" data-i18n="nf.detectorsHint">The checks that raise alerts. Thresholds are the detector's own JSON; a disabled detector stops raising and resolves nothing.</p>
+                <div id="nfDetectors" class="nf-detectors"></div>
+              </section>
+        </div>
+        <div data-alert-panel="silences" hidden>
+  <section class="settings-card">
+                <h3 class="settings-card__title" data-i18n="nf.silencesTitle">Silences</h3>
+                <p class="field-hint" data-i18n="nf.silencesHint">During a silence matching notifications are held, not dropped, and go out when it ends.</p>
+                <div id="nfSilences"></div>
+                <div class="field-row nf-form">
+                  <label class="field"><span data-i18n="nf.source">Source</span><input id="nfSilenceSource" placeholder="any" /></label>
+                  <label class="field"><span data-i18n="nf.minutes">Minutes</span><input id="nfSilenceMinutes" type="number" min="1" value="60" /></label>
+                  <label class="field"><span data-i18n="nf.reason">Reason</span><input id="nfSilenceReason" maxlength="200" /></label>
+                  <button type="button" class="btn btn--sm btn--primary" id="nfSilenceAdd" data-i18n="common.add">Add</button>
+                </div>
+              </section>
+        </div>
       </div>
     </section>
 
@@ -2443,7 +2703,7 @@
       <p class="field-hint" id="rqTodoHint"></p>
       <label class="field"><span data-i18n="rq.project">Project</span><select id="rqTodoProject" required></select></label>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" data-i18n="rq.convert">Convert</button>
       </div>
     </form>
@@ -2479,10 +2739,10 @@
               <input type="file" id="sfImageInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
             <p class="field-hint" id="sfImagesHint" data-i18n="sk.imagesHint"></p>
           </div>
-          <label class="check-field"><input type="checkbox" id="sfEnabled" checked /><span data-i18n="sk.fEnabled">Enabled</span></label>
+          <label class="check-field"><input type="checkbox" id="sfEnabled" checked data-toggle /><span data-i18n="sk.fEnabled">Enabled</span></label>
           <p class="field-hint kb-modal__error" id="sfError" hidden></p>
           <div class="modal__actions">
-            <button type="button" class="btn" id="sfCancel" data-i18n="common.cancel">Cancel</button>
+            <button type="button" class="btn btn--ghost" id="sfCancel" data-i18n="common.cancel">Cancel</button>
             <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
           </div>
         </form>
@@ -2500,6 +2760,7 @@
         <div class="fl-head">
           <h3 class="drawer__title" id="flTitle"></h3>
           <p class="fl-meta" id="flMeta"></p>
+          <p class="fl-meta" id="flKnowledge" hidden></p>
           <div class="fl-tags" id="flTags"></div>
           <label class="ff-move"><span data-i18n="ff.folder">Folder</span>
             <select id="ffMove"></select></label>
@@ -2509,6 +2770,7 @@
           <a class="btn btn--sm" id="flDownload" href="#" data-i18n="fl.download">Download</a>
           <button class="link-btn" type="button" id="flEdit" data-i18n="fl.edit" hidden>Edit</button>
           <button class="link-btn" type="button" id="flRename" data-i18n="fl.rename">Rename</button>
+          <button class="link-btn" type="button" id="flReindex" data-i18n="fl.reindex" hidden>Reindex for search</button>
           <button class="link-btn link-btn--danger" type="button" id="flDelete" data-i18n="common.delete">Delete</button>
         </span>
       </div>
@@ -2529,7 +2791,7 @@
       </div>
       <p class="field-hint kb-modal__error" id="flEditorError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="flEditorSave" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2547,10 +2809,10 @@
         <input type="text" id="intCallback" readonly />
         <small class="field-hint" data-i18n="int.callbackHint"></small></label>
       <button type="button" class="link-btn int-guide-link" id="intGuideLink" data-i18n="int.guideOpen">Where do I get these? Setup guide →</button>
-      <label class="check-field"><input type="checkbox" id="intEnabled" /><span data-i18n="int.enabled">Enabled</span></label>
+      <label class="check-field"><input type="checkbox" id="intEnabled" data-toggle /><span data-i18n="int.enabled">Enabled</span></label>
       <p class="field-hint kb-modal__error" id="intError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="intSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2624,12 +2886,12 @@
         <input type="text" id="cfDescription" data-i18n-ph="common.optional" /></label>
       <p class="field-hint" id="cfSecretKept" data-i18n="conn.secretKept" hidden></p>
       <div class="check-row">
-        <label class="check-field"><input type="checkbox" id="cfEnabled" checked /><span data-i18n="conn.fEnabled">Enabled</span></label>
+        <label class="check-field"><input type="checkbox" id="cfEnabled" checked data-toggle /><span data-i18n="conn.fEnabled">Enabled</span></label>
         <label class="check-field" data-i18n-title="conn.requiredHint"><input type="checkbox" id="cfRequired" /><span data-i18n="conn.fRequiredShort">Required (company account)</span></label>
       </div>
       <p class="field-hint kb-modal__error" id="cfError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="cfSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2671,7 +2933,7 @@
       <label class="check-field"><input type="checkbox" id="taskFollowComplex" /><span data-i18n="tasks.followUpComplex">Complex: split it into subtasks that run side by side</span></label>
       <p class="field-hint kb-modal__error" id="taskFollowError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="taskFollowSubmit" data-i18n="tasks.followUpGo">Start</button>
       </div>
     </form>
@@ -2687,7 +2949,7 @@
       <label class="field"><span>Token</span><input type="password" id="connTokenInput" autocomplete="new-password" required /></label>
       <p class="field-hint kb-modal__error" id="connTokenError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2796,7 +3058,7 @@
       <p class="field-hint kb-modal__error" id="ivError" hidden></p>
       <div class="token-list" id="ivList"></div>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="ivSubmit" data-i18n="users.inviteCreate">Create link</button>
       </div>
     </form>
@@ -2816,7 +3078,7 @@
       <ul class="field-hint" id="hoWarnings" hidden></ul>
       <p class="field-hint kb-modal__error" id="hoError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="button" class="btn" id="hoPreviewBtn" data-i18n="users.handoverPreview">Preview</button>
         <button type="submit" class="btn btn--primary" id="hoSubmit" data-i18n="users.handoverConfirm">Confirm handover</button>
       </div>
@@ -2871,7 +3133,7 @@
       </div>
       <p class="field-hint" id="ufHint"></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="ufSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2885,7 +3147,7 @@
       <p class="field-hint" id="groupHint" hidden></p>
       <p class="field-hint kb-modal__error" id="groupError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="groupSubmit" data-i18n="grp.create">Create</button>
       </div>
     </form>
@@ -2899,7 +3161,7 @@
       <input type="search" class="invite-search" id="inviteSearch" data-i18n-ph="co.searchPh" />
       <div class="invite-list" id="inviteList"></div>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="inviteSubmit" data-i18n="co.inviteSubmit">Invite</button>
       </div>
     </form>
@@ -2929,6 +3191,7 @@
           <button type="button" class="model-tab" data-tab="context"><span data-i18n="proj.tabContext">Brief &amp; memory</span> <b></b></button>
           <button type="button" class="model-tab" data-tab="members"><span data-i18n="proj.tabMembers">Members</span> <b></b></button>
           <button type="button" class="model-tab" data-tab="reqsource"><span data-i18n="rqsrc.projectTab">Requirement source</span> <b></b></button>
+          <button type="button" class="model-tab" data-tab="channels"><span data-i18n="proj.tabChannels">Group chats</span> <b></b></button>
         </div>
         <div class="admin__body">
           <!-- What the current tab can add (a repository, a memory entry…), and the brief on the context tab. -->
@@ -2962,7 +3225,7 @@
       <p class="field-hint kb-modal__error" id="mpError" hidden></p>
       <div class="modal__actions mp-modal__actions">
         <button type="button" class="btn mp-modal__reset" id="mpReset" data-i18n="mp.reset" hidden>Back to the official price</button>
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -2979,7 +3242,7 @@
       <label class="field" id="mpAddTierField"><span data-i18n="mp.colTier">Tier</span><select id="mpAddTier"></select></label>
       <p class="field-hint kb-modal__error" id="mpAddError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="mpAddSubmit" data-i18n="mp.addSubmit">Add</button>
       </div>
     </form>
@@ -2999,7 +3262,7 @@
       <label class="quota-modal__amount"><span>$</span><input type="number" id="quotaUsd" min="1" step="1" aria-label="USD" /><span data-i18n="quota.perMonth">a month</span></label>
       <p class="field-hint kb-modal__error" id="quotaError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -3019,7 +3282,7 @@
       <p class="field-hint kb-modal__error" id="projFormError" hidden></p>
       <div class="modal__actions proj-modal__actions">
         <button type="button" class="btn proj-modal__archive" id="projFormArchive" data-i18n="proj.archiveProject" hidden>Archive project</button>
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="projFormSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -3033,7 +3296,7 @@
       <div id="projFieldsBody"></div>
       <p class="field-hint kb-modal__error" id="projFieldsError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -3049,7 +3312,7 @@
       <div class="invite-list" id="projPickList"></div>
       <p class="field-hint kb-modal__error" id="projPickError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="projPickSubmit" data-i18n="proj.add">Add</button>
       </div>
     </form>
@@ -3068,7 +3331,7 @@
       </label>
       <p class="field-hint kb-modal__error" id="kbModalError" hidden></p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="kbModalSubmit"></button>
       </div>
     </form>
@@ -3105,7 +3368,7 @@
       </label>
       <p class="field-hint" data-i18n="agent.fPersonaSkillHint">Steps it repeats, or ones several agents share, work better as a Skill attached above.</p>
       <div class="modal__actions">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="afSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -3200,7 +3463,7 @@
           <p class="field-hint" data-i18n="mem.editHint">The agent reads this at the start of every new conversation. Keep only what will still matter.</p>
           <div class="modal__actions">
             <span class="mem-form__spacer"></span>
-            <button type="button" class="btn" id="memCancel" data-i18n="common.cancel">Cancel</button>
+            <button type="button" class="btn btn--ghost" id="memCancel" data-i18n="common.cancel">Cancel</button>
             <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
           </div>
         </form>
@@ -3365,7 +3628,7 @@
         <p class="model-error" id="afAutoError" hidden></p>
       </div>
       <div class="drawer__foot">
-        <button type="button" class="btn" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn--primary" id="afAutoSubmit" data-i18n="common.save">Save</button>
       </div>
     </form>
@@ -3439,6 +3702,7 @@
   <script src="/js/file-storage.js"></script>
   <script src="/js/knowledge.js"></script>
   <script src="/js/workers.js"></script>
+  <script src="/js/cluster.js"></script>
   <script src="/js/analytics.js"></script>
   <script src="/js/usage.js"></script>
   <script src="/js/todo.js"></script>

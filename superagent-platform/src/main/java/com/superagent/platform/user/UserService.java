@@ -123,6 +123,9 @@ public class UserService {
                 ? existing.source() : parseSource(request.source());
         String phone = request.phone() == null ? existing.phone() : storedPhone(request.phone(), id);
         boolean resetPassword = request.password() != null && !request.password().isBlank();
+        if (resetPassword) {
+            PasswordPolicy.require(request.password(), "密码");
+        }
         String passwordHash = resetPassword ? encoder.encode(request.password()) : existing.passwordHash();
         boolean enabled = request.enabled() == null ? existing.enabled() : request.enabled();
         Set<String> nextRoles = request.roles() != null ? roles(request.roles()) : existing.roles();
@@ -158,9 +161,7 @@ public class UserService {
     /** A password chosen after proving the phone number: there is nothing left to change at the first sign-in. */
     public void resetPassword(String userId, String next) {
         User user = users.findById(userId).orElseThrow(() -> new UserNotFoundException(userId));
-        if (next == null || next.length() < AccountService.MIN_PASSWORD) {
-            throw new IllegalArgumentException("新密码至少 " + AccountService.MIN_PASSWORD + " 位");
-        }
+        PasswordPolicy.require(next, "新密码");
         users.save(user.withPasswordHash(encoder.encode(next)));
         audit(userId, "user.password.reset", user, "via=sms");
         if (events != null) {
@@ -324,6 +325,7 @@ public class UserService {
         if (password == null || password.isBlank()) {
             return null;
         }
+        PasswordPolicy.require(password, "密码");
         return encoder.encode(password);
     }
 

@@ -30,10 +30,10 @@ public class MediaController {
     @PutMapping(ApiPaths.MEDIA + "/transcribe-settings")
     public ApiResponse<MediaSettingsDto> update(@RequestBody MediaSettingsDto request) {
         return ApiResponse.ok(dto(settings.save(new MediaSettings.Settings(request.autoChannel(),
-                request.maxMinutes()))));
+                request.maxMinutes(), request.indexFiles()))));
     }
 
     private static MediaSettingsDto dto(MediaSettings.Settings s) {
-        return new MediaSettingsDto(s.autoChannel(), s.maxMinutes());
+        return new MediaSettingsDto(s.autoChannel(), s.maxMinutes(), s.indexFiles());
     }
 }

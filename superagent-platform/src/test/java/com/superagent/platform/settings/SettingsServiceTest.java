@@ -139,6 +139,28 @@ class SettingsServiceTest {
     }
 
     @Test
+    void startupConfigGivesTheDefaultsUntilTheCompanySavesItsOwn() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultUserMonthlyQuota", 100.0);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultDisplayCurrency", "cny");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultCnyRate", new java.math.BigDecimal("7.5"));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultClusterRetentionDays", 45);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "defaultNotificationRetentionDays", 15);
+
+        assertThat(service.userMonthlyQuotaUsd()).isEqualTo(100);
+        assertThat(service.get().userMonthlyQuotaUsd()).isEqualTo(100);
+        assertThat(service.displayCurrency()).isEqualTo("CNY");
+        assertThat(service.cnyExchangeRate()).isEqualByComparingTo("7.5");
+        assertThat(service.inboxSettings().clusterRetentionDays()).isEqualTo(45);
+        assertThat(service.inboxSettings().notificationRetentionDays()).isEqualTo(15);
+
+        service.update("admin", new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null,
+                null, 20.0, "USD", new java.math.BigDecimal("7.1")));
+        assertThat(service.userMonthlyQuotaUsd()).isEqualTo(20);
+        assertThat(service.displayCurrency()).isEqualTo("USD");
+        assertThat(service.cnyExchangeRate()).isEqualByComparingTo("7.1");
+    }
+
+    @Test
     void usageAmountsAreShownInUsdUntilCnyIsChosenWithAPositiveRate() {
         assertThat(service.get().displayCurrency()).isEqualTo("USD");
         assertThat(service.get().cnyExchangeRate()).isEqualByComparingTo("7.2");

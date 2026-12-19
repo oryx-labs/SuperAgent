@@ -17,10 +17,22 @@ public class ChannelLeaseService {
     private static final Duration TTL = Duration.ofMinutes(2);
 
     private final ChannelLeaseStore store;
-    private final String instance = UUID.randomUUID().toString();
+    /**
+     * This node in the cluster (superagent.node.id, so the lease row says which node holds the connection), plus a
+     * per-start suffix: a restarted node must not take over its previous run's lease as if it still held it.
+     */
+    private final String instance;
 
     public ChannelLeaseService(ChannelLeaseStore store) {
+        this(store, "");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ChannelLeaseService(ChannelLeaseStore store,
+                               @org.springframework.beans.factory.annotation.Value("${superagent.node.id:}") String nodeId) {
         this.store = store;
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        this.instance = nodeId == null || nodeId.isBlank() ? UUID.randomUUID().toString() : nodeId.strip() + "/" + suffix;
     }
 
     /** The fencing version this instance now holds; 0 when another instance has the lease. */

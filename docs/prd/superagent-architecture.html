@@ -299,10 +299,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
 <body>
 <div class="page">
   <header class="doc-head">
-    <div class="eyebrow">技术文档 · v0.1 · 2026-11-08</div>
+    <div class="eyebrow">技术文档 · v0.2 · 2026-12-18</div>
     <h1>OryxWork 技术架构</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方向已定 · 待评审 · 未实施</dd></div>
+      <div><dt>状态</dt><dd>方向不变 · 大部分已实施：多租户与权限、运行时隔离与 Worker、模型网关、可观测、存储迁 PostgreSQL；剩余见第 8、9 节</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>控制面、运行面、模型网关、多租户、部署</dd></div>
     </dl>
@@ -378,7 +378,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <p class="tier-what">系统里唯一可信的部分：所有业务决策、数据和凭证都在这里。</p>
         <dl>
           <dt>负责</dt><dd>界面和接口、全部业务逻辑、多租户与权限、调度、模型网关、MCP 工具服务、数据库和文件存储</dd>
-          <dt>部署</dt><dd>逻辑上只有一个，服务所有公司；物理上是多个无状态实例，共用 MySQL 和对象存储</dd>
+          <dt>部署</dt><dd>逻辑上只有一个，服务所有公司；物理上是多个无状态实例，共用 PostgreSQL 和对象存储</dd>
           <dt>约束</dt><dd>不运行任何 Agent 代码，也不直接连到沙箱</dd>
         </dl>
       </div>
@@ -482,7 +482,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
                 <div class="group">
                   <div class="group-name">存储</div>
                   <div class="row" style="--n:4">
-                    <div class="cell cell--new"><b>MySQL</b><span>一个库，所有表带公司字段</span></div>
+                    <div class="cell cell--new"><b>PostgreSQL</b><span>一个库，所有表带公司字段；行级安全兜底</span></div>
                     <div class="cell"><b>ClickHouse</b><span>可选，用于用量分析</span></div>
                     <div class="cell"><b>对象存储</b><span>文件、工作区快照（本地盘或 S3 兼容）</span></div>
                     <div class="cell"><b>主密钥</b><span>KMS 或本地密钥文件</span></div>
@@ -629,7 +629,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
           <tr><td class="lv">控制面</td><td>调度器</td><td>决定每次运行放在哪台机器</td><td>依次考虑隔离等级（能否让不同公司混放）、公司配额、员工亲和（回到他沙箱所在的机器）、机器余量；机器失联时用工作区快照在别处重建。</td></tr>
           <tr><td class="lv">控制面</td><td>模型网关</td><td>所有模型调用的必经之路</td><td>以透传为主：换上真正的 Key、按模型路由、从返回结果里计量用量、按公司和员工限速；上游可以是厂商 API，也可以是客户自己的模型网关。</td></tr>
           <tr><td class="lv">控制面</td><td>租户与权限</td><td>让多家公司共用一套系统</td><td>所有表带公司字段，存储层统一加条件；平台超管、公司管理员、员工三种角色；每家公司有自己的数据密钥和配额。</td></tr>
-          <tr><td class="lv">控制面</td><td>存储</td><td>保存全部数据</td><td>MySQL（一个库，所有公司共用）；ClickHouse（可选，用于用量分析）；对象存储（文件、工作区快照，按公司分前缀）；主密钥（KMS 或本地密钥文件）。</td></tr>
+          <tr><td class="lv">控制面</td><td>存储</td><td>保存全部数据</td><td>PostgreSQL（一个库，所有公司共用；行级安全按公司隔离，中文全文 pg_bigm、向量 pgvector）；ClickHouse（可选，用于用量分析）；对象存储（文件、工作区快照，按公司分前缀）；主密钥（KMS 或本地密钥文件）。</td></tr>
 
           <tr class="grp"><td colspan="4">运行面</td></tr>
           <tr><td class="lv">Worker</td><td>Worker</td><td>节点执行器</td><td>主动连回控制面，按指令在本机启停沙箱、限制资源、转发输出、准备工作区；不带业务代码，也没有数据库驱动。</td></tr>
@@ -674,13 +674,23 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
           <tr><td class="lv">L3</td><td><code>superagent-task</code></td><td>任务：会话池、看门狗、编码流程、自动化</td><td>运行改走调度；会话池和看门狗的状态移出进程</td></tr>
           <tr><td class="lv">L3</td><td><code>superagent-cost</code></td><td>成本：按价格和可用模型选最便宜够用的模型</td><td>作为模型网关的路由策略</td></tr>
           <tr><td class="lv">L3</td><td><code>superagent-docs</code></td><td>飞书 / Lark、钉钉文档工具，以员工本人身份读写</td><td>按公司取应用凭证</td></tr>
-          <tr><td class="lv">L2</td><td><code>superagent-platform</code></td><td>管理：用户、系统设置、模型服务商、连接</td><td>设置、集成、服务商、连接全部归公司；公司管理；两级管理员</td></tr>
+          <tr><td class="lv">L3</td><td><code>superagent-knowledge</code></td><td>知识库与检索：内置文件库（pg_bigm 全文 + pgvector 向量）、MCP / 适配器外部库、统一检索与 <code>knowledge_search</code></td><td>按公司隔离（已有公司字段）；embedding 复用公司 API Key 池与模型路由的默认模型</td></tr>
+          <tr><td class="lv">L3</td><td><code>superagent-media</code></td><td>音视频：语音转文字（公司自己的 Key）</td><td>按公司取 Key、计量</td></tr>
+          <tr><td class="lv">L2</td><td><code>superagent-platform</code></td><td>管理：用户、系统设置、模型服务商、API Key 池、连接</td><td>设置、集成、服务商、连接全部归公司；公司管理；两级管理员</td></tr>
+          <tr><td class="lv">L2</td><td><code>superagent-worker-hub</code></td><td>控制面的 Worker：一次性令牌创建、在线注册、心跳</td><td>新增</td></tr>
+          <tr><td class="lv">L2</td><td><code>superagent-worker</code></td><td>Java Worker：Worker 协议本机侧、启动器与工作区文件</td><td>新增</td></tr>
           <tr><td class="lv">L2</td><td><code>superagent-files</code></td><td>工作成果文件、存储后端、文件工具</td><td>不再直接读写工作区路径，改经 Worker 传输；存储按公司分前缀</td></tr>
           <tr><td class="lv">L2</td><td><code>superagent-skills</code></td><td>技能：个人和公司两层</td><td>公司层技能归属具体公司</td></tr>
+          <tr><td class="lv">L2</td><td><code>superagent-worktypes</code></td><td>工作类型：步骤 + 每步规范 + 验收，存为 skill</td><td>公司层工作类型归公司</td></tr>
+          <tr><td class="lv">L2</td><td><code>superagent-project</code></td><td>项目：成员、主 Agent、文件、任务、记忆</td><td>项目归属公司；可见性按公司</td></tr>
+          <tr><td class="lv">L1</td><td><code>superagent-plugin-api</code></td><td>插件契约：<code>TaskKindPlugin</code> / <code>TaskHarness</code> / <code>SubtaskKind</code> 等</td><td>新增</td></tr>
           <tr><td class="lv">L1</td><td><code>superagent-runtime</code></td><td>驱动各家 CLI、单次运行的 MCP 授权、图片附件</td><td>拆出「执行后端」接口；CLI 不再在控制面本机运行；Key 不再写进 CLI 的环境</td></tr>
-          <tr><td class="lv">L1</td><td><code>superagent-storage</code></td><td>存储接口的 JDBC 实现（MySQL、ClickHouse）</td><td>所有表加公司字段；基类统一加公司条件；唯一键包含公司</td></tr>
+          <tr><td class="lv">L1</td><td><code>superagent-worker-remote</code></td><td>Worker 协议控制面侧：<code>ProcessLauncher</code> / <code>WorkspaceFiles</code> 远程实现</td><td>新增</td></tr>
+          <tr><td class="lv">L1</td><td><code>superagent-storage</code></td><td>存储接口的 JDBC 实现（PostgreSQL；ClickHouse 可选用于分析数据）</td><td>所有表加公司字段；基类统一加公司条件；唯一键包含公司</td></tr>
+          <tr><td class="lv">L0</td><td><code>superagent-worker-protocol</code></td><td>Worker 协议：消息记录、JSON Schema 与样例</td><td>新增</td></tr>
           <tr><td class="lv">L0</td><td><code>superagent-api</code></td><td>请求 / 响应 DTO 和接口路径</td><td>少量：公司、管理员角色</td></tr>
           <tr><td class="lv">L0</td><td><code>superagent-core</code></td><td>领域记录、存储接口、异常基类、工具类</td><td>新增公司上下文；记录带公司字段</td></tr>
+          <tr><td class="lv">—</td><td><code>superagent-plugins/*</code></td><td>任务插件：coding、writing、complex；只依赖 <code>superagent-plugin-api</code></td><td>新增</td></tr>
         </tbody>
       </table>
     </div>
@@ -713,7 +723,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>一个控制面、一个库，所有公司的数据放在一起，用公司字段区分。</b>每张业务表都有公司字段，唯一键里也包含公司字段（例如「同一家公司内用户名唯一」）。</p>
       <ul class="tight">
         <li><b>公司上下文</b>：接入层根据子域名或公司代码识别公司，之后整个请求都带着公司上下文；后台任务、单次运行令牌、Worker 回传的事件也都带着公司。</li>
-        <li><b>在存储层统一加条件</b>：公司条件由存储基类自动拼接，业务代码不需要手写，也不能绕过；不带公司上下文的查询直接报错。MySQL 没有行级安全，所以这道防线只能放在代码里，必须用测试守住。</li>
+        <li><b>在存储层统一加条件</b>：公司条件由存储基类自动拼接，业务代码不需要手写，也不能绕过；不带公司上下文的查询直接报错。PostgreSQL 上还有行级安全（RLS）兜底：连接带着公司上下文，没有上下文时一行也看不到；存储层的公司条件仍是第一道防线。</li>
         <li><b>全局表很少</b>：只有公司列表、平台管理员、Worker 节点这类跨公司数据不带公司字段。</li>
         <li><b>归属到公司的配置</b>：系统设置、集成（每家公司有自己的飞书应用）、模型服务商和 Key、连接、技能、自动化。</li>
         <li><b>公平</b>：后台任务（消息分拣、任务调度、自动化）按公司轮流处理；每家公司有任务并发和模型用量的配额。</li>
@@ -794,7 +804,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
           <tr><td>数据库凭证</td><td>控制面配置</td><td>控制面</td><td>长期</td></tr>
           <tr><td>主密钥</td><td>KMS 或本地密钥文件</td><td>控制面</td><td>长期，可轮换</td></tr>
           <tr><td>公司数据密钥</td><td>数据库，用主密钥加密</td><td>控制面</td><td>长期，可轮换</td></tr>
-          <tr><td>模型 Key</td><td>数据库，加密</td><td>仅模型网关</td><td>长期</td></tr>
+          <tr><td>模型 Key</td><td>数据库，加密</td><td>模型网关；知识库 embedding（控制面）</td><td>长期</td></tr>
           <tr><td>OAuth 刷新令牌</td><td>数据库，加密</td><td>控制面</td><td>长期</td></tr>
           <tr><td>OAuth 访问令牌</td><td>按需下发</td><td>沙箱（员工本人的本地 MCP）</td><td>短期</td></tr>
           <tr><td>单次运行令牌</td><td>每次运行签发</td><td>沙箱回调 MCP 和模型网关</td><td>这次运行结束即失效</td></tr>
@@ -806,8 +816,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <h3>4.9 存储与文件</h3>
     <div class="prose stack-text">
       <ul class="tight">
-        <li><b>MySQL</b>：一个库，所有公司共用，存全部业务数据（用户、公司、Agent、任务、对话、文件索引、连接、Key、设置），只有 MySQL 一种实现：这些数据要事务和唯一约束。</li>
-        <li><b>分析数据默认也在 MySQL</b>：token 用量、Agent 运行日志、耗时记录。量大以后可以设 <code>superagent.storage.analytics=clickhouse</code>，只把这几张只增不改的表放到 <b>ClickHouse</b>，其他数据不受影响（2026-11-10 起，取消了「整个系统切到 ClickHouse」的做法）。</li>
+        <li><b>PostgreSQL</b>：一个库，所有公司共用，存全部业务数据（用户、公司、Agent、任务、对话、文件索引、连接、Key、设置），只有 PostgreSQL 一种实现：这些数据要事务和唯一约束；行级安全（RLS）按公司隔离兜底，中文全文 pg_bigm、向量 pgvector。</li>
+        <li><b>分析数据默认也在 PostgreSQL</b>：token 用量、Agent 运行日志、耗时记录。量大以后可以设 <code>superagent.storage.analytics=clickhouse</code>，只把这几张只增不改的表放到 <b>ClickHouse</b>，其他数据不受影响（2026-11-10 起，取消了「整个系统切到 ClickHouse」的做法）。</li>
         <li><b>对象存储</b>（本地盘或 S3 兼容）存文件和工作区快照，按公司分前缀。现在「文件」已支持两种；对话附件、头像、Logo、技能图片还只在本地盘（按公司分目录），工作区快照未做。</li>
         <li><b>主密钥</b>：本地密钥文件或环境变量；每家公司一把数据密钥，由主密钥加密后存在公司表里。KMS 以后按需接在主密钥这一层。</li>
         <li><b>工作区在 Worker 本机</b>，每个员工一个独立的卷。不用共享目录（NFS）：那样每台 Worker 都能看到所有人的工作区，一台被攻破影响太大。</li>
@@ -986,7 +996,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     </div>
     <figure>
       <div class="canvas">
-        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="多机部署：控制面多副本与 MySQL、对象存储、模型网关在可信区；三台物理机各有 Worker、出口代理和沙箱；Worker 主动长连接控制面，沙箱只回调 MCP 和模型网关，出网经出口代理，模型网关连模型上游，控制面连飞书钉钉。">
+        <svg class="deploy" viewBox="0 0 1200 690" role="img" aria-label="多机部署：控制面多副本与 PostgreSQL、对象存储、模型网关在可信区；三台物理机各有 Worker、出口代理和沙箱；Worker 主动长连接控制面，沙箱只回调 MCP 和模型网关，出网经出口代理，模型网关连模型上游，控制面连飞书钉钉。">
           <defs>
             <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 10 5 0 10z"/></marker>
             <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-brand" d="M0 0 10 5 0 10z"/></marker>
@@ -1004,7 +1014,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
           <text class="t-s" x="175" y="200" text-anchor="middle">无状态，可以水平扩展</text>
 
           <rect class="box" x="320" y="100" width="170" height="120" rx="2"/>
-          <text class="t-b" x="405" y="140" text-anchor="middle">MySQL</text>
+          <text class="t-b" x="405" y="140" text-anchor="middle">PostgreSQL</text>
           <text class="t-s" x="405" y="164" text-anchor="middle">一个库</text>
           <text class="t-s" x="405" y="184" text-anchor="middle">表带公司字段</text>
 
@@ -1177,7 +1187,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       </div>
       <div class="mode">
         <h3>多机</h3>
-        <p>控制面至少两个实例，共用 MySQL 和对象存储。每台物理机跑一个 Worker，用 <code>--server</code> 和节点令牌连到控制面。</p>
+        <p>控制面至少两个实例，共用 PostgreSQL 和对象存储。每台物理机跑一个 Worker，用 <code>--server</code> 和节点令牌连到控制面。</p>
       </div>
       <div class="mode">
         <h3>SaaS 与私有化</h3>
@@ -1197,14 +1207,14 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <thead><tr><th>方面</th><th>现状</th><th>目标</th></tr></thead>
         <tbody>
           <tr><td>租户</td><td><b>已完成（第一步）</b>：所有表带公司字段，存储层统一加条件、缺公司上下文直接报错；设置、Key、连接归公司；身份改为不可变的用户 id</td><td>保持；新表一律带公司字段</td></tr>
-          <tr><td>Agent 执行</td><td>CLI 在控制面本机直接起进程，和服务同一个系统用户，没有隔离</td><td>经调度在员工沙箱里执行</td></tr>
-          <tr><td>模型 Key</td><td>写进 CLI 的环境变量或运行配置文件，Agent 读得到</td><td>只在模型网关；沙箱拿不到</td></tr>
-          <tr><td>工作区</td><td>控制面直接读写本机工作目录（附件、<code>file_get</code>、产出存档、编码仓库）</td><td>工作区在 Worker 本机；文件进出只走协议</td></tr>
-          <tr><td>用量计量</td><td>从各家 CLI 的输出里换算</td><td>在模型网关统一计量</td></tr>
+          <tr><td>Agent 执行</td><td><b>已实现</b>：运行经 Worker 落在沙箱里（bubblewrap / Docker / gVisor / microVM / Kubernetes Pod / Windows WSL2），按公司可设最低隔离级别；本机进程只留作开发用</td><td>保持；补 macOS / Windows 非 WSL2 的本机强隔离</td></tr>
+          <tr><td>模型 Key</td><td><b>已落地</b>：Worker 内的模型网关（回环监听、反向透传）按运行令牌换真 Key，沙箱里拿不到真 Key；按公司开关、按 CLI 切换</td><td>保持；全部 CLI 都走网关</td></tr>
+          <tr><td>工作区</td><td><b>已实现</b>：工作区在 Worker 本机，控制面不读写工作区目录（文件经 MCP / Worker 协议进出；内置 Worker 子进程是唯一例外）</td><td>保持</td></tr>
+          <tr><td>用量计量</td><td>以模型网关计量为主（<code>GATEWAY_PRIMARY</code>），CLI 输出换算作兜底</td><td>保持</td></tr>
           <tr><td>进程内状态</td><td>输出流、后台循环、IM 长连接、会话池都在单个进程里</td><td>状态外置，支持多实例</td></tr>
-          <tr><td>出网</td><td>不受限制，Agent 能访问内网和元数据地址</td><td>经出口代理，按策略放行</td></tr>
+          <tr><td>出网</td><td><b>已实现</b>：Worker 出口代理，可设出口白名单（<code>SUPERAGENT_EGRESS_ALLOW</code>）；默认全部放行并记录，Docker / microVM / gVisor 下是硬限制，bwrap 下只设 <code>HTTPS_PROXY</code></td><td>保持；默认收紧到白名单</td></tr>
           <tr><td>默认密码</td><td><b>已完成</b>：不再有内置管理员，组织自助注册；别人设的密码首次登录强制修改</td><td>保持</td></tr>
-          <tr><td>CLI 安装</td><td>装在控制面本机（私有 Node），所有公司共用一份；任何公司的管理员都能安装、升级</td><td>预装在沙箱镜像里，版本由平台统一发布；公司管理员不能改动整台机器</td></tr>
+          <tr><td>CLI 安装</td><td><b>已实现</b>：CLI 预装在沙箱镜像里、由平台统一发布；沙箱运行时下公司管理员不能安装或升级 CLI（本机进程运行时保留，开发用）</td><td>保持</td></tr>
           <tr><td>控制面自己起的进程</td><td>模型检测、Key 检测、模型列表、连接的「能力」列表（<code>tools/list</code>）都在控制面本机起 CLI 或 stdio MCP 进程；管理员添加的 stdio 连接是任意命令</td><td>凡是要执行 CLI 或第三方命令的，都放进沙箱；控制面只发 HTTP 请求</td></tr>
           <tr><td>常驻进程</td><td>对话之间常驻的 Claude Code 进程在控制面本机，最多 20 个</td><td>常驻在员工沙箱里，随沙箱一起空闲回收</td></tr>
         </tbody>
@@ -1220,9 +1230,9 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <p><b>第二步拆成两段</b>（2026-11-10 讨论）：先在现在的单进程里把运行时隔离做出来，再把执行拆到 Worker。2a 不碰文件进出，靠目录挂载让现有代码照常工作，所以改动集中、能尽早上线隔离；2a 先切出的执行接口，就是 2b 要变成网络协议的那一层，不会白做。代价是 2a 期间控制面仍直接读写挂载的工作区，必须防住沙箱里的符号链接把控制面引到工作区之外。</p>
     </div>
     <ol class="phases">
-      <li><span class="ph">第一步</span><div><b>数据层多租户</b><span>公司表和公司上下文；所有表加公司字段，存储层统一加条件；登录时识别公司；两级管理员；设置、集成、Key、连接归公司。</span></div></li>
-      <li><span class="ph">第二步 a</span><div><b>运行时插件和沙箱（仍在控制面进程里）</b><span>先在控制面里切出执行接口：控制面只组装一次运行（CLI、模型、提示词、MCP 配置、单次运行令牌、工作区），交给执行后端；第一个后端就是现在的本机进程，行为不变。再在它下面接运行时插件：本机进程（开发用）和 Docker（可选 gVisor）。每个员工一个沙箱，镜像预装全部 CLI；工作区先以目录挂载进沙箱，控制面现有的读写工作区代码不用改；沙箱只能连出口代理和控制面的 MCP 入口。上线后不同公司在进程、文件、网络上彼此隔离。详见 <a href="../superagent-runtime-isolation.html">运行时隔离</a>。</span></div></li>
-      <li><span class="ph">第二步 b</span><div><b>控制面与 Worker 分离</b><span>把 2a 的执行接口变成协议：Worker 主动长连接控制面，按指令启停沙箱、转发输出、上报心跳和容量；文件进出改走协议，控制面不再直接读写工作区路径；单机部署用 compose 同时拉起控制面和一个 Worker。模型网关在这一步或紧随其后上线，Key 撤出沙箱。私有化和多机部署从这一步开始可用。</span></div></li>
+      <li><span class="ph">第一步</span><div><b>数据层多租户</b>（已完成）<span>公司表和公司上下文；所有表加公司字段，存储层统一加条件；登录时识别公司；两级管理员；设置、集成、Key、连接归公司。</span></div></li>
+      <li><span class="ph">第二步 a</span><div><b>运行时插件和沙箱</b>（已实现）<span>先在控制面里切出执行接口：控制面只组装一次运行（CLI、模型、提示词、MCP 配置、单次运行令牌、工作区），交给执行后端；第一个后端就是现在的本机进程，行为不变。再在它下面接运行时插件：本机进程（开发用）和 Docker（可选 gVisor）。每个员工一个沙箱，镜像预装全部 CLI；工作区先以目录挂载进沙箱，控制面现有的读写工作区代码不用改；沙箱只能连出口代理和控制面的 MCP 入口。上线后不同公司在进程、文件、网络上彼此隔离。详见 <a href="../superagent-runtime-isolation.html">运行时隔离</a>。</span></div></li>
+      <li><span class="ph">第二步 b</span><div><b>控制面与 Worker 分离</b>（大部分已实现）<span>把 2a 的执行接口变成协议：Worker 主动长连接控制面，按指令启停沙箱、转发输出、上报心跳和容量；文件进出改走协议，控制面不再直接读写工作区路径；单机部署用 compose 同时拉起控制面和一个 Worker。模型网关在这一步或紧随其后上线，Key 撤出沙箱。私有化和多机部署从这一步开始可用。</span></div></li>
       <li><span class="ph">第三步</span><div><b>microVM 和调度器</b><span>Firecracker / Kata 插件；按隔离等级、配额、亲和、容量调度；工作区快照与故障迁移。之后不同公司可以混跑在同一台机器上。</span></div></li>
       <li><span class="ph">第四步</span><div><b>控制面高可用</b><span>事件总线；后台循环和 IM 长连接改用租约；先一主一备，再做多实例同时工作。</span></div></li>
     </ol>

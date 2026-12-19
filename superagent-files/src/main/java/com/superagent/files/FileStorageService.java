@@ -88,6 +88,12 @@ public class FileStorageService {
         return store(activeChannel());
     }
 
+    /** The kind of store new files go to: {@link WorkFile#INTERNAL} (this server's disk) or a plugin's type. */
+    public String activeType() {
+        String id = activeChannel();
+        return channel(id).map(Channel::type).orElse(WorkFile.INTERNAL);
+    }
+
     /** The store a channel's content is in, opened with that channel's own settings. */
     public FileStore store(String channelId) {
         return open.computeIfAbsent(openKey(channelId), k -> {

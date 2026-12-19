@@ -63,3 +63,12 @@ throw site. `GlobalExceptionHandler` (or, for streamed work, the stream's termin
 
 `scripts/diff_build.sh <commit-id> [-m <msg>] [-o <dir>]` packages what changed since that commit into one local tarball
 (`changes.tar.gz` + `apply.sh`) for someone to apply by hand; nothing leaves the machine. Deploying is done by the user.
+
+## UI controls
+
+Same controls everywhere (full rules in [CLAUDE.md](CLAUDE.md)): buttons one size (32px high, 12.5px text, no
+page-specific variants); main actions black `.btn`, cancel/light actions white `btn--ghost`, destructive
+`btn--danger`; selects and inputs share that height, text size, border and radius, and selects use the shared
+chevron; rows of controls align with `align-items: flex-end`; on / off is a blue/grey pill switch with the state in
+words via `toggleControl` / `data-toggle`, never a bare checkbox or slider; multi-part pages use tabs; company
+configuration (alerts and notifications included) sits under System Settings.

@@ -68,7 +68,6 @@ public class ProviderService {
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
     private final Object writeLock = new Object();
     /** Source label of the last model fetch per provider; in memory only, refilled by the next fetch. */
-    private final Map<String, String> modelsSource = new ConcurrentHashMap<>();
     /** CLI key → when its login was last asked of the machine, and the answer: the probe spawns the CLI. */
     private final Map<String, LoginProbe> loginProbes = new ConcurrentHashMap<>();
     private static final java.time.Duration LOGIN_PROBE_TTL = java.time.Duration.ofSeconds(30);
@@ -289,7 +288,7 @@ public class ProviderService {
             }
             Instant now = Instant.now();
             ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), entry.key(), true, false, false, null, null,
-                    entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, now, now);
+                    entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, null, now, now);
             store.save(p);
             created.add(p);
         }
@@ -365,7 +364,7 @@ public class ProviderService {
         }
         Instant now = Instant.now();
         ModelProvider p = new ModelProvider(UUID.randomUUID().toString(), key, true, false, false, null, null,
-                entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, now, now);
+                entry.installable() ? NOT_INSTALLED : UNSUPPORTED, null, null, null, null, null, now, now);
         store.save(p);
         ModelProvider refreshed = entry.installable() ? refreshLocal(p) : p;
         if (entry.installable()) {
@@ -382,7 +381,6 @@ public class ProviderService {
     public void remove(String id) {
         require(id);
         store.delete(id);
-        modelsSource.remove(id);
     }
 
     public ProviderDto setEnabled(String id, boolean enabled) {
@@ -483,12 +481,13 @@ public class ProviderService {
         }
         String json;
         String error;
+        String source = null;
         List<ProviderModelDto> fetched;
         try {
             ProviderModelFetcher.Result result = modelFetcher.fetch(entry.key(), currentCredential(entry.key()));
             fetched = ownModels(entry.key(), result.models());
             error = null;
-            modelsSource.put(p.id(), result.source());
+            source = result.source();
         } catch (IOException e) {
             fetched = null;
             error = e.getMessage();
@@ -501,6 +500,7 @@ public class ProviderService {
         }
         List<ProviderModelDto> newList = fetched;
         String newError = error;
+        String newSource = source;
         java.util.concurrent.atomic.AtomicBoolean added = new java.util.concurrent.atomic.AtomicBoolean();
         ModelProvider saved = update(p, cur -> {
             List<ProviderModelDto> before = parseModels(cur.modelsJson());
@@ -514,7 +514,7 @@ public class ProviderService {
                     newList == null ? null
                             : empty ? toJson(before) // the endpoint listed nothing: keep what we had
                             : toJson(keepInference(newList, before)),
-                    empty ? "端点没有返回模型列表，保留了上一次的列表" : newError);
+                    empty ? "端点没有返回模型列表，保留了上一次的列表" : newError, newSource);
         });
         if (checkNewModels && added.get()) {
             // A model that appeared is offered to routing only once checked: now, not at the next hourly sweep.
@@ -958,7 +958,7 @@ public class ProviderService {
         ProviderCatalog.Entry e = entryOf(p);
         return new ProviderDto(p.id(), e.key(), e.name(), e.cli(), p.enabled(), e.supported(), e.installable(), e.preview(),
                 p.installed(), p.canInfer(), p.currentVersion(), p.status(),
-                parseModels(p.modelsJson()), modelsSource.get(p.id()), p.modelsError(), p.modelsCheckedAt(),
+                parseModels(p.modelsJson()), p.modelsSource(), p.modelsError(), p.modelsCheckedAt(),
                 p.lastCheckedAt(), p.createdAt(), checking.get(p.id()), checkTokens24h(e.key()),
                 TenantContext.current().map(id -> com.superagent.core.tenant.Company.DEFAULT_ID.equals(id)).orElse(false));
     }

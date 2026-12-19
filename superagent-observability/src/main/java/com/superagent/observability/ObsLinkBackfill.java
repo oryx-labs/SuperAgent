@@ -50,9 +50,22 @@ public class ObsLinkBackfill {
         this.projects = projects;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(initialDelayString = "${superagent.observability.backfill-delay-ms:60000}",
             fixedDelayString = "${superagent.observability.backfill-interval-ms:86400000}")
     public void tick() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:obs-link-backfill",
+                java.time.Duration.ofMinutes(30), this::tickOnce);
+    }
+
+    private void tickOnce() {
         if (taskAgents == null && projects == null) {
             return;
         }

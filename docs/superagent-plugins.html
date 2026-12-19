@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>OryxWork 任务插件化技术方案</title>
+<title>OryxWork 任务插件化与工作类型技术方案</title>
 <style>
 :root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
 *{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
@@ -21,8 +21,8 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </style>
 </head>
 <body><div class="page">
-<h1>OryxWork 任务插件化技术方案</h1>
-<blockquote>版本：2026-12-01 · 状态：已实施。编码、写作、复杂任务三个插件都已搬出核心，核心不点名任何插件由 <code>PluginBoundaryTest</code> 守住。</blockquote>
+<h1>OryxWork 任务插件化与工作类型技术方案</h1>
+<blockquote>版本：2026-12-01 · 状态：已实施（含按公司启停插件）。编码、写作、复杂任务三个插件都已搬出核心，核心不点名任何插件由 <code>PluginBoundaryTest</code> 守住。</blockquote>
 <blockquote>实施时和本文的出入：一种任务类型的接口叫 <code>TaskKindPlugin</code>，按跑法分 <code>TaskHarness</code>（固定步骤，编码）和 <code>SubtaskKind</code>（拆子任务再汇总，复杂任务）；平台能力仍叫 <code>HarnessHost</code>；写作插件通过 <code>CheckProvider</code>、<code>ReviewerProvider</code>、<code>BuiltInSkills</code> 贡献检查、评审角度和内置的工作类型与规范；「本地代码目录」是平台设置（工作类型读代码也用），不是编码插件的；按公司启停插件还没做。</blockquote>
 <blockquote>12-01 定的范围：第一版只做三个插件——编码、写作、复杂任务；字幕任务和旧写作流程直接删除；不兼容老任务的状态 JSON，表结构可以直接改。</blockquote>
 
@@ -39,12 +39,12 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <ul>
 <li><b>编码</b>（<code>coding</code>，实现 <code>TaskHarness</code>）：在一个代码仓库里改代码，按「需求 → 环境 → 规格（用户确认）→ 开发 → 验证（平台自己跑命令，失败自动修）→ 独立审查 → 交付」七步执行。它带来聊天里的确认表（代码位置、分支、交付方式）、两个设置项（审查最多几轮，默认 12；花费上限，默认 100 美元）和任务详情页的逐文件 diff。</li>
 <li><b>复杂</b>（<code>complex</code>，实现 <code>SubtaskKind</code>）：大到要拆的活，第一轮拆成子任务并行做，全部结束后自动汇总，失败的可以补派。它带来两个设置项（最多拆几个子任务，默认 10；同时跑几个子任务，默认 5）和任务详情页的子任务列表。</li>
-<li><b>写作</b>（<code>writing</code>）：不是一个任务类型，所以不出现在任务类型里。它贡献三样东西——检查项（<code>CheckProvider</code>）、评审角度（<code>ReviewerProvider</code>）和四个内置工作类型加文体规范（<code>BuiltInSkills</code>：写技术方案、写技术调研、写公众号文章、写长文）。</li>
+<li><b>写作</b>（<code>writing</code>）：不是一个任务类型，所以不出现在任务类型里。它贡献三样东西——检查项（<code>CheckProvider</code>）、评审角度（<code>ReviewerProvider</code>）和四个内置工作类型加文体规范（<code>BuiltInSkills</code>：写技术方案、写技术调研、写公众号文章、写长文）。工作类型的定位、组成与后续规划见 <a href="#work-types">工作类型：最轻的一档任务类型</a>。</li>
 </ul>
 <p><b>使用者看到什么不同。</b>聊天里说「仓库里把这个 bug 修了」，Agent 给的确认表是编码那套参数，不是通用的交付物、验收标准表；建好后任务详情页有步骤、平台自己跑的检查结果、独立审查意见和逐文件 diff。说「这件事太大，拆开做」时走复杂任务，任务页看到的是子任务和它们的产出。系统设置的「任务」页按插件分组显示各自的设置项，管理员改完立即生效；普通成员看不到这些设置。</p>
 <p><b>开发者怎么加一种任务。</b>新建 <code>superagent-plugins/&lt;name&gt;</code>（artifact 写 <code>superagent-plugin-&lt;name&gt;</code>，包写 <code>com.superagent.plugin.&lt;name&gt;</code>），pom 只依赖 <code>superagent-plugin-api</code>；实现 <code>TaskKindPlugin</code>，再按跑法实现 <code>TaskHarness</code>（固定步骤）或 <code>SubtaskKind</code>（拆子任务再汇总），需要检查、评审角度、内置工作类型就实现对应的 Provider；最后在父 pom 的 <code>&lt;modules&gt;</code> 和 server pom 的依赖里各加一行。核心代码一行不改，任务、聊天、页面、设置页都会自动认出这个新类型。</p>
 <p><b>边界由自动测试守。</b><code>PluginBoundaryTest</code>（在 superagent-server）查三件事：核心里不出现插件名和插件类名（扫 <code>superagent-*/src/main/java</code>、<code>static/js</code> 和 <code>index.html</code>）；插件的 pom 和 import 只能到 <code>plugin-api</code> 及其带下来的 core、api、runtime；插件不直接用本机文件系统（<code>java.nio.file.Files</code>），一律走 <code>WorkspaceFiles</code> 接口，因为任务的工作区可能在另一台机器上。</p>
-<p>还没做的：按公司启用或停用插件（见「验收方案」）。</p>
+<p><b>按公司启用或停用</b>已实现：管理员在系统设置「对话与任务」页按插件开关；停用后聊天与建任务工具不再提供该类型，系统设置里隐藏它的设置项，已建的这种任务照常打开查看但不再继续执行（被停时为已停止）。停用列表存在公司级系统设置 <code>plugin.disabled</code> 里，不另建表（方案调整：设置存储已是按公司隔离的，无需新表）。</p>
 
 <h3>2.2 怎么验证</h3>
 <p>接口用登录后的 Cookie 直接请求本机实例（默认 <code>localhost:18080</code>），管理员操作要用管理员账号。</p>
@@ -57,12 +57,14 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td>聊天里按类型建任务</td><td>对话里说「仓库 <code>git@…</code> 里把这个 bug 修了，只有一个文件的小改」</td><td>确认表是编码那套（代码位置、分支、交付方式），不是通用表；确认后按七步跑，规格一步会先请用户确认</td></tr>
 <tr><td>任务页</td><td>打开一个编码任务详情；再打开一个复杂任务详情</td><td>编码任务有步骤、平台跑的验证结果、审查意见和逐文件 diff；复杂任务是子任务列表加汇总结论</td></tr>
 <tr><td>内置工作类型</td><td><code>GET /api/v1/worktypes</code></td><td>200，含「写技术方案」「写技术调研」「写公众号文章」「写长文」，<code>builtIn</code> 为 true——四条都来自写作插件</td></tr>
+<tr><td>工作类型任务</td><td>聊天里说「帮我写一份技术方案，主题是……」</td><td>确认表「任务类型」写「工作：写技术方案」，列出它的步骤；确认后按步骤执行，写完后有平台核对和独立评审；交付后用户再提意见会回到写作步骤再来一轮</td></tr>
+<tr><td>工作类型校验</td><td>聊天里让 Agent 新建一个 <code>checks</code> 写了不存在的检查名的工作类型</td><td>保存被拒，提示「没有『…』，能用的是：…」；解析失败的类型在列表里显示 ⚠ 和原因，不影响其他类型</td></tr>
 <tr><td>未知设置项</td><td>管理员 <code>PUT /api/v1/admin/plugins/coding/settings</code>，体 <code>{"review-rounds":"3"}</code></td><td>400，提示「没有这个设置：coding / review-rounds」；已存的值不变</td></tr>
 <tr><td>插件页脚本</td><td><code>GET /api/v1/plugins</code> 里 <code>coding</code> 的 <code>script</code> 字段，再取这个地址</td><td>值是 <code>plugins/coding.js</code>；脚本 200，编码任务的「改动」「冲突」标签由它画</td></tr>
 <tr><td>加插件不改核心</td><td>按上面的步骤新建 <code>superagent-plugins/demo</code>，只实现接口、登记两处 pom</td><td>核心代码不变，构建通过，聊天里能建这种任务并跑完</td></tr>
 </tbody>
 </table>
-<p><b>自动化回归。</b><code>mvn -pl superagent-server test -Dtest=PluginBoundaryTest</code> 守边界（核心不点名插件、插件只依赖 plugin-api、插件不碰本机文件系统）；<code>mvn -pl superagent-plugins/complex test -Dtest=ComplexTasksTest</code> 和 <code>mvn -pl superagent-plugins/coding test -Dtest=CodingHarnessTest</code> 跑两个插件自己的流程用例；<code>mvn -T 1C test</code> 跑全量。</p>
+<p><b>自动化回归。</b><code>mvn -pl superagent-server test -Dtest=PluginBoundaryTest</code> 守边界（核心不点名插件、插件只依赖 plugin-api、插件不碰本机文件系统）；<code>mvn -pl superagent-plugins/complex test -Dtest=ComplexTasksTest</code> 和 <code>mvn -pl superagent-plugins/coding test -Dtest=CodingHarnessTest</code> 跑两个插件自己的流程用例；<code>mvn -T 1C test</code> 跑全量；工作类型另跑 <code>superagent-worktypes</code>、<code>superagent-task</code>（<code>WorkTypeHarnessTest</code>、<code>WorkTypeRepoTest</code>）和写作插件（<code>WritingWorkTypesTest</code>）的用例。</p>
 
 <h2>背景和现状</h2>
 <p>我们的长期竞争力在任务类型包上：每一种做好了的事，都是能复用、能沉淀的方法。这些包会越来越多，靠我们自己写不完，要靠社区贡献，所以「新增和改进一种任务」这件事必须足够便宜。</p>
@@ -92,7 +94,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>一种任务类型 = 一个插件目录。加一种新任务，只需要加一个目录、在父 pom 里登记一行，不改核心。</li>
 <li>编码、写作、复杂任务拆成插件，核心里不再有它们的专门处理，用一个自动测试守住这一点。普通任务留在核心，作为没有对应类型时的兜底。</li>
 <li>工作类型继续是最轻的一档：只写配置就能有新的任务类型；需要新检查或新评审角度时，在插件里写代码贡献出来，别的工作类型也能用。</li>
-<li>公司管理员能按公司启用或停用插件（规划，见「启用和停用」）。</li>
+<li>公司管理员能按公司启用或停用插件（见「启用和停用」）。</li>
 <li>不兼容老任务：迁移时清空老任务的状态，表结构按需直接改。</li>
 </ul>
 
@@ -203,11 +205,11 @@ record SettingSpec(String key, String label, String help, Type type, Object defa
 </ul>
 
 <h3>启用和停用</h3>
-<p>新增一张表，记录每家公司停用了哪些插件，默认全部启用（这一项还没实现，见 2.1；下面是设计）。停用一个插件后：</p>
+<p>记录每家公司停用了哪些插件，默认全部启用。方案调整：不新建表，存公司级系统设置 <code>plugin.disabled</code>（逗号分隔的插件 kind），复用已有的按公司隔离的设置存储。停用一个插件后：</p>
 <ul>
 <li>聊天里不再提供这种任务类型，它的建任务工具也不出现；</li>
 <li>系统设置里不再显示它的设置项；</li>
-<li>已经建的这种任务照常显示，但不再继续跑。</li>
+<li>已经建的这种任务照常显示，但不再继续跑（下次调度时置为已停止并说明原因）。</li>
 </ul>
 
 <h3>贡献流程</h3>
@@ -235,6 +237,119 @@ record SettingSpec(String key, String label, String help, Type type, Object defa
 </tbody>
 </table>
 <p>每一步结束时全量测试都要通过，现有编码、复杂任务、写作的测试跟着搬进插件。</p>
+
+<h2 id="work-types">工作类型：最轻的一档任务类型</h2>
+<p>工作类型是公司对「一类工作怎么做」的固定做法：有哪几步、每一步遵循哪些规范、怎么算做完、最后按什么验收、交付什么。它不是一段提示词，也不是一个工作流图，而是把「做成一件事」的完整方法记下来、能反复照着做的一份资产。写技术方案、写技术调研、写公众号文章、写长文是内置的四个；做 PPT、写会议纪要、做竞品分析、写周报等以后也按这个方式沉淀。</p>
+
+<h3>为什么要有工作类型</h3>
+<ul>
+<li><b>让「完成一项工作」成为一级概念。</b>规范（skill）回答「什么样算好」，工作流回答「怎么串起来」，两者都太底层：用户想说的是「帮我写一份技术方案」，不是自己装配规范、步骤和验收。工作类型把<b>步骤 + 每步规范 + 每步完成标准 + 整体验收标准 + 交付物</b>打包成一个能直接说出的名字。这是产品「方法复用」一条的落点：一个人的好做法变成所有人的默认，人走了方法还在。</li>
+<li><b>配置化，最轻的一档。</b>正文是一段带 YAML 配置的 Markdown，存在 skill 里，不是代码。加一种工作类型只写配置；需要新的平台检查或评审角度时，由插件贡献一次，所有工作类型按名字共用。这就是方案调研里 A 的保留形态：只写配置的插件，由同一个引擎来跑。</li>
+<li><b>执行靠平台机制，不靠提示词自觉。</b><code>confirm</code> 会真的停下来等确认（「代我确认」才自动放行）；<code>work</code> 可以把发现记成带编号的证据日志；<code>write</code> 交付后平台硬核对、不过自动退回改；<code>review</code> 换模型、另开新会话、按验收标准逐条判断，全部通过才算过。质量是被机制卡住的，不是模型自评。</li>
+<li><b>用完即沉淀的闭环。</b>工作类型主要不是在表单里填出来的，而是在聊天里由 Agent 写：和用户做完一件事、过程里用户提了不少要求和修改时，Agent 主动问「要不要把这次的做法存成一个工作类型」，照着这次走过的步骤和用户的要求起稿，给用户看「步骤 / 做什么 / 怎么算做完」的表，用户确认后才保存。</li>
+<li><b>和任务体系同构，不另起一套。</b>任务类型选择顺序是特殊类型（编码、复杂）→ 工作类型 → 普通兜底。工作类型任务同样有确认表（类型写「工作：〈名字〉」、步骤展开）、任务详情（步骤条、验收清单、每轮平台核对和评审）、自动推进、发回原对话，并按工作类型统计成本、质量和模型选择（观测里的 flow）。创建任务时把工作类型全文<b>快照</b>进任务状态（<code>wt.text</code>），以后改工作类型不影响在跑的任务。</li>
+</ul>
+
+<h3>一份工作类型的组成</h3>
+<pre><code>---
+worktype: tech-design          # 英文标识
+deliverable: 交付什么（一句话）
+deliverables: [md, png]        # 必须交的文件类型；只回复文字可不写
+repo: optional                 # none / optional / required：是否读代码仓库
+acceptance:                    # 验收标准，一行一条，review 逐条判断
+  - …
+steps:
+  - key: goal                  # 小写英文，唯一
+    name: 确定目标              # 显示给人的名字，也是正文小节标题
+    do: confirm                # confirm / work / write / review / deliver
+    standards: [证据与引用规范]  # 这一步遵循的规范（另一条 skill 的名字）
+    done: 怎么算做完
+    sections: [概述, [背景, 现状]] # 仅 write：文档必备小节（数组=标题含其一即可）
+    checks: [numbers, links]    # 仅 write：平台检查项，须是插件已提供的名字
+    evidence: true              # 仅 work：这一步交证据日志
+    reviewers: [architect, verifier, implementer] # 仅 review：评审角度
+---
+## 这类工作是什么
+一段话讲清这类工作做什么、给谁。
+## 确定目标                    # 标题与步骤 name 一致，写给模型看的具体做法
+……</code></pre>
+<p>规则由引擎强制校验，错误提示能直接照着改：<code>steps</code> 至少一步、<code>key</code> 唯一、<code>name</code> 必填；最多一个 <code>write</code> 和一个 <code>review</code>；有 <code>review</code> 必须有 <code>acceptance</code>，且它前面要有 <code>work</code> 或 <code>write</code>；没有末尾 <code>deliver</code> 自动补一步；用了 <code>evidence_ids</code> 检查就必须有一步 <code>evidence: true</code>；<code>checks</code>、<code>reviewers</code> 必须是当前已安装插件提供的名字，否则保存时报错并列出可用项；解析失败的工作类型在列表里显示 ⚠ 和原因，不影响其他工作类型。</p>
+
+<h3>五种步骤动作</h3>
+<table>
+<thead><tr><th>do</th><th>平台做什么</th><th>可带字段</th></tr></thead>
+<tbody>
+<tr><td><code>confirm</code></td><td>Agent 整理出要用户确认的内容，任务停下等确认（WaitKind=<code>CONFIRM_PLAN</code>）；开启「代我确认」时按推荐做法自动通过</td><td><code>standards</code>、<code>done</code></td></tr>
+<tr><td><code>work</code></td><td>在任务的会话里做这一步；可以把发现交成「证据」笔记（<code>### E1 | 类型 | 要点</code>）；缺东西时输出 <code>NEEDS_CONFIRMATION:</code> 停下问用户</td><td><code>standards</code>、<code>done</code>、<code>evidence</code></td></tr>
+<tr><td><code>write</code></td><td>写交付物（<code>file_write</code> / <code>file_push</code>），平台硬核对；不过自动退回修改（最多 2 次），仍未过带着问题进评审</td><td><code>standards</code>、<code>done</code>、<code>sections</code>、<code>checks</code></td></tr>
+<tr><td><code>review</code></td><td>换模型、另开新会话，按 <code>reviewers</code> 的角度逐个评；每个角度都按 <code>acceptance</code> 逐条判断，全部通过才算过；不过退回 <code>write</code>，最多 2 轮，之后交用户（自动推进时照现状交付并列出问题）</td><td><code>standards</code>、<code>done</code>、<code>reviewers</code></td></tr>
+<tr><td><code>deliver</code></td><td>交付，进入完成；交付后用户再发消息，会带着新要求回到写作 / 最后一个工作步骤再来一轮</td><td><code>standards</code>、<code>done</code></td></tr>
+</tbody>
+</table>
+
+<h3>存储、归属与作者</h3>
+<ul>
+<li>工作类型就是一条 <b>skill</b>（<code>category=工作类型</code>），靠正文开头的 <code>worktype:</code> 块与普通规范区分，复用 skill 的个人 / 公司两层、内置、启用停用、权限和修改记录。</li>
+<li>可见顺序：列表内置在前、其次公司、最后个人；同名时个人优先于公司。内置来自插件的 <code>BuiltInSkills</code>（目前是写作插件）；未被用户改过的内置（<code>updatedBy=system</code>）随代码更新自动升级，改过就归用户维护。</li>
+<li><b>只能看，不能在页面上直接编辑</b>：工作类型页是只读的（列表 + 详情 + 两个标签：工作类型 / 规范，规范点击打开 skill 抽屉）；新建和修改都在聊天里由 Agent 完成（<code>worktype_list</code> / <code>worktype_get</code> / <code>worktype_save</code>），用户明确同意后才调用 <code>worktype_save</code>；后台轮次的 SuperAgent 不能查看或修改工作类型。</li>
+<li>内置规范（<code>技术方案</code>、<code>技术调研</code>、<code>公众号文章</code>、<code>通用长文</code> 等文体包 + <code>去 AI 味写作规范</code>、<code>证据与引用规范</code>、<code>技术画图规范</code> 等）也是 skill，工作类型按名字引用它们；步骤注入时取规范的正文（去掉开头的配置块）。</li>
+</ul>
+
+<h3>执行引擎与检查</h3>
+<ul>
+<li><code>WorkTypeHarness</code>（<code>kind=worktype</code>，在 superagent-task）按步骤逐个驱动：每步把步骤说明、所引规范的正文、完成标准和用户刚说的话拼进上下文；<code>work</code> / <code>write</code> / <code>confirm</code> 在任务的同一会话里，<code>review</code> 每个评审角度另开新会话（<code>reviewTurn</code>）并在另一个模型上跑；<code>confirm</code> 停下时等用户回复（<code>CONFIRM_PLAN</code>），<code>work</code> / <code>write</code> 缺东西时等 <code>NEEDS_CONFIRMATION</code>，自动推进时按规则代确认、代答，检查用尽换强模型一轮。</li>
+<li><code>write</code> 的平台核对先查交付物（<code>OutputChecks</code>）和必备小节（<code>WorkTypePrompts.sections</code>），步骤写了 <code>checks</code> 时再跑插件提供的检查项（写作插件现有 8 项：链接、数字出处、禁用词、可核对内容、证据编号、代码引用、Mermaid、公众号排版）；不过自动退回修改最多 <code>WRITE_FIXES=2</code> 次，仍未过带着问题进评审。</li>
+<li><code>review</code> 把 <code>acceptance</code> 作为逐条清单：每个评审角度独立判断（<code>Reviewer</code> 的 <code>perspective</code>、能否看作者笔记、能否只读看仓库由插件声明），全部角度都通过才通过；不过退回 <code>write</code> 最多 <code>REVIEW_RETURNS=2</code> 轮，还不过交用户决定（<code>CHECK_EXHAUSTED</code>）。评审时附上该作者的笔记、证据日志和该工作类型的评审要点。</li>
+<li>构建任务时把工作类型全文存进 harness 状态的 <code>data</code>（<code>wt.text</code> / <code>wt.name</code> / <code>wt.id</code> / <code>wt.space</code>），运行中用这份快照解析（<code>WorkTypeHarness.workType</code>）。</li>
+</ul>
+
+<h3>现有实现盘点</h3>
+<table>
+<thead><tr><th>位置</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>superagent-worktypes</code></td><td><code>WorkType</code>（模型）、<code>WorkTypes</code>（解析与校验）、<code>WorkTypeService</code>（列表 / 查找 / 规范正文 / 保存）、<code>WorkTypeMcpTools</code>（聊天工具 <code>worktype_list</code> / <code>worktype_get</code> / <code>worktype_save</code> 及格式说明）</td></tr>
+<tr><td><code>superagent-task/harness/worktype</code></td><td><code>WorkTypeHarness</code>（动作执行、平台核对、独立评审、退回修改、证据日志、自动推进、重开一轮）、<code>WorkTypePrompts</code>（每步提示词、评审提示、必备小节检查）</td></tr>
+<tr><td><code>superagent-plugins/writing</code></td><td>四个内置工作类型（写技术方案、写技术调研、写公众号文章、写长文）；<code>WritingChecks</code>（8 项检查）、<code>WritingReviewers</code>（6 个评审角度）、<code>WritingSkills</code>（内置规范与文体包）、<code>TechChecks</code> / <code>ArticleChecks</code> / <code>MermaidCheck</code> / <code>LinkProbe</code></td></tr>
+<tr><td><code>superagent-task</code></td><td><code>TaskKinds</code>（特殊类型 → 工作类型 → 普通的顺序与 <code>work_type</code> 参数）、建任务确认表（<code>TaskConfirmPrompt</code>）、任务列表按工作类型名显示、快照 <code>wt.text</code> / <code>wt.id</code> / <code>wt.space</code></td></tr>
+<tr><td><code>superagent-agent</code></td><td>聊天规则：按顺序选类型、在聊天里创建 / 修改工作类型、建任务前列参数表；<code>ChatService</code> 注入 <code>worktype_</code> 工具</td></tr>
+<tr><td><code>superagent-web</code> / <code>api</code></td><td><code>GET /api/v1/worktypes</code>、<code>WorkTypeDto</code></td></tr>
+<tr><td><code>superagent-ui</code></td><td>导航「工作类型」页：左侧列表 + 右侧详情（步骤、动作、规范、验收、交付、评审角度、检查项、每步说明），「工作类型 / 规范」两个标签，规范点击打开 skill 抽屉；文案提示「要改就在聊天里说」；任务列表类型列显示工作类型名</td></tr>
+<tr><td>其他</td><td>自动推进（确认步骤代确认、提问代答、检查用尽换强模型一轮）、质量 / 成本 / 模型选择按工作类型统计；任务模型画像读取工作类型</td></tr>
+</tbody>
+</table>
+<p>已有测试：<code>WorkTypesTest</code>（解析 / 校验）、<code>WritingWorkTypesTest</code>（四个内置的完整性）、<code>WorkTypeHarnessTest</code>（确认 → 工作 → 写作核对 → 评审退回 → 再写到通过；自动推进不停下；证据日志 + 禁用词检查 + 多评审角度）、<code>WorkTypeRepoTest</code>。</p>
+
+<h3>现状缺口</h3>
+<ul>
+<li><b>内置空白太大</b>：目前只有 4 个写作类工作类型。公司里最常见的 PPT、会议纪要、竞品分析、周报 / 数据分析、需求评审 / PRD、方案汇报等还没有内置；新用户打开「工作类型」页只看到写作，感知不到这个机制能干什么。</li>
+<li><b>检查项和评审角度只有写作插件提供</b>：PPT、表格、数据、图片类交付没有平台硬核对，也没有对应评审角度。</li>
+<li><b>规范名称没有校验</b>：<code>standards: [某规范]</code> 写错名字或引用别人看不到的个人规范时保存不报错，执行时静默少加载这一份规范（<code>WorkTypeService.standards</code> 跳过缺失项）。公司工作类型引用作者的私人规范，别人执行时也拿不到。</li>
+<li><b>没有版本与回滚</b>：公司 / 个人工作类型被修改后没有可见历史；在跑的任务已快照不受影响，但以后的新任务只能用改后的样子。</li>
+<li><b>没有按工作类型看效果并反哺</b>：观测里已有按 flow（工作类型）的模型、质量、成本、基线，但工作类型页看不到使用次数、一次通过率、平均审查轮数、平均花费、哪些验收条目最常不过。</li>
+<li><b>发现与选择依赖 Agent 判断</b>：列表给 Agent 的只有一句话描述和步骤，没写「什么时候不该用」；该用工作类型却选了普通没有兜底提示。</li>
+<li><b>个人 → 公司没有明确路径</b>：目前只有管理员在聊天里存 <code>space=company</code> 这一条隐含路径。</li>
+<li><b>模型路由 / 预算没有用上工作类型</b>：工作类型没有声明能力标签、模态或审查预算；审查轮数 / 花费上限也没按工作类型配默认值。</li>
+<li>一处过时文案：<code>repo</code> 缺失时报错仍写「本机仓库要等『我的电脑』上线」，而员工电脑已上线。</li>
+</ul>
+
+<h3>后续规划</h3>
+<table>
+<thead><tr><th>优先级</th><th>任务</th><th>内容与验收</th></tr></thead>
+<tbody>
+<tr><td>P0</td><td>校验规范引用</td><td><code>worktype_save</code> 解析时校验 <code>standards</code> 的每个名字能在用户可见的启用规范里找到；公司层只能引用公司 / 内置规范，个人层可以引用自己的。验收：写错规范名被拒并提示可用规范；公司工作类型引用个人规范被拒；内置工作类型仍通过。</td></tr>
+<tr><td>P0</td><td>状态与文案</td><td>列表 / 详情对「规范缺失」显示警告（含历史数据）；修正 <code>repo</code> 过时文案。验收：停用一个规范后，工作类型页能看到缺失提示。</td></tr>
+<tr><td>P0</td><td>版本与回滚</td><td>每次保存留版本（谁、何时、改了什么），公司 / 个人层可看历史并回到上一版；内置仍按「未改过自动升级」。验收：连续改两次能看差异并回滚，回滚后新任务用回滚版本，老任务不变。</td></tr>
+<tr><td>P0</td><td>按工作类型看效果</td><td>工作类型详情补「使用情况」：任务数、成功率 / 一次通过率、平均审查轮数、平均花费（取现有观测按 flow 的聚合），以及验收条目最常不过的分布（有数据时）。验收：跑过几个该类型的任务后详情页能看到数字。</td></tr>
+<tr><td>P1</td><td>一批内置工作类型</td><td>按频率补 5–8 个：做 PPT / 汇报材料、会议纪要、竞品分析、数据分析报告、周报 / 月报、需求文档（PRD）、运营 / 活动方案、客户方案。每个有清楚的 <code>description</code>（适合 / 不适合）、步骤、验收、规范引用；该读代码 / 资料的允许 <code>repo: optional</code> 或证据日志。验收：全新公司可见、可建任务并跑通，至少有「确认目标 → 做事 / 收集 → 写 → 评审 → 交付」的骨架。</td></tr>
+<tr><td>P1</td><td>非写作类检查与评审角度</td><td>按内置类型需要，在插件里贡献新的 <code>CheckProvider</code> / <code>ReviewerProvider</code>（示例：PPT 的页数 / 必备页 / 图片引用 / 占位符；数据的表格结构 / 数字口径；通用的事实一致性、读者视角）。规则不变：插件贡献一次，所有工作类型按名字引用，不改引擎。</td></tr>
+<tr><td>P1</td><td>选择体验</td><td><code>worktype_list</code> 输出补「适合 / 不适合」、交付物和步骤；确认表的「任务类型」一行能看出为什么不选普通；用户点名某个工作类型时优先用它。</td></tr>
+<tr><td>P1</td><td>个人 → 公司分享</td><td>聊天里支持「把这份个人的存成公司的」（管理员）或「复制内置的到个人」的明确指令与提示；公司层保留管理员权限。</td></tr>
+<tr><td>P2</td><td>用结果反哺</td><td>基于 P0 的使用情况数据，Agent 在任务完成或定期复盘时提出「这个工作类型第 3 步总是返工 / 某条验收总不过，建议改哪一步」，用户确认后用 <code>worktype_save</code> 保存，改后对比效果；完整的设想与技术方案见《<a href="superagent-rsi.html">工作类型自我改进（RSI）</a>》。</td></tr>
+<tr><td>P2</td><td>模型路由 / 预算</td><td>工作类型可声明能力标签 / 模态（如需要推理、需要看图）和审查轮数 / 花费参考，接入任务画像与「模型选择」「基线校准」；没声明时沿用现有默认。</td></tr>
+<tr><td>P2</td><td>导入导出 / 国际化 / 看板</td><td>工作类型文本导出为 Markdown 模板、从模板导入（仍走聊天确认）；内置内容英文版；按工作类型对比成本 / 返工 / 使用情况的看板。</td></tr>
+</tbody>
+</table>
+<p>待定：公司工作类型能否引用个人规范（倾向不能）；工作类型能否声明模型偏好 / 审查预算（倾向可选的软默认，管理员可覆盖）；是否在页面加「用它建任务」入口（目前只在聊天里建）；版本保留策略；内置类型以后集中在写作插件还是单独的内置目录。</p>
 
 <h2>验收方案</h2>
 <table>

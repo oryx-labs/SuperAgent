@@ -1,7 +1,9 @@
 package com.superagent.platform.sso;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.sso.SsoProviderDto;
 import com.superagent.core.audit.AuditRecorder;
+import com.superagent.core.auth.OAuthStateStore;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.CompanyStore;
@@ -13,8 +15,12 @@ import com.superagent.core.user.UserStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,6 +36,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SsoService {
 
     static final Duration STATE_TTL = Duration.ofMinutes(10);
+    static final String STATE_KIND = "sso";
+    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
     private final List<SsoClient> clients;
     private final UserIdentityStore identities;
@@ -38,8 +46,14 @@ public class SsoService {
     private AuditRecorder audit; // null in tests: nothing to record
 
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    private OAuthStateStore states; // null: in memory (tests)
 
-    record Pending(String companyId, String provider, String redirectUri, Instant expiresAt) {
+    @Autowired(required = false)
+    void setStates(OAuthStateStore states) {
+        this.states = states;
+    }
+
+    record Pending(String companyId, String provider, String redirectUri, Instant expiresAt, String codeVerifier) {
     }
 
     /** Whose session the callback may make, and in which company. */
@@ -77,14 +91,24 @@ public class SsoService {
             throw new IllegalArgumentException("该登录方式未开启");
         }
         String state = UUID.randomUUID().toString().replace("-", "");
+        String verifier = newVerifier();
         prune();
-        pending.put(state, new Pending(company.id(), client.provider(), redirectUri, Instant.now().plus(STATE_TTL)));
-        return client.authorizeUrl(redirectUri, state);
+        Instant now = Instant.now();
+        Pending p = new Pending(company.id(), client.provider(), redirectUri, now.plus(STATE_TTL), verifier);
+        if (states != null) {
+            states.save(new OAuthStateStore.State(state, STATE_KIND, company.id(), json(p), p.expiresAt(), now));
+        } else {
+            pending.put(state, p);
+        }
+        return client.authorizeUrl(redirectUri, state, challenge(verifier));
     }
 
     /** The company and the employee behind a completed handshake; refuses when nobody is linked to that identity. */
     public SignedIn callback(String provider, String state, String code) {
-        Pending p = state == null || state.isBlank() ? null : pending.remove(state);
+        Pending p = state == null || state.isBlank() ? null
+                : states != null
+                        ? states.take(STATE_KIND, state, Instant.now()).map(s -> decode(s.payload())).orElse(null)
+                        : pending.remove(state);
         if (p == null || !p.provider().equals(provider) || p.expiresAt().isBefore(Instant.now())) {
             throw new IllegalArgumentException("登录请求已过期，请重试");
         }
@@ -95,7 +119,7 @@ public class SsoService {
             SsoClient client = client(provider);
             SsoIdentity identity;
             try {
-                identity = client.exchange(code, p.redirectUri());
+                identity = client.exchange(code, p.redirectUri(), p.codeVerifier());
             } catch (Exception e) {
                 throw new IllegalStateException("身份提供方登录失败", e);
             }
@@ -114,6 +138,23 @@ public class SsoService {
         });
     }
 
+    /** A fresh PKCE code verifier: 32 random bytes, base64url without padding (43 characters). */
+    static String newVerifier() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /** The S256 challenge for a verifier: base64url(SHA-256(verifier)). */
+    static String challenge(String verifier) {
+        try {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 is always available", e);
+        }
+    }
+
     private SsoClient client(String provider) {
         return clients.stream().filter(c -> c.provider().equals(provider)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("不支持的登录方式：" + provider));
@@ -121,6 +162,26 @@ public class SsoService {
 
     private void prune() {
         Instant now = Instant.now();
-        pending.values().removeIf(p -> p.expiresAt().isBefore(now));
+        if (states != null) {
+            states.prune(now);
+        } else {
+            pending.values().removeIf(p -> p.expiresAt().isBefore(now));
+        }
+    }
+
+    private String json(Pending p) {
+        try {
+            return json.writeValueAsString(p);
+        } catch (Exception e) {
+            throw new IllegalStateException("could not write the sign-in state", e);
+        }
+    }
+
+    private Pending decode(String payload) {
+        try {
+            return json.readValue(payload, Pending.class);
+        } catch (Exception e) {
+            return null; // unreadable state: treated like a missing one
+        }
     }
 }

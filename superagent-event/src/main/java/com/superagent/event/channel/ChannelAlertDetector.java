@@ -31,6 +31,13 @@ public class ChannelAlertDetector {
     private final ObjectProvider<NotificationPublisher> publisher;
     private final Map<String, long[]> seen = new ConcurrentHashMap<>(); // company/channel → {outbound, failures}
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public ChannelAlertDetector(ChannelHealthService health, CompanyService companies,
                                 ObjectProvider<NotificationPublisher> publisher) {
         this.health = health;
@@ -40,6 +47,10 @@ public class ChannelAlertDetector {
 
     @Scheduled(fixedDelayString = "${superagent.notify.channel-check-ms:300000}")
     public void tick() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:channel-alert", this::tickOnce);
+    }
+
+    private void tickOnce() {
         NotificationPublisher p = publisher.getIfAvailable();
         if (p == null) {
             return;

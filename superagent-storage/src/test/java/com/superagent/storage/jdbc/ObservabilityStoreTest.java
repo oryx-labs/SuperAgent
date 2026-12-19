@@ -114,6 +114,26 @@ class ObservabilityStoreTest {
         assertThat(store.qualitySignals("task:old")).isEmpty();
     }
 
+    @Test
+    void tracesCanBeNarrowedToTheIsolationLevelTheirWorkerRanAt() {
+        PgObservabilityStore store = store();
+        Instant now = Instant.now();
+        store.saveTrace(trace("task:gv", ObsStatus.OK, now));
+        store.saveTrace(trace("task:dk", ObsStatus.OK, now));
+        store.saveTrace(trace("task:none", ObsStatus.OK, now));
+        store.saveSpan(new ObsSpan("s-gv", "task:gv", null, ObsKind.WORKER, "worker", null, 1, now, now.plusSeconds(5),
+                ObsStatus.OK, null, null, null, null, null, null, null, null, Map.of("worker.isolation", "gvisor"), 1));
+        store.saveSpan(new ObsSpan("s-dk", "task:dk", null, ObsKind.WORKER, "worker", null, 1, now, now.plusSeconds(5),
+                ObsStatus.OK, null, null, null, null, null, null, null, null, Map.of("worker.isolation", "docker"), 1));
+        store.saveSpan(span("s-none-model", "task:none", ObsKind.MODEL, now, now.plusSeconds(5), ObsStatus.OK));
+
+        assertThat(store.traces(now.minusSeconds(60), now.plusSeconds(60), null, null, "gvisor", 10))
+                .extracting(ObsTrace::id).containsExactly("task:gv");
+        assertThat(store.traces(now.minusSeconds(60), now.plusSeconds(60), null, null, "none", 10)).isEmpty();
+        assertThat(store.traces(now.minusSeconds(60), now.plusSeconds(60), null, null, null, 10))
+                .extracting(ObsTrace::id).containsExactlyInAnyOrder("task:gv", "task:dk", "task:none");
+    }
+
     private static ObsTrace trace(String id, ObsStatus status, Instant at) {
         return new ObsTrace(id, "TASK", id.substring("task:".length()), "ada", null, null, at,
                 status == ObsStatus.RUNNING ? null : at.plusSeconds(30), status, Map.of("title", "写周报"));

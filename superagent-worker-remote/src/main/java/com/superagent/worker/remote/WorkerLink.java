@@ -190,6 +190,7 @@ public final class WorkerLink implements Channel.Receiver {
             case Message.Resume r -> resume(r.runs(), r.held());
             case Message.GatewayKeyAsk g -> asked(g);
             case Message.GatewayUsed g -> asked(g);
+            case Message.GatewayCallEnd g -> asked(g);
             case Message.WsResult r -> {
                 CompletableFuture<Message.WsResult> f = calls.remove(r.id());
                 if (f != null) {

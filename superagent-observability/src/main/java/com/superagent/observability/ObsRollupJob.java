@@ -42,8 +42,20 @@ public class ObsRollupJob {
         this.props = props;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(cron = "${superagent.observability.rollup-daily-cron:0 10 0 * * *}")
     public void daily() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:obs-rollup", Duration.ofMinutes(30), this::dailyOnce);
+    }
+
+    private void dailyOnce() {
         if (!props.isEnabled()) {
             return;
         }

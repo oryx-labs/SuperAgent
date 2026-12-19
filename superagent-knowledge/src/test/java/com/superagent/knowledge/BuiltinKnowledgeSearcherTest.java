@@ -1,5 +1,6 @@
 package com.superagent.knowledge;
 
+import com.superagent.core.file.FileAccess;
 import com.superagent.core.knowledge.KnowledgeChunk;
 import com.superagent.core.knowledge.KnowledgeChunkStore;
 import com.superagent.core.knowledge.KnowledgeChunkStore.VectorHit;
@@ -57,6 +58,12 @@ class BuiltinKnowledgeSearcherTest {
 
     private final Chunks chunks = new Chunks();
 
+    /** A searcher whose file access lets everyone read: tests that don't exercise visibility itself. */
+    private static BuiltinKnowledgeSearcher open(BuiltinKnowledgeSearcher s) {
+        s.setFileAccess(new ByRead((fileId, user) -> true));
+        return s;
+    }
+
     @Test
     void aChunkFoundByBothRanksAboveOneFoundByEither() {
         chunks.text.add(chunk("a", "部署步骤", "部署前通知值班"));
@@ -64,7 +71,7 @@ class BuiltinKnowledgeSearcherTest {
         chunks.vector.add(new VectorHit(chunk("b", "备份说明", "备份的做法"), 0.9));
         chunks.vector.add(new VectorHit(chunk("c", "部署备份", "部署 备份"), 0.8));
 
-        List<KnowledgeHit> hits = new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2))
+        List<KnowledgeHit> hits = open(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2)))
                 .search(QUERY);
 
         assertThat(hits).extracting(KnowledgeHit::ref)
@@ -77,9 +84,9 @@ class BuiltinKnowledgeSearcherTest {
         chunks.text.add(chunk("a", "部署步骤", "部署前通知值班"));
         chunks.vector.add(new VectorHit(chunk("b", "备份说明", "备份的做法"), 0.9));
 
-        assertThat(new BuiltinKnowledgeSearcher(chunks, Embeddings.none()).search(QUERY))
+        assertThat(open(new BuiltinKnowledgeSearcher(chunks, Embeddings.none())).search(QUERY))
                 .extracting(KnowledgeHit::ref).containsExactly("file:a#0");
-        assertThat(new BuiltinKnowledgeSearcher(chunks, Embeddings.failing("m", 2)).search(QUERY))
+        assertThat(open(new BuiltinKnowledgeSearcher(chunks, Embeddings.failing("m", 2))).search(QUERY))
                 .as("the endpoint failing is not a failed search")
                 .extracting(KnowledgeHit::ref).containsExactly("file:a#0");
     }
@@ -91,7 +98,7 @@ class BuiltinKnowledgeSearcherTest {
         KnowledgeSearchQuery ownMemory =
                 new KnowledgeSearchQuery("部署", List.of(), List.of(), "ada", "a1", null, 10, true);
 
-        assertThat(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2))
+        assertThat(open(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2)))
                 .search(ownMemory)).isEmpty();
     }
 
@@ -104,7 +111,7 @@ class BuiltinKnowledgeSearcherTest {
             return 0.0001;
         };
 
-        new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2, 37), usage)
+        open(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2, 37), usage))
                 .search(QUERY);
 
         assertThat(recorded).singleElement().satisfies(c -> {
@@ -122,7 +129,7 @@ class BuiltinKnowledgeSearcherTest {
             return 0.0;
         };
 
-        new BuiltinKnowledgeSearcher(chunks, Embeddings.none(), usage).search(QUERY);
+        open(new BuiltinKnowledgeSearcher(chunks, Embeddings.none(), usage)).search(QUERY);
 
         assertThat(recorded).isEmpty();
     }
@@ -139,8 +146,8 @@ class BuiltinKnowledgeSearcherTest {
             return 0.0001;
         };
 
-        List<KnowledgeHit> hits = new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2),
-                usage).search(two);
+        List<KnowledgeHit> hits = open(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2),
+                usage)).search(two);
 
         assertThat(hits).extracting(KnowledgeHit::ref).containsExactly("file:a#0", "file:d#0");
         assertThat(recorded).as("keyword was enough").isEmpty();
@@ -153,10 +160,32 @@ class BuiltinKnowledgeSearcherTest {
         KnowledgeSearchSettings settings = new KnowledgeSearchSettings(Embeddings.settings());
         settings.save(new KnowledgeSearchSettings.Settings("off", 8, 300, 10));
         BuiltinKnowledgeSearcher searcher =
-                new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2));
+                open(new BuiltinKnowledgeSearcher(chunks, Embeddings.answering(new float[]{1, 0}, "m", 2)));
         searcher.setSearchSettings(settings);
 
         assertThat(searcher.search(QUERY)).extracting(KnowledgeHit::ref).containsExactly("file:a#0");
+    }
+
+    @Test
+    void fileHitsAreRecheckedAgainstTheFilesOwnVisibility() {
+        chunks.text.add(chunk("a", "部署步骤", "部署前通知值班"));
+        chunks.vector.add(new VectorHit(chunk("b", "部署前备份", "部署前先备份"), 0.9));
+        BuiltinKnowledgeSearcher searcher = new BuiltinKnowledgeSearcher(chunks,
+                Embeddings.answering(new float[]{1, 0}, "m", 2));
+
+        searcher.setFileAccess(new ByRead((fileId, user) -> false));
+        assertThat(searcher.search(QUERY)).as("neither text nor vector hits of a file the caller cannot read").isEmpty();
+
+        searcher.setFileAccess(new ByRead((fileId, user) -> "ada".equals(user) && "a".equals(fileId)));
+        assertThat(searcher.search(QUERY)).extracting(KnowledgeHit::ref).containsExactly("file:a#0");
+    }
+
+    @Test
+    void withoutTheFileAccessCheckerFileHitsAreDenied() {
+        chunks.text.add(chunk("a", "部署步骤", "部署前通知值班"));
+        BuiltinKnowledgeSearcher searcher = new BuiltinKnowledgeSearcher(chunks, Embeddings.none());
+
+        assertThat(searcher.search(QUERY)).as("fail closed: no checker, no file hits").isEmpty();
     }
 
     @Test
@@ -164,7 +193,7 @@ class BuiltinKnowledgeSearcherTest {
         KnowledgeSearchSettings settings = new KnowledgeSearchSettings(Embeddings.settings());
         settings.save(new KnowledgeSearchSettings.Settings("off", 8, 40, 10));
         chunks.text.add(chunk("a", "部署步骤", "部署步骤：先停服务，再备份，然后升级依赖，最后重启，并观察日志十分钟"));
-        BuiltinKnowledgeSearcher searcher = new BuiltinKnowledgeSearcher(chunks, Embeddings.none());
+        BuiltinKnowledgeSearcher searcher = open(new BuiltinKnowledgeSearcher(chunks, Embeddings.none()));
         searcher.setSearchSettings(settings);
 
         List<KnowledgeHit> hits = searcher.search(QUERY);
@@ -172,6 +201,18 @@ class BuiltinKnowledgeSearcherTest {
         assertThat(hits).singleElement().satisfies(h -> {
             assertThat(h.snippet()).hasSizeLessThanOrEqualTo(41).contains("部署");
         });
+    }
+
+    private record ByRead(java.util.function.BiPredicate<String, String> read) implements FileAccess {
+        @Override
+        public boolean canRead(String fileId, String user) {
+            return read.test(fileId, user);
+        }
+
+        @Override
+        public boolean canManage(String fileId, String user) {
+            return false;
+        }
     }
 
     private static KnowledgeChunk chunk(String id, String title, String text) {

@@ -8,7 +8,7 @@
 
 Object.assign(api, {
   mpOverview: () => fetch("/api/v1/admin/model-prices").then(kbJson),
-  mpPriceChanges: () => fetch("/api/v1/admin/model-prices/changes").then(kbJson).catch(() => ({ data: [] })),
+  mpPriceChanges: () => fetch("/api/v1/admin/model-prices/changes").then(kbJson).catch(() => []),
   mpCapabilities: () => fetch("/api/v1/admin/model-prices/capability").then(kbJson),
   mpCapabilityTags: () => fetch("/api/v1/admin/model-prices/capabilities").then(kbJson),
   mpSetCapability: (model, body) => fetch("/api/v1/admin/model-prices/capability?model=" + encodeURIComponent(model), {
@@ -34,7 +34,6 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forTasks }),
   }).then(kbJson),
   mpAdd: (model, tier) => kbPost("/api/v1/admin/model-prices/models?model=" + encodeURIComponent(model), { tier }),
-  mpAddAll: () => kbPost("/api/v1/admin/model-prices/models/all", {}),
   mpBulk: (action, models) => kbPost("/api/v1/admin/model-prices/bulk", { action, models }),
   mpRemove: model => fetch("/api/v1/admin/model-prices/models?model=" + encodeURIComponent(model), { method: "DELETE" }).then(kbJson),
   mpSetEnabled: (model, enabled) => fetch("/api/v1/admin/model-prices/enabled?model=" + encodeURIComponent(model), {
@@ -57,7 +56,6 @@ const mtEl = {
   summary: document.getElementById("mtSummary"),
   refresh: document.getElementById("mtRefresh"),
   cliWarning: document.getElementById("mpCliWarning"),
-  addAll: document.getElementById("mtAddAll"),
   add: document.getElementById("mtAdd"),
   selectAll: document.getElementById("mtSelectAll"),
   bulk: document.getElementById("mtBulk"),
@@ -86,121 +84,50 @@ async function mpLoad() {
       mpCliNames = Object.fromEntries(((res && res.data) || []).map(e => [e.key, e.name]));
     } catch (e) { mpCliNames = {}; }
   }
-  // Build the usable catalogue when this page opens. It reads only successful API Keys, but is deliberately outside
-  // the Add model click path: opening the picker must be immediate and never show its own loading spinner.
-  try { mpRender(await api.mpDiscover()); } catch (e) {
-    try { mpRender(await api.mpOverview()); } catch (fallback) { showToast(fallback.message || e.message, true); }
-  }
+  // The available models are recorded from the API keys; the page only reads the company's model list.
+  try { mpRender(await api.mpOverview()); } catch (e) { showToast(e.message, true); }
   mpLoadPriceChanges();
-  mpRenderCapabilities();
 }
 
 /**
  * The company's capability profiles: a model rated below 0.5 at a kind of work is taken out of that kind's pool; a
  * model without a profile is unknown, not excluded. Scores are typed compactly ("coding=0.8, chinese=0.7").
+ * The page is static markup (index.html): this fills the fields, the two tables and the proposal section.
  */
 async function mpRenderCapabilities() {
-  const host = document.getElementById("mtPanel");
-  if (!host || !mpView) return;
-  let box = document.getElementById("mpCapPanel");
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "mpCapPanel";
-    box.className = "mp-cap";
-    host.append(box);
+  const host = document.getElementById("msCapHost");
+  if (!host) return;
+  if (!mpView) {
+    try { mpView = await api.mpOverview(); } catch (e) { mpView = { models: [] }; }
   }
   let rows = [];
-  let tags = [];
+  let tags = { tags: [] };
   try {
-    rows = (await api.mpCapabilities()).data || [];
-    tags = (await api.mpCapabilityTags()).data || [];
+    rows = (await api.mpCapabilities()) || [];
+    tags = (await api.mpCapabilityTags()) || { tags: [] };
   } catch (e) { return; }
-  const title = document.createElement("h3");
-  title.className = "obs-subtitle";
-  title.textContent = L("mp.capTitle");
-  const hint = document.createElement("p");
-  hint.className = "obs-muted";
-  hint.textContent = L("mp.capHint");
 
-  const form = document.createElement("div");
-  form.className = "obs-exp-form";
-  const weights = document.createElement("label");
-  weights.className = "field";
-  const weightLabel = document.createElement("span");
-  weightLabel.textContent = L("mp.capWeight");
-  const weightInput = document.createElement("input");
-  weightInput.id = "mpCapWeight";
-  weightInput.type = "number";
-  weightInput.min = "0";
-  weightInput.max = "1";
-  weightInput.step = "0.05";
+  const weight = document.getElementById("mpCapWeight");
   try {
     const saved = await api.mpWeights();
-    weightInput.value = saved && saved.data ? saved.data.abilityWeight : 0.6;
+    weight.value = saved && saved.abilityWeight != null ? saved.abilityWeight : 0.6;
   } catch (e) {
-    weightInput.value = 0.6;
+    weight.value = 0.6;
   }
-  const weightSave = document.createElement("button");
-  weightSave.type = "button";
-  weightSave.className = "btn btn--sm";
-  weightSave.textContent = L("mp.capWeightSave");
-  weightSave.addEventListener("click", async () => {
-    try {
-      await api.mpSaveWeights(Number(document.getElementById("mpCapWeight").value || 0.6));
-      showToast(L("obs.exp.saved"));
-      await mpRenderCapabilities();
-    } catch (e) {
-      showToast(e.message, true);
-    }
-  });
-  weights.append(weightLabel, weightInput, weightSave);
-  const model = document.createElement("input");
-  model.id = "mpCapModel";
-  model.placeholder = L("mp.capModel");
-  const list = document.createElement("datalist");
-  list.id = "mpCapModels";
-  ((mpView && mpView.models) || []).forEach(m => {
+  document.getElementById("mpCapModels").replaceChildren(...((mpView && mpView.models) || []).map(m => {
     const o = document.createElement("option");
     o.value = m.id;
-    list.append(o);
-  });
-  model.setAttribute("list", "mpCapModels");
-  const scores = document.createElement("input");
-  scores.id = "mpCapScores";
-  scores.placeholder = L("mp.capScores", { tags: (tags.tags || []).join(" / ") });
-  const context = document.createElement("input");
-  context.id = "mpCapContext";
-  context.type = "number";
-  context.min = "1";
-  context.placeholder = L("mp.capContext");
-  const note = document.createElement("input");
-  note.id = "mpCapNote";
-  note.placeholder = L("mp.capNote");
-  const save = document.createElement("button");
-  save.type = "button";
-  save.className = "btn btn--sm btn--primary";
-  save.textContent = L("mp.capSave");
-  save.addEventListener("click", mpSaveCapability);
-  form.append(weights, model, list, scores, context, note, save);
-  const table = document.createElement("table");
-  let pending = [];
-  try { pending = (await api.mpCapabilityProposals()).data || []; } catch (e) { pending = []; }
-  const head = document.createElement("tr");
-  [L("mp.capModel"), L("mp.capScoresShort"), L("mp.capModalities"), L("mp.capContext"), L("mp.capSource"),
-    L("mp.capConfidence"), L("mp.capReview"), L("mp.capVersion"), ""]
-    .forEach(text => {
-      const th = document.createElement("th");
-      th.textContent = text;
-      head.append(th);
-    });
-  const thead = document.createElement("thead");
-  thead.append(head);
-  const tbody = document.createElement("tbody");
-  rows.forEach(c => {
+    return o;
+  }));
+  document.getElementById("mpCapScores").placeholder = L("mp.capScores", { tags: (tags.tags || []).join(" / ") });
+  document.getElementById("mpCapContext").placeholder = "—";
+  document.getElementById("mpCapNote").placeholder = L("common.optional");
+
+  document.getElementById("mpCapRows").replaceChildren(...rows.map(c => {
     const tr = document.createElement("tr");
     const del = document.createElement("button");
     del.type = "button";
-    del.className = "link-btn";
+    del.className = "link-btn link-btn--danger";
     del.textContent = L("mp.capRemove");
     del.addEventListener("click", () => mpRemoveCapability(c.model));
     [c.model,
@@ -210,50 +137,32 @@ async function mpRenderCapabilities() {
       c.source || "—",
       Math.round((c.confidence == null ? 1 : c.confidence) * 100) + "%",
       c.reviewDue ? (c.overdue ? L("mp.capOverdue") + " · " : "") + formatDateTime(c.reviewDue) : "—",
-      String(c.version || 1), del].forEach(v => {
+      String(c.version || 1)].forEach(v => {
       const td = document.createElement("td");
-      if (v instanceof HTMLElement) td.append(v); else td.textContent = v;
+      td.textContent = v;
       tr.append(td);
     });
-    tbody.append(tr);
-  });
-  table.append(thead, tbody);
-  const wrap = document.createElement("div");
-  wrap.className = "table-wrap";
-  wrap.append(table);
-  box.replaceChildren(title, hint, form, wrap, mpProposalSection(pending));
-}
+    const act = document.createElement("td");
+    act.className = "ctable__actions";
+    act.append(del);
+    tr.append(act);
+    return tr;
+  }));
+  document.getElementById("mpCapTableWrap").hidden = rows.length === 0;
+  document.getElementById("mpCapEmpty").hidden = rows.length > 0;
 
-/** Pending proposals: what the last 30 days suggest, each waiting for a yes or no. */
-function mpProposalSection(pending) {
-  const box = document.createElement("div");
-  const head = document.createElement("div");
-  head.className = "field-row";
-  const label = document.createElement("b");
-  label.textContent = L("mp.capProposals", { n: pending.length });
-  const make = document.createElement("button");
-  make.type = "button";
-  make.className = "btn btn--sm";
-  make.textContent = L("mp.capGenerate");
-  make.addEventListener("click", async () => {
-    try { await api.mpGenerateProposals(); await mpRenderCapabilities(); } catch (e) { showToast(e.message, true); }
-  });
-  head.append(label, make);
-  box.append(head);
-  if (!pending.length) return box;
-  const table = document.createElement("table");
-  const tr = document.createElement("tr");
-  [L("mp.capModel"), L("mp.capScoresShort"), L("mp.capRuns"), ""].forEach(text => {
-    const th = document.createElement("th");
-    th.textContent = text;
-    tr.append(th);
-  });
-  const thead = document.createElement("thead");
-  thead.append(tr);
-  const tbody = document.createElement("tbody");
-  pending.forEach(p => {
-    const row = document.createElement("tr");
+  let pending = [];
+  try { pending = (await api.mpCapabilityProposals()) || []; } catch (e) { pending = []; }
+  document.getElementById("mpCapProposalsTitle").textContent = L("mp.capProposals", { n: pending.length });
+  document.getElementById("mpCapProposalRows").replaceChildren(...pending.map(p => {
+    const tr = document.createElement("tr");
+    [p.model, p.tag + " → " + p.score, String(p.runs)].forEach(v => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.append(td);
+    });
     const decide = document.createElement("td");
+    decide.className = "ctable__actions";
     const yes = document.createElement("button");
     yes.type = "button";
     yes.className = "link-btn";
@@ -269,20 +178,30 @@ function mpProposalSection(pending) {
       try { await api.mpRejectProposal(p.id); await mpRenderCapabilities(); } catch (e) { showToast(e.message, true); }
     });
     decide.append(yes, no);
-    [p.model, p.tag + " → " + p.score, String(p.runs), decide].forEach(v => {
-      const td = document.createElement("td");
-      if (v instanceof HTMLElement) td.append(v); else td.textContent = v;
-      row.append(td);
-    });
-    tbody.append(row);
-  });
-  table.append(thead, tbody);
-  const wrap = document.createElement("div");
-  wrap.className = "table-wrap";
-  wrap.append(table);
-  box.append(wrap);
-  return box;
+    tr.append(decide);
+    return tr;
+  }));
+  document.getElementById("mpCapProposalWrap").hidden = pending.length === 0;
+  document.getElementById("mpCapProposalEmpty").hidden = pending.length > 0;
 }
+
+(function wireCapabilityForm() {
+  const weightSave = document.getElementById("mpCapWeightSave");
+  if (!weightSave) return;
+  weightSave.addEventListener("click", async () => {
+    try {
+      await api.mpSaveWeights(Number(document.getElementById("mpCapWeight").value || 0.6));
+      showToast(L("common.saved"));
+      await mpRenderCapabilities();
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  });
+  document.getElementById("mpCapSave").addEventListener("click", mpSaveCapability);
+  document.getElementById("mpCapGenerate").addEventListener("click", async () => {
+    try { await api.mpGenerateProposals(); await mpRenderCapabilities(); } catch (e) { showToast(e.message, true); }
+  });
+})();
 
 /** "coding=0.8, chinese=0.7" → {coding:0.8, chinese:0.7}; a bad pair or value is refused here and on the server. */
 function mpParseScores(text) {
@@ -308,7 +227,7 @@ async function mpSaveCapability() {
       maxContextTokens: context > 0 ? context : null,
       note: document.getElementById("mpCapNote").value.trim(),
     });
-    showToast(L("obs.exp.saved"));
+    showToast(L("common.saved"));
     await mpRenderCapabilities();
   } catch (e) {
     showToast(e.message, true);
@@ -329,7 +248,7 @@ async function mpLoadPriceChanges() {
   const box = document.getElementById("mtPriceChanges");
   if (!box) return;
   try {
-    const rows = (await api.mpPriceChanges()).data || [];
+    const rows = (await api.mpPriceChanges()) || [];
     box.hidden = rows.length === 0;
     if (!rows.length) return;
     const head = document.createElement("tr");
@@ -814,34 +733,6 @@ mtEl.refresh.addEventListener("click", async () => {
   } finally {
     mtEl.refresh.classList.remove("is-loading");
     mtEl.refresh.disabled = false;
-  }
-});
-
-/** One click: every model the keys can run now joins the list, each in the tier its price gives it. */
-if (mtEl.addAll) mtEl.addAll.addEventListener("click", async () => {
-  const n = (mpView && mpView.addable ? mpView.addable.length : 0);
-  if (!n) {
-    showToast(L("mp.addAllNothing"), false);
-    return;
-  }
-  if (!(await uiConfirm({
-    tone: "warn",
-    title: L("mp.addAllTitle", { n }),
-    note: L("mp.addAllBody"),
-    confirmText: L("mp.addAllConfirm"),
-  }))) return;
-  mtEl.addAll.disabled = true;
-  mtEl.addAll.classList.add("is-loading");
-  try {
-    const view = await api.mpAddAll();
-    mpSelected.clear(); // before drawing: the rows must not come back ticked
-    mpRender(view);
-    showToast(L("mp.addedAll", { n }), false);
-  } catch (e) {
-    showToast(e.message, true);
-  } finally {
-    mtEl.addAll.classList.remove("is-loading");
-    mtEl.addAll.disabled = false;
   }
 });
 

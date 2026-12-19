@@ -2,11 +2,17 @@ package com.superagent.knowledge;
 
 import com.superagent.core.knowledge.KnowledgeChunk;
 import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.knowledge.KnowledgeSourceState;
+import com.superagent.core.knowledge.KnowledgeSourceStore;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -81,5 +87,65 @@ class KnowledgeIndexServiceTest {
         assertThat(stored).extracting(KnowledgeChunk::seq, KnowledgeChunk::locator, KnowledgeChunk::text)
                 .containsExactly(tuple(0, "用户偏好", "回答简短"),
                         tuple(1, "工作约定", "提交信息用英文"));
+    }
+
+    @Test
+    void sourceStatesSayWhetherContentOrOnlyTheNameWentInAndRemovalsClearThem() {
+        KnowledgeSearchServiceTest.Chunks chunks = new KnowledgeSearchServiceTest.Chunks() {
+            @Override
+            public List<String> sources(String sourceType) {
+                return rows.stream().filter(c -> c.sourceType().equals(sourceType)).map(KnowledgeChunk::sourceId)
+                        .distinct().sorted().toList();
+            }
+        };
+        Map<String, KnowledgeSourceState> states = new LinkedHashMap<>();
+        KnowledgeIndexService index = new KnowledgeIndexService(chunks, Embeddings.none(), (context, tokens) -> null);
+        index.setSources(new KnowledgeSourceStore() {
+            @Override public void save(KnowledgeSourceState s) { states.put(s.sourceType() + ":" + s.sourceId(), s); }
+            @Override public Optional<KnowledgeSourceState> find(String t, String id) {
+                return Optional.ofNullable(states.get(t + ":" + id));
+            }
+            @Override public Map<String, KnowledgeSourceState> find(String t, Collection<String> ids) {
+                Map<String, KnowledgeSourceState> out = new LinkedHashMap<>();
+                for (String id : ids) {
+                    KnowledgeSourceState s = states.get(t + ":" + id);
+                    if (s != null) out.put(id, s);
+                }
+                return out;
+            }
+            @Override public List<KnowledgeSourceState> list(String t) {
+                return states.values().stream().filter(s -> s.sourceType().equals(t)).toList();
+            }
+            @Override public void remove(String t, String id) { states.remove(t + ":" + id); }
+        });
+
+        Instant at = Instant.parse("2026-12-18T00:00:00Z");
+        index.changed("file", "f1", "手册.pdf", "部署步骤", "ada", null, null, at, true);
+        index.changed("file", "f2", "图片.png", "图片.png", "ada", null, null, at, false);
+        index.failed("file", "f3", "读不出文件");
+
+        assertThat(index.state("file", "f1")).get().satisfies(s -> {
+            assertThat(s.status()).isEqualTo(KnowledgeSourceState.Status.INDEXED);
+            assertThat(s.chunks()).isEqualTo(1);
+        });
+        assertThat(index.state("file", "f2")).get().extracting(KnowledgeSourceState::status)
+                .isEqualTo(KnowledgeSourceState.Status.NAME_ONLY);
+        assertThat(index.state("file", "f3")).get().satisfies(s -> {
+            assertThat(s.status()).isEqualTo(KnowledgeSourceState.Status.FAILED);
+            assertThat(s.error()).isEqualTo("读不出文件");
+        });
+        assertThat(index.states("file", List.of("f1", "f2", "missing"))).containsOnlyKeys("f1", "f2");
+        assertThat(index.indexedSources("file")).containsExactlyInAnyOrder("f1", "f2");
+
+        index.removed("file", "f1");
+        assertThat(index.state("file", "f1")).isEmpty();
+        assertThat(index.indexedSources("file")).containsExactly("f2");
+
+        index.changedPieces("memory_fact", "m1", "记忆", List.of(new KnowledgeIndex.Piece("偏好", "回答简短")),
+                "ada", "a1", null, at);
+        assertThat(index.state("memory_fact", "m1")).get().extracting(KnowledgeSourceState::status)
+                .isEqualTo(KnowledgeSourceState.Status.INDEXED);
+        index.changedPieces("memory_fact", "m1", "记忆", List.of(), "ada", "a1", null, at);
+        assertThat(index.state("memory_fact", "m1")).isEmpty();
     }
 }

@@ -15,7 +15,7 @@ class ModelProviderStoreTest {
 
     private static ModelProvider provider(String status) {
         Instant now = Instant.now();
-        return new ModelProvider("claude", "claude", true, true, true, "1.0", null, status, now, null, null, null, now, now);
+        return new ModelProvider("claude", "claude", true, true, true, "1.0", null, status, now, null, null, null, null, now, now);
     }
 
     @Test

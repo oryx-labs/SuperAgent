@@ -29,7 +29,9 @@ final class StreamingUsageProbe {
     private final StringBuilder jsonTail = new StringBuilder();
     private final ByteBuffer leftover = ByteBuffer.allocate(4);
     private boolean sse;
-    private long inputish;
+    private long input;
+    private long cacheRead;
+    private long cacheWrite;
     private long output;
     private boolean hasInput;
     private boolean hasOutput;
@@ -99,12 +101,23 @@ final class StreamingUsageProbe {
         if (!hasInput && !hasOutput) {
             return OptionalLong.empty();
         }
-        return OptionalLong.of(Math.max(0, inputish) + Math.max(0, output));
+        return OptionalLong.of(Math.max(0, input) + Math.max(0, cacheRead) + Math.max(0, cacheWrite)
+                + Math.max(0, output));
     }
 
-    /** Input-side tokens of the final usage; meaningful only when {@link #total()} is present. */
+    /** Uncached input tokens of the final usage; meaningful only when {@link #total()} is present. */
     long inputTokens() {
-        return Math.max(0, inputish);
+        return Math.max(0, input);
+    }
+
+    /** Cache-read input tokens of the final usage; meaningful only when {@link #total()} is present. */
+    long cacheReadTokens() {
+        return Math.max(0, cacheRead);
+    }
+
+    /** Cache-write input tokens of the final usage; meaningful only when {@link #total()} is present. */
+    long cacheWriteTokens() {
+        return Math.max(0, cacheWrite);
     }
 
     /** Output tokens of the final usage; meaningful only when {@link #total()} is present. */
@@ -165,7 +178,9 @@ final class StreamingUsageProbe {
 
     private void merge(VendorUsageParser.Snippet s) {
         if (s.hasInput()) {
-            inputish = s.inputish();
+            input = s.input();
+            cacheRead = s.cacheRead();
+            cacheWrite = s.cacheWrite();
             hasInput = true;
         }
         if (s.hasOutput()) {

@@ -40,7 +40,8 @@ final class FilesMcp implements AutoCloseable {
     private static final String PREFIX = "/mcp/";
     static final String PULLED_DIR = "uploads";
 
-    private record Run(String id, Path workdir) {
+    /** {@code control}: the router that started the run, whose run token its calls carry (a cluster has several). */
+    private record Run(String id, Path workdir, WorkerHttp control) {
     }
 
     private final HttpServer server;
@@ -64,10 +65,15 @@ final class FilesMcp implements AutoCloseable {
 
     /** The address for run {@code run} working in {@code workdir}, until {@link #close(String)}. */
     String open(String run, Path workdir) {
+        return open(run, workdir, control);
+    }
+
+    /** As above, its file calls going to {@code router} (the one that started it). */
+    String open(String run, Path workdir, WorkerHttp router) {
         byte[] key = new byte[24];
         random.nextBytes(key);
         String k = HexFormat.of().formatHex(key);
-        runs.put(k, new Run(run, workdir));
+        runs.put(k, new Run(run, workdir, router == null ? control : router));
         return "http://127.0.0.1:" + server.getAddress().getPort() + PREFIX + k;
     }
 
@@ -171,7 +177,7 @@ final class FilesMcp implements AutoCloseable {
     }
 
     private String pull(Run run, String token, String fileId) throws IOException {
-        HttpResponse<InputStream> r = control.runGet(base(run) + "/" + enc(fileId), token);
+        HttpResponse<InputStream> r = run.control().runGet(base(run) + "/" + enc(fileId), token);
         try (InputStream in = r.body()) {
             if (r.statusCode() != 200) {
                 throw new IllegalArgumentException(refusal(r.statusCode(), new String(in.readNBytes(4096), StandardCharsets.UTF_8)));
@@ -204,7 +210,7 @@ final class FilesMcp implements AutoCloseable {
             }
         }
         try (InputStream in = files.open(ws, file)) {
-            HttpResponse<String> r = control.runPost(base(run) + q, token, in);
+            HttpResponse<String> r = run.control().runPost(base(run) + q, token, in);
             if (r.statusCode() != 200) {
                 throw new IllegalArgumentException(refusal(r.statusCode(), r.body()));
             }
@@ -231,7 +237,7 @@ final class FilesMcp implements AutoCloseable {
      * goes in one.
      */
     private String inParts(Run run, String token, WorkspaceRef ws, String file, long size, String query) throws IOException {
-        HttpResponse<String> started = control.runCall("POST", base(run) + "/uploads?size=" + size, token);
+        HttpResponse<String> started = run.control().runCall("POST", base(run) + "/uploads?size=" + size, token);
         if (started.statusCode() == 404 || started.statusCode() == 405) {
             return null;
         }
@@ -248,7 +254,7 @@ final class FilesMcp implements AutoCloseable {
                     if (n == 0) {
                         throw new IllegalArgumentException("文件在上传中变短了：" + file);
                     }
-                    received = state(control.runPut(at + "?offset=" + received, token, buf, n)).path("received").asLong();
+                    received = state(run.control().runPut(at + "?offset=" + received, token, buf, n)).path("received").asLong();
                     failed = 0;
                 }
             } catch (IOException e) {
@@ -258,10 +264,10 @@ final class FilesMcp implements AutoCloseable {
                 }
                 log.info("run {}: upload {} broke at {}/{} bytes ({}); carrying on", run.id(), upload, received, size, e.getMessage());
                 sleep(pause.multipliedBy(failed));
-                received = where(at, token, received);
+                received = where(run, at, token, received);
             }
         }
-        HttpResponse<String> done = control.runCall("POST", at + "/finish" + query, token);
+        HttpResponse<String> done = run.control().runCall("POST", at + "/finish" + query, token);
         if (done.statusCode() != 200) {
             throw new IllegalArgumentException(refusal(done.statusCode(), done.body()));
         }
@@ -269,9 +275,9 @@ final class FilesMcp implements AutoCloseable {
     }
 
     /** Where the control plane has the upload; {@code otherwise} when it can't be asked now. */
-    private long where(String at, String token, long otherwise) {
+    private long where(Run run, String at, String token, long otherwise) {
         try {
-            return state(control.runCall("GET", at, token)).path("received").asLong();
+            return state(run.control().runCall("GET", at, token)).path("received").asLong();
         } catch (IOException e) {
             return otherwise;
         }

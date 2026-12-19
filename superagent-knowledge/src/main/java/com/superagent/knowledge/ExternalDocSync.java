@@ -54,6 +54,13 @@ public class ExternalDocSync {
     private final CompanyStore companies;
     private final List<DocSpaceSource> sources;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     public ExternalDocSync(SystemSettingStore settings, KnowledgeIndex index, CompanyStore companies,
                            List<DocSpaceSource> sources) {
         this.settings = settings;
@@ -155,6 +162,10 @@ public class ExternalDocSync {
     @Scheduled(fixedDelayString = "${superagent.knowledge.doc-sync-ms:600000}",
             initialDelayString = "${superagent.knowledge.doc-sync-initial-ms:180000}")
     public void run() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:external-doc-sync", Duration.ofMinutes(10), this::runOnce);
+    }
+
+    private void runOnce() {
         for (Company company : companies.list()) {
             try {
                 TenantContext.run(company.id(), this::onePass);

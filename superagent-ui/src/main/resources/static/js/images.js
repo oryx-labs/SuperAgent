@@ -9,7 +9,6 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_FILES = 10;
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 // Pick (button), paste and drop files into a composer; shows them as removable thumbnails or chips.
 // {@code imagesOnly()}: true where only inline images are accepted.
@@ -62,7 +61,7 @@ function imageAttacher({ button, fileInput, tray, pasteTarget, dropZone, imagesO
         if (file.size > MAX_IMAGE_BYTES) { showToast(L("img.tooBig"), true); continue; }
         if (picked.length >= MAX_IMAGES) { showToast(L("img.tooMany", { max: MAX_IMAGES }), true); break; }
       } else {
-        if (file.size > MAX_FILE_BYTES) { showToast(L("fl.tooBig", { name: file.name }), true); continue; }
+        if (file.size > uploadMaxBytes()) { showToast(L("fl.tooBig", { name: file.name, mb: maxUploadMb }), true); continue; }
         if (picked.length >= MAX_FILES) { showToast(L("fl.tooMany", { max: MAX_FILES }), true); break; }
       }
       picked.push({ file, url: image ? URL.createObjectURL(file) : null });

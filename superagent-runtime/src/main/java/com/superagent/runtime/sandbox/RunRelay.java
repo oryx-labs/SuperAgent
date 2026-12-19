@@ -17,7 +17,8 @@ import java.util.List;
  * Runs first inside a run's container (which has no network), with the Worker's own JVM: listens on the container's
  * 127.0.0.1 at the ports of the Worker's own services (model gateway, file MCP, egress proxy), carries each connection
  * over the Worker's socket ({@link PortBridge}) to the same port on the Worker, then starts the run and ends with it.
- * So the addresses a run was given work unchanged, and they are all it can reach.
+ * So the addresses a run was given work unchanged, and they are all it can reach. {@link RunEntry}, the entry of a warm
+ * container, calls {@link #listen} and starts the run itself.
  *
  * <p>Copied out as one class file and run on its own: JDK classes only, no nested classes, nothing printed to stdout
  * (the run's own output).
@@ -35,13 +36,7 @@ public final class RunRelay {
             System.err.println("usage: RunRelay <socket> <port,...> -- <command...>");
             System.exit(2);
         }
-        UnixDomainSocketAddress bridge = UnixDomainSocketAddress.of(args[0]);
-        for (String p : args[1].split(",")) {
-            if (!p.isBlank()) {
-                ServerSocket listening = new ServerSocket(Integer.parseInt(p.strip()), 128, InetAddress.getLoopbackAddress());
-                Thread.ofVirtual().start(() -> accept(listening, bridge));
-            }
-        }
+        listen(args[0], args[1]);
         List<String> command = Arrays.asList(args).subList(3, args.length);
         Process run = new ProcessBuilder(command).inheritIO().start();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -54,6 +49,17 @@ public final class RunRelay {
             run.destroyForcibly();
         }));
         System.exit(run.waitFor());
+    }
+
+    /** Listens on the container's loopback at each port in {@code ports}, carrying it over {@code socket} to the Worker. */
+    public static void listen(String socket, String ports) throws IOException {
+        UnixDomainSocketAddress bridge = UnixDomainSocketAddress.of(socket);
+        for (String p : ports.split(",")) {
+            if (!p.isBlank()) {
+                ServerSocket listening = new ServerSocket(Integer.parseInt(p.strip()), 128, InetAddress.getLoopbackAddress());
+                Thread.ofVirtual().start(() -> accept(listening, bridge));
+            }
+        }
     }
 
     private static void accept(ServerSocket listening, UnixDomainSocketAddress bridge) {

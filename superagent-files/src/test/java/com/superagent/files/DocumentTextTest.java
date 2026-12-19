@@ -1,8 +1,14 @@
 package com.superagent.files;
 
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +47,59 @@ class DocumentTextTest {
         assertThat(DocumentText.readable(vtt)).isTrue();
         assertThat(DocumentText.pages(srt)).containsExactly(new DocumentText.Page(1, "今天讲 LoRA\n和 RAG"));
         assertThat(DocumentText.pages(vtt)).containsExactly(new DocumentText.Page(1, "今天讲 QLoRA"));
+    }
+
+    @Test
+    void wordDocumentsGiveParagraphsAndTables() throws Exception {
+        Path docx = tmp.resolve("周报.docx");
+        try (XWPFDocument doc = new XWPFDocument(); OutputStream out = Files.newOutputStream(docx)) {
+            doc.createParagraph().createRun().setText("本周进展");
+            XWPFTable table = doc.createTable(1, 2);
+            table.getRow(0).getCell(0).setText("模块");
+            table.getRow(0).getCell(1).setText("状态");
+            doc.write(out);
+        }
+        assertThat(DocumentText.readable(docx)).isTrue();
+        assertThat(DocumentText.pages(docx)).containsExactly(new DocumentText.Page(1, "本周进展\n模块\t状态"));
+    }
+
+    @Test
+    void eachSheetOfAnExcelWorkbookIsAPage() throws Exception {
+        Path xlsx = tmp.resolve("预算.xlsx");
+        try (XSSFWorkbook book = new XSSFWorkbook()) {
+            XSSFSheet people = book.createSheet("人员");
+            Row head = people.createRow(0);
+            head.createCell(0).setCellValue("姓名");
+            head.createCell(1).setCellValue("金额");
+            Row ada = people.createRow(1);
+            ada.createCell(0).setCellValue("Ada");
+            ada.createCell(1).setCellValue(12.5);
+            book.createSheet("空表");
+            XSSFSheet notes = book.createSheet("说明");
+            notes.createRow(0).createCell(0).setCellValue("按季度更新");
+            try (OutputStream out = Files.newOutputStream(xlsx)) {
+                book.write(out);
+            }
+        }
+        assertThat(DocumentText.readable(xlsx)).isTrue();
+        assertThat(DocumentText.pages(xlsx)).containsExactly(new DocumentText.Page(1, "姓名\t金额\nAda\t12.5"),
+                new DocumentText.Page(3, "按季度更新"));
+    }
+
+    @Test
+    void htmlPagesAreTheirVisibleText() throws Exception {
+        Path html = Files.writeString(tmp.resolve("说明.html"),
+                "<html><head><title>标题</title><style>p{color:red}</style></head>"
+                        + "<body><h1>部署步骤</h1><script>alert('x')</script><p>先备份，再升级。</p></body></html>");
+        assertThat(DocumentText.readable(html)).isTrue();
+        assertThat(DocumentText.pages(html)).containsExactly(new DocumentText.Page(1, "部署步骤\n先备份，再升级。"));
+    }
+
+    @Test
+    void csvIsReadAsText() throws Exception {
+        Path csv = Files.writeString(tmp.resolve("表.csv"), "姓名,部门\nAda,研发\n");
+        assertThat(DocumentText.readable(csv)).isTrue();
+        assertThat(DocumentText.pages(csv)).containsExactly(new DocumentText.Page(1, "姓名,部门\nAda,研发\n"));
     }
 
     private static void put(ZipOutputStream zip, String name, String body) throws Exception {

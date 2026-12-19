@@ -103,10 +103,19 @@ public class FileTagger {
         this.modelRunLeases = modelRunLeases;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     void start() {
         if (enabled) {
-            scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::tick), 90, 60, TimeUnit.SECONDS);
+            scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:file-tagger",
+                    java.time.Duration.ofMinutes(10), () -> companies.forEach(this::tick)), 90, 60, TimeUnit.SECONDS);
         }
     }
 

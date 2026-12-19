@@ -22,6 +22,10 @@ public class ClusterRetentionService {
     static final int BATCH = 500;
     static final int DEFAULT_DAYS = InboxSettings.DEFAULT_CLUSTER_RETENTION_DAYS;
 
+    /** Deploy default when the company has not saved its own window. */
+    @org.springframework.beans.factory.annotation.Value("${superagent.inbox.cluster-retention-days:180}")
+    private int defaultDays = DEFAULT_DAYS;
+
     private final EventClusterStore clusters;
     private final EventDecisionStore decisions;
     private final EventLinkStore links;
@@ -40,8 +44,8 @@ public class ClusterRetentionService {
 
     /** How many days clusters are kept for this company; 0 means forever. */
     int retentionDays() {
-        int days = settings == null ? DEFAULT_DAYS
-                : InboxSettings.clusterRetentionDays(settings.all(), DEFAULT_DAYS);
+        int days = settings == null ? defaultDays
+                : InboxSettings.clusterRetentionDays(settings.all(), defaultDays);
         return Math.max(0, days);
     }
 

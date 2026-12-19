@@ -83,12 +83,12 @@ public class ProviderInferenceProbe {
     }
 
     /**
-     * #34 PR-02: CLI probes that inject a company Key into a subprocess are not yet adapted. Control-plane
-     * HTTP checks (DeepSeek chat completions, etc.) stay allowed — the Key never leaves the JVM.
+     * CLI probes inject a company Key into a subprocess and bypass the model gateway; for a CLI the gateway serves
+     * they are refused, so the Key never leaves the control plane there. Control-plane HTTP checks stay allowed.
      */
     private void refuseCliProbeIfManaged(String providerKey) throws IOException {
-        if (managedRuns != null && managedRuns.managed(providerKey)) {
-            throw new IOException("该 CLI 的进程探测尚未接入模型网关：受管试点下已禁用，健康状态保持上次结果");
+        if (managedRuns != null && managedRuns.serves(providerKey)) {
+            throw new IOException("该 CLI 的进程探测尚未接入模型网关：已禁用，健康状态保持上次结果");
         }
     }
 

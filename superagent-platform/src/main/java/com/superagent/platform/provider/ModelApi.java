@@ -60,14 +60,54 @@ final class ModelApi {
                 ? anthropic(access, model, prompt, timeout) : chat(access, model, prompt, timeout);
     }
 
+    /**
+     * The same question through the model gateway: the request goes to the gateway's Anthropic / OpenAI entry with the
+     * run token where a key would go; the gateway puts the company's key in and forwards it to the vendor. Gemini is
+     * not proxied by the gateway (its API isn't an Anthropic / OpenAI path).
+     */
+    Answer askViaGateway(String gatewayBaseUrl, String token, String providerKey, String model, String prompt,
+                         long timeoutSeconds) throws IOException, InterruptedException {
+        Duration timeout = Duration.ofSeconds(Math.max(5, timeoutSeconds));
+        String base = gatewayBaseUrl.endsWith("/")
+                ? gatewayBaseUrl.substring(0, gatewayBaseUrl.length() - 1) : gatewayBaseUrl;
+        if ("claude".equals(providerKey)) {
+            return anthropicAt(base, token, model, prompt, timeout);
+        }
+        if ("gemini".equals(providerKey)) {
+            throw new IOException("gemini is not served by the gateway");
+        }
+        ProviderCatalog.Entry entry = ProviderCatalog.find(providerKey).orElseThrow();
+        if (ProviderCatalog.ANTHROPIC.equals(entry.access().protocol())) {
+            return anthropicAt(base, token, model, prompt, timeout);
+        }
+        if ("codex".equals(providerKey)) {
+            return responsesAt(base, token, model, prompt, timeout);
+        }
+        return chatAt(base, token, model, prompt, timeout);
+    }
+
     private Answer anthropic(ApiAccess access, String model, String prompt, Duration timeout) throws IOException, InterruptedException {
+        HttpRequest.Builder req = anthropicRequest(access.base(), model, prompt, timeout);
+        access.authorize(req);
+        return anthropicAnswer(model, send(access.base(), req));
+    }
+
+    private Answer anthropicAt(String gatewayBase, String token, String model, String prompt, Duration timeout)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder req = anthropicRequest(gatewayBase, model, prompt, timeout).header("x-api-key", token);
+        return anthropicAnswer(model, send(gatewayBase, req));
+    }
+
+    private HttpRequest.Builder anthropicRequest(String base, String model, String prompt, Duration timeout)
+            throws IOException {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", model);
         body.put("max_tokens", MAX_OUTPUT);
         body.putArray("messages").addObject().put("role", "user").put("content", prompt);
-        HttpRequest.Builder req = post(access.base() + "/v1/messages", body, timeout).header("anthropic-version", "2023-06-01");
-        access.authorize(req);
-        JsonNode root = send(access.base(), req);
+        return post(base + "/v1/messages", body, timeout).header("anthropic-version", "2023-06-01");
+    }
+
+    private Answer anthropicAnswer(String model, JsonNode root) {
         StringBuilder text = new StringBuilder();
         root.path("content").forEach(c -> {
             if ("text".equals(c.path("type").asText())) {
@@ -81,10 +121,25 @@ final class ModelApi {
     }
 
     private Answer chat(ApiAccess access, String model, String prompt, Duration timeout) throws IOException, InterruptedException {
+        HttpRequest.Builder req = post(access.base() + "/chat/completions", chatBody(model, prompt), timeout);
+        return chatAnswer(model, send(access.base(), access.authorizeBearer(req)));
+    }
+
+    private Answer chatAt(String gatewayBase, String token, String model, String prompt, Duration timeout)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder req = post(gatewayBase + "/chat/completions", chatBody(model, prompt), timeout)
+                .header("Authorization", "Bearer " + token);
+        return chatAnswer(model, send(gatewayBase, req));
+    }
+
+    private ObjectNode chatBody(String model, String prompt) {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", model);
         body.putArray("messages").addObject().put("role", "user").put("content", prompt);
-        JsonNode root = send(access.base(), access.authorizeBearer(post(access.base() + "/chat/completions", body, timeout)));
+        return body;
+    }
+
+    private Answer chatAnswer(String model, JsonNode root) {
         JsonNode u = root.path("usage");
         long cached = u.path("prompt_tokens_details").path("cached_tokens").asLong(0);
         return new Answer(root.path("choices").path(0).path("message").path("content").asText(""),
@@ -94,10 +149,25 @@ final class ModelApi {
     }
 
     private Answer responses(ApiAccess access, String model, String prompt, Duration timeout) throws IOException, InterruptedException {
+        HttpRequest.Builder req = post(access.base() + "/responses", responsesBody(model, prompt), timeout);
+        return responsesAnswer(model, send(access.base(), access.authorizeBearer(req)));
+    }
+
+    private Answer responsesAt(String gatewayBase, String token, String model, String prompt, Duration timeout)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder req = post(gatewayBase + "/responses", responsesBody(model, prompt), timeout)
+                .header("Authorization", "Bearer " + token);
+        return responsesAnswer(model, send(gatewayBase, req));
+    }
+
+    private ObjectNode responsesBody(String model, String prompt) {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", model);
         body.put("input", prompt);
-        JsonNode root = send(access.base(), access.authorizeBearer(post(access.base() + "/responses", body, timeout)));
+        return body;
+    }
+
+    private Answer responsesAnswer(String model, JsonNode root) {
         StringBuilder text = new StringBuilder();
         root.path("output").forEach(o -> o.path("content").forEach(c -> {
             if ("output_text".equals(c.path("type").asText())) {

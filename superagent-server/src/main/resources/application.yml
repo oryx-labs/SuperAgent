@@ -2,15 +2,10 @@ spring:
   application:
     name: superagent-server
   lifecycle:
-    # Each shutdown phase may take this long: task turns get superagent.task.shutdown.timeout (2 min) to finish.
+    # Each shutdown phase may take this long: chat replies and task turns get superagent.shutdown.grace to finish.
     timeout-per-shutdown-phase: 3m
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
-  servlet:
-    multipart:
-      # Files attached to a chat/task message (FileService.UPLOAD_MAX_BYTES); a little slack for the form itself.
-      max-file-size: 50MB
-      max-request-size: 51MB
 
 server:
   port: ${SERVER_PORT:18080}
@@ -44,6 +39,29 @@ logging:
       max-history: 7
 
 superagent:
+  # Cluster (docs/prd/superagent-cluster.html): this node's role and how the deployment's nodes find and trust each
+  # other. Fixed at start; --role / SUPERAGENT_ROLE beat the config file. A worker-only node is superagent-worker.jar.
+  node:
+    role: ${SUPERAGENT_ROLE:router+worker}
+    id: ${SUPERAGENT_NODE_ID:}
+    # Where other nodes and Workers reach this router, e.g. http://10.0.0.1:18080.
+    advertise-url: ${SUPERAGENT_ADVERTISE_URL:}
+    version: ${SUPERAGENT_NODE_VERSION:}
+  # Graceful stop (SIGTERM): the node first drains itself (takes no new chats or cluster jobs, so other routers take
+  # over), then lets running chat replies and task turns (and local merges) finish within this time; what is left is
+  # cut short (task turns resume after the next start). The stop script's STOP_TIMEOUT must stay above it.
+  shutdown:
+    grace: ${SUPERAGENT_SHUTDOWN_GRACE:120s}
+  cluster:
+    # The deployment's shared secret: worker nodes connect with it (no registration token) and routers pass task
+    # requests to the one running tasks with it. Same value on every node; never logged. Blank: single node.
+    secret: ${SUPERAGENT_CLUSTER_SECRET:}
+    # The secret travels with every Worker connection and passed-on task request. Off: routers must be reached over
+    # https (advertise-url); on only for a network you trust, knowing it then travels in clear.
+    allow-plain: ${SUPERAGENT_CLUSTER_ALLOW_PLAIN:false}
+    heartbeat-ms: ${SUPERAGENT_CLUSTER_HEARTBEAT_MS:5000}
+    node-timeout-ms: ${SUPERAGENT_CLUSTER_NODE_TIMEOUT_MS:15000}
+    lease-ttl-ms: ${SUPERAGENT_CLUSTER_LEASE_TTL_MS:30000}
   provider:
     codex:
       # The built-in company may use the operator's signed-in Codex; other companies remain isolated unless
@@ -58,6 +76,20 @@ superagent:
     # install), so the organization they register uses them too, and the machine's ~/.m2 (Maven repository, mirrors)
     # in sandboxed runs. Every company then shares those logins, transcripts and the Maven repository.
     cli-login-all-companies: ${SUPERAGENT_CLI_LOGIN_ALL_COMPANIES:false}
+    # The machine's own CLI config directories (default ~/.claude and ~/.codex; also read CLAUDE_CONFIG_DIR / CODEX_HOME).
+    claude-config-dir: ""
+    codex-home: ""
+    # Background checks of the CLI providers (installed, version, login, model list, inference probe).
+    checker:
+      enabled: true
+      # Local probe (installed / version / login) every N seconds.
+      local-interval-seconds: 3
+      # Latest published version and the model list.
+      latest-interval-seconds: 3600
+      # Inference probe of every listed CLI model.
+      infer-interval-seconds: 3600
+      # Credential pool checks.
+      credential-interval-seconds: 600
   registration:
     # Whether the sign-in page lets anyone register an organization. Turn it off once the organizations you want exist.
     enabled: ${SUPERAGENT_REGISTRATION_ENABLED:true}
@@ -72,11 +104,19 @@ superagent:
       max-users: ${SUPERAGENT_QUOTA_MAX_USERS:0}
       max-running-tasks: ${SUPERAGENT_QUOTA_MAX_RUNNING_TASKS:0}
       monthly-tokens: ${SUPERAGENT_QUOTA_MONTHLY_TOKENS:0}
-  # Model gateway (#34): company setting gateway.managed-clis overrides this when saved.
-  # Default empty so upgrades do not force API Keys on companies that use CLI login.
-  # Eligible keys (admin may enable): deepseek,claude,kimi. See docs/prd/model-gateway-integration-acceptance.md.
+  # Deploy-wide defaults for company system settings; a value the company saved always wins.
+  quota:
+    # Each person's monthly limit (USD) until an admin sets another; 0 = no limit.
+    default-user-monthly-usd: ${SUPERAGENT_QUOTA_DEFAULT_USER_MONTHLY_USD:500}
+  usage:
+    # How usage amounts are shown until an admin picks another: USD or CNY, and CNY per USD.
+    default-display-currency: ${SUPERAGENT_USAGE_DEFAULT_DISPLAY_CURRENCY:USD}
+    default-cny-rate: ${SUPERAGENT_USAGE_DEFAULT_CNY_RATE:7.2}
+  # Model gateway (#34): every Worker model call runs through the Worker's gateway.
   gateway:
-    managed-clis: ${SUPERAGENT_GATEWAY_MANAGED_CLIS:}
+    # Limits a company gets until it saves its own gateway.limits:
+    # userRequestsPerMinute,userConcurrency,companyRequestsPerMinute,companyConcurrency; blank = 120,4,1200,64.
+    default-limits: ${SUPERAGENT_GATEWAY_DEFAULT_LIMITS:}
     # The calls themselves go through each Worker's own gateway (its timeouts are the Worker's: SUPERAGENT_GATEWAY_*).
     token-sweep:
       enabled: ${SUPERAGENT_GATEWAY_TOKEN_SWEEP_ENABLED:true}
@@ -90,33 +130,110 @@ superagent:
       url: ${SUPERAGENT_STORAGE_PG_URL:jdbc:postgresql://127.0.0.1:5432/superagent}
       username: ${SUPERAGENT_STORAGE_PG_USERNAME:superagent}
       password: ${SUPERAGENT_STORAGE_PG_PASSWORD:}
+    clickhouse:
+      url: jdbc:ch://127.0.0.1:8123/superagent?compress=0
+      username: default
+      password: ""
+  # AES master key for encrypted secrets (API keys, connector tokens, MFA secrets). Back it up; every node of a
+  # deployment must use the same key. Unset: key-file is read, and generated on first start.
+  secret:
+    key: ${SUPERAGENT_SECRET_KEY:}
+    key-file: ./data/secret.key
+    # The old key while rotating: decrypts rows written before the rotation.
+    previous-key: ${SUPERAGENT_SECRET_PREVIOUS_KEY:}
   agent:
     workspace-dir: ./data/workspaces
+    # Tools a chat agent may use (tasks use superagent.task.allowed-tools).
+    allowed-tools: Read,Glob,Grep,LS,Bash
+    skip-permissions: false
+    # Fallback default model when no system setting agent.default-model is saved (only used without a model router).
+    default-model: ""
+    # Consecutive failed turns on one session before a fresh session is started.
+    session-failure-limit: 10
     # How long one agent turn may run before it is stopped. A coding task's development step can take a long time;
     # a stuck turn is still stopped, just later. One value for every CLI.
+    # Each CLI also keeps warm processes (warm / keep / acp / kept): idle ones close after idle-minutes, at most max stay.
     claude:
+      command: claude
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      warm:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     codebuddy:
+      command: codebuddy
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      keep:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     codex:
+      command: codex
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     deepseek:
+      command: dsh
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     gemini:
+      command: gemini
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      keep:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     grok:
+      command: grok
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      keep:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     kimi:
+      command: kimi
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      acp:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     minimax:
+      command: mcode
+      timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      keep:
+        enabled: true
+        idle-minutes: 10
+        max: 20
+    opencode:
+      command: opencode
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
     qoder:
+      command: qoderclicn
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      kept:
+        enabled: true
+        idle-minutes: 10
+        max: 20
     qwen:
+      command: qwen
       timeout-seconds: ${SUPERAGENT_AGENT_TIMEOUT_SECONDS:3600}
+      keep:
+        enabled: true
+        idle-minutes: 10
+        max: 20
+  chat:
+    # Reasoning effort conversations use unless the model choice says otherwise.
+    effort: low
+    # Server-sent events timeout of a chat reply.
+    sse-timeout-ms: 600000
+  mcp:
+    enabled-in-chat: true
+    # Compact tool descriptions in chat turns.
+    compact-chat: true
+    # Address CLI processes use to reach the platform's MCP (default http://127.0.0.1:<server.port>).
+    self-url: ""
   runtime:
     # The CLIs' own state (sessions, per-company config, temp files with keys), outside every workspace.
     cli-home-dir: ${SUPERAGENT_CLI_HOME_DIR:./data/cli-home}
+    # The private Node runtime.
+    node-dir: ./data/runtime/node
   worker:
     # The Worker this machine runs on (single-machine installs): a child process started with the server, a shared
     # Worker connecting over 127.0.0.1 with a credential made on each start. Off when every run goes to other machines.
@@ -126,7 +243,8 @@ superagent:
     # Its data: CLI logins and config (cli-home), the workspaces. The server's own, so logins carry over.
     data-dir: ${SUPERAGENT_WORKER_DATA_DIR:./data}
     # How its runs are kept apart: auto = bubblewrap when it works there (Linux), bwrap = required, docker = a
-    # container per run (Docker required; its image is built there from scratch, nothing pulled), off = never.
+    # container per run (Docker required; its image is built there from scratch, nothing pulled), gvisor / microvm =
+    # the docker runtime of that name, k8s = one pod per run, wsl = WSL2 on Windows, off = never.
     # A company Worker's runs go out through its egress proxy. It lets them anywhere until SUPERAGENT_EGRESS_ALLOW (in
     # the Worker's environment) lists hosts, "git.acme.com,*.acme.com": then only those, the model vendors, package
     # registries, GitHub and this server. Under docker that is enforced (a container has no network of its own);
@@ -135,17 +253,142 @@ superagent:
     # The lowest Worker program version that may register (e.g. 0.2.0); one below it is refused and the Workers page
     # says to upgrade it. Unset: any version.
     min-version: ${SUPERAGENT_WORKER_MIN_VERSION:}
+    # Directories this machine's own Worker may run code from (comma-separated); empty leaves them unconfined.
+    local:
+      roots: ""
+    # Platform-wide expected isolation level until the operator saves isolation.default-level on the Workers page.
+    # One of none / bwrap / docker / gvisor / microvm / k8s / wsl; blank = no platform default.
+    isolation:
+      default-level: ${SUPERAGENT_WORKER_ISOLATION_DEFAULT_LEVEL:}
   attachments:
     dir: ./data/attachments
   files:
     dir: ./data/files
+    # Largest single file (MB) Files accepts; the same limit caps message attachments (HTTP multipart).
+    max-mb: ${SUPERAGENT_FILES_MAX_MB:200}
+    # Tag new files automatically.
+    auto-tag: true
+  avatars:
+    dir: ./data/avatars
+  branding:
+    dir: ./data/branding
+  skill:
+    dir: ./data/skills
   task:
     allowed-tools: ${SUPERAGENT_TASK_ALLOWED_TOOLS:Read,Glob,Grep,LS,Edit,Write,Bash}
     skip-permissions: ${SUPERAGENT_TASK_SKIP_PERMISSIONS:false}
     max-parallel: ${SUPERAGENT_TASK_MAX_PARALLEL:50}
-    # On shutdown: how long running task turns (and local merges) get to finish before they're cut short and resumed
-    # after the next start. The stop script's STOP_TIMEOUT must stay above it.
-    shutdown:
-      timeout: ${SUPERAGENT_TASK_SHUTDOWN_TIMEOUT:120s}
+    workspace-dir: ./data/tasks
+    # Owner of a task created without one.
+    default-owner: local
+    scheduler:
+      sweep-seconds: 30
+    # Detects stuck runs.
+    watchdog:
+      enabled: true
+      interval-seconds: 30
+      stall-seconds: 120
+  automation:
+    scheduler:
+      enabled: true
+      interval-seconds: 30
+  # Autonomous advancement: answers, confirmations, escalation, requirement-to-task planning.
+  advancement:
+    enabled: true
+    tick-seconds: 20
+    per-tick: 5
+    max-per-day: 50
+    max-steps-per-task: 6
+  # The personal SuperAgent background loop.
+  superagent:
+    enabled: true
+    tick-seconds: 3
+    max-wait-seconds: 60
+    quiet-seconds: 10
+    team-limit: 6
+    timezone: Asia/Shanghai
+  # Agent memory consolidation and injection.
+  memory:
+    enabled: true
+    interval-minutes: 5
+    idle-minutes: 30
+    min-messages: 10
+    settle-minutes: 2
+    agents-per-tick: 3
+    carry-chars: 20000
+    auto-inject: false
+    auto-inject-chars: 1500
+    auto-inject-facts: 10
+    unused-retention-days: 180
+    inactive-retention-days: 90
+    timezone: Asia/Shanghai
+  agent-log:
+    retention-days: 30
+    max-per-agent: 5000
+  notice:
+    timezone: Asia/Shanghai
+    human-task-interval-seconds: 30
+  # Notification delivery engine (per deployment; every company still uses its own channels).
+  notify:
+    enabled: true
+    poll-ms: 5000
+    max-attempts: 6
+    retention-days: 180
+    detector-ms: 60000
+  # Telemetry recording about this process: queue, sampling. Per-company alerting lives in system settings.
+  observability:
+    enabled: true
+    queue-size: 10000
+    batch-size: 500
+    # Retention (days) a company gets until it saves its own in the observability settings.
+    retention-detail-days: ${SUPERAGENT_OBSERVABILITY_RETENTION_DETAIL_DAYS:30}
+    retention-rollup-days: ${SUPERAGENT_OBSERVABILITY_RETENTION_ROLLUP_DAYS:396}
+    # Tool / MCP / HTTP spans are sampled; tasks, models, errors and slow spans are always kept.
+    tool-sample-rate: 0.1
+    sample-pressure: 0.8
+    slow-ms: 3000
+  apikey:
+    # Periodic health check of the shared API keys (the available-model list is recorded in the database and
+    # refreshed when a key changes, not at startup).
+    checker:
+      enabled: true
+      interval-seconds: 600
+  cost:
+    # Public model price directory.
+    catalog-url: https://models.dev/api.json
+    catalog-check-seconds: 600
+  inbox:
+    # Deploy defaults for retention (days); a company's own inbox.*-retention-days setting overrides each.
+    # Received messages.
+    retention-days: 30
+    # Event clusters (0 = keep forever).
+    cluster-retention-days: ${SUPERAGENT_INBOX_CLUSTER_RETENTION_DAYS:180}
+    # Notification attempts (0 = keep forever).
+    notification-retention-days: ${SUPERAGENT_INBOX_NOTIFICATION_RETENTION_DAYS:90}
+  channel:
+    outbox:
+      # At most this many outbound channel messages per minute.
+      per-minute: 20
+      retention-days: 30
+  # External service addresses: only change behind a proxy or for a private gateway.
+  dingtalk:
+    api-url: https://api.dingtalk.com
+    oapi-url: https://oapi.dingtalk.com
+  wecom:
+    base-url: https://qyapi.weixin.qq.com
+  wechat-mp:
+    base-url: https://api.weixin.qq.com
+  oauth:
+    feishu:
+      base-url: https://open.feishu.cn
+    lark:
+      base-url: https://open.larksuite.com
+    gitee:
+      base-url: https://gitee.com
+    notion:
+      base-url: https://api.notion.com
+    atlassian:
+      api-url: https://api.atlassian.com
+      auth-url: https://auth.atlassian.com
   app:
     base-url: ${SUPERAGENT_BASE_URL:}

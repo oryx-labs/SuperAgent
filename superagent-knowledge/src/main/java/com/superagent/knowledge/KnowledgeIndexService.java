@@ -4,6 +4,8 @@ import com.superagent.core.knowledge.KnowledgeBase;
 import com.superagent.core.knowledge.KnowledgeChunk;
 import com.superagent.core.knowledge.KnowledgeChunkStore;
 import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.knowledge.KnowledgeSourceState;
+import com.superagent.core.knowledge.KnowledgeSourceStore;
 import com.superagent.core.usage.UsageContext;
 import com.superagent.core.usage.UsageRecorder;
 import org.slf4j.Logger;
@@ -12,7 +14,11 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Turns a source's text into chunks in the built-in base. One source is replaced whole, never half old and half new. */
@@ -30,10 +36,16 @@ public class KnowledgeIndexService implements KnowledgeIndex {
     /** Resolved on use: the usage recorder reaches back to the project service, which indexes through here. */
     private final org.springframework.beans.factory.ObjectProvider<UsageRecorder> usage;
     private KnowledgeSearchSettings settings; // optional: vectors off skips the embedding at indexing too
+    private KnowledgeSourceStore sources; // optional: no store means states aren't kept
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setSearchSettings(KnowledgeSearchSettings settings) {
         this.settings = settings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSources(KnowledgeSourceStore sources) {
+        this.sources = sources;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -61,13 +73,41 @@ public class KnowledgeIndexService implements KnowledgeIndex {
     @Override
     public void changed(String sourceType, String sourceId, String title, String text, String owner, String agentId,
                         String projectId, Instant sourceUpdatedAt) {
+        changed(sourceType, sourceId, title, text, owner, agentId, projectId, sourceUpdatedAt, true);
+    }
+
+    @Override
+    public void changed(String sourceType, String sourceId, String title, String text, String owner, String agentId,
+                        String projectId, Instant sourceUpdatedAt, boolean fromContent) {
         List<KnowledgeChunk> chunksOfSource = chunk(sourceType, sourceId, title, text, owner, agentId, projectId,
                 sourceUpdatedAt);
-        if (unchanged(sourceType, sourceId, chunksOfSource)) {
+        apply(sourceType, sourceId, chunksOfSource, fromContent);
+    }
+
+    private void apply(String sourceType, String sourceId, List<KnowledgeChunk> next, boolean fromContent) {
+        if (next.isEmpty()) {
+            chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, next);
+            record(sourceType, sourceId, KnowledgeSourceState.Status.FAILED, "没有可索引的文本", 0);
             return;
         }
-        chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, chunksOfSource);
-        embed(chunksOfSource);
+        if (!unchanged(sourceType, sourceId, next)) {
+            chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, next);
+            embed(next);
+        }
+        record(sourceType, sourceId, fromContent ? KnowledgeSourceState.Status.INDEXED
+                : KnowledgeSourceState.Status.NAME_ONLY, null, next.size());
+    }
+
+    private void record(String sourceType, String sourceId, KnowledgeSourceState.Status status, String error,
+                        int count) {
+        if (sources == null) {
+            return;
+        }
+        try {
+            sources.save(new KnowledgeSourceState(sourceType, sourceId, status, error, count, Instant.now()));
+        } catch (RuntimeException e) {
+            log.warn("knowledge source state of {}:{} not kept: {}", sourceType, sourceId, e.getMessage());
+        }
     }
 
     @Override
@@ -82,16 +122,61 @@ public class KnowledgeIndexService implements KnowledgeIndex {
                         piece.locator(), c.text(), owner, agentId, projectId, sourceUpdatedAt));
             }
         }
-        if (unchanged(sourceType, sourceId, out)) {
+        if (out.isEmpty()) {
+            chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, out);
+            if (sources != null) {
+                sources.remove(sourceType, sourceId);
+            }
             return;
         }
-        chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, out);
-        embed(out);
+        if (!unchanged(sourceType, sourceId, out)) {
+            chunks.replaceSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId, out);
+            embed(out);
+        }
+        record(sourceType, sourceId, KnowledgeSourceState.Status.INDEXED, null, out.size());
     }
 
     @Override
     public void removed(String sourceType, String sourceId) {
         chunks.deleteSource(KnowledgeBase.BUILTIN_ID, sourceType, sourceId);
+        if (sources != null) {
+            try {
+                sources.remove(sourceType, sourceId);
+            } catch (RuntimeException e) {
+                log.warn("knowledge source state of {}:{} not removed: {}", sourceType, sourceId, e.getMessage());
+            }
+        }
+    }
+
+    @Override
+    public void failed(String sourceType, String sourceId, String error) {
+        if (sources == null) {
+            return;
+        }
+        int count = 0;
+        try {
+            count = sources.find(sourceType, sourceId).map(KnowledgeSourceState::chunks).orElse(0);
+            sources.save(new KnowledgeSourceState(sourceType, sourceId, KnowledgeSourceState.Status.FAILED, error,
+                    count, Instant.now()));
+        } catch (RuntimeException e) {
+            log.warn("knowledge source state of {}:{} not kept: {}", sourceType, sourceId, e.getMessage());
+        }
+    }
+
+    @Override
+    public Optional<KnowledgeSourceState> state(String sourceType, String sourceId) {
+        return sources == null ? Optional.empty() : sources.find(sourceType, sourceId);
+    }
+
+    @Override
+    public Map<String, KnowledgeSourceState> states(String sourceType, Collection<String> sourceIds) {
+        return sources == null ? Map.of() : sources.find(sourceType, sourceIds);
+    }
+
+    @Override
+    public Set<String> indexedSources(String sourceType) {
+        List<String> ids = chunks.sources(sourceType);
+        return ids.isEmpty() ? Set.of() : Set.copyOf(ids);
     }
 
     /** The same text, titles and places as stored: re-indexing buys nothing and pays the embedding again. */
@@ -130,8 +215,9 @@ public class KnowledgeIndexService implements KnowledgeIndex {
                         embeddings.embedAll(batch.stream().map(KnowledgeChunk::text).toList());
                 List<KnowledgeChunkStore.ChunkVector> out = new ArrayList<>(batch.size());
                 for (int i = 0; i < batch.size(); i++) {
-                    out.add(new KnowledgeChunkStore.ChunkVector(batch.get(i).id(), config.model(), config.dim(),
-                            embedded.vectors().get(i)));
+                    float[] vector = embedded.vectors().get(i);
+                    out.add(new KnowledgeChunkStore.ChunkVector(batch.get(i).id(), config.model(), vector.length,
+                            vector));
                 }
                 chunks.saveVectors(out);
                 recordUsage(config, embedded.tokens());

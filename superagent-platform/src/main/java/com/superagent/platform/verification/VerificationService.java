@@ -43,6 +43,13 @@ public class VerificationService {
     private final SecureRandom random = new SecureRandom();
     private ScheduledExecutorService cleaner;
 
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Autowired
     public VerificationService(VerificationStore store, ObjectProvider<LoginPolicy> policy) {
         this(store, policy, Clock.systemUTC());
@@ -113,7 +120,8 @@ public class VerificationService {
             t.setDaemon(true);
             return t;
         });
-        cleaner.scheduleWithFixedDelay(this::purgeExpired, 1, 60, TimeUnit.MINUTES);
+        cleaner.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:verification-purge", Duration.ofMinutes(150),
+                this::purgeExpired), 1, 60, TimeUnit.MINUTES);
     }
 
     @PreDestroy

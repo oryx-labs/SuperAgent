@@ -36,9 +36,15 @@ public final class WorkerSession implements Channel.Receiver {
     /** Where each running run works: kept from the sweeper, and ended with its employee's {@code user.drop}. */
     private final Map<String, java.nio.file.Path> workdirs = new ConcurrentHashMap<>();
     private volatile java.nio.file.Path workspaces; // this Worker's workspaces; null: user.drop removes none
+    private volatile WorkspaceCap workspaceCap; // null: no disk cap on a run's workspace
 
     public void workspaces(java.nio.file.Path root) {
         this.workspaces = root.toAbsolutePath().normalize();
+    }
+
+    /** Refuses a new run when its owner's workspaces are over the disk soft cap. */
+    public void workspaceCap(WorkspaceCap cap) {
+        this.workspaceCap = cap;
     }
 
     /** Whether a run works in {@code dir} or under it now. */
@@ -261,13 +267,17 @@ public final class WorkerSession implements Channel.Receiver {
         String filesAt = null;
         if (usesFilesMcp(spec)) {
             FilesMcp mcp = filesMcp;
-            filesAt = mcp != null && spec.workdir() != null ? mcp.open(s.run(), spec.workdir()) : NO_FILES_MCP;
+            filesAt = mcp != null && spec.workdir() != null ? mcp.open(s.run(), spec.workdir(), http) : NO_FILES_MCP;
             spec = withFilesMcp(spec, filesAt);
         }
         String opened = NO_FILES_MCP.equals(filesAt) ? null : filesAt;
         spec = fill(spec, com.superagent.core.process.Placeholders.MODEL_GATEWAY, gatewayAt);
         try {
             long prepared = System.nanoTime();
+            WorkspaceCap cap = workspaceCap;
+            if (cap != null) {
+                cap.check(workspaces, spec.workdir());
+            }
             var process = launcher.launch(spec);
             slowStart(s.run(), spec, received, prepared, System.nanoTime());
             RunningProcess p = new RunningProcess(s.run(), process, msg -> {
@@ -374,7 +384,8 @@ public final class WorkerSession implements Channel.Receiver {
                 .getBytes(StandardCharsets.UTF_8))).toList();
         return new LaunchSpec(s.argv().stream().map(a -> a.replace(p, address)).toList(), s.workdir(), env, s.keepEnv(),
                 s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(), s.writable(), s.stdout(), s.stdoutFile(), s.stderr(),
-                s.tracked(), s.timeout(), s.company(), files, s.worker(), s.collect(), s.key());
+                s.tracked(), s.timeout(), s.company(), files, s.worker(), s.collect(), s.key(), s.companyKey(),
+                s.isolation());
     }
 
     private static int indexOf(byte[] in, byte[] what) {
@@ -405,6 +416,9 @@ public final class WorkerSession implements Channel.Receiver {
         }
         for (Message.Collect c : p.collect() == null ? List.<Message.Collect>of() : p.collect()) {
             spec = spec.collect(new com.superagent.core.process.Collect(c.env(), c.home(), c.glob(), c.match(), c.tail()));
+        }
+        if (p.isolation() != null && !p.isolation().isBlank()) {
+            spec = spec.isolation(p.isolation());
         }
         return p.confined() ? spec.confined(p.writable()) : spec;
     }

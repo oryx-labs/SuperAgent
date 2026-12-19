@@ -36,6 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -95,6 +96,32 @@ public class ProjectService implements ProjectAccess {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKnowledgeIndex(KnowledgeIndex knowledgeIndex) {
         this.knowledgeIndex = knowledgeIndex;
+    }
+
+    // Overview, cost and budget: absent in tests and where the stores aren't wired.
+    private com.superagent.core.task.TaskStore taskStore;
+    private com.superagent.core.requirement.RequirementStore requirementStore;
+    private com.superagent.core.usage.UsageStore usageStore;
+    private com.superagent.core.settings.SystemSettingStore settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTaskStore(com.superagent.core.task.TaskStore taskStore) {
+        this.taskStore = taskStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRequirementStore(com.superagent.core.requirement.RequirementStore requirementStore) {
+        this.requirementStore = requirementStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUsageStore(com.superagent.core.usage.UsageStore usageStore) {
+        this.usageStore = usageStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(com.superagent.core.settings.SystemSettingStore settings) {
+        this.settings = settings;
     }
 
     private com.superagent.core.project.ProjectDepartmentStore visibility;
@@ -666,6 +693,14 @@ public class ProjectService implements ProjectAccess {
     }
 
     @Override
+    public boolean visible(String projectId, String user) {
+        if (projectId == null || user == null) {
+            return false;
+        }
+        return store.projectsOf(user).contains(projectId) || inItsDepartments(projectId, visibleDepartments(user));
+    }
+
+    @Override
     public boolean owns(String projectId, String user) {
         return projectId != null && user != null && store.find(projectId).map(p -> user.equals(p.owner())).orElse(false);
     }
@@ -745,6 +780,136 @@ public class ProjectService implements ProjectAccess {
         return new ArrayList<>(out);
     }
 
+    // --- overview, cost and budget ---
+
+    /** The project at a glance: work counts, this month's spend against its budget, where the money went. */
+    public com.superagent.api.project.ProjectOverviewDto overview(String id, String user) {
+        requireVisible(id, user);
+        java.util.Set<String> taskIds = new java.util.LinkedHashSet<>(items.items(ProjectItemKind.TASK, id));
+        java.util.List<com.superagent.core.task.Task> tasks = new ArrayList<>();
+        if (taskStore != null) {
+            for (String taskId : taskIds) {
+                taskStore.findTask(taskId).ifPresent(tasks::add);
+            }
+        }
+        int running = 0, done = 0, failed = 0;
+        Map<String, com.superagent.core.task.Task> taskById = new HashMap<>();
+        for (com.superagent.core.task.Task t : tasks) {
+            taskById.put(t.id(), t);
+            if (t.status() == com.superagent.core.task.TaskStatus.DONE) {
+                done++;
+            } else if (t.status() == com.superagent.core.task.TaskStatus.ERROR) {
+                failed++;
+            } else if (t.status() == com.superagent.core.task.TaskStatus.RUNNING
+                    || t.status() == com.superagent.core.task.TaskStatus.PENDING) {
+                running++;
+            }
+        }
+        int reqTodo = 0, reqDoing = 0, reqDone = 0;
+        if (requirementStore != null) {
+            for (com.superagent.core.requirement.Requirement r
+                    : requirementStore.list(com.superagent.core.requirement.RequirementSource.scopeOf(id))) {
+                switch (r.status()) {
+                    case TODO -> reqTodo++;
+                    case DOING -> reqDoing++;
+                    case DONE -> reqDone++;
+                    default -> { }
+                }
+            }
+        }
+        Instant now = Instant.now();
+        Instant monthStart = now.atZone(java.time.ZoneOffset.UTC).toLocalDate().withDayOfMonth(1)
+                .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        BigDecimal monthSpend = BigDecimal.ZERO;
+        Map<String, BigDecimal> byDay = new java.util.TreeMap<>();
+        Map<String, BigDecimal> byAgent = new java.util.LinkedHashMap<>();
+        Map<String, BigDecimal> byTask = new java.util.LinkedHashMap<>();
+        if (usageStore != null) {
+            for (com.superagent.core.usage.UsageRecord u : usageStore.between(null, monthStart, now)) {
+                if (!id.equals(u.projectId()) || u.costUsd() == null || u.localAccount()) {
+                    continue;
+                }
+                BigDecimal cost = BigDecimal.valueOf(u.costUsd());
+                monthSpend = monthSpend.add(cost);
+                String day = u.at().atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+                byDay.merge(day, cost, BigDecimal::add);
+                if (u.agentId() != null) {
+                    byAgent.merge(u.agentId(), cost, BigDecimal::add);
+                }
+                if (u.taskId() != null) {
+                    byTask.merge(u.taskId(), cost, BigDecimal::add);
+                }
+            }
+        }
+        List<com.superagent.api.project.ProjectOverviewDto.SpendDay> days = byDay.entrySet().stream()
+                .map(e -> new com.superagent.api.project.ProjectOverviewDto.SpendDay(e.getKey(), e.getValue())).toList();
+        List<com.superagent.api.project.ProjectOverviewDto.SpendAgent> agentRows = byAgent.entrySet().stream()
+                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
+                .map(e -> new com.superagent.api.project.ProjectOverviewDto.SpendAgent(e.getKey(),
+                        agents.find(e.getKey()).map(Agent::name).orElse(e.getKey()), e.getValue()))
+                .toList();
+        List<com.superagent.api.project.ProjectOverviewDto.SpendTask> taskRows = byTask.entrySet().stream()
+                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
+                .map(e -> new com.superagent.api.project.ProjectOverviewDto.SpendTask(e.getKey(),
+                        taskById.getOrDefault(e.getKey(), null) == null ? e.getKey()
+                                : taskById.get(e.getKey()).title(), e.getValue()))
+                .toList();
+        return new com.superagent.api.project.ProjectOverviewDto(id, monthStart, tasks.size(), running, done, failed,
+                reqTodo, reqDoing, reqDone, monthSpend, budget(id), days, agentRows, taskRows);
+    }
+
+    /** The project's monthly budget (USD), or null when none is set. Anyone who can read the project sees it. */
+    public BigDecimal budget(String projectId) {
+        if (settings == null) {
+            return null;
+        }
+        String v = settings.all().get(budgetKey(projectId));
+        if (v == null || v.isBlank()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(v);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Only the owner sets the monthly budget; null takes it away. */
+    public BigDecimal setBudget(String id, String user, BigDecimal amount) {
+        requireOwner(id, user);
+        if (amount != null && amount.signum() < 0) {
+            throw new IllegalArgumentException("预算不能是负数");
+        }
+        if (settings == null) {
+            throw new IllegalStateException("项目预算不可用");
+        }
+        settings.put(budgetKey(id), amount == null ? null : amount.stripTrailingZeros().toPlainString());
+        return amount;
+    }
+
+    @Override
+    public String budgetRefusal(String projectId) {
+        BigDecimal cap = projectId == null ? null : budget(projectId);
+        if (cap == null || usageStore == null) {
+            return null;
+        }
+        Instant now = Instant.now();
+        Instant monthStart = now.atZone(java.time.ZoneOffset.UTC).toLocalDate().withDayOfMonth(1)
+                .atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        BigDecimal spent = BigDecimal.ZERO;
+        for (com.superagent.core.usage.UsageRecord u : usageStore.between(null, monthStart, now)) {
+            if (projectId.equals(u.projectId()) && u.costUsd() != null && !u.localAccount()) {
+                spent = spent.add(BigDecimal.valueOf(u.costUsd()));
+            }
+        }
+        return spent.compareTo(cap) < 0 ? null
+                : "项目本月预算已用完，暂停新建任务；在跑的任务会跑完，请在项目设置里调整预算。";
+    }
+
+    private static String budgetKey(String projectId) {
+        return "project.budget." + projectId;
+    }
+
     // --- helpers ---
 
     private Project require(String id) {
@@ -754,7 +919,7 @@ public class ProjectService implements ProjectAccess {
     /** Reading: a member, or someone in one of the project's departments. Changing anything still needs membership. */
     private Project requireVisible(String id, String user) {
         Project p = require(id);
-        if (user == null || (!store.projectsOf(user).contains(id) && !inItsDepartments(id, visibleDepartments(user)))) {
+        if (!visible(id, user)) {
             throw new ProjectNotFoundException(id); // someone else's project reads as "not found"
         }
         return p;

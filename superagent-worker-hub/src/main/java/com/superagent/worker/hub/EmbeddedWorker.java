@@ -155,7 +155,7 @@ public class EmbeddedWorker implements SmartLifecycle {
         }
         cmd.addAll(List.of(binary,
                 "--server", "http://127.0.0.1:" + port,
-                "--name", "内置 Worker",
+                "--name", WorkerService.embeddedName(),
                 "--data-dir", dataDir.toString(),
                 "--sandbox", sandbox,
                 "--cli-login-all-companies", String.valueOf(cliLoginAllCompanies),
@@ -202,6 +202,6 @@ public class EmbeddedWorker implements SmartLifecycle {
     /** After the task turns (TaskShutdown) have finished, which run on it. */
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE - 2;
+        return Integer.MAX_VALUE - 3;
     }
 }

@@ -1,16 +1,26 @@
 package com.superagent.runtime.sandbox;
 
+import com.superagent.core.worker.IsolationLevel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * The sandbox this Worker runs everything in, chosen with its {@code --sandbox}: {@code auto} (bubblewrap when it
- * works here, else none, with a warning), {@code bwrap} or {@code docker} (required: the Worker won't start without
- * it), {@code off}. Docker is never picked by itself: a container per run, each with its own limits, is a choice.
+ * The sandbox drivers this Worker has, chosen with its {@code --sandbox}: {@code auto} (probes bubblewrap and Docker
+ * and keeps every driver that works here; the default stays bubblewrap when it works, else none, with a warning),
+ * {@code bwrap}, {@code docker}, {@code gvisor} or {@code microvm} (required: the Worker won't start without it),
+ * {@code k8s} (one pod per run; the cluster's RuntimeClass picks gVisor, Kata or Docker's shared kernel), {@code wsl}
+ * (Windows: bubblewrap inside a WSL2 distro, reported as {@code bwrap}), {@code off}.
+ * Docker is never picked as the default by itself: a container per run is a choice — the operator asks for it with
+ * the expected isolation level.
+ *
+ * <p>The control plane sends the level each run is expected to have; {@link #forLevel} gives its driver, and a Worker
+ * that can't run that level refuses the run rather than falling back to a weaker one.
  */
 public final class RunSandbox {
 
@@ -23,6 +33,8 @@ public final class RunSandbox {
     };
 
     private static volatile Sandbox current = OFF;
+    /** Every level this Worker can run, and its driver. */
+    private static volatile Map<String, Sandbox> drivers = Map.of(IsolationLevel.NONE, OFF);
 
     private RunSandbox() {
     }
@@ -32,29 +44,110 @@ public final class RunSandbox {
         return current;
     }
 
-    /** Chooses the sandbox for {@code mode}; under Docker, this Worker's containers are named by {@code dataDir}. */
+    /** The levels this Worker can actually run, weakest first. */
+    public static List<String> supported() {
+        Map<String, Sandbox> d = drivers;
+        return IsolationLevel.ALL.stream().filter(d::containsKey).toList();
+    }
+
+    /** The driver for {@code level}; null when this Worker cannot run that level. */
+    public static Sandbox forLevel(String level) {
+        String v = IsolationLevel.of(level);
+        return v == null ? null : drivers.get(v);
+    }
+
+    /** Every driver this Worker has (to give each the egress proxy and loopback ports). */
+    public static List<Sandbox> all() {
+        return List.copyOf(drivers.values());
+    }
+
+    /** Which levels were probed as usable on this machine (what it reports as its checks). */
+    public static Map<String, Boolean> probes() {
+        Map<String, Sandbox> d = drivers;
+        Map<String, Boolean> out = new LinkedHashMap<>();
+        for (String level : IsolationLevel.ALL) {
+            if (!IsolationLevel.NONE.equals(level)) {
+                out.put(level, d.containsKey(level));
+            }
+        }
+        return out;
+    }
+
+    /** Chooses the drivers for {@code mode}; under Docker, this Worker's containers are named by {@code dataDir}. */
     public static Sandbox start(String mode, Path dataDir) {
         String m = mode == null ? "auto" : mode.strip().toLowerCase(Locale.ROOT);
-        Sandbox chosen = switch (m) {
-            case "off", "none", "false" -> OFF;
+        Map<String, Sandbox> found = new LinkedHashMap<>();
+        Sandbox chosen;
+        switch (m) {
+            case "off", "none", "false" -> {
+                found.put(IsolationLevel.NONE, OFF);
+                chosen = OFF;
+            }
             case "bwrap" -> {
                 if (!BwrapSandbox.works("bwrap")) {
                     throw new IllegalStateException("--sandbox bwrap, but bubblewrap can't run here: install it, "
                             + "or allow unprivileged user namespaces");
                 }
-                yield new BwrapSandbox("bwrap");
+                chosen = new BwrapSandbox("bwrap");
+                found.put(IsolationLevel.BWRAP, chosen);
             }
-            case "docker" -> DockerSandbox.start(dataDir);
-            default -> BwrapSandbox.works("bwrap") ? new BwrapSandbox("bwrap") : OFF;
-        };
-        if (chosen.active()) {
-            log.info("Agent runs are sandboxed with {}: each sees only its workspace and its company's CLI state",
-                    chosen.isolation());
-        } else if (!"off".equals(m) && !"none".equals(m) && !"false".equals(m)) {
-            log.warn("Agent runs are NOT sandboxed (bubblewrap isn't available on this machine): an agent can read any "
-                    + "file this Worker's user can. Install bubblewrap, or start with --sandbox docker.");
+            case "docker" -> {
+                chosen = DockerSandbox.start(dataDir);
+                found.put(IsolationLevel.DOCKER, chosen);
+            }
+            case "gvisor" -> {
+                chosen = DockerSandbox.start(dataDir, "gvisor");
+                found.put(IsolationLevel.GVISOR, chosen);
+            }
+            case "microvm" -> {
+                chosen = DockerSandbox.start(dataDir, "microvm");
+                found.put(IsolationLevel.MICROVM, chosen);
+            }
+            case "k8s", "kubernetes" -> {
+                chosen = K8sSandbox.start(dataDir);
+                found.put(chosen.isolation(), chosen);
+            }
+            case "wsl", "wsl2" -> {
+                chosen = WslSandbox.start(dataDir);
+                found.put(IsolationLevel.BWRAP, chosen);
+            }
+            default -> {
+                // auto: keep every driver that works here; the default stays bubblewrap when it works, else none.
+                if (BwrapSandbox.works("bwrap")) {
+                    Sandbox box = new BwrapSandbox("bwrap");
+                    found.put(IsolationLevel.BWRAP, box);
+                    chosen = box;
+                } else {
+                    chosen = OFF;
+                }
+                try {
+                    found.put(IsolationLevel.DOCKER, DockerSandbox.start(dataDir));
+                    try {
+                        found.put(IsolationLevel.GVISOR, DockerSandbox.start(dataDir, "gvisor"));
+                    } catch (RuntimeException e) {
+                        log.debug("gVisor sandbox isn't usable here: {}", e.getMessage());
+                    }
+                    try {
+                        found.put(IsolationLevel.MICROVM, DockerSandbox.start(dataDir, "microvm"));
+                    } catch (RuntimeException e) {
+                        log.debug("microVM sandbox isn't usable here: {}", e.getMessage());
+                    }
+                } catch (RuntimeException e) {
+                    log.debug("Docker sandbox isn't usable here: {}", e.getMessage());
+                }
+                found.put(IsolationLevel.NONE, OFF);
+                if (!chosen.active()) {
+                    log.warn("Agent runs are NOT sandboxed (bubblewrap isn't available on this machine): an agent can "
+                            + "read any file this Worker's user can. Install bubblewrap, or start with --sandbox docker.");
+                }
+            }
         }
+        drivers = Map.copyOf(found);
         current = chosen;
+        if (chosen.active()) {
+            log.info("Agent runs are sandboxed with {} by default (can run: {}): each sees only its workspace and its "
+                    + "company's CLI state", chosen.isolation(), String.join(", ", supported()));
+        }
         return chosen;
     }
 }

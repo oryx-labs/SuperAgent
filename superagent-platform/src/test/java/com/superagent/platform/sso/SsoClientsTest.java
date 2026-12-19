@@ -60,6 +60,18 @@ class SsoClientsTest {
     }
 
     @Test
+    void oidcAsksForPkceOnlyWhenGivenAChallenge() {
+        String plain = OidcSsoClient.authorizeEndpoint("https://idp.example/authorize", "id-1",
+                "https://ai.acme.com/cb", "openid email", "st", null);
+        assertThat(plain).contains("response_type=code").contains("state=st")
+                .doesNotContain("code_challenge");
+
+        String pkce = OidcSsoClient.authorizeEndpoint("https://idp.example/authorize", "id-1",
+                "https://ai.acme.com/cb", "openid email", "st", "abc_DEF-1");
+        assertThat(pkce).contains("code_challenge=abc_DEF-1").contains("code_challenge_method=S256");
+    }
+
+    @Test
     void nothingIsOfferedUntilTheAppIsConfigured() {
         IntegrationService integrations = integrations();
         assertThat(new FeishuSsoClient(integrations).ready()).isFalse();

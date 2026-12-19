@@ -10,6 +10,7 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
   }).then(kbJson),
   deleteFile: id => fetch("/api/v1/files/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
+  reindexFile: id => fetch("/api/v1/files/" + encodeURIComponent(id) + "/reindex", { method: "POST" }).then(kbJson),
   setFileTags: (id, tags) => fetch("/api/v1/files/" + encodeURIComponent(id) + "/tags", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tags }),
   }).then(kbJson),
@@ -30,6 +31,8 @@ const flel = {
   meta: document.getElementById("flMeta"),
   download: document.getElementById("flDownload"),
   rename: document.getElementById("flRename"),
+  reindex: document.getElementById("flReindex"),
+  knowledge: document.getElementById("flKnowledge"),
   del: document.getElementById("flDelete"),
   preview: document.getElementById("flPreview"),
   tagBar: document.getElementById("flTagBar"),
@@ -209,6 +212,7 @@ async function openFile(fileOrId) {
   flel.download.href = fileContentUrl(f.id, true);
   flel.download.hidden = link; // a link has no content of its own
   flel.rename.hidden = flel.del.hidden = !f.canManage;
+  renderFileKnowledge(f);
   fwSyncEdit(f);
   renderDrawerTags(f);
   ffFillMove(f);
@@ -243,6 +247,29 @@ function markdownDocument(text) {
   }
   return doc;
 }
+
+const KNOWLEDGE_KEY = { indexed: "fl.knIndexed", name_only: "fl.knNameOnly", failed: "fl.knFailed" };
+
+/** Where the file stands in the built-in knowledge base, and the way to index it again. */
+function renderFileKnowledge(f) {
+  const key = f.knowledgeStatus && KNOWLEDGE_KEY[f.knowledgeStatus];
+  flel.knowledge.hidden = !key;
+  flel.knowledge.textContent = key
+    ? L(key) + (f.knowledgeStatus === "failed" && f.knowledgeError ? "：" + f.knowledgeError : "") : "";
+  flel.reindex.hidden = !f.canManage;
+  flel.reindex.disabled = false;
+}
+
+flel.reindex.addEventListener("click", async () => {
+  if (!flOpen) return;
+  flel.reindex.disabled = true;
+  try {
+    const updated = await api.reindexFile(flOpen.id);
+    flOpen = updated;
+    renderFileKnowledge(updated);
+    showToast(L("fl.reindexed"));
+  } catch (e) { showToast(e.message, true); flel.reindex.disabled = false; }
+});
 
 async function renderFilePreview(f) {
   const box = flel.preview;

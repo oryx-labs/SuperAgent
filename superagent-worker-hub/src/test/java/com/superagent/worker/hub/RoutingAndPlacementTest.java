@@ -226,6 +226,93 @@ class RoutingAndPlacementTest {
         }
     }
 
+    /** Settings per company, like the real store: keyed by the company the caller runs in. */
+    private static IsolationSettings isolationSettings() {
+        Map<String, Map<String, String>> byCompany = new java.util.concurrent.ConcurrentHashMap<>();
+        com.superagent.core.settings.SystemSettingStore values = new com.superagent.core.settings.SystemSettingStore() {
+            @Override public Map<String, String> all() {
+                return byCompany.computeIfAbsent(TenantContext.require(), c -> new java.util.concurrent.ConcurrentHashMap<>());
+            }
+            @Override public void put(String key, String value) {
+                all().put(key, value);
+            }
+        };
+        return new IsolationSettings(values);
+    }
+
+    /** Expected isolation: a machine that can't run it takes no work and says why; no silent downgrade. */
+    @Test
+    void aWorkerThatCantRunTheExpectedIsolationTakesNoWorkAndSaysWhy(@TempDir Path tmp) throws Exception {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            WorkspacePlacement placement = new WorkspacePlacement(store, registry);
+            IsolationSettings isolation = isolationSettings();
+            placement.setIsolation(isolation);
+            Online w = online(registry, tmp.resolve("w"),
+                    Map.of("isolation", "docker", "supported", List.of("bwrap", "docker")), "claude");
+
+            TenantContext.callChecked("acme", () -> {
+                isolation.setPlatformDefault("gvisor");
+                assertThatThrownBy(() -> placement.place("tasks", "t1", "claude")).isInstanceOf(BusyException.class)
+                        .hasMessageContaining("隔离期望级别").hasMessageContaining("gvisor")
+                        .hasMessageContaining("docker");
+                isolation.setPlatformDefault("docker");
+                assertThat(placement.place("tasks", "t2", "claude")).startsWith("worker:" + w.id() + ":");
+                // The Worker's own desired level wins over the platform default.
+                store.setDesiredIsolation(w.id(), "gvisor");
+                assertThatThrownBy(() -> placement.place("tasks", "t3", "claude"))
+                        .isInstanceOf(BusyException.class).hasMessageContaining("gvisor");
+                store.setDesiredIsolation(w.id(), "bwrap");
+                assertThat(placement.place("tasks", "t4", "claude")).startsWith("worker:" + w.id() + ":");
+                return null;
+            });
+        }
+    }
+
+    /** A company's minimum isolation: machines that run weaker levels take none of its work, and the reason says so. */
+    @Test
+    void aCompanysMinimumIsolationLevelFiltersOutWeakerMachines(@TempDir Path tmp) throws Exception {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            WorkspacePlacement placement = new WorkspacePlacement(store, registry);
+            IsolationSettings isolation = isolationSettings();
+            placement.setIsolation(isolation);
+            online(registry, tmp.resolve("w"), Map.of("isolation", "bwrap", "supported", List.of("bwrap")), "claude");
+
+            TenantContext.callChecked("acme", () -> {
+                isolation.setCompanyMin("docker");
+                assertThatThrownBy(() -> placement.place("tasks", "t1", "claude")).isInstanceOf(BusyException.class)
+                        .hasMessageContaining("公司最低隔离级别").hasMessageContaining("docker");
+                isolation.setCompanyMin("bwrap");
+                assertThat(placement.place("tasks", "t2", "claude")).startsWith("worker:");
+                return null;
+            });
+        }
+    }
+
+    /** A run leaves with the expected isolation level on it; a Worker that can't run it is refused, never weakened. */
+    @Test
+    void aRunCarriesTheExpectedIsolationAndAnIncapableWorkerRefusesIt(@TempDir Path tmp) throws Exception {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            IsolationSettings isolation = isolationSettings();
+            Online w = online(registry, tmp.resolve("w"),
+                    Map.of("isolation", "bwrap", "supported", List.of("bwrap", "docker")), "claude");
+            Routing routing = new Routing(registry, new HttpTransfers());
+            routing.setWorkers(store);
+            routing.setIsolation(isolation);
+            WorkspaceRef remote = new WorkspaceRef(w.id(), tmp.resolve("ws").toString());
+
+            TenantContext.callChecked("acme", () -> {
+                isolation.setPlatformDefault("docker");
+                assertThat(routing.outbound(LaunchSpec.in(remote, List.of("claude"))).isolation()).isEqualTo("docker");
+                isolation.setPlatformDefault("gvisor");
+                assertThatThrownBy(() -> routing.outbound(LaunchSpec.in(remote, List.of("claude"))))
+                        .isInstanceOf(IOException.class).hasMessageContaining("gvisor");
+                isolation.setPlatformDefault(null);
+                assertThat(routing.outbound(LaunchSpec.in(remote, List.of("claude"))).isolation()).isNull();
+                return null;
+            });
+        }
+    }
+
     /** v0.4 §5: a Worker without strong isolation busy with one company: another company's new work goes elsewhere. */
     @Test
     void anotherCompanysNewWorkGoesToAWorkerNotBusyWithThisOne(@TempDir Path tmp) throws Exception {

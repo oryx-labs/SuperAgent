@@ -20,9 +20,9 @@ import java.util.concurrent.CountDownLatch;
  * Starts a Worker:
  * <pre>
  *   SUPERAGENT_WORKER_TOKEN=lwr_… java -jar superagent-worker.jar --server https://superagent.example.com \
- *       [--name build-01] [--labels gpu,linux] [--data-dir ./data] [--sandbox auto|bwrap|docker|off]
- *       [--capacity N] [--cli-login-all-companies false|true] [--scratch-idle-hours 24] [--exit-with PID]
- *       [--allowed-dirs DIR;DIR] [--log-file FILE] [--autostart on|off]
+ *       [--name build-01] [--labels gpu,linux] [--data-dir ./data] [--sandbox auto|bwrap|docker|gvisor|microvm|k8s|wsl|off]
+ *       [--capacity N] [--cli-login-all-companies false|true] [--workspace-keep-days 14] [--exit-with PID]
+ *       [--allowed-dirs DIR;DIR] [--log-file FILE] [--autostart on|off] [--auto-update true|false]
  * </pre>
  * {@code --allowed-dirs} is {@code SUPERAGENT_ALLOWED_DIRS} on the command line; {@code --autostart} (Windows) see
  * {@link Autostart}.
@@ -66,7 +66,12 @@ public final class WorkerMain {
             log.info("a Worker already runs on {}: this one stops", o.dataDir());
             return;
         }
+        // A worker node of the cluster (docs/prd/superagent-cluster.html §4): trusted by the deployment's cluster secret,
+        // no registration token; its record is node-<SUPERAGENT_NODE_ID, default the host name>.
+        String clusterSecret = System.getenv("SUPERAGENT_CLUSTER_SECRET");
+        boolean clusterNode = (given == null || given.isBlank()) && clusterSecret != null && !clusterSecret.isBlank();
         WorkerCredential credential = given != null && !given.isBlank() ? WorkerCredential.of(given.strip())
+                : clusterNode ? WorkerCredential.of("cluster:" + nodeId() + ":" + clusterSecret.strip())
                 : WorkerCredential.load(o.dataDir().resolve("credential"), System.getenv("SUPERAGENT_WORKER_TOKEN"));
         RunSandbox.start(o.sandbox(), o.dataDir());
         // An employee's own computer (bound with a binding code): runs stay where its owner allows, and it says when idle.
@@ -74,7 +79,10 @@ public final class WorkerMain {
         // ...and runs on the account its CLIs are signed in to there, never a company's (v0.4 §7): the machine's own logins.
         new CliHomes(o.dataDir().resolve("cli-home").toString(), o.cliLoginAllCompanies() || personal);
         CliPaths cliPaths = new CliPaths(o.dataDir().resolve("runtime/node").toString());
-        java.net.URI server = WorkerClient.endpoint(o.server());
+        // Plain http/ws to a router carries the credential (the cluster secret, for a worker node) in clear: only when
+        // the operator says the network is trusted (SUPERAGENT_CLUSTER_ALLOW_PLAIN=true); otherwise https/wss.
+        boolean plain = "true".equalsIgnoreCase(System.getenv("SUPERAGENT_CLUSTER_ALLOW_PLAIN"));
+        java.net.URI server = WorkerClient.endpoint(o.server(), plain);
         WorkerHttp http = new WorkerHttp(server, credential);
         LocalWorkspaceFiles workspaceFiles = new LocalWorkspaceFiles();
         FilesMcp filesMcp = new FilesMcp(http, workspaceFiles);
@@ -98,41 +106,48 @@ public final class WorkerMain {
                 info.put("build", build);
             }
         }
-        java.util.concurrent.atomic.AtomicReference<WorkerSession> made = new java.util.concurrent.atomic.AtomicReference<>();
-        // The model gateway (12-06): keys are asked for per call over whichever connection is up. Not on an employee's
-        // own computer, whose runs use its own sign-ins (v0.4 §7).
-        com.superagent.worker.gateway.AskedKeys keys = new com.superagent.worker.gateway.AskedKeys(m -> {
-            WorkerSession s = made.get();
-            if (s == null) {
-                throw new IllegalStateException("not connected to the control plane");
-            }
-            s.sendNow(m);
-        });
+        // One connection per router of the cluster (docs/prd/superagent-cluster.html §6), each its own session: a run's
+        // calls go back to the router that started it. A single router is the plain setup; an employee's own computer
+        // stays on the one it was given.
+        java.util.concurrent.atomic.AtomicReference<RouterConnections> all = new java.util.concurrent.atomic.AtomicReference<>();
+        // The model gateway (12-06): keys are asked for per call, of the router that started the run. Not on an
+        // employee's own computer, whose runs use its own sign-ins (v0.4 §7).
+        com.superagent.worker.gateway.AskedKeys keys = new com.superagent.worker.gateway.AskedKeys(
+                () -> all.get() == null ? List.of() : all.get().routers());
         com.superagent.worker.gateway.ModelGateway gateway = personal ? null : com.superagent.worker.gateway.ModelGateway.start(keys);
         egress(personal, o.server(), filesMcp, gateway);
-        WorkerClient client = new WorkerClient(server, credential, o.name(), o.labels(), info, () -> {
-            WorkerSession session = new WorkerSession(new LocalProcessLauncher(cliPaths), workspaceFiles);
-            session.http(http);
-            session.filesMcp(filesMcp);
-            if (gateway != null) {
-                session.gateway(gateway.address(), keys);
-            }
-            session.workspaces(workspaces);
-            session.spools(o.dataDir().resolve("spool"));
-            if (personal) {
-                session.confineTo(allowed);
-                session.idleWith(() -> PersonalMachine.idle(idleAfter));
-            }
-            made.set(session);
-            return session;
-        });
-        SelfUpdate update = new SelfUpdate(program, o.dataDir(), args, http,
-                () -> made.get() == null ? 0 : made.get().running(), client::close);
+        RouterConnections routers = new RouterConnections(credential, (to, toHttp, current) ->
+                new WorkerClient(to, credential, o.name(), o.labels(), info, () -> {
+                    WorkerSession session = new WorkerSession(new LocalProcessLauncher(cliPaths), workspaceFiles);
+                    session.http(toHttp);
+                    session.filesMcp(filesMcp);
+                    if (gateway != null) {
+                        session.gateway(gateway.address(), keys);
+                    }
+                    session.workspaces(workspaces);
+                    session.workspaceCap(WorkspaceCap.fromEnv(System.getenv(WorkspaceCap.ENV)));
+                    session.spools(o.dataDir().resolve("spool"));
+                    if (personal) {
+                        session.confineTo(allowed);
+                        session.idleWith(() -> PersonalMachine.idle(idleAfter));
+                    }
+                    current.set(session);
+                    return session;
+                }), plain);
+        all.set(routers);
+        WorkerClient client = (WorkerClient) routers.add(o.server(), false).client;
+        for (String extra : routerUrls(System.getenv("SUPERAGENT_ROUTER_URLS"))) {
+            routers.add(extra, true);
+        }
+        if (!personal) {
+            routers.discoverEvery(30);
+        }
+        SelfUpdate update = new SelfUpdate(program, o.dataDir(), args, http, routers::running, routers::close);
         client.onUpdate(update::offer);
-        sweepScratch(new ScratchSweeper(workspaces, o.workspaceKeep(), dir -> made.get() != null && made.get().inUse(dir)));
+        sweepScratch(new ScratchSweeper(workspaces, o.workspaceKeep(), routers::inUse));
         CountDownLatch stop = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            client.close();
+            routers.close();
             stop.countDown();
         }));
         if (o.exitWith() > 0) {
@@ -144,7 +159,7 @@ public final class WorkerMain {
                     () -> System.exit(0));
         }
         log.info("SuperAgent Worker {} ({}) connecting to {}", MachineReport.version(), o.name(), o.server());
-        retryModelLists(info, cliPaths, client);
+        retryModelLists(info, cliPaths, routers);
         client.start();
         if (!client.awaitRegistered(Duration.ofSeconds(30))) {
             log.warn("not registered yet with {}: still trying", o.server());
@@ -162,8 +177,11 @@ public final class WorkerMain {
      */
     private static void egress(boolean personal, String controlUrl, FilesMcp filesMcp,
                                com.superagent.worker.gateway.ModelGateway gateway) throws java.io.IOException {
-        com.superagent.runtime.sandbox.Sandbox sandbox = RunSandbox.current();
-        if (personal && !"docker".equals(sandbox.isolation())) {
+        // A container has no network of its own, so a Worker that can run Docker-level sandboxes needs the way out;
+        // an employee's own computer keeps its own network unless it runs runs in containers.
+        boolean container = RunSandbox.supported().stream()
+                .anyMatch(l -> com.superagent.core.worker.IsolationLevel.rank(l) >= com.superagent.core.worker.IsolationLevel.rank(com.superagent.core.worker.IsolationLevel.DOCKER));
+        if (personal && !container) {
             return;
         }
         com.superagent.worker.egress.EgressPolicy policy = personal ? com.superagent.worker.egress.EgressPolicy.of("*", null)
@@ -173,7 +191,31 @@ public final class WorkerMain {
         if (gateway != null) {
             ports.add(java.net.URI.create(gateway.address()).getPort());
         }
-        sandbox.egress(new com.superagent.runtime.sandbox.Sandbox.Egress(proxy.address(), ports));
+        com.superagent.runtime.sandbox.Sandbox.Egress e = new com.superagent.runtime.sandbox.Sandbox.Egress(proxy.address(), ports);
+        for (com.superagent.runtime.sandbox.Sandbox sandbox : RunSandbox.all()) {
+            sandbox.egress(e);
+        }
+    }
+
+    /** This machine as a node of the cluster: SUPERAGENT_NODE_ID, else its host name. */
+    static String nodeId() {
+        String id = System.getenv("SUPERAGENT_NODE_ID");
+        if (id != null && !id.isBlank()) {
+            return id.strip();
+        }
+        try {
+            return InetAddress.getLocalHost().getHostName();
+        } catch (java.net.UnknownHostException e) {
+            return "worker";
+        }
+    }
+
+    /** SUPERAGENT_ROUTER_URLS: more routers to connect to from the start, comma or space separated. */
+    static List<String> routerUrls(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(raw.split("[,\\s]+")).map(String::strip).filter(u -> !u.isEmpty()).toList();
     }
 
     /** Hourly, from a minute after the start; a sweep that fails is tried again the next hour. */
@@ -201,7 +243,7 @@ public final class WorkerMain {
      * 1, 3, 10 and 30 minutes; once it lists them they are registered again, so the model picker offers them. Runs go on.
      */
     @SuppressWarnings("unchecked")
-    private static void retryModelLists(java.util.Map<String, Object> info, CliPaths cliPaths, WorkerClient client) {
+    private static void retryModelLists(java.util.Map<String, Object> info, CliPaths cliPaths, RouterConnections routers) {
         java.util.concurrent.ScheduledExecutorService retry = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "model-lists");
             t.setDaemon(true);
@@ -216,7 +258,7 @@ public final class WorkerMain {
                 }
                 MachineReport.relist(cliPaths, have).ifPresent(all -> {
                     info.put("models", all);
-                    client.reregister("its CLIs' model lists came");
+                    routers.links().forEach(l -> l.client.reregister("its CLIs' model lists came"));
                 });
             }, minutes, java.util.concurrent.TimeUnit.MINUTES);
         }

@@ -46,4 +46,17 @@ public interface KnowledgeChunkStore {
     default boolean indexedTextSearch() {
         return false;
     }
+
+    /** Source ids that have at least one chunk of this type. */
+    default List<String> sources(String sourceType) {
+        return List.of();
+    }
+
+    /** Chunks of the company and how many of them have a vector of {@code model}. */
+    record VectorCoverage(long total, long embedded) {
+    }
+
+    default VectorCoverage coverage(String model) {
+        return new VectorCoverage(0, 0);
+    }
 }

@@ -57,6 +57,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,6 +70,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -94,11 +97,28 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final Map<String, Cancellation> activeRuns = new ConcurrentHashMap<>();
     /** The turn in flight per agent (or per session, for agent-less chats) — one at a time, visible to every member. */
     private final Map<String, LiveTurn> liveTurns = new ConcurrentHashMap<>();
+    /** The company-wide live turns (null in tests without storage): what other routers read, and where they read ours. */
+    private com.superagent.core.chat.LiveTurnStore liveStore;
+    private com.superagent.core.chat.LiveTurnNotifier liveNotifier;
+    private com.superagent.cluster.ClusterNodeService clusterNode;
+    private com.superagent.cluster.ClusterPeerClient clusterPeer;
+    private AutoCloseable liveListening;
+    /** Watchers of a turn running on another router, by company + "|" + sessionId. */
+    private final Map<String, java.util.List<RemoteWatcher>> remoteWatchers = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ScheduledExecutorService liveTicker =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "live-turn");
+                t.setDaemon(true);
+                return t;
+            });
     /** The stream event that ends a reply the server's shutdown cut short; the page asks the user to send it again. */
     static final String INTERRUPTED = "interrupted";
     static final String SERVER_RESTART = "server_restart";
     private volatile boolean lifecycleRunning;
     private volatile boolean shuttingDown;
+    /** How long replies in progress get to finish on shutdown before they are interrupted. */
+    @org.springframework.beans.factory.annotation.Value("${superagent.shutdown.grace:120s}")
+    private java.time.Duration shutdownGrace = java.time.Duration.ofSeconds(120);
     private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "agent-turn");
         t.setDaemon(true);
@@ -109,7 +129,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final SettingsService settingsService;
     private final ProviderService providerService;
     private CredentialService credentials; // null in tests: runs use the server's environment
-    private ModelRunLeaseService modelRunLeases; // null / unmanaged: CLI still gets the company key
+    private ModelRunLeaseService modelRunLeases; // null: CLI still gets the company key
     private final ImageAttachmentStore images;
     private final FileService files;
     private final String defaultModel;
@@ -152,6 +172,26 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsageRecorder(com.superagent.core.usage.UsageRecorder usage) {
         this.usage = usage;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLiveStore(com.superagent.core.chat.LiveTurnStore liveStore) {
+        this.liveStore = liveStore;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLiveNotifier(com.superagent.core.chat.LiveTurnNotifier liveNotifier) {
+        this.liveNotifier = liveNotifier;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setClusterNode(com.superagent.cluster.ClusterNodeService clusterNode) {
+        this.clusterNode = clusterNode;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setClusterPeer(com.superagent.cluster.ClusterPeerClient clusterPeer) {
+        this.clusterPeer = clusterPeer;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -667,7 +707,19 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (user == null) {
             return List.of();
         }
-        return liveTurns.keySet().stream().filter(id -> canOpenAgent(id, user)).toList();
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>(liveTurns.keySet());
+        if (liveStore != null && TenantContext.current().isPresent()) {
+            try {
+                for (com.superagent.core.chat.LiveTurnRow r : liveStore.running(Instant.now())) {
+                    if (r.agentId() != null && !r.agentId().isBlank() && !nodeId().equals(r.ownerNode())) {
+                        ids.add(r.agentId());
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.debug("could not read the running turns: {}", e.getMessage());
+            }
+        }
+        return ids.stream().filter(id -> canOpenAgent(id, user)).toList();
     }
 
     // --- sending a message (streamed) ---
@@ -717,6 +769,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     private SseEmitter send(String requestedSessionId, String content, List<ImageUploadDto> uploads,
                             List<String> fileIds, String user, String pickedModel, String requestedEffort) {
+        if (clusterNode != null && clusterNode.draining()) {
+            throw new ChatBusyException("这个节点正在排空，请稍后再试");
+        }
         com.superagent.core.timing.TurnTimer timer = new com.superagent.core.timing.TurnTimer(); // from the request on
         if (quotas != null) {
             quotas.checkTokens();
@@ -752,6 +807,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             if (running != null) {
                 throw new ChatBusyException(running.byName() + " 触发的回复正在进行中，请稍候");
             }
+        }
+        // The agent's turn may be running on another router: live turns are company-wide, and still one at a time.
+        com.superagent.core.chat.LiveTurnRow elsewhere = runningElsewhere(agent != null ? agent.id() : null, sessionId);
+        if (elsewhere != null) {
+            if (earlyLive != null) {
+                liveTurns.remove(liveKey, earlyLive);
+            }
+            throw new ChatBusyException((elsewhere.byName() == null ? "有人" : elsewhere.byName())
+                    + " 触发的回复正在进行中，请稍候");
         }
         // #34: mint the turn id before sessionForTurn so a length handoff summary shares this turn with the reply.
         String userMessageId = UUID.randomUUID().toString();
@@ -821,6 +885,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             }
         }
         activeRuns.put(sessionId, cancellation);
+        if (liveStore != null && TenantContext.current().isPresent()) {
+            live.attach(sessionId, agent == null ? "" : agent.id(), nodeId(), TenantContext.current().get(), liveStore);
+        }
 
         ChatSession turn = session;
         // A session's first turn starts from memory plus the latest messages; later turns resume their history
@@ -839,6 +906,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                                 user, userMessageId, assistantMessageId, new TurnStream(emitter, live, agent, special, timer, turnEffort), cancellation));
             } finally {
                 liveTurns.remove(liveKey, live);
+                live.finish(liveStore, com.superagent.core.chat.LiveTurnRow.DONE);
                 live.end();
             }
         }));
@@ -1016,8 +1084,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     /**
-     * Picks a model this payer can actually run: a company-authenticated CLI; a managed CLI additionally needs the
-     * company's own API key (the gateway never falls back to the machine's login).
+     * Picks a model this payer can actually run: a company-authenticated CLI; a gateway-served CLI additionally
+     * needs the company's own API key (the gateway never falls back to the machine's login).
      */
     public String resolveModel(Agent agent, String payerUserId) {
         if (modelRouter != null) {
@@ -1041,7 +1109,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             }
             if (!company.isEmpty()) {
                 throw new ForbiddenException(
-                        "可用的受管模型需要本公司配置对应 CLI 的 API Key：请管理员在「模型」里添加");
+                        "可用的模型需要本公司配置对应 CLI 的 API Key：请管理员在「模型」里添加");
             }
             throw new ForbiddenException(
                     "本公司还没有可用的大模型：请管理员在「模型」里为至少一个 CLI 配置 API Key，并确认默认/备份模型可用");
@@ -1059,13 +1127,13 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return ownComputerModels(user).stream().map(com.superagent.api.provider.ChatModelsDto.Model::id).findFirst();
     }
 
-    /** Unmanaged + company-auth → OK. Managed → the company's own API key (not the machine login) is required. */
+    /** Direct + company-auth → OK. Gateway-served → the company's own API key (not the machine login) is required. */
     private boolean authenticatable(String model) {
         String cli = providerService.cliFor(model).orElse(null);
         if (cli == null || !providerService.canAuthenticate(cli)) {
             return false;
         }
-        if (modelRunLeases == null || !modelRunLeases.managed(cli)) {
+        if (modelRunLeases == null || !modelRunLeases.serves(cli)) {
             return true;
         }
         return credentials == null || credentials.hasOwnKey(cli);
@@ -1073,12 +1141,39 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     /**
      * Stops the in-flight turn for a session, if any — or for its agent's current session, since a model
-     * change moves the turn into a new session the page doesn't know about yet.
+     * change moves the turn into a new session the page doesn't know about yet. When the turn runs on another
+     * router, the stop is passed on as {@code user} (the caller), who the owner router authorizes again.
      */
-    public void stopGeneration(String sessionId) {
+    public void stopGeneration(String sessionId, String user) {
+        boolean local = activeRuns.containsKey(sessionId);
         Optional.ofNullable(activeRuns.get(sessionId)).ifPresent(Cancellation::cancel);
-        store.findSession(sessionId).map(ChatSession::agentId).filter(a -> !a.isBlank())
-                .map(this::currentSessionId).map(activeRuns::get).ifPresent(Cancellation::cancel);
+        Optional<String> agentId = store.findSession(sessionId).map(ChatSession::agentId).filter(a -> !a.isBlank());
+        String agentSession = agentId.map(this::currentSessionId).orElse(null);
+        if (agentSession != null && activeRuns.get(agentSession) instanceof Cancellation c) {
+            c.cancel();
+            local = true;
+        }
+        if (!local && user != null && liveStore != null && clusterPeer != null
+                && TenantContext.current().isPresent()) {
+            // Running on another router: ask that router to stop it, as this user.
+            try {
+                Optional<com.superagent.core.chat.LiveTurnRow> row = agentId.isPresent()
+                        ? liveStore.runningByAgent(agentId.get(), Instant.now())
+                        : liveStore.runningBySession(sessionId, Instant.now());
+                row.filter(r -> !nodeId().equals(r.ownerNode())).ifPresent(r ->
+                        clusterPeer.post(r.ownerNode(), ApiPaths.SESSIONS + "/"
+                                        + URLEncoder.encode(r.sessionId(), StandardCharsets.UTF_8).replace("+", "%20")
+                                        + "/stop",
+                                user, TenantContext.current().get()));
+            } catch (RuntimeException e) {
+                log.warn("could not pass the stop on to the turn's router: {}", e.getMessage());
+            }
+        }
+    }
+
+    /** Stops locally only (no caller to pass a remote stop on as). */
+    public void stopGeneration(String sessionId) {
+        stopGeneration(sessionId, null);
     }
 
     /**
@@ -1261,15 +1356,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         CredentialService.Choice choice = credentials == null || computerOf.isPresent() ? new CredentialService.Choice(null)
                 : credentials.current(cli, model);
-        boolean managed = computerOf.isEmpty() && modelRunLeases != null && modelRunLeases.managed(cli);
-        // Managed: ensure the company has a Key (gateway will decrypt it), but inject only a run token into the CLI.
+        boolean managed = computerOf.isEmpty() && modelRunLeases != null && modelRunLeases.serves(cli);
+        // Gateway: ensure the company has a Key (gateway will decrypt it), but inject only a run token into the CLI.
         // Issue the lease before UsageContext so CLI TOKENS share the same runId as gateway settlements.
         ModelRunLease lease = null;
         RunCredential runCredential = choice.credential();
         String managedRunId = null;
         if (managed) {
             if (choice.credential() == null || choice.credential().apiKey() == null || choice.credential().apiKey().isBlank()) {
-                throw new ForbiddenException("本公司还没有配置 " + cli + " 的 API Key：受管网关不能使用机器上的登录态");
+                throw new ForbiddenException("本公司还没有配置 " + cli + " 的 API Key：模型网关不能使用机器上的登录态");
             }
             managedRunId = java.util.UUID.randomUUID().toString();
             // turnId = userMessageId (#34): tools / hops / retries keep this; a new user message starts a new turn.
@@ -1716,11 +1811,69 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         private boolean ended;
         private boolean interrupted;
         private SseEmitter sender;
+        // Where this turn is written for the other routers: set by attach() when the server has a live-turn table.
+        private String sessionId;
+        private String agentId = "";
+        private String ownerNode;
+        private String company;
+        private com.superagent.core.chat.LiveTurnStore attachedTo;
+        private final List<StreamEventDto> pending = new ArrayList<>();
+        private long dbSeq;
 
         LiveTurn(String by, String byName, Instant startedAt) {
             this.by = by;
             this.byName = byName;
             this.startedAt = startedAt;
+        }
+
+        /** Publishes this turn to the company's live-turn table, so viewers on any router can follow it. */
+        synchronized void attach(String sessionId, String agentId, String ownerNode, String company,
+                                 com.superagent.core.chat.LiveTurnStore store) {
+            this.sessionId = sessionId;
+            this.agentId = agentId == null ? "" : agentId;
+            this.ownerNode = ownerNode;
+            this.company = company;
+            try {
+                store.start(new com.superagent.core.chat.LiveTurnRow(sessionId, this.agentId, ownerNode, by, byName,
+                        com.superagent.core.chat.LiveTurnRow.RUNNING, "", null, startedAt, Instant.now()));
+                this.attachedTo = store;
+            } catch (RuntimeException e) {
+                log.warn("could not publish live turn {} (viewers on other routers won't see it): {}", sessionId,
+                        e.getMessage());
+            }
+        }
+
+        /** Writes the events published since the last flush (and the text so far) to the table. */
+        synchronized void flush(com.superagent.core.chat.LiveTurnStore store) {
+            if (attachedTo == null || pending.isEmpty()) {
+                return;
+            }
+            List<com.superagent.core.chat.LiveEventRow> rows = new ArrayList<>(pending.size());
+            for (StreamEventDto e : pending) {
+                rows.add(new com.superagent.core.chat.LiveEventRow(++dbSeq, e.type(), e.payload()));
+            }
+            pending.clear();
+            String textNow = text.toString();
+            String act = activity;
+            try {
+                TenantContext.run(company, () -> store.append(sessionId, rows, textNow, act, Instant.now()));
+            } catch (RuntimeException e) {
+                log.warn("could not write live turn events for {}: {}", sessionId, e.getMessage());
+            }
+        }
+
+        /** The turn is over: writes what's left, then marks the row ended (kept a while for reconnects). */
+        synchronized void finish(com.superagent.core.chat.LiveTurnStore store, String state) {
+            if (attachedTo == null) {
+                return;
+            }
+            flush(store);
+            attachedTo = null;
+            try {
+                TenantContext.run(company, () -> store.finish(sessionId, state, Instant.now()));
+            } catch (RuntimeException e) {
+                log.warn("could not close live turn {}: {}", sessionId, e.getMessage());
+            }
         }
 
         String by() {
@@ -1740,15 +1893,20 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             } else if ("tool_use".equals(event.type()) && event.payload() != null) {
                 activity = event.payload().length() > 200 ? event.payload().substring(0, 200) + "…" : event.payload();
             }
-            StreamEventDto last = events.isEmpty() ? null : events.get(events.size() - 1);
+            appendMerged(events, event);
+            appendMerged(pending, event);
+            watchers.forEach(w -> deliver(w, event));
+        }
+
+        private static void appendMerged(List<StreamEventDto> list, StreamEventDto event) {
+            StreamEventDto last = list.isEmpty() ? null : list.get(list.size() - 1);
             if (last != null && last.type().equals(event.type()) && event.payload() != null
                     && ("text".equals(event.type()) || "thinking".equals(event.type()))) {
-                events.set(events.size() - 1, new StreamEventDto(last.type(), event.seq(),
+                list.set(list.size() - 1, new StreamEventDto(last.type(), event.seq(),
                         (last.payload() == null ? "" : last.payload()) + event.payload()));
             } else {
-                events.add(event);
+                list.add(event);
             }
-            watchers.forEach(w -> deliver(w, event));
         }
 
         /** Replays the turn so far to a new viewer, then keeps it posted until the turn ends. */
@@ -1786,6 +1944,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             interrupted = true;
             StreamEventDto event = new StreamEventDto(INTERRUPTED, -1, SERVER_RESTART);
             events.add(event);
+            pending.add(event);
             if (sender != null) {
                 deliver(sender, event);
                 sender.complete();
@@ -1840,8 +1999,18 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** What every viewer of the session polls: is a turn running, whose, and its text so far. */
     public LiveTurnDto live(String sessionId) {
         ChatSession session = store.findSession(sessionId).orElseThrow(() -> new SessionNotFoundException(sessionId));
-        return liveTurn(session).map(t -> t.toDto(currentSessionId(session.agentId()))).orElse(new LiveTurnDto(false, null, null, null, null, null,
-                session.agentId() == null || session.agentId().isBlank() ? session.id() : currentSessionId(session.agentId())));
+        String current = session.agentId() == null || session.agentId().isBlank()
+                ? session.id() : currentSessionId(session.agentId());
+        Optional<LiveTurn> local = liveTurn(session);
+        if (local.isPresent()) {
+            return local.get().toDto(current);
+        }
+        Optional<com.superagent.core.chat.LiveTurnRow> remote = remoteRunning(session);
+        if (remote.isPresent()) {
+            com.superagent.core.chat.LiveTurnRow r = remote.get();
+            return new LiveTurnDto(true, r.userId(), r.byName(), r.startedAt(), r.text(), r.activity(), r.sessionId());
+        }
+        return new LiveTurnDto(false, null, null, null, null, null, current);
     }
 
     /**
@@ -1855,15 +2024,25 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** As above, as {@code user}: their stream is cut if they lose access while the turn is still running. */
     public SseEmitter watchLive(String sessionId, String user) {
         ChatSession session = store.findSession(sessionId).orElseThrow(() -> new SessionNotFoundException(sessionId));
-        SseEmitter watcher = new SseEmitter(sseTimeoutMs);
+        SseEmitter watcher = newWatcher();
         Optional<LiveTurn> live = liveTurn(session);
-        if (live.isEmpty()) {
-            send(watcher, new StreamEventDto("idle", -1, null));
-            watcher.complete();
-        } else {
+        if (live.isPresent()) {
             live.get().watch(watcher, user);
+            return watcher;
         }
+        Optional<com.superagent.core.chat.LiveTurnRow> remote = remoteRunning(session);
+        if (remote.isPresent() && TenantContext.current().isPresent()) {
+            watchRemote(remote.get(), session.agentId(), TenantContext.current().get(), user, watcher);
+            return watcher;
+        }
+        send(watcher, new StreamEventDto("idle", -1, null));
+        watcher.complete();
         return watcher;
+    }
+
+    /** The emitter a live viewer's stream is opened on (tests record what it is sent). */
+    SseEmitter newWatcher() {
+        return new SseEmitter(sseTimeoutMs);
     }
 
     /** Someone left or was removed from the agent: a turn they're watching stops reaching them at once. */
@@ -1871,6 +2050,152 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         LiveTurn live = agentId == null ? null : liveTurns.get(agentId);
         if (live != null && user != null) {
             live.drop(user);
+        }
+        if (agentId != null && user != null) {
+            remoteWatchers.values().forEach(list -> list.stream()
+                    .filter(w -> agentId.equals(w.agentId) && user.equals(w.user))
+                    .forEach(this::finishRemote));
+        }
+    }
+
+    private String nodeId() {
+        return clusterNode == null ? "local" : clusterNode.nodeId();
+    }
+
+    /** The turn running in another router for the agent (or session): read from the company's live-turn table. */
+    private Optional<com.superagent.core.chat.LiveTurnRow> remoteRunning(ChatSession session) {
+        if (liveStore == null || TenantContext.current().isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            String agentId = session.agentId();
+            Optional<com.superagent.core.chat.LiveTurnRow> row = agentId == null || agentId.isBlank()
+                    ? liveStore.runningBySession(session.id(), Instant.now())
+                    : liveStore.runningByAgent(agentId, Instant.now());
+            // A running row of our own without a local turn is one a restarted node left behind.
+            return row.filter(r -> !nodeId().equals(r.ownerNode()));
+        } catch (RuntimeException e) {
+            log.debug("could not read the live turn: {}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /** A turn running on another router (fresh), for the one-turn-at-a-time check before a new turn starts. */
+    private com.superagent.core.chat.LiveTurnRow runningElsewhere(String agentId, String sessionId) {
+        if (liveStore == null || TenantContext.current().isEmpty()) {
+            return null;
+        }
+        try {
+            com.superagent.core.chat.LiveTurnRow row = agentId != null
+                    ? liveStore.runningByAgent(agentId, Instant.now()).orElse(null)
+                    : liveStore.runningBySession(sessionId, Instant.now()).orElse(null);
+            return row == null || nodeId().equals(row.ownerNode()) ? null : row;
+        } catch (RuntimeException e) {
+            log.debug("could not check other routers for a running turn: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** A watcher on a turn another router runs: follows the live-event table until the turn ends. */
+    private static final class RemoteWatcher {
+        final String company;
+        final String sessionId;
+        final String agentId;
+        final String user;
+        final SseEmitter emitter;
+        long lastSeq;
+        volatile boolean done;
+
+        RemoteWatcher(String company, String sessionId, String agentId, String user, SseEmitter emitter) {
+            this.company = company;
+            this.sessionId = sessionId;
+            this.agentId = agentId;
+            this.user = user;
+            this.emitter = emitter;
+        }
+    }
+
+    private void watchRemote(com.superagent.core.chat.LiveTurnRow row, String agentId, String company, String user,
+                             SseEmitter emitter) {
+        RemoteWatcher watcher = new RemoteWatcher(company, row.sessionId(), agentId, user, emitter);
+        remoteWatchers.computeIfAbsent(company + "|" + row.sessionId(), k -> new CopyOnWriteArrayList<>()).add(watcher);
+        Runnable drop = () -> removeRemote(watcher);
+        emitter.onCompletion(drop);
+        emitter.onTimeout(drop);
+        emitter.onError(e -> drop.run());
+        liveTicker.execute(() -> tickWatcher(watcher));
+    }
+
+    private void removeRemote(RemoteWatcher watcher) {
+        watcher.done = true;
+        remoteWatchers.computeIfPresent(watcher.company + "|" + watcher.sessionId, (k, list) -> {
+            list.remove(watcher);
+            return list.isEmpty() ? null : list;
+        });
+    }
+
+    private void finishRemote(RemoteWatcher watcher) {
+        if (watcher.done) {
+            return;
+        }
+        removeRemote(watcher);
+        try {
+            watcher.emitter.complete();
+        } catch (RuntimeException ignored) {
+            // already completed
+        }
+    }
+
+    /** Replays what the watcher hasn't seen and, once the turn is over and nothing is left, closes its stream. */
+    private void tickWatcher(RemoteWatcher watcher) {
+        if (watcher.done || liveStore == null) {
+            return;
+        }
+        TenantContext.run(watcher.company, () -> {
+            try {
+                boolean running = drainRemote(watcher);
+                if (!running) {
+                    // The turn's last write may have landed between the event read and the state read.
+                    running = drainRemote(watcher);
+                    if (!running) {
+                        finishRemote(watcher);
+                    }
+                }
+            } catch (RuntimeException e) {
+                log.debug("live watcher read failed: {}", e.getMessage());
+            }
+        });
+    }
+
+    /** Sends the events after the watcher's last one; whether the turn is still running. */
+    private boolean drainRemote(RemoteWatcher watcher) {
+        for (com.superagent.core.chat.LiveEventRow e : liveStore.eventsAfter(watcher.sessionId, watcher.lastSeq)) {
+            if (watcher.done) {
+                return false;
+            }
+            send(watcher.emitter, new StreamEventDto(e.type(), e.seq(), e.payload()));
+            watcher.lastSeq = e.seq();
+        }
+        return liveStore.runningBySession(watcher.sessionId, Instant.now()).isPresent();
+    }
+
+    private void tickRemoteWatchers() {
+        remoteWatchers.values().forEach(list -> list.forEach(this::tickWatcher));
+    }
+
+    /** Flushes local turns to the live-turn table and reads remote ones; runs every 200 ms while the server is up. */
+    private void liveTick() {
+        try {
+            if (liveStore != null) {
+                for (LiveTurn live : liveTurns.values()) {
+                    live.flush(liveStore);
+                }
+            }
+            if (!remoteWatchers.isEmpty()) {
+                tickRemoteWatchers();
+            }
+        } catch (RuntimeException e) {
+            log.debug("live tick failed: {}", e.getMessage());
         }
     }
 
@@ -1894,20 +2219,61 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     @Override
     public void start() {
+        if (lifecycleRunning) {
+            return;
+        }
         lifecycleRunning = true;
+        if (liveStore != null) {
+            liveTicker.scheduleWithFixedDelay(this::liveTick, 200, 200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (liveNotifier != null) {
+                try {
+                    // A write on any router wakes the remote watchers at once; the ticker polls if no wake comes.
+                    liveListening = liveNotifier.listen(sessionId ->
+                            liveTicker.execute(this::tickRemoteWatchers));
+                } catch (RuntimeException e) {
+                    log.warn("live turn notifications unavailable (watchers will poll): {}", e.getMessage());
+                }
+            }
+        }
     }
 
     @Override
     public void stop() {
         lifecycleRunning = false;
         shuttingDown = true;
+        if (liveListening != null) {
+            try {
+                liveListening.close();
+            } catch (Exception ignored) {
+                // closing on the way down
+            }
+            liveListening = null;
+        }
+        // Replies in progress get the grace period to finish on their own; new ones are refused already.
+        awaitRuns(System.currentTimeMillis() + Math.max(0, shutdownGrace.toMillis()));
         int cut = liveTurns.size();
         liveTurns.values().forEach(LiveTurn::interrupt);
         activeRuns.values().forEach(Cancellation::cancel);
         if (cut > 0) {
-            log.info("shutdown: {} reply(ies) in progress interrupted", cut);
+            log.info("shutdown: {} reply(ies) still running after {}; interrupted", cut, shutdownGrace);
         }
         long deadline = System.currentTimeMillis() + 5000; // let the turns store what they had
+        synchronized (activeRuns) {
+            while (!activeRuns.isEmpty() && System.currentTimeMillis() < deadline) {
+                try {
+                    activeRuns.wait(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+        liveTicker.shutdownNow();
+        remoteWatchers.values().forEach(list -> list.forEach(this::finishRemote));
+    }
+
+    /** Waits until every reply being run here ends, or the deadline passes. */
+    private void awaitRuns(long deadline) {
         synchronized (activeRuns) {
             while (!activeRuns.isEmpty() && System.currentTimeMillis() < deadline) {
                 try {
@@ -1925,9 +2291,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         return lifecycleRunning;
     }
 
-    /** First to stop: before tasks wind down and before the web server waits on open requests (these streams). */
+    /** After the node starts draining (ClusterNodeService), before tasks wind down and the web server waits. */
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE;
+        return Integer.MAX_VALUE - 1;
     }
 }

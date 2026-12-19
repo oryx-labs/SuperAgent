@@ -414,10 +414,16 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private com.superagent.core.task.TaskTagStore tagStore; // null in tests: no tags
     private com.superagent.platform.settings.SettingsService settings; // null in tests: the default limits
     private PluginSettings pluginSettings; // null in tests: every plugin setting at its default
+    private PluginAvailability pluginAvailability; // null in tests: every plugin is on
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setPluginSettings(PluginSettings pluginSettings) {
         this.pluginSettings = pluginSettings;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPluginAvailability(PluginAvailability pluginAvailability) {
+        this.pluginAvailability = pluginAvailability;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -1152,6 +1158,15 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         // one level: a subtask doesn't split
         java.util.List<com.superagent.plugin.api.TaskKindPlugin> kinds = new ArrayList<>(harnesses.values());
         kinds.addAll(splitters.values());
+        String requestedKind = request.kind() == null ? "" : request.kind().strip().toLowerCase(java.util.Locale.ROOT);
+        if (pluginAvailability != null && !requestedKind.isEmpty() && !requestedKind.equals("auto")
+                && !pluginAvailability.enabled(requestedKind)
+                && (harnesses.containsKey(requestedKind) || splitters.containsKey(requestedKind))) {
+            throw new IllegalArgumentException("这个任务类型已被管理员停用：" + requestedKind);
+        }
+        if (parentId == null && pluginAvailability != null) {
+            kinds.removeIf(h -> !pluginAvailability.enabled(h.kind()));
+        }
         String kind = parentId != null ? TaskKind.GENERAL.storageName() : resolveKind(request, kinds);
         com.superagent.plugin.api.TaskHarness harness = harnesses.get(kind);
         if (harness != null && harness.codes() && blankToNull(request.brief()) == null
@@ -1186,6 +1201,13 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         String via = projects == null ? null : handedFrom != null && projects.projectOfAgent(handedFrom).isPresent() ? handedFrom
                 : agentId != null ? agentId
                 : from == null || taskAgents == null ? null : taskAgents.agentOf(from).orElse(null);
+        if (parentId == null && projects != null && via != null) {
+            String projectId = projects.projectOfAgent(via).orElse(null);
+            String refusal = projectId == null ? null : projects.budgetRefusal(projectId);
+            if (refusal != null) {
+                throw new IllegalArgumentException(refusal);
+            }
+        }
         List<String> requirements = parentId != null ? List.of() : requirements(request.requirement());
         String requirementProject = requirements.isEmpty() || projects == null || via == null ? null
                 : projects.projectOfAgent(via).orElse(null);
@@ -2986,6 +3008,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** Dispatches a scheduled turn: coding tasks run the fixed PRD→develop→verify flow, others run single-pass. */
     private void run(Task task, String prompt, String agentSessionId, boolean sessionFirstTurn, boolean wrapBriefPrompt) {
+        if (pluginOff(task)) {
+            settle(task, TaskStatus.STOPPED, task.progress(), "管理员已停用这个任务类型的插件，任务不再继续。", BigDecimal.ZERO);
+            return;
+        }
         if (shuttingDown) {
             // Started as the server went down: the next start runs it. A first turn never opened its conversation.
             if (sessionFirstTurn) {
@@ -3205,6 +3231,10 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                     java.util.Map<String, Object> workerAttributes = new java.util.LinkedHashMap<>();
                     workerAttributes.put("worker.id", ref.worker());
                     workerAttributes.put("worker.workspace", ref.root());
+                    String isolation = placement == null ? null : placement.isolationFor(ref.worker());
+                    if (isolation != null) {
+                        workerAttributes.put("worker.isolation", isolation);
+                    }
                     workerAttributes.putAll(experiment);
                     observability.startSpan(new com.superagent.core.observability.ObsSpan(
                             UUID.randomUUID().toString(), traceId, null,
@@ -3275,19 +3305,20 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         CredentialService.Choice choice = credentials == null || computerOf.isPresent() ? new CredentialService.Choice(null)
                 : credentials.current(cli, model);
-        boolean managed = computerOf.isEmpty() && managedRuns != null && managedRuns.managed(cli);
+        boolean managed = computerOf.isEmpty() && managedRuns != null && managedRuns.serves(cli);
         // #34: turnId = task.id(); payer = task creator. Managed path injects a run token, never the company Key.
         // Open before UsageContext so CLI TOKENS share the managed runId with gateway settlements.
+        String taskAgentId = taskAgents == null ? null : taskAgents.agentOf(task.id()).orElse(null);
         com.superagent.core.gateway.ManagedRun managedRun = null;
         com.superagent.core.chat.RunCredential runCredential = choice.credential();
         if (managed) {
-            managedRun = managedRuns.open(cli, task.id(), task.createdBy(), model);
+            managedRun = managedRuns.open(cli, task.id(), task.createdBy(), model,
+                    com.superagent.core.gateway.RunAttribution.of(taskAgentId, task.id(), null, messageId, step));
             runCredential = managedRun.credential();
         }
         String managedRunId = managedRun != null ? managedRun.credential().id() : null;
         com.superagent.core.usage.UsageContext forCompany = new com.superagent.core.usage.UsageContext(task.createdBy(),
-                com.superagent.core.usage.UsageContext.SOURCE_TASK,
-                taskAgents == null ? null : taskAgents.agentOf(task.id()).orElse(null), task.id(), null, cli,
+                com.superagent.core.usage.UsageContext.SOURCE_TASK, taskAgentId, task.id(), null, cli,
                 messageId, step, managedRunId);
         com.superagent.core.usage.UsageContext paying = computerOf.isPresent() ? forCompany.onLocalAccount() : forCompany;
         if (computerOf.isPresent()) {
@@ -3623,6 +3654,12 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private com.superagent.task.harness.general.GeneralHarness general() {
         return harnesses.get(com.superagent.task.harness.general.GeneralHarness.KIND)
                 instanceof com.superagent.task.harness.general.GeneralHarness g ? g : null;
+    }
+
+    /** Whether the task's kind comes from a plugin the company has turned off (existing tasks stay viewable, not runnable). */
+    private boolean pluginOff(Task task) {
+        return pluginAvailability != null && task.flow() != null && !pluginAvailability.enabled(task.flow())
+                && (harnesses.containsKey(task.flow()) || splitters.containsKey(task.flow()));
     }
 
     /**

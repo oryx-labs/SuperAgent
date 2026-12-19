@@ -64,6 +64,10 @@ class AccountServiceTest {
         assertThat(svc.mustChangePassword("1")).isTrue();
         assertThatThrownBy(() -> svc.changePassword("1", "wrong", "new-password-1")).hasMessageContaining("当前密码");
         assertThatThrownBy(() -> svc.changePassword("1", "old-password", "short")).hasMessageContaining("至少");
+        assertThatThrownBy(() -> svc.changePassword("1", "old-password", "onlyletters"))
+                .hasMessageContaining("字母和数字");
+        assertThatThrownBy(() -> svc.changePassword("1", "old-password", "12345678"))
+                .hasMessageContaining("字母和数字");
         svc.changePassword("1", "old-password", "new-password-1");
         assertThat(encoder.matches("new-password-1", users.rows.get("1").passwordHash())).isTrue();
         assertThat(svc.mustChangePassword("1")).isFalse(); // their own now

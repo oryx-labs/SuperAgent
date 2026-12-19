@@ -26,7 +26,7 @@ import java.util.function.Supplier;
  * One session lives as long as the Worker: after a drop its runs go on for the grace the control plane gave, and a
  * connection back within it resumes them.
  */
-public final class WorkerClient implements AutoCloseable {
+public final class WorkerClient implements AutoCloseable, RouterConnections.Connection {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerClient.class);
 
@@ -266,6 +266,14 @@ public final class WorkerClient implements AutoCloseable {
 
     /** {@code server} as the connect address: an http(s) base gets the endpoint's path and the ws(s) scheme. */
     static URI endpoint(String server) {
+        return endpoint(server, false);
+    }
+
+    /**
+     * As above; {@code plainAllowed}: the operator allowed plain http/ws on this deployment's network
+     * (SUPERAGENT_CLUSTER_ALLOW_PLAIN), knowing the credential then travels in clear. Off: https/wss except loopback.
+     */
+    static URI endpoint(String server, boolean plainAllowed) {
         String s = server.strip().replaceAll("/+$", "");
         if (s.startsWith("http://")) {
             s = "ws://" + s.substring(7);
@@ -274,7 +282,7 @@ public final class WorkerClient implements AutoCloseable {
         }
         URI u = URI.create(s);
         boolean local = "localhost".equals(u.getHost()) || "127.0.0.1".equals(u.getHost()) || "::1".equals(u.getHost());
-        if (!"wss".equals(u.getScheme()) && !("ws".equals(u.getScheme()) && local)) {
+        if (!"wss".equals(u.getScheme()) && !("ws".equals(u.getScheme()) && (local || plainAllowed))) {
             throw new IllegalArgumentException("a Worker connects over https (wss), except to this machine: " + server);
         }
         return u.getPath() == null || u.getPath().isEmpty() ? URI.create(s + "/api/v1/worker/connect") : u;

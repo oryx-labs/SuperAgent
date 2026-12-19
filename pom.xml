@@ -47,6 +47,7 @@
     <module>superagent-glossary</module>
     <module>superagent-cost</module>
     <module>superagent-gateway</module>
+    <module>superagent-cluster</module>
     <module>superagent-docs</module>
     <module>superagent-media</module>
     <module>superagent-notify</module>
@@ -194,6 +195,11 @@
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-gateway</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-cluster</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

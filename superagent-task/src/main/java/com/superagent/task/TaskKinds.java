@@ -26,11 +26,17 @@ public class TaskKinds {
             + "任务按它的步骤执行，每一步带着它规定的规范，最后按它的验收标准检查。";
 
     private final List<TaskKindPlugin> special;
+    private final PluginAvailability availability;
+
+    public TaskKinds(List<TaskKindPlugin> harnesses) {
+        this(harnesses, null);
+    }
 
     @Autowired
-    public TaskKinds(List<TaskKindPlugin> harnesses) {
+    public TaskKinds(List<TaskKindPlugin> harnesses, PluginAvailability availability) {
         special = harnesses.stream().filter(h -> !GENERAL.equals(h.kind()) && !WORKTYPE.equals(h.kind())
                 && !h.description().isBlank()).toList();
+        this.availability = availability;
     }
 
     /** No plugins: the core's own kinds only (tests). */
@@ -38,9 +44,14 @@ public class TaskKinds {
         return new TaskKinds(List.of());
     }
 
+    /** The special kinds this company has turned on. */
+    private List<TaskKindPlugin> active() {
+        return availability == null ? special : special.stream().filter(h -> availability.enabled(h.kind())).toList();
+    }
+
     /** For a tool's {@code kind} field. */
     public String description() {
-        List<String> first = special.stream().map(TaskKindPlugin::description).toList();
+        List<String> first = active().stream().map(TaskKindPlugin::description).toList();
         return "任务类型，按这个顺序选，选中就停：" + (first.isEmpty() ? "" : "① 特殊类型——" + String.join("；", first) + "。")
                 + "② worktype = 要做的事对得上某个工作类型（先用 worktype_list 看：写技术方案、写技术调研、写公众号文章、写长文，"
                 + "以及公司和用户自己整理的），平台按它规定的步骤和每一步的规范执行，同时要填 work_type；写文档、报告、文章都选它。"
@@ -50,10 +61,11 @@ public class TaskKinds {
     /** The {@code kind} the agent passed, as a stored kind name; anything else is refused. */
     public String require(JsonNode args) {
         String v = args.path("kind").asText("").strip().toLowerCase(Locale.ROOT);
-        if (v.equals(GENERAL) || v.equals(WORKTYPE) || special.stream().anyMatch(h -> h.kind().equals(v))) {
+        List<TaskKindPlugin> on = active();
+        if (v.equals(GENERAL) || v.equals(WORKTYPE) || on.stream().anyMatch(h -> h.kind().equals(v))) {
             return v;
         }
-        String kinds = special.stream().map(TaskKindPlugin::kind).collect(Collectors.joining("、"));
+        String kinds = on.stream().map(TaskKindPlugin::kind).collect(Collectors.joining("、"));
         throw new McpToolException("kind 必须是 " + (kinds.isEmpty() ? "" : kinds + "、") + "worktype 或 general："
                 + "对得上特殊类型就用它，对得上某个工作类型选 worktype（并填 work_type），都对不上选 general。");
     }

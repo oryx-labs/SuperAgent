@@ -111,9 +111,18 @@ public class AgentLogService {
                 .toList();
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     void startPruning() {
-        pruner.scheduleWithFixedDelay(() -> companies.forEach(this::prune), 1, 60, TimeUnit.MINUTES);
+        pruner.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:agent-log-prune",
+                java.time.Duration.ofMinutes(15), () -> companies.forEach(this::prune)), 1, 60, TimeUnit.MINUTES);
     }
 
     private void prune() {

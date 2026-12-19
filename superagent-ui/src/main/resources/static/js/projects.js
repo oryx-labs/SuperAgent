@@ -47,6 +47,17 @@ Object.assign(api, {
     }).then(kbJson)
     : kbPost("/api/v1/projects/" + id + "/memory", body),
   deleteProjectMemory: (id, memoryId) => fetch("/api/v1/projects/" + id + "/memory/" + memoryId, { method: "DELETE" }).then(kbJson),
+  projectOverview: id => fetch("/api/v1/projects/" + id + "/overview").then(kbJson),
+  setProjectBudget: (id, amount) => fetch("/api/v1/projects/" + id + "/budget", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount }),
+  }).then(kbJson),
+  projectChannels: id => fetch("/api/v1/projects/" + id + "/channels").then(kbJson),
+  bindProjectChannel: (id, body) => fetch("/api/v1/projects/" + id + "/channels", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  unbindProjectChannel: (id, channel, chatId) => fetch("/api/v1/projects/" + id + "/channels?channel="
+    + encodeURIComponent(channel) + "&chatId=" + encodeURIComponent(chatId), { method: "DELETE" }).then(kbJson),
+  projectInbox: id => fetch("/api/v1/projects/" + id + "/inbox").then(kbJson),
 });
 
 const projPanes = Array.from(document.querySelectorAll('[data-pane="projects"]'));
@@ -425,7 +436,9 @@ async function renderProjectPanel() {
   if (pjCountsFor !== p.id) { pjCountsFor = p.id; pjMineCount = 0; pjReviewCount = 0; }
   pjPaintCounts(p);
   pjel.panelTabs.querySelectorAll(".pj-tab").forEach(x => x.classList.toggle("is-active", x.dataset.pjtab === pjPanelTab));
-  if (pjPanelTab === "tasks") renderPanelTasks(p);
+  if (pjPanelTab === "overview") await renderPanelOverview(p);
+  else if (pjPanelTab === "tasks") renderPanelTasks(p);
+  else if (pjPanelTab === "inbox") await renderPanelInbox(p);
   else if (pjPanelTab === "mine") await renderPanelMine(p);
   else if (pjPanelTab === "reviews") await renderPanelReviews(p);
   else if (pjPanelTab === "requirements") rqMount(pjel.panelBody, p.id);
@@ -456,6 +469,125 @@ function pjPaintTabCount(tab, n) {
   if (tab === "mine") pjMineCount = n;
   if (tab === "reviews") pjReviewCount = n;
   if (pjCurrent) pjPaintCounts(pjCurrent);
+}
+
+// ---------- overview and inbox ----------
+
+const money = n => "$" + (Number(n) || 0).toFixed(2);
+
+async function renderPanelOverview(p) {
+  const body = pjel.panelBody;
+  let o;
+  try { o = await api.projectOverview(p.id); } catch (e) { body.replaceChildren(pjNote(e.message)); return; }
+  if (pjCurrent !== p || pjPanelTab !== "overview") return;
+  const box = document.createElement("div");
+  box.className = "pj-overview";
+  const head = document.createElement("div");
+  head.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = L("proj.overviewTitle");
+  const sub = document.createElement("p");
+  sub.textContent = L("proj.overviewSpend", { spend: money(o.monthSpend), budget: o.budget == null ? L("proj.noBudget") : money(o.budget) });
+  head.append(h, sub);
+  box.appendChild(head);
+
+  const counts = document.createElement("div");
+  counts.className = "pj-overview__counts";
+  [[L("proj.metricTasks"), o.tasksTotal, o.tasksRunning, o.tasksDone, o.tasksFailed],
+   [L("proj.metricRequirements"), o.requirementsTodo + o.requirementsDoing + o.requirementsDone, o.requirementsTodo, o.requirementsDoing, o.requirementsDone]]
+    .forEach(([label, total, running, done, failed]) => {
+      const c = document.createElement("div");
+      c.className = "pj-metric";
+      const b = document.createElement("b");
+      b.textContent = total;
+      const n = document.createElement("span");
+      n.textContent = label;
+      const d = document.createElement("em");
+      d.textContent = L("proj.metricBreak", { running, done, failed });
+      c.append(b, n, d);
+      counts.appendChild(c);
+    });
+  box.appendChild(counts);
+
+  if (p.mine && !projArchived(p)) {
+    const row = document.createElement("div");
+    row.className = "pj-budget";
+    const label = document.createElement("span");
+    label.textContent = L("proj.budgetLabel");
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "1";
+    input.placeholder = L("proj.noBudget");
+    input.value = o.budget == null ? "" : o.budget;
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn--sm";
+    save.textContent = L("common.save");
+    save.addEventListener("click", async () => {
+      try {
+        await api.setProjectBudget(p.id, input.value === "" ? null : Number(input.value));
+        showToast(L("proj.budgetSaved"));
+        renderProjectPanel();
+      } catch (e) { showToast(e.message, true); }
+    });
+    row.append(label, input, save);
+    box.appendChild(row);
+  }
+
+  const section = (title, rows, fmt) => {
+    if (!rows || !rows.length) return;
+    const sec = document.createElement("section");
+    sec.className = "pj-overview__sec";
+    const t = document.createElement("h4");
+    t.textContent = title;
+    sec.appendChild(t);
+    const ul = document.createElement("ul");
+    rows.slice(0, 10).forEach(r => {
+      const li = document.createElement("li");
+      li.textContent = fmt(r);
+      ul.appendChild(li);
+    });
+    sec.appendChild(ul);
+    box.appendChild(sec);
+  };
+  section(L("proj.costByDay"), o.days, r => r.day + " · " + money(r.spend));
+  section(L("proj.costByAgent"), o.agents, r => (r.agentName || r.agentId) + " · " + money(r.spend));
+  section(L("proj.costByTask"), o.tasks, r => (r.title || r.taskId) + " · " + money(r.spend));
+  body.replaceChildren(box);
+}
+
+async function renderPanelInbox(p) {
+  const body = pjel.panelBody;
+  let list;
+  try { list = await api.projectInbox(p.id) || []; } catch (e) { body.replaceChildren(pjNote(e.message)); return; }
+  if (pjCurrent !== p || pjPanelTab !== "inbox") return;
+  const head = document.createElement("div");
+  head.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = L("proj.inboxTitle");
+  const sub = document.createElement("p");
+  sub.textContent = L("proj.inboxHint");
+  head.append(h, sub);
+  if (!list.length) {
+    body.replaceChildren(head, pjNote(L("proj.inboxEmpty")));
+    return;
+  }
+  const ul = document.createElement("ul");
+  ul.className = "pj-inbox";
+  list.forEach(e => {
+    const li = document.createElement("li");
+    li.className = "pj-inbox__item";
+    const top = document.createElement("div");
+    top.className = "pj-inbox__meta";
+    top.textContent = [e.chatName, e.senderName, formatDateTime(e.receivedAt)].filter(Boolean).join(" · ");
+    const text = document.createElement("div");
+    text.className = "pj-inbox__text";
+    text.textContent = e.text || "";
+    li.append(top, text);
+    ul.appendChild(li);
+  });
+  body.replaceChildren(head, ul);
 }
 
 let pjTaskFilter = "";
@@ -901,6 +1033,12 @@ async function renderProjectTab() {
   } else if (projTab === "reqsource") {
     await renderProjectRequirementSource(p);
     return;
+  } else if (projTab === "channels") {
+    const list = await api.projectChannels(p.id).catch(e => { showToast(e.message, true); return []; });
+    if (projOpen !== p) return;
+    if (p.mine && !projArchived(p)) projTabButtons([[L("proj.bindChannel"), () => editProjectChannel(null)]]);
+    rows = (list || []).map(projectChannelRow);
+    pjel.rowsEmpty.textContent = L("proj.noChannels");
   } else {
     rows = (p.members || []).map(projectMemberRow);
   }
@@ -1280,6 +1418,26 @@ pjel.fieldsForm.addEventListener("submit", async e => {
     pjel.fieldsError.hidden = false;
   }
 });
+
+function projectChannelRow(b) {
+  const open = projOpen.mine && !projArchived(projOpen);
+  const actions = open ? [[L("common.delete"), async () => {
+    try { await api.unbindProjectChannel(projOpen.id, b.channel, b.chatId); showToast(L("proj.channelUnbound")); renderProjectTab(); }
+    catch (e) { showToast(e.message, true); }
+  }, "link-btn--danger"]] : [];
+  return projRow(b.channel + " · " + b.chatId, b.robotWebhook ? L("proj.channelWebhook") : "", "", actions);
+}
+
+function editProjectChannel() {
+  openProjectFields(L("proj.bindChannelTitle"), [
+    { key: "channel", label: L("proj.channelName"), value: "feishu", options: [["feishu", "Feishu / Lark"], ["dingtalk", "DingTalk"], ["wecom", "WeCom"]] },
+    { key: "chatId", label: L("proj.chatId"), required: true },
+    { key: "robotWebhook", label: L("proj.robotWebhook"), ph: L("proj.robotWebhookPh") },
+  ], async body => {
+    await api.bindProjectChannel(projOpen.id, body);
+    showToast(L("proj.channelBound"));
+  });
+}
 
 function projectMemberRow(m) {
   const open = projOpen.mine && !m.owner && projOpen.status !== "archived";

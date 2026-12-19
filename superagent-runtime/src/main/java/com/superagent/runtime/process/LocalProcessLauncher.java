@@ -7,6 +7,7 @@ import com.superagent.core.security.ChildEnvironment;
 import com.superagent.runtime.cli.CliPaths;
 import com.superagent.runtime.cli.CliProcesses;
 import com.superagent.runtime.sandbox.RunSandbox;
+import com.superagent.runtime.sandbox.Sandbox;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,8 +60,16 @@ public class LocalProcessLauncher implements ProcessLauncher {
             ProcessBuilder pb = build(real);
             java.util.function.Supplier<java.util.List<com.superagent.core.process.Collect.Collected>> collected =
                     collector(real, pb.environment());
-            Runnable stop = real.confined() && real.workdir() != null
-                    ? RunSandbox.current().confine(pb, real.workdir(), real.writable()) : () -> { };
+            Runnable stop = () -> { };
+            if (real.confined() && real.workdir() != null) {
+                Sandbox sandbox = real.isolation() == null
+                        ? RunSandbox.current() : RunSandbox.forLevel(real.isolation());
+                if (sandbox == null) {
+                    throw new IOException("this Worker cannot run a run with isolation " + real.isolation()
+                            + " (it can: " + String.join(", ", RunSandbox.supported()) + ")");
+                }
+                stop = sandbox.confine(pb, real.workdir(), real.writable());
+            }
             Process process = pb.start();
             // Waiting for it waits for this too: a process started next with the same staged paths (a conversation's
             // CLI started again) must not lose its files to the cleanup of the one before.
@@ -100,7 +109,7 @@ public class LocalProcessLauncher implements ProcessLauncher {
         java.nio.file.Path workdir = dir == null ? null : java.nio.file.Path.of(dir);
         return new LaunchSpec(argv, workdir, env, s.keepEnv(), s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(),
                 s.writable(), s.stdout(), s.stdoutFile(), s.stderr(), s.tracked(), s.timeout(), s.company(), java.util.List.of(),
-                s.worker(), s.collect(), s.key(), s.companyKey());
+                s.worker(), s.collect(), s.key(), s.companyKey(), s.isolation());
     }
 
     /** What the spec's collect finds once it has ended, read in the run's own environment; asked for at most once. */

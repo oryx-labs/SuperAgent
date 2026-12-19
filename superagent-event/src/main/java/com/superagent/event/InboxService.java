@@ -62,6 +62,10 @@ public class InboxService implements SmartLifecycle {
     private final OrgDirectory org;
     private final UserStore users;
     private final int retentionDays;
+    /** Deploy default for notification attempts when the company has not saved its own. */
+    @Value("${superagent.inbox.notification-retention-days:90}")
+    private int defaultNotificationRetentionDays =
+            com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS;
     private final Map<String, Object> ownerLocks = new ConcurrentHashMap<>();
     private final Map<String, Instant> failedUntil = new ConcurrentHashMap<>();
     /** Per owner: when notifications went out, for the company's hourly cap. */
@@ -73,6 +77,13 @@ public class InboxService implements SmartLifecycle {
     /** Per company: the day its old messages were last cleared. */
     private final Map<String, LocalDate> lastCleanup = new ConcurrentHashMap<>();
     private volatile boolean running;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
 
     private final CompanyService companies;
     /** The outgoing queue, resolved lazily: the queue's senders depend on this service, so eager injection cycles. */
@@ -372,9 +383,9 @@ public class InboxService implements SmartLifecycle {
                 }
             }
             if (notificationLog != null) {
-                int keepDays = settings == null ? com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS
+                int keepDays = settings == null ? defaultNotificationRetentionDays
                         : com.superagent.core.inbox.InboxSettings.notificationRetentionDays(settings.all(),
-                        com.superagent.core.inbox.InboxSettings.DEFAULT_NOTIFICATION_RETENTION_DAYS);
+                        defaultNotificationRetentionDays);
                 if (keepDays > 0) {
                     int gone = notificationLog.deleteBefore(now.minus(Duration.ofDays(keepDays)));
                     if (gone > 0) {
@@ -516,13 +527,14 @@ public class InboxService implements SmartLifecycle {
     @Override
     public void start() {
         running = true;
-        ticker.scheduleWithFixedDelay(() -> companies.forEach(() -> {
+        ticker.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, "job:inbox-tick", Duration.ofMinutes(3),
+                () -> companies.forEach(() -> {
             try {
                 tick(Instant.now());
             } catch (RuntimeException e) {
                 log.warn("inbox tick failed: {}", e.getMessage());
             }
-        }), 30, 60, TimeUnit.SECONDS);
+        })), 30, 60, TimeUnit.SECONDS);
     }
 
     @Override

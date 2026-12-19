@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * Shuts task execution down without wasting the work in progress: nothing new is let in, the running turns (and any
- * local merge) get up to {@code superagent.task.shutdown.timeout} to finish; what is still running then is marked as
+ * local merge) get up to {@code superagent.shutdown.grace} to finish; what is still running then is marked as
  * interrupted by the restart and its processes are ended, and the next start resumes it at once.
  */
 @Component
@@ -29,7 +29,7 @@ class TaskShutdown implements SmartLifecycle {
     private volatile boolean running;
 
     TaskShutdown(TaskService tasks, TaskScheduler scheduler,
-                 @Value("${superagent.task.shutdown.timeout:120s}") Duration timeout,
+                 @Value("${superagent.shutdown.grace:120s}") Duration timeout,
                  java.util.List<com.superagent.plugin.api.TaskHarness> flows) {
         this.tasks = tasks;
         this.scheduler = scheduler;
@@ -82,9 +82,9 @@ class TaskShutdown implements SmartLifecycle {
         return running;
     }
 
-    /** Before the web server's graceful shutdown and before the process reaper (the lowest phase). */
+    /** After the node starts draining and chat replies wind down (higher phases); before the Worker and web server stop. */
     @Override
     public int getPhase() {
-        return Integer.MAX_VALUE - 1;
+        return Integer.MAX_VALUE - 2;
     }
 }

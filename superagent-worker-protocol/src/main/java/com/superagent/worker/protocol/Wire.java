@@ -25,8 +25,11 @@ public final class Wire {
      * ({@link Capabilities#MODEL_GATEWAY}), and it asks the control plane for each call's key ({@code gateway.key.ask}).
      * 1.19: its register info says its {@code build} (the sha256 of the program it runs), and an {@code update} after
      * {@code registered} offers the program the control plane carries when that differs.
+     * 1.20: {@code gateway.key.ask} names its call ({@code callId}), the control plane may answer {@code busy} with
+     * {@code retryAfter} seconds (over the person's or company's gateway limits), and {@code gateway.call.end} says
+     * the call is over.
      */
-    public static final int MAJOR = 1, MINOR = 19;
+    public static final int MAJOR = 1, MINOR = 20;
 
     // Fields this version doesn't know are ignored (a newer minor added them); a type it doesn't know decodes to null.
     private static final ObjectMapper JSON = new ObjectMapper()

@@ -21,14 +21,21 @@ import java.util.Map;
 public class PluginSettings {
 
     private final SystemSettingStore store;
+    private final PluginAvailability availability;
     private final Map<String, TaskKindPlugin> plugins = new LinkedHashMap<>();
 
     public PluginSettings(SystemSettingStore store, List<TaskKindPlugin> harnesses) {
+        this(store, harnesses, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PluginSettings(SystemSettingStore store, List<TaskKindPlugin> harnesses, PluginAvailability availability) {
         this.store = store;
+        this.availability = availability;
         harnesses.stream().filter(h -> !h.settings().isEmpty()).forEach(h -> plugins.put(h.kind(), h));
     }
 
-    /** The plugins that have settings, in their order. */
+    /** The plugins that have settings, in their order (turned-off ones too: the admin page shows their switch). */
     public List<TaskKindPlugin> plugins() {
         return List.copyOf(plugins.values());
     }
@@ -55,6 +62,9 @@ public class PluginSettings {
 
     /** Saves the given values (others stay); every one is checked first, so a refused save changes nothing. */
     public void save(String kind, Map<String, String> values) {
+        if (availability != null && !availability.enabled(kind)) {
+            throw new IllegalArgumentException("插件已停用：" + kind);
+        }
         Map<String, String> checked = new LinkedHashMap<>();
         values.forEach((key, raw) -> {
             SettingSpec spec = spec(kind, key);

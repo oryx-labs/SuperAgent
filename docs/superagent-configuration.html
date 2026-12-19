@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OryxWork 配置说明</title>
+<style>
+:root{--ink:#14171d;--muted:#5a606c;--line:#dde0e6;--bg:#f6f7f9;--surface:#fff;--brand:#2457f5;--soft:#eef2ff}
+@media (prefers-color-scheme: dark){:root{--ink:#e7e9ee;--muted:#9aa1ad;--line:#2a2f38;--bg:#0f1115;--surface:#171a20;--brand:#7f9dff;--soft:#1b2440}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.75 -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}
+h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:rgba(127,127,127,.08);color:var(--muted);font-weight:600}
+code{background:rgba(127,127,127,.12);padding:1px 5px;border-radius:4px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:var(--soft);padding:6px 12px;color:var(--ink)}
+li{margin:3px 0}
+.note{color:var(--muted);font-size:12.5px}
+.warn{border-left:3px solid #d97706;background:#fffbeb;padding:6px 12px;color:#7c4a03}
+@media (prefers-color-scheme: dark){.warn{background:#2a1f13;color:#e9b874}}
+.table-wrap{overflow-x:auto}
+.toc{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 16px;margin:12px 0}
+.toc a{color:var(--brand);text-decoration:none}
+</style>
+</head>
+<body><div class="page">
+<h1>OryxWork 配置说明</h1>
+<blockquote>本文是软件的配置参考：服务端启动配置（<code>application.yml</code> / 环境变量 / 启动参数）、Worker 配置、公司级系统设置的默认值，以及常见部署的配置示例。以代码里的实际默认值为准；带「评审」字样的内容是对配置现状的梳理和建议，尚未改动。</blockquote>
+
+<div class="toc">
+<b>目录</b>
+<ol>
+<li><a href="#how">配置怎么生效</a></li>
+<li><a href="#server">服务端启动配置</a></li>
+<li><a href="#worker">Worker 配置</a></li>
+<li><a href="#settings">系统设置（公司级）与默认值</a></li>
+<li><a href="#deploy">部署示例</a></li>
+<li><a href="#review">配置评审与建议</a></li>
+</ol>
+</div>
+
+<h2 id="how">1　配置怎么生效</h2>
+<p>系统有三层配置，作用范围和修改方式不同：</p>
+<table>
+<thead><tr><th>层</th><th>在哪</th><th>谁能改</th><th>放什么</th></tr></thead>
+<tbody>
+<tr><td><b>启动配置</b></td><td><code>superagent-server/src/main/resources/application.yml</code>，或同名属性的环境变量 / 启动参数</td><td>部署 / 运维</td><td>整个部署共用的：端口、数据库、加密密钥、数据目录、日志、Worker、集群、后台循环节奏</td></tr>
+<tr><td><b>系统设置</b></td><td>数据库 <code>system_setting</code> 表（每家公司一套），在页面「系统设置 → …」改</td><td>各公司的管理员</td><td>公司自己的策略：默认模型、额度、登录方式、Inbox 规则、告警阈值、保留期等</td></tr>
+<tr><td><b>代码默认值</b></td><td>代码里的常量（下文表格的「默认」列）</td><td>开发者</td><td>上面两层都没设置时用的值</td></tr>
+</tbody>
+</table>
+<p><b>启动配置的优先级</b>：命令行参数（<code>--superagent.xxx=…</code>）&gt; 环境变量 &gt; <code>application.yml</code> &gt; 代码里的 <code>@Value</code> 默认值。环境变量名有两种：<code>application.yml</code> 里显式写了 <code>${SUPERAGENT_…}</code> 的（见下文「环境变量」列），以及 Spring Boot 的宽松绑定（<code>superagent.agent.default-model</code> 可用 <code>SUPERAGENT_AGENT_DEFAULT_MODEL</code> 覆盖）。</p>
+<p><b>覆盖配置文件</b>：jar 里的 <code>application.yml</code> 不必改，可以在启动时加 <code>--spring.config.additional-location=file:/etc/superagent/application.yml</code> 放一份外部配置，或用环境变量 / 启动参数逐项覆盖。改完需重启服务。</p>
+<p><b>工作目录</b>：所有默认的 <code>./data/…</code> 相对<strong>启动时的当前目录</strong>（<code>scripts/run-local.sh</code> 会切到 <code>superagent-server/</code>）。生产环境建议全部改成绝对路径，或把当前目录固定在一个数据盘上。</p>
+<p><b>系统设置和启动配置的先后</b>：同一件事两层都能设时，系统设置优先，启动配置只是兜底：</p>
+<ul>
+<li>公网访问地址：系统设置 <code>app.public-url</code> &gt; 启动配置 <code>superagent.app.base-url</code> &gt; 按请求头推断。</li>
+<li>对话默认模型：系统设置 <code>agent.default-model</code> &gt; 启动配置 <code>superagent.agent.default-model</code>（只在没有模型路由的部署里用）。</li>
+<li>网关默认限流：系统设置 <code>gateway.limits</code> &gt; 启动配置 <code>superagent.gateway.default-limits</code>。</li>
+<li>隔离默认级别：运营商页面的 <code>isolation.default-level</code> &gt; 启动配置 <code>superagent.worker.isolation.default-level</code>。</li>
+<li>个人月额度、展示货币与汇率：系统设置 <code>quota.user.monthly-usd</code> / <code>usage.display-currency</code> / <code>usage.cny-rate</code> &gt; 启动配置 <code>superagent.quota.default-user-monthly-usd</code> / <code>superagent.usage.default-display-currency</code> / <code>superagent.usage.default-cny-rate</code>。</li>
+<li>保留期：系统设置 <code>inbox.*-retention-days</code> / <code>obs.retention.*-days</code> &gt; 启动配置 <code>superagent.inbox.*-retention-days</code> / <code>superagent.observability.retention-*-days</code>。</li>
+</ul>
+
+<h2 id="server">2　服务端启动配置</h2>
+<p>下表是 <code>superagent-server</code> 启动时读的全部配置。写「—」的环境变量表示 <code>application.yml</code> 里没有显式写，需要时用启动参数或宽松绑定覆盖。只列部署会改的项；外部服务的官方地址（钉钉、飞书、Notion 等）列在 2.12。</p>
+
+<h3>2.1 服务与端口</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>server.port</code></td><td><code>SERVER_PORT</code></td><td>18080</td><td>HTTP 端口</td></tr>
+<tr><td><code>server.shutdown</code></td><td>—</td><td>graceful</td><td>优雅停机：先停新请求，再等正在跑的活结束</td></tr>
+<tr><td><code>spring.lifecycle.timeout-per-shutdown-phase</code></td><td>—</td><td>3m</td><td>每个停机阶段最长等待；对话回复和任务轮次另受 <code>superagent.shutdown.grace</code>（2 分钟）约束</td></tr>
+<tr><td><code>superagent.shutdown.grace</code></td><td><code>SUPERAGENT_SHUTDOWN_GRACE</code></td><td>120s</td><td>优雅停机：节点先自动排空（不再接新对话、不再续集群任务租约，让其它 router 接手），再给正在跑的对话回复和任务轮次（和本地合并）这段时间收尾；超时的中断，任务下次启动续跑</td></tr>
+<tr><td><code>server.servlet.session.cookie.same-site</code> / <code>http-only</code></td><td>—</td><td>lax / true</td><td>会话 cookie</td></tr>
+<tr><td>上传大小上限</td><td><code>SUPERAGENT_FILES_MAX_MB</code></td><td>200MB（请求上限 201MB）</td><td>由 <code>superagent.files.max-mb</code> 决定：Files 与对话 / 任务附件共用同一个上限（单条消息最多 10 个文件）；HTTP multipart 上限在代码里按它设置，<code>/api/v1/meta</code> 返回 <code>maxUploadMb</code> 供页面提前校验</td></tr>
+<tr><td><code>management.endpoints.web.exposure.include</code></td><td>—</td><td>health,info,metrics,prometheus</td><td>监控端点；健康检查 <code>/actuator/health</code></td></tr>
+<tr><td><code>management.endpoint.health.show-details</code></td><td>—</td><td>when-authorized</td><td>健康检查详情只给已授权的人看</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.2 日志</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>logging.level.root</code></td><td>—</td><td>INFO</td><td></td></tr>
+<tr><td><code>logging.level.com.superagent</code></td><td><code>SUPERAGENT_LOG_LEVEL</code></td><td>INFO</td><td>DEBUG 会记录 CLI 的 stderr，可能带出运行读到的内容，只在排查时开</td></tr>
+<tr><td><code>logging.file.name</code></td><td><code>SUPERAGENT_LOG_FILE</code></td><td><code>./data/logs/superagent.log</code></td><td>除控制台外另写一份文件</td></tr>
+<tr><td><code>logging.logback.rollingpolicy.max-file-size</code> / <code>max-history</code></td><td>—</td><td>20MB / 7 天</td><td>日志滚动</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.3 节点与集群</h3>
+<p>单机就是默认的 <code>router+worker</code>。多节点集群的形态与组网见 <a href="prd/superagent-cluster.html">《集群化架构》</a>。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.node.role</code></td><td><code>SUPERAGENT_ROLE</code> / <code>--role</code></td><td>router+worker</td><td><code>router</code>（只控制面，不启动内置 Worker）或 <code>router+worker</code>。只做 worker 的节点启动的是 <code>superagent-worker.jar</code>，不是这个服务</td></tr>
+<tr><td><code>superagent.node.id</code></td><td><code>SUPERAGENT_NODE_ID</code></td><td>空（自动生成）</td><td>节点标识，集群内唯一；不填时启动时生成</td></tr>
+<tr><td><code>superagent.node.advertise-url</code></td><td><code>SUPERAGENT_ADVERTISE_URL</code></td><td>空</td><td>其它节点和 Worker 访问本 router 的地址，如 <code>http://10.0.0.1:18080</code></td></tr>
+<tr><td><code>superagent.node.version</code></td><td><code>SUPERAGENT_NODE_VERSION</code></td><td>空</td><td>节点版本，集群展示用</td></tr>
+<tr><td><code>superagent.cluster.heartbeat-ms</code></td><td><code>SUPERAGENT_CLUSTER_HEARTBEAT_MS</code></td><td>5000</td><td>节点心跳间隔</td></tr>
+<tr><td><code>superagent.cluster.node-timeout-ms</code></td><td><code>SUPERAGENT_CLUSTER_NODE_TIMEOUT_MS</code></td><td>15000</td><td>多久没心跳算节点失联</td></tr>
+<tr><td><code>superagent.cluster.lease-ttl-ms</code></td><td><code>SUPERAGENT_CLUSTER_LEASE_TTL_MS</code></td><td>30000</td><td>租约有效期（如 IM 长连接由持有租约的 router 持有）</td></tr>
+<tr><td><code>superagent.cluster.secret</code></td><td><code>SUPERAGENT_CLUSTER_SECRET</code></td><td>空</td><td>集群内 Worker（<code>superagent-worker.jar</code>）免注册令牌接入用的共享密钥，各节点设成同一个；空 = 仍用注册令牌</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.4 数据存储</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.storage.analytics</code></td><td><code>SUPERAGENT_STORAGE_ANALYTICS</code></td><td>pg</td><td>业务数据始终在 PostgreSQL（16+，启动时 Flyway 建表）；用量、运行日志、耗时这类分析数据也在 PG，设为 <code>clickhouse</code> 时这几张表单独去 ClickHouse</td></tr>
+<tr><td><code>superagent.storage.pg.url</code></td><td><code>SUPERAGENT_STORAGE_PG_URL</code></td><td><code>jdbc:postgresql://127.0.0.1:5432/superagent</code></td><td>PostgreSQL 连接</td></tr>
+<tr><td><code>superagent.storage.pg.username</code></td><td><code>SUPERAGENT_STORAGE_PG_USERNAME</code></td><td>superagent</td><td></td></tr>
+<tr><td><code>superagent.storage.pg.password</code></td><td><code>SUPERAGENT_STORAGE_PG_PASSWORD</code></td><td>空</td><td>不要写进配置文件，用环境变量</td></tr>
+<tr><td><code>superagent.storage.clickhouse.url</code></td><td>—</td><td><code>jdbc:ch://127.0.0.1:8123/superagent?compress=0</code></td><td>只在 <code>analytics=clickhouse</code> 时用</td></tr>
+<tr><td><code>superagent.storage.clickhouse.username</code></td><td>—</td><td>default</td><td></td></tr>
+<tr><td><code>superagent.storage.clickhouse.password</code></td><td>—</td><td>空</td><td></td></tr>
+</tbody>
+</table></div>
+
+<h3>2.5 加密主密钥</h3>
+<p>API Key、连接器令牌、MFA 密钥等都用这把 AES 主密钥加密存库。<b>要备份；多节点必须用同一把；丢了就解不开已存的密钥。</b></p>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.secret.key</code></td><td><code>SUPERAGENT_SECRET_KEY</code></td><td>空</td><td>主密钥（base64 的 32 字节）；不设时用下面的文件</td></tr>
+<tr><td><code>superagent.secret.key-file</code></td><td>—</td><td><code>./data/secret.key</code></td><td>没配 <code>secret.key</code> 时读它，首次启动自动生成</td></tr>
+<tr><td><code>superagent.secret.previous-key</code></td><td><code>SUPERAGENT_SECRET_PREVIOUS_KEY</code></td><td>空</td><td>轮换主密钥时填旧密钥，用于解密旧数据后重新加密</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.6 组织与账号</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.registration.enabled</code></td><td><code>SUPERAGENT_REGISTRATION_ENABLED</code></td><td>true</td><td>登录页是否允许自助注册组织；建完公司后可以关掉</td></tr>
+<tr><td><code>superagent.operator.password-file</code></td><td><code>SUPERAGENT_OPERATOR_PASSWORD_FILE</code></td><td><code>./data/operator-admin-password</code></td><td>平台运营方（内置公司 <code>superagent</code>，管理 Worker）的管理员初始密码写在这里，只有服务用户可读；登录后改密并删除文件</td></tr>
+<tr><td><code>superagent.tenant.quota.max-users</code></td><td><code>SUPERAGENT_QUOTA_MAX_USERS</code></td><td>0（不限）</td><td>每家公司的默认上限；公司表里的上限覆盖它</td></tr>
+<tr><td><code>superagent.tenant.quota.max-running-tasks</code></td><td><code>SUPERAGENT_QUOTA_MAX_RUNNING_TASKS</code></td><td>0（不限）</td><td>同上</td></tr>
+<tr><td><code>superagent.tenant.quota.monthly-tokens</code></td><td><code>SUPERAGENT_QUOTA_MONTHLY_TOKENS</code></td><td>0（不限）</td><td>同上</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.7 模型、Key 与网关</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.provider.codex.use-cli-login</code></td><td><code>SUPERAGENT_CODEX_USE_CLI_LOGIN</code></td><td>false</td><td>内置公司可用运营方本机已登录的 Codex 订阅</td></tr>
+<tr><td><code>superagent.provider.claude.use-cli-login</code></td><td><code>SUPERAGENT_CLAUDE_USE_CLI_LOGIN</code></td><td>false</td><td>没有 Claude Key 的公司可用服务器用户的 <code>claude login</code> 订阅（共享，默认关）</td></tr>
+<tr><td><code>superagent.provider.cli-login-all-companies</code></td><td><code>SUPERAGENT_CLI_LOGIN_ALL_COMPANIES</code></td><td>false</td><td>所有公司都能用本机的 CLI 登录、<code>~/.claude</code>、<code>~/.codex</code>、环境变量里的 Key 和 <code>~/.m2</code>；只在一人一台的单机安装打开</td></tr>
+<tr><td><code>superagent.provider.claude-config-dir</code> / <code>codex-home</code></td><td>—（也读 <code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code>）</td><td>空（<code>~/.claude</code> / <code>~/.codex</code>）</td><td>本机 CLI 配置目录</td></tr>
+<tr><td><code>superagent.gateway.default-limits</code></td><td><code>SUPERAGENT_GATEWAY_DEFAULT_LIMITS</code></td><td>空（120,4,1200,64）</td><td>公司没保存过 <code>gateway.limits</code> 时的默认限流，格式 <code>每人每分钟请求,每人并发,公司每分钟请求,公司并发</code>（0 = 不限）</td></tr>
+<tr><td><code>superagent.quota.default-user-monthly-usd</code></td><td><code>SUPERAGENT_QUOTA_DEFAULT_USER_MONTHLY_USD</code></td><td>500</td><td>新公司每人每月额度的默认值（美元，0 = 不限）；公司可在系统设置里改</td></tr>
+<tr><td><code>superagent.usage.default-display-currency</code> / <code>default-cny-rate</code></td><td><code>SUPERAGENT_USAGE_DEFAULT_DISPLAY_CURRENCY</code> / <code>SUPERAGENT_USAGE_DEFAULT_CNY_RATE</code></td><td>USD / 7.2</td><td>公司没保存过 <code>usage.display-currency</code> / <code>usage.cny-rate</code> 时的展示货币（USD 或 CNY）与汇率</td></tr>
+<tr><td><code>superagent.gateway.token-sweep.enabled</code></td><td><code>SUPERAGENT_GATEWAY_TOKEN_SWEEP_ENABLED</code></td><td>true</td><td>清理过期的运行令牌</td></tr>
+<tr><td><code>superagent.gateway.token-sweep.interval-seconds</code></td><td><code>SUPERAGENT_GATEWAY_TOKEN_SWEEP_INTERVAL</code></td><td>60</td><td></td></tr>
+<tr><td><code>superagent.apikey.checker.enabled</code></td><td>—</td><td>true</td><td>定时检查 API Key 是否可用（启动时不扫；模型的可用列表存在库里，Key 变动时刷新）</td></tr>
+<tr><td><code>superagent.apikey.checker.interval-seconds</code></td><td>—</td><td>600</td><td></td></tr>
+<tr><td><code>superagent.provider.checker.enabled</code></td><td>—</td><td>true</td><td>CLI 提供方的后台检查（安装、版本、模型列表、推理探测）</td></tr>
+<tr><td><code>superagent.provider.checker.local-interval-seconds</code></td><td>—</td><td>3</td><td>本地探测（安装 / 版本 / 登录）</td></tr>
+<tr><td><code>superagent.provider.checker.latest-interval-seconds</code></td><td>—</td><td>3600</td><td>最新版本与模型列表</td></tr>
+<tr><td><code>superagent.provider.checker.infer-interval-seconds</code></td><td>—</td><td>3600</td><td>CLI 模型推理探测</td></tr>
+<tr><td><code>superagent.provider.checker.credential-interval-seconds</code></td><td>—</td><td>600</td><td>CLI 凭据检查</td></tr>
+<tr><td><code>superagent.cost.catalog-url</code></td><td>—</td><td><code>https://models.dev/api.json</code></td><td>模型价格目录</td></tr>
+<tr><td><code>superagent.cost.catalog-check-seconds</code></td><td>—</td><td>600</td><td>价格目录检查间隔（有未定价模型时每小时重读）</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.8 Agent 与 CLI 运行时</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.agent.workspace-dir</code></td><td>—</td><td><code>./data/workspaces</code></td><td>对话 / 任务的会话工作区</td></tr>
+<tr><td><code>superagent.agent.&lt;cli&gt;.timeout-seconds</code></td><td><code>SUPERAGENT_AGENT_TIMEOUT_SECONDS</code></td><td>3600（yml 对所有 CLI 统一设置；代码默认 600，opencode 为 900）</td><td>单轮 Agent 最长运行时间；<code>&lt;cli&gt;</code> 为 claude / codebuddy / codex / deepseek / gemini / grok / kimi / minimax / opencode / qoder / qwen</td></tr>
+<tr><td><code>superagent.agent.&lt;cli&gt;.command</code></td><td>—</td><td>各 CLI 命令名（claude、codex、dsh、gemini、grok、kimi、mcode、opencode、qoderclicn、qwen、codebuddy）</td><td>CLI 可执行文件名</td></tr>
+<tr><td><code>superagent.agent.&lt;cli&gt;.{warm,keep,acp,kept}.enabled</code> / <code>.idle-minutes</code> / <code>.max</code></td><td>—</td><td>true / 10 / 20</td><td>CLI 进程预热池（省一次启动时间）；<code>&lt;cli&gt;</code> 对应：claude 用 warm，kimi 用 acp，qoder 用 kept，codebuddy / gemini / grok / minimax / qwen 用 keep</td></tr>
+<tr><td><code>superagent.agent.allowed-tools</code></td><td>—</td><td><code>Read,Glob,Grep,LS,Bash</code></td><td>对话里 Agent 可用的工具（任务用的是 <code>superagent.task.allowed-tools</code>）</td></tr>
+<tr><td><code>superagent.agent.skip-permissions</code></td><td>—</td><td>false</td><td>对话跳过 CLI 的权限确认</td></tr>
+<tr><td><code>superagent.agent.default-model</code></td><td>—</td><td>空</td><td>兜底默认模型；一般用系统设置 <code>agent.default-model</code></td></tr>
+<tr><td><code>superagent.agent.session-failure-limit</code></td><td>—</td><td>10</td><td>会话连续失败多少次换新会话</td></tr>
+<tr><td><code>superagent.chat.effort</code></td><td>—</td><td>low</td><td>对话默认推理强度</td></tr>
+<tr><td><code>superagent.chat.sse-timeout-ms</code></td><td>—</td><td>600000</td><td>对话 SSE 超时</td></tr>
+<tr><td><code>superagent.mcp.enabled-in-chat</code></td><td>—</td><td>true</td><td>对话里提供平台 MCP 工具</td></tr>
+<tr><td><code>superagent.mcp.compact-chat</code></td><td>—</td><td>true</td><td>对话轮次里压缩 MCP 工具描述</td></tr>
+<tr><td><code>superagent.mcp.self-url</code></td><td>—</td><td>空（<code>http://127.0.0.1:&lt;port&gt;</code>）</td><td>CLI 访问平台 MCP 的地址；反向代理 / 集群时设成对外地址</td></tr>
+<tr><td><code>superagent.runtime.cli-home-dir</code></td><td><code>SUPERAGENT_CLI_HOME_DIR</code></td><td><code>./data/cli-home</code></td><td>CLI 自己的状态（会话、按公司配置、临时文件）</td></tr>
+<tr><td><code>superagent.runtime.node-dir</code></td><td>—</td><td><code>./data/runtime/node</code></td><td>私有 Node 运行时</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.9 内置 Worker</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.worker.embedded</code></td><td><code>SUPERAGENT_WORKER_EMBEDDED</code></td><td>true</td><td>随服务启动一个内置 Worker 子进程；所有运行都在别的机器上时关掉</td></tr>
+<tr><td><code>superagent.worker.binary</code></td><td><code>SUPERAGENT_WORKER_BINARY</code></td><td>空</td><td>Worker 程序路径（发布包里的；<code>run-local.sh</code> 传 <code>superagent-worker/target</code> 的）</td></tr>
+<tr><td><code>superagent.worker.data-dir</code></td><td><code>SUPERAGENT_WORKER_DATA_DIR</code></td><td><code>./data</code></td><td>内置 Worker 的数据目录（cli-home 与 workspaces）</td></tr>
+<tr><td><code>superagent.worker.sandbox</code></td><td><code>SUPERAGENT_SANDBOX_MODE</code></td><td>auto</td><td>运行的隔离方式：<code>auto</code>（Linux 上 bubblewrap 可用就用）、<code>bwrap</code>、<code>docker</code>、<code>gvisor</code>、<code>microvm</code>、<code>k8s</code>、<code>wsl</code>、<code>off</code>。见 <a href="superagent-runtime-isolation.html">《运行时隔离》</a></td></tr>
+<tr><td><code>superagent.worker.min-version</code></td><td><code>SUPERAGENT_WORKER_MIN_VERSION</code></td><td>空</td><td>允许注册的最低 Worker 版本（如 <code>0.2.0</code>）；低于它的被拒</td></tr>
+<tr><td><code>superagent.worker.isolation.default-level</code></td><td><code>SUPERAGENT_WORKER_ISOLATION_DEFAULT_LEVEL</code></td><td>空</td><td>平台隔离默认级别的兜底（运营商没在 Workers 页设 <code>isolation.default-level</code> 时用）；none / bwrap / docker / gvisor / microvm / k8s / wsl</td></tr>
+<tr><td><code>superagent.worker.local.roots</code></td><td>—</td><td>空</td><td>本机 Worker 允许 Agent 使用的本地仓库目录（逗号分隔）；空 = 不限制并记警告。<code>run-local.sh</code> 默认传仓库根目录</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.10 任务与并发</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.task.allowed-tools</code></td><td><code>SUPERAGENT_TASK_ALLOWED_TOOLS</code></td><td><code>Read,Glob,Grep,LS,Edit,Write,Bash</code></td><td>任务里 Agent 可用的工具</td></tr>
+<tr><td><code>superagent.task.skip-permissions</code></td><td><code>SUPERAGENT_TASK_SKIP_PERMISSIONS</code></td><td>false</td><td>任务跳过 CLI 的权限确认</td></tr>
+<tr><td><code>superagent.task.max-parallel</code></td><td><code>SUPERAGENT_TASK_MAX_PARALLEL</code></td><td>50</td><td>整个服务同时跑的任务数上限</td></tr>
+<tr><td><code>superagent.task.workspace-dir</code></td><td>—</td><td><code>./data/tasks</code></td><td>任务工作区根目录（与对话的 <code>agent.workspace-dir</code> 分开）</td></tr>
+<tr><td><code>superagent.task.default-owner</code></td><td>—</td><td>local</td><td>没有发起人的任务默认归属</td></tr>
+<tr><td><code>superagent.task.scheduler.sweep-seconds</code></td><td>—</td><td>30</td><td>调度器扫描间隔</td></tr>
+<tr><td><code>superagent.task.watchdog.enabled</code> / <code>interval-seconds</code> / <code>stall-seconds</code></td><td>—</td><td>true / 30 / 120</td><td>看门狗：检测卡住的运行</td></tr>
+<tr><td><code>superagent.automation.scheduler.enabled</code> / <code>interval-seconds</code></td><td>—</td><td>true / 30</td><td>自动化（定时 / 一次 / API）的调度</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.11 文件与目录</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.files.dir</code></td><td>—</td><td><code>./data/files</code></td><td>工作文件（Files）的本地存储；用 S3 等后端时在系统设置「文件存储」里选</td></tr>
+<tr><td><code>superagent.files.max-mb</code></td><td><code>SUPERAGENT_FILES_MAX_MB</code></td><td>200</td><td>单个文件的大小上限（MB）；Files 与对话 / 任务附件共用</td></tr>
+<tr><td><code>superagent.files.auto-tag</code></td><td>—</td><td>true</td><td>新文件自动打标签</td></tr>
+<tr><td><code>superagent.attachments.dir</code></td><td>—</td><td><code>./data/attachments</code></td><td>对话 / 任务的图片附件</td></tr>
+<tr><td><code>superagent.avatars.dir</code></td><td>—</td><td><code>./data/avatars</code></td><td>用户头像</td></tr>
+<tr><td><code>superagent.branding.dir</code></td><td>—</td><td><code>./data/branding</code></td><td>公司 Logo</td></tr>
+<tr><td><code>superagent.skill.dir</code></td><td>—</td><td><code>./data/skills</code></td><td>技能里的图片</td></tr>
+<tr><td><code>superagent.app.base-url</code></td><td><code>SUPERAGENT_BASE_URL</code></td><td>空</td><td>公网访问地址的兜底（系统设置 <code>app.public-url</code> 优先）</td></tr>
+<tr><td><code>superagent.version</code></td><td>—</td><td>构建版本</td><td>只读</td></tr>
+</tbody>
+</table></div>
+<p><b>默认数据目录</b>（都在启动时的工作目录下，生产环境建议改成绝对路径或固定工作目录）：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>路径</th><th>配置键</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>./data/workspaces</code></td><td><code>superagent.agent.workspace-dir</code></td><td>对话 / 任务的会话工作区</td></tr>
+<tr><td><code>./data/tasks</code></td><td><code>superagent.task.workspace-dir</code></td><td>任务工作区</td></tr>
+<tr><td><code>./data</code></td><td><code>superagent.worker.data-dir</code></td><td>内置 Worker 的数据目录（cli-home 与 workspaces）</td></tr>
+<tr><td><code>./data/files</code></td><td><code>superagent.files.dir</code></td><td>工作文件（Files）的本地存储</td></tr>
+<tr><td><code>./data/attachments</code></td><td><code>superagent.attachments.dir</code></td><td>对话 / 任务的图片附件</td></tr>
+<tr><td><code>./data/avatars</code> / <code>branding</code> / <code>skills</code></td><td><code>superagent.avatars.dir</code> / <code>branding.dir</code> / <code>skill.dir</code></td><td>头像、公司 Logo、技能图片</td></tr>
+<tr><td><code>./data/cli-home</code></td><td><code>superagent.runtime.cli-home-dir</code></td><td>CLI 状态（会话、按公司配置）</td></tr>
+<tr><td><code>./data/runtime/node</code></td><td><code>superagent.runtime.node-dir</code></td><td>私有 Node 运行时</td></tr>
+<tr><td><code>./data/logs/superagent.log</code></td><td><code>logging.file.name</code></td><td>服务日志</td></tr>
+<tr><td><code>./data/secret.key</code></td><td><code>superagent.secret.key-file</code></td><td>主密钥，<b>必须备份</b>，集群各节点必须相同</td></tr>
+<tr><td><code>./data/operator-admin-password</code></td><td><code>superagent.operator.password-file</code></td><td>内置公司 <code>superagent</code> 的初始管理员密码</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.12 后台循环</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.advancement.enabled</code> / <code>tick-seconds</code> / <code>per-tick</code> / <code>max-per-day</code> / <code>max-steps-per-task</code></td><td>true / 20 / 5 / 50 / 6</td><td>自主推进（代答、代确认、失败升档、需求转任务）的总开关与节奏、上限</td></tr>
+<tr><td><code>superagent.superagent.enabled</code> / <code>tick-seconds</code> / <code>max-wait-seconds</code> / <code>quiet-seconds</code> / <code>team-limit</code> / <code>timezone</code></td><td>true / 3 / 60 / 10 / 6 / Asia/Shanghai</td><td>个人 SuperAgent 后台循环</td></tr>
+<tr><td><code>superagent.memory.enabled</code> / <code>interval-minutes</code> / <code>idle-minutes</code> / <code>min-messages</code> / <code>settle-minutes</code> / <code>agents-per-tick</code> / <code>carry-chars</code> / <code>auto-inject</code> / <code>auto-inject-chars</code> / <code>auto-inject-facts</code> / <code>unused-retention-days</code> / <code>inactive-retention-days</code> / <code>timezone</code></td><td>true / 5 / 30 / 10 / 2 / 3 / 20000 / false / 1500 / 10 / 180 / 90 / Asia/Shanghai</td><td>Agent 记忆的整理与注入</td></tr>
+<tr><td><code>superagent.agent-log.retention-days</code> / <code>max-per-agent</code></td><td>30 / 5000</td><td>Agent 运行日志保留</td></tr>
+<tr><td><code>superagent.notice.timezone</code> / <code>human-task-interval-seconds</code></td><td>Asia/Shanghai / 30</td><td>待办通知的时区与轮询</td></tr>
+<tr><td><code>superagent.inbox.retention-days</code> / <code>cluster-retention-days</code> / <code>notification-retention-days</code></td><td>30 / 180 / 90</td><td>收件箱消息、事件簇、通知尝试的保留天数兜底（公司系统设置里的 <code>inbox.*-retention-days</code> 优先）</td></tr>
+<tr><td><code>superagent.channel.outbox.per-minute</code> / <code>retention-days</code></td><td>20 / 30</td><td>渠道出站消息每分钟上限、保留天数</td></tr>
+<tr><td><code>superagent.notify.enabled</code> / <code>poll-ms</code> / <code>max-attempts</code> / <code>retention-days</code> / <code>detector-ms</code></td><td>true / 5000 / 6 / 180 / 60000</td><td>通知投递引擎（前缀 <code>superagent.notify</code>）</td></tr>
+<tr><td><code>superagent.observability.enabled</code> / <code>queue-size</code> / <code>batch-size</code> / <code>tool-sample-rate</code> / <code>sample-pressure</code> / <code>slow-ms</code></td><td>true / 10000 / 500 / 0.1 / 0.8 / 3000</td><td>可观测采集（前缀 <code>superagent.observability</code>）；任务、模型、错误和慢 span 全采，工具 / MCP / HTTP span 按比例采样</td></tr>
+<tr><td><code>superagent.observability.retention-detail-days</code> / <code>retention-rollup-days</code></td><td>30 / 396</td><td>明细与汇总保留天数的兜底（公司的 <code>obs.retention.detail-days</code> / <code>rollup-days</code> 优先）</td></tr>
+</tbody>
+</table></div>
+
+<h3>2.13 外部服务地址</h3>
+<p>默认都是官方地址，只有在代理或私有化网关时才改（一般是私有化部署）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>配置键</th><th>默认</th></tr></thead>
+<tbody>
+<tr><td><code>superagent.dingtalk.api-url</code> / <code>oapi-url</code></td><td><code>https://api.dingtalk.com</code> / <code>https://oapi.dingtalk.com</code></td></tr>
+<tr><td><code>superagent.wecom.base-url</code></td><td><code>https://qyapi.weixin.qq.com</code></td></tr>
+<tr><td><code>superagent.wechat-mp.base-url</code></td><td><code>https://api.weixin.qq.com</code></td></tr>
+<tr><td><code>superagent.oauth.feishu.base-url</code> / <code>lark.base-url</code></td><td><code>https://open.feishu.cn</code> / <code>https://open.larksuite.com</code></td></tr>
+<tr><td><code>superagent.oauth.gitee.base-url</code></td><td><code>https://gitee.com</code></td></tr>
+<tr><td><code>superagent.oauth.notion.base-url</code></td><td><code>https://api.notion.com</code></td></tr>
+<tr><td><code>superagent.oauth.atlassian.api-url</code> / <code>auth-url</code></td><td><code>https://api.atlassian.com</code> / <code>https://auth.atlassian.com</code></td></tr>
+</tbody>
+</table></div>
+
+<h2 id="worker">3　Worker 配置</h2>
+<p>Worker（<code>superagent-worker.jar</code>）是执行端：独立部署的共享 Worker、员工电脑上的个人 Worker，以及服务端启动的内置 Worker 都是同一个程序。内置 Worker 的开关和数据目录在服务端配置里（2.9）；独立 Worker 用下面的启动参数和环境变量。</p>
+
+<h3>3.1 启动参数</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>参数</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>--server URL</code></td><td>无（必需，或环境变量 <code>SUPERAGENT_CONTROL_URL</code>）</td><td>控制面地址，如 <code>https://superagent.example.com</code></td></tr>
+<tr><td><code>--name NAME</code></td><td>本机主机名</td><td>Worker 显示名</td></tr>
+<tr><td><code>--labels a,b</code></td><td>空</td><td>标签，路由用</td></tr>
+<tr><td><code>--data-dir DIR</code></td><td><code>./data</code></td><td>Worker 数据目录（cli-home、workspaces、凭据）</td></tr>
+<tr><td><code>--sandbox MODE</code></td><td>auto</td><td><code>auto</code> / <code>bwrap</code> / <code>docker</code> / <code>gvisor</code> / <code>microvm</code> / <code>k8s</code> / <code>wsl</code> / <code>off</code></td></tr>
+<tr><td><code>--capacity N</code></td><td>0（按内存自动：<code>(总内存 − 4GB) ÷ 2GB</code>，至少 1）</td><td>同时接的运行数</td></tr>
+<tr><td><code>--cli-login-all-companies true|false</code></td><td>false</td><td>是否用本机 CLI 登录给所有公司跑（一人一机时才开）</td></tr>
+<tr><td><code>--workspace-keep-days N</code></td><td>14（最小 14）</td><td>工作区保留天数；磁盘紧张时提前清</td></tr>
+<tr><td><code>--allowed-dirs DIR;DIR</code></td><td>空（或 <code>SUPERAGENT_ALLOWED_DIRS</code>）</td><td>个人电脑上允许 Agent 访问的目录</td></tr>
+<tr><td><code>--log-file FILE</code></td><td>无</td><td>日志文件</td></tr>
+<tr><td><code>--autostart on|off</code></td><td>—</td><td>Windows：写入当前用户登录项开机自启</td></tr>
+<tr><td><code>--auto-update true|false</code></td><td>true</td><td>从控制面带的版本自动更新自己</td></tr>
+<tr><td><code>--exit-with PID</code></td><td>0</td><td>随该进程退出（内置 Worker 用）</td></tr>
+</tbody>
+</table></div>
+
+<h3>3.2 环境变量</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>变量</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>SUPERAGENT_WORKER_TOKEN</code></td><td>无</td><td>首次注册用的令牌（在控制面「Workers」页生成）；注册后改用 <code>&lt;data-dir&gt;/credential</code>，令牌只需第一次</td></tr>
+<tr><td><code>SUPERAGENT_CONTROL_URL</code></td><td>无</td><td>控制面地址（替代 <code>--server</code>）</td></tr>
+<tr><td><code>SUPERAGENT_ALLOWED_DIRS</code></td><td>空</td><td>个人电脑允许访问的目录（同 <code>--allowed-dirs</code>）</td></tr>
+<tr><td><code>SUPERAGENT_IDLE_MINUTES</code></td><td>10</td><td>个人电脑空闲多少分钟算空闲（空闲且接电源才接运行）</td></tr>
+<tr><td><code>SUPERAGENT_EGRESS_ALLOW</code></td><td>空（不限）</td><td>出网白名单，如 <code>git.acme.com,*.acme.com</code>；设了以后只允许这些 + 模型厂商、包源、GitHub 和控制面</td></tr>
+<tr><td><code>SUPERAGENT_WORKSPACE_QUOTA_MB</code></td><td>5120（5GB）</td><td>每个公司工作区大小上限；0 关闭</td></tr>
+<tr><td><code>SUPERAGENT_GATEWAY_CONNECT_TIMEOUT</code></td><td>5（秒）</td><td>Worker 内置模型网关的连接超时</td></tr>
+<tr><td><code>SUPERAGENT_GATEWAY_FIRST_BYTE_TIMEOUT</code></td><td>30（秒）</td><td>首字节超时</td></tr>
+<tr><td><code>SUPERAGENT_GATEWAY_IDLE_TIMEOUT</code></td><td>120（秒）</td><td>空闲超时</td></tr>
+<tr><td><code>SUPERAGENT_GATEWAY_REQUEST_TIMEOUT</code></td><td>600（秒）</td><td>单次请求总超时</td></tr>
+<tr><td><code>SUPERAGENT_WORKER_PROBE_QODER</code></td><td>—</td><td>是否探测 Qoder CLI（由服务端内置 Worker 自动传入）</td></tr>
+</tbody>
+</table></div>
+<p class="note">内置 Worker 还会收到 <code>SUPERAGENT_WORKER_CREDENTIAL</code>（每次启动由服务端生成，只放内存）和 <code>--exit-with</code>；这些不用手工配。</p>
+
+<h2 id="settings">4　系统设置（公司级）与默认值</h2>
+<p>下面这些存在数据库里，每家公司一套，管理员在页面上改。表里的「默认」是没设置过时用的值；标「启动默认」的几项可被启动配置覆盖（见 1 节优先级和 6.1），其余是代码常量，不变成启动配置。</p>
+
+<h3>4.1 公司 / 登录 / 额度</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>设置（键）</th><th>默认</th><th>在哪改</th></tr></thead>
+<tbody>
+<tr><td><code>company.name</code> / <code>company.short-name</code> / <code>app.public-url</code></td><td>注册时的名称 / 空 / 空</td><td>系统设置 → 公司</td></tr>
+<tr><td><code>login.password.enabled</code> / <code>login.phone.enabled</code></td><td>true / false</td><td>系统设置 → 登录配置</td></tr>
+<tr><td><code>login.sms.provider</code> / <code>login.code.ttl-minutes</code> / <code>login.code.resend-seconds</code> / <code>login.code.daily-limit</code></td><td>aliyun / 5 / 60 / 10</td><td>系统设置 → 登录配置</td></tr>
+<tr><td><code>login.sso.forced</code> / <code>login.mfa.forced</code></td><td>false / false</td><td>系统设置 → 登录配置</td></tr>
+<tr><td><code>quota.user.monthly-usd</code></td><td>500（0 = 不限；启动默认 <code>superagent.quota.default-user-monthly-usd</code>）</td><td>系统设置 → 额度与计费</td></tr>
+<tr><td><code>usage.display-currency</code> / <code>usage.cny-rate</code> / <code>usage.qoder-credit-cny</code></td><td>USD / 7.2 / 空（前两项的启动默认 <code>superagent.usage.default-display-currency</code> / <code>default-cny-rate</code>）</td><td>系统设置 → 额度与计费</td></tr>
+</tbody>
+</table></div>
+
+<h3>4.2 对话与任务</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>设置（键）</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>agent.default-model</code> / <code>agent.backup-models</code></td><td>空 / 空</td><td>对话默认模型与备用顺序</td></tr>
+<tr><td><code>task.fixed-models.on</code> / <code>task.fixed-models</code></td><td>false / 空</td><td>任务固定模型模式</td></tr>
+<tr><td><code>chat.turn.max-tool-calls</code></td><td>0（不限）</td><td>一轮回复最多工具调用次数</td></tr>
+<tr><td><code>doc-style.on</code> / <code>doc-style.skill</code></td><td>true / 空</td><td>写作规范</td></tr>
+<tr><td><code>codebuddy.internet-environment</code></td><td>internal</td><td>CodeBuddy 网络环境</td></tr>
+<tr><td><code>plugin.disabled</code></td><td>空（全部启用）</td><td>按公司停用的任务插件</td></tr>
+<tr><td>插件设置 <code>plugin.coding.review-max-rounds</code> / <code>review-max-spend</code></td><td>12 / $100</td><td>系统设置 → 对话与任务</td></tr>
+<tr><td>插件设置 <code>plugin.complex.max-subtasks</code> / <code>max-parallel</code></td><td>10 / 5</td><td>系统设置 → 对话与任务</td></tr>
+</tbody>
+</table></div>
+
+<h3>4.3 收件箱（Inbox）</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>设置（键）</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>inbox.quiet-minutes</code> / <code>inbox.digest-time</code> / <code>inbox.digest-push</code></td><td>30 / 09:00 / false</td><td>P1 会话静默时长、每日简报时间、是否推送到渠道</td></tr>
+<tr><td><code>inbox.retention-days</code> / <code>inbox.cluster-retention-days</code> / <code>inbox.notification-retention-days</code></td><td>30 / 180 / 90（启动默认 <code>superagent.inbox.retention-days</code> / <code>cluster-retention-days</code> / <code>notification-retention-days</code>）</td><td>保留期（后两者 0 = 永久）</td></tr>
+<tr><td><code>inbox.upgrade-notify</code> / <code>inbox.upgrade-todo</code></td><td>true / true</td><td>私信至少是通知；指名且带期限的请求至少是待办</td></tr>
+<tr><td><code>inbox.important-people</code> / <code>inbox.urgent-words</code> / <code>inbox.blocked-keywords</code> / <code>inbox.blocked-sources</code></td><td>空 / 内置词表 / 空 / 空</td><td>规则用词表</td></tr>
+<tr><td><code>inbox.dnd-start</code> / <code>inbox.dnd-end</code> / <code>inbox.notify-per-hour</code></td><td>空 / 空 / 0</td><td>免打扰时段、每小时通知上限</td></tr>
+<tr><td><code>inbox.action-threshold</code></td><td>0</td><td>决策置信度低于它退回优先级兜底</td></tr>
+<tr><td><code>inbox.auto-task</code> / <code>auto-task-keywords</code> / <code>auto-task-max</code> / <code>auto-task-project-max</code> / <code>auto-task-sources</code> / <code>auto-task-risk</code></td><td>关 / 内置词 / 5 / 5 / 空 / 内置词</td><td>自动提议 / 建任务的规则</td></tr>
+<tr><td><code>inbox.model-decide</code> / <code>model-decide-max</code> / <code>model-decide-model</code></td><td>false / 100 / 空</td><td>模型决策策略</td></tr>
+<tr><td><code>inbox.semantic-merge</code> / <code>merge-window-days</code></td><td>true / 7</td><td>跨会话同实体合并</td></tr>
+<tr><td><code>inbox.project-nudge</code> / <code>project-nudge-hours</code></td><td>true / 24</td><td>项目事件停太久提醒负责人</td></tr>
+</tbody>
+</table></div>
+
+<h3>4.4 知识库 / 媒体 / 文件存储</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>设置（键）</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>knowledge.search</code></td><td>vectorMode=auto，maxHits=8，snippetChars=300，maxPerRound=10</td><td>检索上限与向量策略</td></tr>
+<tr><td><code>knowledge.embedding</code></td><td>空（标准档推荐模型）</td><td>向量模型</td></tr>
+<tr><td><code>knowledge.vision</code></td><td>未配置（不读图片 / 扫描件）</td><td>图片与扫描件识别</td></tr>
+<tr><td><code>knowledge.doc-sync</code></td><td>空（不同步）</td><td>外部文档同步</td></tr>
+<tr><td><code>media.transcribe</code></td><td>autoChannel=false，maxMinutes=60，indexFiles=false</td><td>语音转写</td></tr>
+<tr><td><code>files.storage.active</code></td><td>local</td><td>文件存储后端（系统设置 → 文件存储）</td></tr>
+</tbody>
+</table></div>
+
+<h3>4.5 模型网关 / Worker / 可观测 / 路由</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>设置（键）</th><th>默认</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>gateway.report.mode</code></td><td>LEGACY</td><td>报表口径：LEGACY / SHADOW / GATEWAY_PRIMARY</td></tr>
+<tr><td><code>gateway.limits</code></td><td>120 次/分·人，4 并发·人，1200 次/分·公司，64 并发·公司（启动默认 <code>superagent.gateway.default-limits</code>）</td><td>网关限流与并发</td></tr>
+<tr><td><code>isolation.default-level</code> / <code>isolation.company-min</code></td><td>未设（用 Worker 自己的级别；启动默认 <code>superagent.worker.isolation.default-level</code>）/ 未设</td><td>平台默认隔离级别（存内置公司）、公司最低要求</td></tr>
+<tr><td><code>worker.personal.allowed</code> / <code>company-pays</code> / <code>default-run-on</code> / <code>offline-wait-minutes</code> / <code>worker.local.allowed</code></td><td>true / true / cloud / 120 / true</td><td>个人电脑 Worker 与内置 Worker 的策略</td></tr>
+<tr><td><code>obs.alert.*</code>（cost-usd、cost-rise-ratio、task-cost-usd、failure-rate、latency-ratio、provider-error-rate、quality-drop）</td><td>0（关闭）</td><td>告警阈值</td></tr>
+<tr><td><code>obs.alert.min-traces</code> / <code>obs.retention.detail-days</code> / <code>rollup-days</code></td><td>20 / 30 / 396（后两项的启动默认 <code>superagent.observability.retention-detail-days</code> / <code>retention-rollup-days</code>）</td><td>最少样本数、保留期</td></tr>
+<tr><td><code>obs.cost.storage-gb-month-usd</code> / <code>external-call-usd</code></td><td>0（不计价）</td><td>基础设施 / 外部调用单价</td></tr>
+<tr><td><code>obs.otlp.enabled</code> / <code>endpoint</code> / <code>headers</code></td><td>false / 空 / 空</td><td>OTLP 导出</td></tr>
+<tr><td><code>route.ability-weight</code></td><td>0.6</td><td>按能力路由时能力与价格的权重</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="deploy">5　部署示例</h2>
+
+<h3>5.1 单机默认（内置 Worker + 本机 PostgreSQL）</h3>
+<pre><code># 准备：PostgreSQL 16+，建库 superagent
+export SUPERAGENT_STORAGE_PG_URL=jdbc:postgresql://127.0.0.1:5432/superagent
+export SUPERAGENT_STORAGE_PG_USERNAME=superagent
+export SUPERAGENT_STORAGE_PG_PASSWORD="$(cat /run/secrets/pg-password)"
+
+cd /var/lib/superagent            # ./data 落在这里
+java -jar /opt/superagent/superagent-server.jar --server.port=18080</code></pre>
+<ul>
+<li>内置 Worker 默认开启（<code>superagent.worker.embedded=true</code>），数据目录 <code>./data</code>；<code>superagent.worker.binary</code> 指向发布包里的 <code>superagent-worker.jar</code>。</li>
+<li>主密钥默认生成在 <code>./data/secret.key</code>，<b>备份它</b>：丢失后已保存的 API Key、连接器令牌、MFA 密钥等都无法解密，需要重新录入。</li>
+<li>首次启动后，内置公司 <code>superagent</code> 的管理员密码在 <code>./data/operator-admin-password</code>。</li>
+</ul>
+
+<h3>5.2 外接 PostgreSQL 与 ClickHouse（分析数据）</h3>
+<pre><code>export SUPERAGENT_STORAGE_PG_URL=jdbc:postgresql://db.internal:5432/superagent
+export SUPERAGENT_STORAGE_PG_USERNAME=superagent
+export SUPERAGENT_STORAGE_PG_PASSWORD=...            # 用环境变量，不要写进配置文件
+export SUPERAGENT_STORAGE_ANALYTICS=clickhouse
+export SUPERAGENT_STORAGE_CLICKHOUSE_URL=jdbc:ch://ch.internal:8123/superagent?compress=0
+export SUPERAGENT_STORAGE_CLICKHOUSE_USERNAME=default
+export SUPERAGENT_STORAGE_CLICKHOUSE_PASSWORD=...
+java -jar superagent-server.jar</code></pre>
+<p class="note">ClickHouse 是可选的：业务数据始终在 PostgreSQL；只有用量、Agent 运行日志、耗时这几张表在 <code>analytics=clickhouse</code> 时走 ClickHouse。</p>
+
+<h3>5.3 独立 Worker（共享执行机）</h3>
+<pre><code># 在控制面「Workers」页生成注册令牌，第一次启动时用环境变量传，不要写在命令行
+SUPERAGENT_WORKER_TOKEN=lwr_... \
+java -jar superagent-worker.jar \
+  --server https://ai.example.com \
+  --name build-01 --labels linux,docker \
+  --data-dir /var/lib/superagent-worker \
+  --sandbox docker</code></pre>
+<ul>
+<li>注册后凭据存在 <code>&lt;data-dir&gt;/credential</code>，以后不需要令牌。</li>
+<li>只想让任务在别的机器上跑时，服务端设 <code>SUPERAGENT_WORKER_EMBEDDED=false</code>。</li>
+<li>限制出网：在 Worker 环境里设 <code>SUPERAGENT_EGRESS_ALLOW=git.acme.com,*.acme.com</code>。</li>
+</ul>
+
+<h3>5.4 集群（多节点，共用 PostgreSQL）</h3>
+<pre><code># 节点 1（控制面 + 执行）
+SUPERAGENT_ROLE=router+worker SUPERAGENT_ADVERTISE_URL=http://10.0.0.1:18080 \
+java -jar superagent-server.jar --server.port=18080
+
+# 节点 2（只做控制面，不启动内置 Worker）
+SUPERAGENT_ROLE=router SUPERAGENT_ADVERTISE_URL=http://10.0.0.2:18080 \
+java -jar superagent-server.jar --server.port=18080
+
+# 执行节点：superagent-worker.jar --server http://10.0.0.1:18080（或任一 router）</code></pre>
+<ul>
+<li>所有节点连同一个 PostgreSQL；节点自动组网、自动信任，不需要额外的注册中心。</li>
+<li><b>所有节点的 <code>secret.key</code> 必须相同</b>（共用一份密钥文件，或同一个 <code>SUPERAGENT_SECRET_KEY</code>），并单独备份：丢了或有节点用了不同的密钥，已保存的密钥类配置都解不开；首次生成的节点会在日志里提示备份。</li>
+<li>角色只由 <code>--role</code>、<code>SUPERAGENT_ROLE</code> 或 <code>superagent.node.role</code> 决定，启动后不能改；只做 worker 的节点不要启动 server jar。</li>
+<li>会话与运行状态都在 PostgreSQL，不依赖节点本地内存；本地盘（<code>superagent.files.dir</code> 等）在单节点 <code>router+worker</code> 下可用，多节点时用共享存储（S3 等）或在系统设置里切换文件存储。</li>
+</ul>
+
+<h3>5.5 员工电脑上的个人 Worker</h3>
+<pre><code># 员工在「我的电脑」页拿到绑定码后启动
+SUPERAGENT_WORKER_TOKEN=lwr_... SUPERAGENT_ALLOWED_DIRS="$HOME/code;$HOME/docs" \
+java -jar superagent-worker.jar --server https://ai.example.com --data-dir ~/.superagent-worker</code></pre>
+<ul>
+<li>个人 Worker 用本机 CLI 自己的登录账号，不使用公司的模型 Key。</li>
+<li>只有电脑空闲（默认 10 分钟无键鼠，<code>SUPERAGENT_IDLE_MINUTES</code>）且在接电源时才接运行。</li>
+<li>默认允许访问 <code>--data-dir/workspaces</code> 加 <code>SUPERAGENT_ALLOWED_DIRS</code> 里的目录。</li>
+</ul>
+
+<h3>5.6 本地开发（<code>scripts/run-local.sh</code>）</h3>
+<pre><code>scripts/run-local.sh                         # 构建并在 :18080 启动
+SKIP_BUILD=1 scripts/run-local.sh            # 用已经构建的 jar
+scripts/run-local.sh --server.port=18099 --superagent.agent.workspace-dir=/tmp/sa/workspaces
+RUN_DIR=/tmp/sa2 KEEP_RUNNING=1 scripts/run-local.sh --server.port=18098</code></pre>
+<p class="note">脚本从 <code>docker/.env.dev</code> 读 <code>SUPERAGENT_STORAGE_PG_*</code>；工作目录是 <code>superagent-server/</code>，所以 <code>./data</code> 在那里；前端直接读 <code>superagent-ui/src/main/resources/static</code>。</p>
+
+<h2 id="review">6　配置评审与建议</h2>
+<p>按上面整理时看到的配置现状，分两类：系统设置要不要变成启动配置，以及配置本身能改进的地方。以下为建议，尚未改代码。</p>
+
+<h3>6.1 系统设置需要默认配置吗</h3>
+<p><b>结论：大部分不需要。</b>系统设置是公司级策略（保存在数据库、管理员在页面改），一个部署下有多家公司时，每家公司应该能不同；把它们挪进启动配置会让公司失去自主权，也和「设置按公司、只有平台级的东西才是全局」的约定冲突。启动配置只放部署级、所有公司共用、运维才知道的东西（端口、数据库、主密钥、目录、Worker、集群）。</p>
+<p>但有少数几个本质上是「平台级默认」或「部署策略」，已补成启动配置（未保存公司设置时兜底），优先级低于公司设置：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>项</th><th>现在</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>隔离默认级别 <code>isolation.default-level</code></td><td>运营商保存的设置优先；未设时用启动配置 <code>superagent.worker.isolation.default-level</code></td><td><b>已完成</b></td></tr>
+<tr><td>网关默认限流 <code>gateway.limits</code></td><td>公司未保存时用启动配置 <code>superagent.gateway.default-limits</code>（空或格式不对时用 120 / 4 / 1200 / 64）</td><td><b>已完成</b></td></tr>
+<tr><td>新公司个人月额度 <code>quota.user.monthly-usd</code></td><td>公司未保存时用启动配置 <code>superagent.quota.default-user-monthly-usd</code>（默认 500 美元）</td><td><b>已完成</b></td></tr>
+<tr><td>展示货币与汇率 <code>usage.display-currency</code> / <code>usage.cny-rate</code></td><td>公司未保存时用启动配置 <code>superagent.usage.default-display-currency</code>（默认 USD）/ <code>default-cny-rate</code>（默认 7.2）</td><td><b>已完成</b></td></tr>
+<tr><td>保留期（Inbox 30 / 180 / 90 天；可观测 30 / 396 天）</td><td>公司未保存时用启动配置 <code>superagent.inbox.retention-days</code> / <code>cluster-retention-days</code> / <code>notification-retention-days</code> 与 <code>superagent.observability.retention-detail-days</code> / <code>retention-rollup-days</code></td><td><b>已完成</b></td></tr>
+<tr><td>登录默认（手机登录关闭、短信服务商 aliyun 等）</td><td>保持公司设置即可（有短信服务才开）</td><td>不做</td></tr>
+</tbody>
+</table></div>
+<p>其余（默认模型、写作规范、Inbox 规则词表、告警阈值、网关报表口径、个人 Worker 策略、媒体转写、知识库检索上限等）保持公司级设置，不建议上移到启动配置。</p>
+
+<h3>6.2 配置本身的改进点</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>#</th><th>现状</th><th>建议</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>约 100 多项 <code>@Value</code> 配置只在代码里有默认值，<code>application.yml</code> 里只列了约 60 项；运维要看源码才知道有这些开关（如 <code>superagent.task.workspace-dir</code>、<code>superagent.worker.local.roots</code>、<code>superagent.files.max-mb</code>、<code>superagent.skill.dir</code>、<code>superagent.advancement.*</code>、<code>superagent.memory.*</code>、<code>superagent.provider.checker.*</code>）</td><td><b>已完成</b>：所有 <code>@Value</code> 键已补进 <code>application.yml</code> 并加注释（含 <code>cluster.secret</code>、<code>channel.outbox.*</code>、<code>mcp.compact-chat</code>、CLI 预热池等），以 yml 为唯一来源</td></tr>
+<tr><td>2</td><td><code>superagent.agent.&lt;cli&gt;.timeout-seconds</code> 代码默认 600（opencode 900），<code>application.yml</code> 统一设成 3600，但只列了 10 个 CLI，漏了 <code>opencode</code>：opencode 实际生效 900，和别的 CLI 不一致</td><td><b>已完成</b>：yml 已补 <code>opencode.timeout-seconds</code>（同样用 <code>SUPERAGENT_AGENT_TIMEOUT_SECONDS</code>）</td></tr>
+<tr><td>3</td><td>两个工具白名单名字很像、默认不同：<code>superagent.agent.allowed-tools</code>（对话，<code>Read,Glob,Grep,LS,Bash</code>，只在代码里）与 <code>superagent.task.allowed-tools</code>（任务，<code>Read,Glob,Grep,LS,Edit,Write,Bash</code>，在 yml）</td><td><b>已完成</b>：yml 已列出 <code>superagent.agent.allowed-tools</code>，与任务的并列并各带注释</td></tr>
+<tr><td>4</td><td>两处文件大小上限：附件（multipart）50MB，Files 200MB（<code>superagent.files.max-mb</code>，已在 yml）</td><td><b>已完成</b>：统一为 <code>superagent.files.max-mb</code>（<code>SUPERAGENT_FILES_MAX_MB</code>，默认 200MB）；HTTP multipart 上限由 <code>UploadLimitConfiguration</code> 按它设置，<code>FileService</code> / 异常提示 / 页面校验（<code>/api/v1/meta</code> 的 <code>maxUploadMb</code>）都读同一个值</td></tr>
+<tr><td>5</td><td><code>superagent.worker.sandbox</code> 在 yml 注释里只写了 auto / bwrap / docker / off，实际还支持 <code>gvisor</code>、<code>microvm</code>、<code>k8s</code>、<code>wsl</code></td><td><b>已完成</b>：yml 注释已补全</td></tr>
+<tr><td>6</td><td>Worker 的 javadoc 写了 <code>--scratch-idle-hours 24</code>，但 <code>WorkerMain.options</code> 没有这个参数（实际是 <code>--workspace-keep-days</code>，默认 14 天）</td><td><b>已完成</b>：javadoc 改为 <code>--workspace-keep-days 14</code> 并补 <code>--auto-update</code>；《成本优化》文档里的旧参数名一并改正</td></tr>
+<tr><td>7</td><td>公网地址和默认模型各有两个来源（启动配置与系统设置），容易配错地方</td><td><b>已完成</b>：文档写明优先级；页面提示（<code>settings.publicUrlHint</code>、<code>settings.agentModelHint</code>，中英文）也写了「这里的设置优先，留空 / 未设置时用启动配置 <code>superagent.app.base-url</code> / <code>superagent.agent.default-model</code> 兜底」</td></tr>
+<tr><td>8</td><td>默认数据目录都是相对路径 <code>./data/…</code>，取决于启动时的工作目录；<code>data</code> 下散着 workspaces / tasks / files / attachments / avatars / branding / skills / cli-home / logs / secret.key / operator-admin-password</td><td><b>已完成</b>：本文 2.11 列出完整的数据目录表（路径、配置键、内容），并提示生产用绝对路径或固定工作目录</td></tr>
+<tr><td>9</td><td>主密钥文件 <code>./data/secret.key</code> 在数据目录里，容易被当成可丢的缓存；多节点 / 集群时各节点必须一致</td><td><b>已完成</b>：部署示例（5.1 / 5.4）写明备份与集群各节点共用同一密钥，<code>SecretCipher</code> 首次生成密钥时在日志里告警提示备份和集群一致</td></tr>
+<tr><td>10</td><td>Key / 模型可用列表：启动时不再扫描（上一轮已改），可用模型存在数据库，Key 变动时后台刷新；但 CLI 提供方的推理探测（<code>provider.checker.infer-interval-seconds</code>）和 Key 健康检查（<code>apikey.checker.interval-seconds</code>）仍按周期跑</td><td><b>已完成</b>：文档 2.7 已写明两个检查器的开关；默认开启，部署不想有任何后台探测时设 <code>superagent.provider.checker.enabled=false</code> / <code>superagent.apikey.checker.enabled=false</code></td></tr>
+</tbody>
+</table></div>
+
+</div><script src="nav.js"></script>
+</body></html>

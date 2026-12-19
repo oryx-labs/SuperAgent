@@ -45,8 +45,20 @@ public class ObsOtelPusher {
         this.companies = companies;
     }
 
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
+
     @Scheduled(fixedDelayString = "${superagent.observability.otlp-push-interval-ms:60000}")
     public void push() {
+        com.superagent.cluster.ClusterJobs.run(cluster, "job:obs-otel-push", Duration.ofMinutes(5), this::pushOnce);
+    }
+
+    private void pushOnce() {
         if (!props.isEnabled()) {
             return;
         }

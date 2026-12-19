@@ -21,14 +21,17 @@ public class MetaController {
     private static final Logger log = LoggerFactory.getLogger(MetaController.class);
 
     private final String version;
+    private final int maxUploadMb;
 
-    public MetaController(@Value("${superagent.version:unknown}") String version) {
+    public MetaController(@Value("${superagent.version:unknown}") String version,
+                          @Value("${superagent.files.max-mb:200}") long maxUploadMb) {
         this.version = version;
+        this.maxUploadMb = (int) Math.max(1, maxUploadMb);
     }
 
     @GetMapping(ApiPaths.META)
     public ApiResponse<MetaResponse> meta() {
         log.debug("meta requested, traceId={}", LogContext.getTraceId());
-        return ApiResponse.ok(new MetaResponse(SuperAgent.NAME, "up", version));
+        return ApiResponse.ok(new MetaResponse(SuperAgent.NAME, "up", version, maxUploadMb));
     }
 }

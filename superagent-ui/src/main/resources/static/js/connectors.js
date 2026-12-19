@@ -419,22 +419,15 @@ function connectorSettingsRow(c) {
 
 /** On/off for a connector that comes with the system: it isn't edited or deleted, only turned on and off. */
 function systemSwitch(c, label) {
-  const sw = document.createElement("label");
-  sw.className = "conn-switch";
-  sw.title = L(c.enabled ? "conn.disable" : "conn.enable");
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("role", "switch");
-  box.checked = box.defaultChecked = c.enabled;
+  box.checked = c.enabled;
   box.setAttribute("aria-label", label ? label + " " + L("conn.enabledLabel") : L("conn.enabledLabel"));
   box.addEventListener("change", async () => {
     try { await api.setConnectorEnabled(c.id, box.checked); await reloadConnectors(); }
     catch (e) { box.checked = !box.checked; showToast(e.message, true); }
   });
-  const word = document.createElement("span");
-  word.textContent = (label ? label + " " : "") + L(c.enabled ? "conn.on" : "conn.off");
-  sw.append(box, word);
-  return sw;
+  return toggleControl(box, label || "");
 }
 
 /** One labelled part of a merged row's "mine" cell (messages, docs). */

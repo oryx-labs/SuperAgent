@@ -210,6 +210,12 @@ public class FileController {
         return ApiResponse.ok(files.rename(id, auth.getName(), request.name()));
     }
 
+    /** Re-indexes the file in the built-in knowledge base now: after a failed index or a rename. */
+    @PostMapping(ApiPaths.FILES + "/{id}/reindex")
+    public ApiResponse<WorkFileDto> reindex(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(files.reindex(id, auth.getName()));
+    }
+
     /** A person sets the file's tags; from then on they win over the agent's and the tagger's. */
     @PutMapping(ApiPaths.FILES + "/{id}/tags")
     public ApiResponse<WorkFileDto> setTags(@PathVariable String id, @RequestBody WorkFileRequests.Tags request,

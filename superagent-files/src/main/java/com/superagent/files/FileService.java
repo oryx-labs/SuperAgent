@@ -6,6 +6,8 @@ import com.superagent.core.agent.AgentMemberStore;
 import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.agent.AgentStore;
 import com.superagent.core.chat.ImageAttachment;
+import com.superagent.core.file.FileAccess;
+import com.superagent.core.file.FileExtraText;
 import com.superagent.core.file.FileStore;
 import com.superagent.core.file.FileFolderStore;
 import com.superagent.core.file.WorkFile;
@@ -59,7 +61,7 @@ import java.util.UUID;
  * Who may rename or delete it: the owner and the agent's owner.
  */
 @Service
-public class FileService implements com.superagent.core.file.FileContents {
+public class FileService implements com.superagent.core.file.FileContents, FileAccess {
 
     private static final Logger log = LoggerFactory.getLogger(FileService.class);
 
@@ -101,7 +103,6 @@ public class FileService implements com.superagent.core.file.FileContents {
     public record Delivered(List<ImageAttachment> images, String note) {
     }
 
-    public static final long UPLOAD_MAX_BYTES = 50L * 1024 * 1024;
     public static final int UPLOAD_MAX_FILES = 10;
     private static final Set<String> MODEL_IMAGES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
 
@@ -114,10 +115,16 @@ public class FileService implements com.superagent.core.file.FileContents {
     }
 
     private com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex; // null in tests / without the knowledge module
+    private List<FileExtraText> extraText = List.of(); // modules that read what the document reader cannot (media)
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKnowledgeIndex(com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex) {
         this.knowledgeIndex = knowledgeIndex;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExtraText(List<FileExtraText> extraText) {
+        this.extraText = extraText == null ? List.of() : List.copyOf(extraText);
     }
 
     public FileService(WorkFileStore store, AgentStore agents, AgentMemberStore members, TaskStore tasks,
@@ -375,20 +382,86 @@ public class FileService implements com.superagent.core.file.FileContents {
         }
         try {
             String text = file.name();
-            if (content != null && DocumentText.readable(content)) {
-                StringBuilder sb = new StringBuilder();
-                for (DocumentText.Page page : DocumentText.pages(content)) {
-                    sb.append(page.text()).append('\n');
+            boolean fromContent = false;
+            if (content != null) {
+                String extracted = DocumentText.readable(content) ? documentText(content) : "";
+                if (extracted.isBlank()) {
+                    extracted = extraText(file, content);
                 }
-                if (!sb.toString().isBlank()) {
-                    text = sb.toString();
+                if (!extracted.isBlank()) {
+                    text = extracted;
+                    fromContent = true;
                 }
             }
             knowledgeIndex.changed("file", file.id(), file.name(), text, file.owner(), file.agentId(), null,
-                    file.updatedAt());
+                    file.updatedAt(), fromContent);
         } catch (IOException | RuntimeException e) {
             log.warn("cannot index file {} ({}): {}", file.id(), file.name(), e.getMessage());
+            failed(file.id(), e.getMessage() == null ? e.toString() : e.getMessage());
         }
+    }
+
+    private static String documentText(Path content) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        for (DocumentText.Page page : DocumentText.pages(content)) {
+            sb.append(page.text()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** Text from modules that read what the document reader cannot (audio, video, scans): the first that returns any. */
+    private String extraText(WorkFile file, Path content) throws IOException {
+        for (FileExtraText source : extraText) {
+            java.util.Optional<String> text = source.text(file, content);
+            if (text.isPresent() && !text.get().isBlank()) {
+                return text.get();
+            }
+        }
+        return "";
+    }
+
+    private void failed(String id, String error) {
+        if (knowledgeIndex == null) {
+            return;
+        }
+        try {
+            knowledgeIndex.failed("file", id, error);
+        } catch (RuntimeException e) {
+            log.warn("cannot record the index failure of file {}: {}", id, e.getMessage());
+        }
+    }
+
+    /** Re-reads the stored content and pushes the file to the built-in index (after a rename, or on demand). */
+    void indexStored(WorkFile file) {
+        if (knowledgeIndex == null || file == null || file.deleted()) {
+            return;
+        }
+        if (WorkFile.LINK.equals(file.storage())) {
+            index(file, null);
+            return;
+        }
+        Path tmp = null;
+        try {
+            Path staging = TenantPaths.of(root).resolve(".staging");
+            Files.createDirectories(staging);
+            tmp = Files.createTempFile(staging, "reindex-", suffixOf(file.name()));
+            try (InputStream in = openContent(file)) {
+                Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            }
+            index(file, tmp);
+        } catch (IOException | RuntimeException e) {
+            log.warn("cannot re-index file {} ({}): {}", file.id(), file.name(), e.getMessage());
+            failed(file.id(), e.getMessage() == null ? e.toString() : e.getMessage());
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    /** Re-indexes one file now (its owner or the agent's owner): reads the stored content again and returns its state. */
+    public WorkFileDto reindex(String id, String user) {
+        WorkFile f = manageable(id, user);
+        indexStored(f);
+        return get(id, user);
     }
 
     /** A run may overwrite only a file of its own: same agent, same task, or (agent-less) the same owner. */
@@ -566,7 +639,7 @@ public class FileService implements com.superagent.core.file.FileContents {
     }
 
     /** Copies {@code in} to {@code target} (or just reads it, when null) within the upload limit; returns its SHA-256. */
-    private static String copyHashed(InputStream in, Path target) throws IOException {
+    private String copyHashed(InputStream in, Path target) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -578,8 +651,8 @@ public class FileService implements com.superagent.core.file.FileContents {
         try (OutputStream out = target == null ? OutputStream.nullOutputStream() : Files.newOutputStream(target)) {
             for (int n; (n = in.read(buf)) > 0; ) {
                 total += n;
-                if (total > UPLOAD_MAX_BYTES) {
-                    throw new IllegalArgumentException("单个文件不能超过 " + UPLOAD_MAX_BYTES / 1024 / 1024 + " MB");
+                if (total > maxBytes) {
+                    throw new IllegalArgumentException("单个文件不能超过 " + maxBytes / 1024 / 1024 + " MB");
                 }
                 digest.update(buf, 0, n);
                 out.write(buf, 0, n);
@@ -683,7 +756,8 @@ public class FileService implements com.superagent.core.file.FileContents {
                 .map(store::find).flatMap(java.util.Optional::stream).filter(f -> !f.deleted()).toList();
         Map<String, List<String>> refs = store.messages(files.stream().map(WorkFile::id).toList());
         Map<String, String> placed = folders.placements(user);
-        return files.stream().map(f -> toDto(f, user, refs.getOrDefault(f.id(), List.of()), placed)).toList();
+        Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = knowledgeStates(files);
+        return files.stream().map(f -> toDto(f, user, refs.getOrDefault(f.id(), List.of()), placed, states)).toList();
     }
 
     /** Files the user can see; {@code agentId} narrows to one agent's (which the user must have access to). */
@@ -699,7 +773,8 @@ public class FileService implements com.superagent.core.file.FileContents {
         }
         Map<String, List<String>> refs = store.messages(files.stream().map(WorkFile::id).toList());
         Map<String, String> placed = folders.placements(user);
-        return files.stream().map(f -> toDto(f, user, refs.getOrDefault(f.id(), List.of()), placed)).toList();
+        Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = knowledgeStates(files);
+        return files.stream().map(f -> toDto(f, user, refs.getOrDefault(f.id(), List.of()), placed, states)).toList();
     }
 
     /**
@@ -794,8 +869,10 @@ public class FileService implements com.superagent.core.file.FileContents {
         WorkFile f = manageable(id, user);
         String clean = cleanName(name);
         boolean link = WorkFile.LINK.equals(f.storage()); // a link stays a link whatever it's called
-        store.save(f.withContent(clean, link ? f.kind() : WorkFileKind.of(clean), link ? f.mimeType() : mimeOf(clean),
-                f.size()));
+        WorkFile renamed = f.withContent(clean, link ? f.kind() : WorkFileKind.of(clean),
+                link ? f.mimeType() : mimeOf(clean), f.size());
+        store.save(renamed);
+        indexStored(renamed); // the indexed title (and suffix, for extraction) follows the new name
         return get(id, user);
     }
 
@@ -854,20 +931,29 @@ public class FileService implements com.superagent.core.file.FileContents {
         this.projects = projects;
     }
 
-    /** Whether {@code user} may see the file: what {@link #visible} throws for, as a question (memory sources use it). */
+    /** Whether {@code user} may see the file: what {@link #visible} throws for, as a question. */
+    @Override
     public boolean canRead(String id, String user) {
+        return store.find(id).filter(x -> !x.deleted()).map(f -> readable(f, user)).orElse(false);
+    }
+
+    @Override
+    public boolean canManage(String id, String user) {
         return store.find(id).filter(x -> !x.deleted())
-                .map(f -> user != null && (user.equals(f.owner()) || (f.agentId() != null && canAccessAgent(f.agentId(), user))
-                        || (projects != null && projects.visibleThroughProject(
-                                com.superagent.core.project.ProjectItemKind.FILE, id, user))))
-                .orElse(false);
+                .map(f -> readable(f, user) && canManage(f, user)).orElse(false);
+    }
+
+    /** Who sees a file: whoever gave the instruction (its owner), the Agent's people, or those who reach it by a project. */
+    private boolean readable(WorkFile f, String user) {
+        return user != null && (user.equals(f.owner())
+                || (f.agentId() != null && canAccessAgent(f.agentId(), user))
+                || (projects != null && projects.visibleThroughProject(
+                        com.superagent.core.project.ProjectItemKind.FILE, f.id(), user)));
     }
 
     private WorkFile visible(String id, String user) {
         WorkFile f = store.find(id).filter(x -> !x.deleted()).orElseThrow(() -> new WorkFileNotFoundException(id));
-        boolean ok = user != null && (user.equals(f.owner()) || (f.agentId() != null && canAccessAgent(f.agentId(), user))
-                || (projects != null && projects.visibleThroughProject(com.superagent.core.project.ProjectItemKind.FILE, id, user)));
-        if (!ok) {
+        if (!readable(f, user)) {
             throw new WorkFileNotFoundException(id);
         }
         return f;
@@ -912,15 +998,36 @@ public class FileService implements com.superagent.core.file.FileContents {
     }
 
     private WorkFileDto toDto(WorkFile f, String user, List<String> messageIds, Map<String, String> placed) {
+        return toDto(f, user, messageIds, placed, knowledgeStates(List.of(f)));
+    }
+
+    /** The index state of each of {@code files} in the built-in base, when the knowledge module keeps them. */
+    private Map<String, com.superagent.core.knowledge.KnowledgeSourceState> knowledgeStates(List<WorkFile> files) {
+        if (knowledgeIndex == null || files.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            return knowledgeIndex.states("file", files.stream().map(WorkFile::id).toList());
+        } catch (RuntimeException e) {
+            log.warn("cannot read the knowledge states of files: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private WorkFileDto toDto(WorkFile f, String user, List<String> messageIds, Map<String, String> placed,
+                              Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states) {
         String folderId = placed.get(f.id());
         Agent agent = f.agentId() == null ? null : agents.find(f.agentId()).orElse(null);
         Task task = f.taskId() == null ? null : tasks.findTask(f.taskId()).orElse(null);
+        com.superagent.core.knowledge.KnowledgeSourceState state = states.get(f.id());
         return new WorkFileDto(f.id(), f.name(), f.kind().name().toLowerCase(Locale.ROOT), f.mimeType(), f.size(),
                 f.storage(), f.origin(), f.owner(), displayName(f.owner()), f.agentId(),
                 agent == null ? null : agent.name(), agent == null ? null : agent.avatar(), f.taskId(),
                 task == null ? null : task.title(), messageIds, canManage(f, user), f.createdAt(), f.updatedAt(),
                 f.tags(), f.tagState(), WorkFile.LINK.equals(f.storage()) ? f.location() : null,
-                folderId == null || folderId.isEmpty() ? null : folderId);
+                folderId == null || folderId.isEmpty() ? null : folderId,
+                state == null ? null : state.status().name().toLowerCase(Locale.ROOT),
+                state == null ? null : state.error());
     }
 
     private String displayName(String userId) {

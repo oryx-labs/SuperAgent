@@ -37,6 +37,9 @@ async function initAuth() {
   const showAdmin = !!me.admin;
   isAdmin = showAdmin;
   document.getElementById("adminTopNav").hidden = !showAdmin;
+  document.getElementById("opsTopNav").hidden = !showAdmin;
+  const workerTokensNav = document.getElementById("navWorkerTokens");
+  if (workerTokensNav) workerTokensNav.hidden = !(showAdmin && me.org === "superagent");
   document.getElementById("addConnectorBtn").hidden = !showAdmin; // the list is for all; managing it is not
   // Admins reach the audit log from Admin → Analytics; a member gets their own sign-ins in this menu instead.
   document.getElementById("myAuditLink").hidden = showAdmin;
@@ -819,6 +822,7 @@ function invitationRow(inv) {
 }
 
 ivel.btn.addEventListener("click", openInviteModal);
+ivel.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { ivel.modal.hidden = true; }));
 ivel.form.addEventListener("submit", async e => {
   e.preventDefault();
   ivel.error.hidden = true;

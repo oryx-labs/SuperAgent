@@ -35,6 +35,25 @@ public class InboxController {
         this.suggestions = suggestions;
     }
 
+    /** Who can read a project; null in a test that builds this controller alone. */
+    private com.superagent.core.project.ProjectAccess projects;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjects(com.superagent.core.project.ProjectAccess projects) {
+        this.projects = projects;
+    }
+
+    /** The project inbox: what the group chats bound to this project sent in, newest first. Members and visible departments. */
+    @GetMapping(ApiPaths.PROJECTS + "/{id}/inbox")
+    public ApiResponse<List<InboxEventDto>> projectInbox(@PathVariable String id,
+                                                         @RequestParam(defaultValue = "200") int limit,
+                                                         Authentication auth) {
+        if (projects == null || !projects.visible(id, auth.getName())) {
+            throw new com.superagent.core.error.NotFoundException("项目不存在：" + id);
+        }
+        return ApiResponse.ok(inbox.projectEvents(id, limit));
+    }
+
     /** What a once-a-day read would say: routine messages by conversation, unhandled urgent ones, open to-dos. */
     @GetMapping(ApiPaths.INBOX + "/digest")
     public ApiResponse<com.superagent.api.inbox.InboxDigestDto> digest(Authentication auth) {

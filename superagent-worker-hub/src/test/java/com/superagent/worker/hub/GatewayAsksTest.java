@@ -29,11 +29,13 @@ class GatewayAsksTest {
     void theKeyGoesToAPlatformWorkerAndEachRefusalSaysWhy() {
         when(workers.find("w1")).thenReturn(Optional.of(worker("w1", Worker.Kind.SHARED)));
         when(workers.find("pc")).thenReturn(Optional.of(worker("pc", Worker.Kind.PERSONAL)));
-        when(gateway.key("w1", "t1", null, null)).thenReturn(Optional.of(
+        when(gateway.key("w1", "t1", null, null, null)).thenReturn(Optional.of(
                 new WorkerGateway.Key("k1", "claude", "anthropic", "opus", "https://api.anthropic.com", "sk-1", false)));
-        when(gateway.key("w1", "t1", "k1", "HTTP 429")).thenReturn(Optional.empty());
-        when(gateway.key("w1", "gone", null, null)).thenThrow(new WorkerGateway.BadToken("运行令牌已结束"));
-        when(gateway.key("w1", "nokey", null, null)).thenThrow(new ForbiddenException("本公司还没有配置 claude 的 API Key"));
+        when(gateway.key("w1", "t1", null, "k1", "HTTP 429")).thenReturn(Optional.empty());
+        when(gateway.key("w1", "gone", null, null, null)).thenThrow(new WorkerGateway.BadToken("运行令牌已结束"));
+        when(gateway.key("w1", "nokey", null, null, null)).thenThrow(new ForbiddenException("本公司还没有配置 claude 的 API Key"));
+        when(gateway.key("w1", "t1", "limited", null, null))
+                .thenThrow(new WorkerGateway.RateLimited(23, "该用户每分钟模型调用次数已达上限（120）"));
 
         Message.GatewayKey given = (Message.GatewayKey) asks.answer("w1", new Message.GatewayKeyAsk("a1", "t1", null, null));
         assertThat(given).extracting(Message.GatewayKey::id, Message.GatewayKey::key, Message.GatewayKey::apiKey)
@@ -46,7 +48,16 @@ class GatewayAsksTest {
                 .isEqualTo(Message.ErrorCode.invalid);
         assertThat(code(asks.answer("pc", new Message.GatewayKeyAsk("a5", "t1", null, null))))
                 .isEqualTo(Message.ErrorCode.invalid);
-        verify(gateway, never()).key(eq("pc"), any(), any(), any()); // not even asked: no company key goes there
+        verify(gateway, never()).key(eq("pc"), any(), any(), any(), any()); // not even asked: no company key goes there
+
+        Message.GatewayKey busy = (Message.GatewayKey) asks.answer("w1",
+                new Message.GatewayKeyAsk("a6", "t1", null, null, "limited"));
+        assertThat(busy.error().code()).isEqualTo(Message.ErrorCode.busy);
+        assertThat(busy.error().retryable()).isTrue();
+        assertThat(busy.retryAfter()).isEqualTo(23);
+
+        asks.answer("w1", new Message.GatewayCallEnd("t1", "call-1"));
+        verify(gateway).callEnded("w1", "t1", "call-1");
     }
 
     private static Message.ErrorCode code(Message m) {

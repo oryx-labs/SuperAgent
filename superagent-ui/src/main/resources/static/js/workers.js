@@ -20,14 +20,19 @@ Object.assign(api, {
   wkDeleteToken: id => fetch("/api/v1/workers/registration-tokens/" + encodeURIComponent(id),
     { method: "DELETE" }).then(kbJson),
   wkBasic: () => fetch("/api/v1/settings/personal-workers").then(kbJson),
+  wkIsolation: () => fetch("/api/v1/workers/isolation").then(kbJson),
+  wkSaveIsolation: body => fetch("/api/v1/workers/isolation", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
+  wkSetWorkerIsolation: (id, desiredIsolation) => fetch("/api/v1/workers/" + encodeURIComponent(id) + "/isolation", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ desiredIsolation }),
+  }).then(kbJson),
   wkSaveBasic: body => fetch("/api/v1/settings/personal-workers", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
 });
 
 const wkEl = {
-  tabs: document.getElementById("wkTabs"),
-  operatorOnly: document.getElementById("wkOperatorOnly"),
   tokenOnly: document.getElementById("wkTokenOnly"),
   manage: document.getElementById("wkManage"),
   tokensManage: document.getElementById("wkTokensManage"),
@@ -43,6 +48,13 @@ const wkEl = {
 };
 
 // Which machines take work: this server's own Worker, and employees' own computers (saved on their own endpoint).
+const wkIsolation = {
+  def: document.getElementById("wkIsolationDefault"),
+  defRow: document.getElementById("wkIsolationDefaultRow"),
+  min: document.getElementById("wkIsolationMin"),
+  save: document.getElementById("wkIsolationSave"),
+};
+
 const wkBasic = {
   local: document.getElementById("wkLocalWorker"),
   personal: document.getElementById("wkPersonalWorkers"),
@@ -51,6 +63,32 @@ const wkBasic = {
   companyPays: document.getElementById("wkPersonalCompanyPays"),
   save: document.getElementById("wkBasicSave"),
 };
+
+async function loadWkIsolation(manages) {
+  try {
+    const res = await api.wkIsolation();
+    const s = (res && res.data) || {};
+    wkIsolation.defRow.hidden = !manages;
+    wkIsolation.def.value = s.defaultLevel || "";
+    wkIsolation.min.value = s.companyMin || "";
+  } catch (e) { /* keep the defaults */ }
+}
+
+if (wkIsolation.save) {
+  wkIsolation.save.addEventListener("click", async () => {
+    try {
+      const body = { companyMin: wkIsolation.min.value };
+      if (!wkIsolation.defRow.hidden) body.defaultLevel = wkIsolation.def.value;
+      const res = await api.wkSaveIsolation(body);
+      const s = (res && res.data) || {};
+      wkIsolation.def.value = s.defaultLevel || "";
+      wkIsolation.min.value = s.companyMin || "";
+      showToast(L("settings.saved"));
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  });
+}
 
 async function loadWkBasic() {
   const p = await api.getPersonalWorkers();
@@ -79,46 +117,46 @@ wkBasic.save.addEventListener("click", async () => {
   }
 });
 
-// ---------- the three tabs ----------
+// ---------- loading: Worker settings (any company admin), and (the operator's) Workers and tokens ----------
 
-let wkTab = "basic";
-
-function wkShowTab(tab) {
-  wkTab = tab;
-  wkEl.tabs.querySelectorAll("[data-wk-tab]").forEach(b => {
-    const on = b.dataset.wkTab === tab;
-    b.classList.toggle("is-active", on);
-    b.setAttribute("aria-selected", String(on));
-  });
-  document.querySelectorAll("[data-wk-panel]").forEach(p => { p.hidden = p.dataset.wkPanel !== tab; });
-}
-wkEl.tabs.addEventListener("click", e => {
-  const b = e.target.closest("[data-wk-tab]");
-  if (b) wkShowTab(b.dataset.wkTab);
-});
-
-// ---------- loading: the basic configuration, then (the operator's) Workers and tokens ----------
-
-async function loadWorkers() {
-  // The basic configuration is any company admin's; the machine list is read for company admins, managed by the
-  // platform operator only (it registers and changes Workers).
+async function loadWorkerSettings() {
   try { await loadWkBasic(); } catch (e) { showToast(e.message, true); }
   try {
     const access = await kbJson(await api.wkAccess());
+    await loadWkIsolation(!!(access && access.manageable));
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+function wkSetAccess(manages) {
+  const nav = document.getElementById("navWorkerTokens");
+  if (nav) nav.hidden = !manages;
+}
+
+async function loadWorkers() {
+  // The machine list is read for company admins, managed by the platform operator only (it registers and changes
+  // Workers).
+  try {
+    const access = await kbJson(await api.wkAccess());
     const manages = !!(access && access.manageable);
-    if (!manages && wkTab === "tokens") wkTab = "workers";
-    wkShowTab(wkTab);
+    wkSetAccess(manages);
     wkEl.manage.hidden = false;
+    renderWorkers(await kbJson(await api.wkList()), manages);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+async function loadWorkerTokens() {
+  try {
+    const access = await kbJson(await api.wkAccess());
+    const manages = !!(access && access.manageable);
+    wkSetAccess(manages);
     wkEl.add.hidden = !manages;
-    wkEl.operatorOnly.hidden = manages;
     wkEl.tokensManage.hidden = !manages;
     wkEl.tokenOnly.hidden = manages;
-    const tokensTab = wkEl.tabs.querySelector('[data-wk-tab="tokens"]');
-    if (tokensTab) tokensTab.hidden = !manages;
-    renderWorkers(await kbJson(await api.wkList()), manages);
-    if (manages) {
-      renderTokens(await kbJson(await api.wkTokens()));
-    }
+    if (manages) renderTokens(await kbJson(await api.wkTokens()));
   } catch (e) {
     showToast(e.message, true);
   }
@@ -139,8 +177,8 @@ function wkRow(w, manageable) {
   name.appendChild(b);
   const about = document.createElement("div");
   about.className = "wk-labels";
-  about.textContent = [L("wk.kind." + w.kind), w.owner ? L("wk.owner", { owner: w.owner }) : "",
-    w.version ? "v" + w.version : ""].filter(Boolean).join(" · ");
+  about.textContent = [L("wk.kind." + w.kind), w.id ? L("wk.workerId", { id: w.id }) : "",
+    w.owner ? L("wk.owner", { owner: w.owner }) : "", w.version ? "v" + w.version : ""].filter(Boolean).join(" · ");
   name.appendChild(about);
   const status = document.createElement("td");
   const dot = document.createElement("span");
@@ -176,6 +214,26 @@ function wkRow(w, manageable) {
   }
   const machine = document.createElement("td");
   machine.textContent = wkMachine(w);
+  const iso = document.createElement("div");
+  iso.className = "wk-labels";
+  const supported = Array.isArray(w.supported) ? w.supported : [];
+  iso.textContent = L("wk.isolationCanRun", { levels: supported.length ? supported.join(", ") : "—" });
+  machine.appendChild(iso);
+  if (manageable) {
+    const sel = document.createElement("select");
+    sel.className = "wk-iso-select";
+    const follow = new Option(L("wk.isolationFollowDefault"), "");
+    sel.append(follow);
+    ["none", "bwrap", "docker", "gvisor", "microvm"].forEach(lv => sel.append(new Option(lv, lv)));
+    sel.value = w.desiredIsolation || "";
+    sel.addEventListener("change", () => wkChange(() => api.wkSetWorkerIsolation(w.id, sel.value || null)));
+    machine.appendChild(sel);
+  } else if (w.desiredIsolation) {
+    const d = document.createElement("div");
+    d.className = "wk-labels";
+    d.textContent = L("wk.isolationDesired") + ": " + w.desiredIsolation;
+    machine.appendChild(d);
+  }
   const seen = document.createElement("td");
   seen.textContent = w.lastSeenAt ? relativeTime(w.lastSeenAt) : L("wk.never");
   const actions = document.createElement("td");
@@ -189,9 +247,8 @@ function wkRow(w, manageable) {
       acts.appendChild(wkButton("wk.disable", () => wkDisable(w)));
     }
     acts.appendChild(wkButton("wk.delete", () => wkDeleteWorker(w), true));
-  } else {
-    acts.textContent = "—";
   }
+  acts.appendChild(linkBtn(L("wk.cliBtn"), () => openWorkerCli(w), "link-btn--muted"));
   actions.appendChild(acts);
   tr.append(name, status, machine, seen, actions);
   return tr;
@@ -228,14 +285,51 @@ function wkInfo(w) {
 }
 
 /** Runs a token/Worker change; a refusal (say, tasks still running) is shown, not swallowed. */
-async function wkChange(fn) {
+async function wkChange(fn, reload) {
   try {
     await fn();
-    await loadWorkers();
+    await (reload || loadWorkers)();
   } catch (e) {
     showToast(e.message, true);
   }
 }
+
+// ---------- a Worker's CLIs ----------
+
+const wkCli = {
+  modal: document.getElementById("wkCliModal"),
+  title: document.getElementById("wkCliTitle"),
+  rows: document.getElementById("wkCliRows"),
+  empty: document.getElementById("wkCliEmpty"),
+};
+
+/** What the Worker reported installed: each CLI, its version, and the models it can list. */
+function openWorkerCli(w) {
+  const info = wkInfo(w);
+  const clis = (Array.isArray(info.clis) ? info.clis : []).filter(c => c !== "git");
+  const versions = info.cliVersions && typeof info.cliVersions === "object" ? info.cliVersions : {};
+  const models = info.models && typeof info.models === "object" ? info.models : {};
+  wkCli.title.textContent = L("wk.cliTitle", { name: w.name });
+  wkCli.rows.replaceChildren(...clis.map(c => {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const code = document.createElement("code");
+    code.textContent = c;
+    name.appendChild(code);
+    const ver = document.createElement("td");
+    ver.textContent = versions[c] || "—";
+    const mods = document.createElement("td");
+    const list = Array.isArray(models[c]) ? models[c] : [];
+    mods.textContent = list.length ? list.join(", ") : "—";
+    tr.append(name, ver, mods);
+    return tr;
+  }));
+  wkCli.empty.hidden = clis.length > 0;
+  wkCli.modal.hidden = false;
+}
+function closeWorkerCli() { wkCli.modal.hidden = true; }
+wkCli.modal?.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeWorkerCli));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !wkCli.modal.hidden) closeWorkerCli(); });
 
 function wkButton(key, onClick, danger) {
   const btn = document.createElement("button");
@@ -307,7 +401,7 @@ function wkTokenRow(t) {
   tacts.className = "cell-actions";
   tacts.appendChild(wkButton("wk.rename", () => wkRenameToken(t)));
   tacts.appendChild(wkButton(t.disabled ? "wk.enable" : "wk.disable",
-    () => wkChange(() => api.wkUpdateToken(t.id, { disabled: !t.disabled }))));
+    () => wkChange(() => api.wkUpdateToken(t.id, { disabled: !t.disabled }), loadWorkerTokens)));
   tacts.appendChild(wkButton("wk.delete", () => wkDeleteToken(t), true));
   actions.appendChild(tacts);
   tr.append(name, status, creator, created, used, actions);
@@ -322,7 +416,7 @@ function wkRenameToken(t) {
       const value = kel.nameInput.value.trim();
       if (!value) throw new Error(L("wk.tokenName"));
       await api.wkUpdateToken(t.id, { name: value, disabled: t.disabled });
-      loadWorkers();
+      loadWorkerTokens();
     },
   });
 }
@@ -331,7 +425,7 @@ function wkDeleteToken(t) {
   kbOpenModal({
     title: L("wk.deleteTokenTitle", { name: t.name }), submit: L("wk.delete"), danger: true,
     message: L("wk.deleteTokenMsg"),
-    action: async () => { await api.wkDeleteToken(t.id); loadWorkers(); },
+    action: async () => { await api.wkDeleteToken(t.id); loadWorkerTokens(); },
   });
 }
 
@@ -352,7 +446,7 @@ function wkShowCommand(token) {
     + "SUPERAGENT_WORKER_TOKEN=" + token + "\n"
     + "# " + L("wk.cmdStart");
   wkEl.created.hidden = false;
-  loadWorkers();
+  loadWorkerTokens();
 }
 
 wkEl.copy.addEventListener("click", async () => {

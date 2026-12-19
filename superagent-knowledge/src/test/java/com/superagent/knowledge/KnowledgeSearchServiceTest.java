@@ -133,7 +133,12 @@ class KnowledgeSearchServiceTest {
 
     private KnowledgeSearchService service(Bases bases, Chunks chunks, boolean authorised) {
         when(credentials.canSearch(any(), any())).thenReturn(authorised);
-        return new KnowledgeSearchService(bases, new BuiltinKnowledgeSearcher(chunks, Embeddings.none()), mcp, credentials,
+        BuiltinKnowledgeSearcher builtin = new BuiltinKnowledgeSearcher(chunks, Embeddings.none());
+        builtin.setFileAccess(new com.superagent.core.file.FileAccess() {
+            @Override public boolean canRead(String fileId, String user) { return true; }
+            @Override public boolean canManage(String fileId, String user) { return false; }
+        });
+        return new KnowledgeSearchService(bases, builtin, mcp, credentials,
                 new KnowledgeAdapters(List.of(rag)));
     }
 
@@ -309,6 +314,35 @@ class KnowledgeSearchServiceTest {
 
         assertThat(result.unavailable()).singleElement()
                 .satisfies(u -> assertThat(u.reason()).isEqualTo("error"));
+    }
+
+    @Test
+    void hitsOfOneSourceFoldIntoOneWithItsFileIdAndOneMoreSnippet() throws Exception {
+        Bases bases = new Bases();
+        bases.save(KnowledgeBase.builtin(NOW));
+        Chunks chunks = new Chunks();
+        chunks.rows.add(new KnowledgeChunk("c1", KnowledgeBase.BUILTIN_ID, "file", "f1", 0, "部署手册", "第 1 页",
+                "部署步骤：先停服务。", "ada", null, null, NOW));
+        chunks.rows.add(new KnowledgeChunk("c2", KnowledgeBase.BUILTIN_ID, "file", "f1", 1, "部署手册", "第 2 页",
+                "部署步骤：再备份。", "ada", null, null, NOW));
+        chunks.rows.add(new KnowledgeChunk("c3", KnowledgeBase.BUILTIN_ID, "file", "f1", 2, "部署手册", "第 3 页",
+                "部署步骤：再检查。", "ada", null, null, NOW));
+        chunks.rows.add(new KnowledgeChunk("c4", KnowledgeBase.BUILTIN_ID, "file", "f2", 0, "回滚手册", "第 1 页",
+                "部署回滚步骤", "ada", null, null, NOW));
+        when(mcp.search(any(), any())).thenReturn(List.of());
+
+        KnowledgeSearchResult result = service(bases, chunks).search(new KnowledgeSearchQuery("部署", List.of(),
+                List.of(), "ada", null, null, 8));
+
+        assertThat(result.hits()).hasSize(2); // f1's three chunks fold into one hit; f2 is another source
+        assertThat(result.hits()).extracting(KnowledgeHit::sourceId).containsExactlyInAnyOrder("f1", "f2");
+        KnowledgeHit f1 = result.hits().stream().filter(h -> "f1".equals(h.sourceId())).findFirst().orElseThrow();
+        assertThat(f1.more()).singleElement().satisfies(m -> {
+            assertThat(m.snippet()).contains("部署步骤");
+            assertThat(m.locator()).isNotBlank();
+        });
+        assertThat(service(bases, chunks).search(new KnowledgeSearchQuery("部署", List.of(), List.of(), "ada",
+                null, null, 1)).hits()).as("the limit counts sources, not slices").hasSize(1);
     }
 
     @Test

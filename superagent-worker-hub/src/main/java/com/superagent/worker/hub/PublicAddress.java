@@ -36,7 +36,8 @@ final class PublicAddress {
         List<StagedFile> files = spec.files().stream().map(f -> replace(p, f, publicBase)).toList();
         return new LaunchSpec(argv, spec.workdir(), env, spec.keepEnv(), spec.unsetEnv(), spec.inheritEnv(), spec.findCli(),
                 spec.confined(), spec.writable(), spec.stdout(), spec.stdoutFile(), spec.stderr(), spec.tracked(),
-                spec.timeout(), spec.company(), files, spec.worker(), spec.collect(), spec.key(), spec.companyKey());
+                spec.timeout(), spec.company(), files, spec.worker(), spec.collect(), spec.key(), spec.companyKey(),
+                spec.isolation());
     }
 
     static String replace(Pattern p, String text, String publicBase) {

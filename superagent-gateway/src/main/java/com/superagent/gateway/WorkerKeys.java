@@ -24,12 +24,15 @@ public class WorkerKeys implements WorkerGateway {
     private final ModelRunGrants grants;
     private final CredentialService credentials;
     private final GatewayShadowUsage usage;
+    private final GatewayLimiter limiter;
     private final Clock clock;
 
-    public WorkerKeys(ModelRunGrants grants, CredentialService credentials, GatewayShadowUsage usage, Clock clock) {
+    public WorkerKeys(ModelRunGrants grants, CredentialService credentials, GatewayShadowUsage usage,
+                      GatewayLimiter limiter, Clock clock) {
         this.grants = grants;
         this.credentials = credentials;
         this.usage = usage;
+        this.limiter = limiter;
         this.clock = clock;
     }
 
@@ -58,7 +61,7 @@ public class WorkerKeys implements WorkerGateway {
     }
 
     @Override
-    public Optional<Key> key(String worker, String token, String failed, String reason) {
+    public Optional<Key> key(String worker, String token, String callId, String failed, String reason) {
         ModelRunGrant grant = grantOn(worker, token);
         if (!grant.usable(clock.instant())) {
             throw new BadToken("运行令牌已结束");
@@ -79,15 +82,25 @@ public class WorkerKeys implements WorkerGateway {
             if (c == null || c.apiKey() == null || c.apiKey().isBlank()) {
                 throw new ForbiddenException("本公司还没有配置 " + grant.cli() + " 的 API Key");
             }
+            if (failed == null) { // one slot per call; asking past a failed key for it doesn't count again
+                limiter.acquire(grant.companyId(), grant.payerUserId(), callId);
+            }
             return Optional.of(new Key(choice.id(), grant.cli(), ModelRunGrants.protocolFor(grant.cli()), grant.model(),
                     upstream(grant.cli(), c.baseUrl()), c.apiKey(), c.bearer()));
         });
     }
 
     @Override
-    public void used(String worker, String token, String model, long input, long output) {
+    public void callEnded(String worker, String token, String callId) {
+        // The slot is company-wide; the token says which company (a call may finish just after its run ended).
+        grants.find(token).ifPresent(grant -> TenantContext.run(grant.companyId(), () -> limiter.release(callId)));
+    }
+
+    @Override
+    public void used(String worker, String token, String model, long input, long output, long cacheRead,
+                     long cacheWrite) {
         ModelRunGrant grant = grantOn(worker, token); // a call may finish just after its run ended: kept all the same
-        TenantContext.run(grant.companyId(), () -> usage.record(grant, input, output, model));
+        TenantContext.run(grant.companyId(), () -> usage.record(grant, input, output, cacheRead, cacheWrite, model));
     }
 
     private ModelRunGrant grantOn(String worker, String token) {

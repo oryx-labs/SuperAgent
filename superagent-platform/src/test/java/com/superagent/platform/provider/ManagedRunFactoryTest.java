@@ -20,17 +20,17 @@ import static org.mockito.Mockito.when;
 class ManagedRunFactoryTest {
 
     @Test
-    void unmanagedReturnsCompanyCredential() {
+    void unservedCliReturnsCompanyCredential() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current("deepseek"))
+        when(credentials.current("gemini"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
-        when(leases.managed("deepseek")).thenReturn(false);
+        when(leases.serves("gemini")).thenReturn(false);
 
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
         factory.setLeases(leases);
 
-        ManagedRun run = factory.open("deepseek", "turn-1", "alice", "deepseek-chat");
+        ManagedRun run = factory.open("gemini", "turn-1", "alice", "gemini-2.5-pro");
         assertThat(run.managed()).isFalse();
         assertThat(run.credential().apiKey()).isEqualTo("sk-co");
         assertThat(run.revokeToken()).isNull();
@@ -42,7 +42,7 @@ class ManagedRunFactoryTest {
         when(credentials.current("deepseek"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
-        when(leases.managed("deepseek")).thenReturn(true);
+        when(leases.serves("deepseek")).thenReturn(true);
         when(leases.issue(eq("turn-1"), eq("run-1"), eq("alice"), eq("deepseek"), eq("deepseek-chat"), any()))
                 .thenReturn(new ModelRunLease("tok", "http://gw", "run-1", "turn-1", "deepseek", "deepseek-chat"));
 
@@ -63,7 +63,7 @@ class ManagedRunFactoryTest {
         when(credentials.current("deepseek"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", null, null, false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
-        when(leases.managed("deepseek")).thenReturn(true);
+        when(leases.serves("deepseek")).thenReturn(true);
 
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
         factory.setLeases(leases);
@@ -78,7 +78,7 @@ class ManagedRunFactoryTest {
         when(credentials.current("deepseek"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
-        when(leases.managed("deepseek")).thenReturn(true);
+        when(leases.serves("deepseek")).thenReturn(true);
         when(leases.issue(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ModelRunLease("tok", "http://gw", "r", "t", "deepseek", "m"));
 

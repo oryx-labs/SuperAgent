@@ -2,12 +2,10 @@ package com.superagent.knowledge;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.superagent.core.net.EgressGuard;
-import com.superagent.core.security.SecretCipher;
+import com.superagent.core.provider.ModelRouter;
 import com.superagent.core.settings.SystemSettingStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.superagent.platform.apikey.ApiKeyService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -20,23 +18,24 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The company's embedding model, for the built-in knowledge base's vectors: an OpenAI-compatible
- * {@code POST {url}/embeddings} endpoint, configured per company in system settings (url, model, dimension and an
- * encrypted key). Without it the built-in base is searched by text only; with it, search combines both.
+ * The embedding model behind the built-in knowledge base's vectors: an OpenAI-compatible
+ * {@code POST {base}/embeddings} call on the company's API key pool (the same endpoint and key the CLIs run on).
+ * The admin only picks the model — by default the standard tier's recommended one — and vectors are on as soon as
+ * both a model and a key are there; without them the built-in base is searched by text only.
  */
 @Component
 public class KnowledgeEmbeddingService {
 
-    /** The system setting holding the JSON configuration; one per company. */
+    /** The system setting holding the chosen model id; absent or blank: the default (standard tier's recommended). */
     static final String SETTING = "knowledge.embedding";
+    /** The tier whose recommended model is the default, as it is for the other defaults. */
+    static final String DEFAULT_TIER = "standard";
 
-    private static final Logger log = LoggerFactory.getLogger(KnowledgeEmbeddingService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
-    private static final int MAX_BODY = 8 * 1024 * 1024;
 
-    /** What the page may see: never the key. */
-    public record Config(String url, String model, int dim) {
+    /** The model vectors run on. */
+    public record Config(String model) {
     }
 
     /** The vectors and the input tokens the endpoint billed for them (0 when it doesn't say). */
@@ -44,56 +43,68 @@ public class KnowledgeEmbeddingService {
     }
 
     private final SystemSettingStore settings;
-    private final SecretCipher cipher;
-    /** Only public endpoints: an admin-configurable address the server calls mustn't become a way into the network. */
-    private EgressGuard egress = EgressGuard.PUBLIC_ONLY;
+    private ApiKeyService keys; // optional: null in tests
+    private ModelRouter models; // optional: null in tests
 
-    public KnowledgeEmbeddingService(SystemSettingStore settings, SecretCipher cipher) {
+    public KnowledgeEmbeddingService(SystemSettingStore settings) {
         this.settings = settings;
-        this.cipher = cipher;
     }
 
-    /** Tests point this at a local server; production keeps {@link EgressGuard#PUBLIC_ONLY}. */
-    void setEgress(EgressGuard egress) {
-        this.egress = egress;
+    @Autowired(required = false)
+    void setKeys(ApiKeyService keys) {
+        this.keys = keys;
     }
 
+    @Autowired(required = false)
+    void setModels(ModelRouter models) {
+        this.models = models;
+    }
+
+    /** The admin's pick; null when none is saved (the default is used). The old JSON form is not carried over. */
+    public String chosenModel() {
+        String stored = settings.all().get(SETTING);
+        if (stored == null) {
+            return null;
+        }
+        String clean = stored.strip();
+        if (clean.isEmpty() || clean.startsWith("{")) {
+            return null;
+        }
+        return clean;
+    }
+
+    /** The default model: the standard tier's recommended one; null when none can run. */
+    public String defaultModel() {
+        return models == null ? null : models.recommendedModel(DEFAULT_TIER).orElse(null);
+    }
+
+    /** The model vectors run on: the chosen one, else the default; null when there is none. */
+    public String model() {
+        String chosen = chosenModel();
+        return chosen != null ? chosen : defaultModel();
+    }
+
+    /** The models the admin may choose from: the ones a conversation may run on now. */
+    public List<String> availableModels() {
+        return models == null ? List.of() : models.chatModels();
+    }
+
+    /** Vectors are on when there is a model and an API key an embedding call could use. */
     public Optional<Config> config() {
-        JsonNode node = raw();
-        if (node == null) {
+        String model = model();
+        if (model == null || keys == null || keys.openAiCredential().isEmpty()) {
             return Optional.empty();
         }
-        String url = node.path("url").asText("");
-        String model = node.path("model").asText("");
-        int dim = node.path("dim").asInt(0);
-        if (url.isBlank() || model.isBlank() || dim <= 0) {
-            return Optional.empty();
-        }
-        return Optional.of(new Config(url.strip(), model.strip(), dim));
+        return Optional.of(new Config(model));
     }
 
     public boolean enabled() {
         return config().isPresent();
     }
 
-    /**
-     * Saves the configuration. A blank key keeps the saved one (so the page can show the model without the secret); a
-     * blank url, model or a dimension of zero clears the whole setting and turns vectors off.
-     */
-    public void save(String url, String model, Integer dim, String key) {
-        if (url == null || url.isBlank() || model == null || model.isBlank() || dim == null || dim <= 0) {
-            settings.put(SETTING, null);
-            return;
-        }
-        egress.check(url.strip()); // refused here, not on the first indexing run
-        String savedKey = key == null || key.isBlank() ? savedKey() : cipher.encrypt(key.strip());
-        try {
-            ObjectNode out = JSON.createObjectNode().put("url", stripSlash(url)).put("model", model.strip())
-                    .put("dim", dim).put("key", savedKey == null ? "" : savedKey);
-            settings.put(SETTING, JSON.writeValueAsString(out));
-        } catch (Exception e) {
-            throw new IllegalStateException("cannot save the embedding configuration", e);
-        }
+    /** Saves the chosen model; blank goes back to the default. */
+    public void save(String model) {
+        settings.put(SETTING, model == null || model.isBlank() ? null : model.strip());
     }
 
     /** One embedding. */
@@ -103,18 +114,26 @@ public class KnowledgeEmbeddingService {
 
     /** Embeddings for several texts, in the same order; one request when the endpoint allows it. */
     public EmbeddingResult embedAll(List<String> texts) {
-        Config config = config().orElseThrow(() -> new IllegalStateException("没有配置 embedding 模型"));
+        String model = model();
+        if (model == null) {
+            throw new IllegalStateException("没有可用的 embedding 模型");
+        }
         if (texts.isEmpty()) {
             return new EmbeddingResult(List.of(), 0);
         }
-        String key = decryptKey();
-        StringBuilder body = new StringBuilder("{\"model\":").append(quote(config.model())).append(",\"input\":[");
+        ApiKeyService.PoolCredential credential = keys == null ? null : keys.openAiCredential().orElse(null);
+        if (credential == null) {
+            throw new IllegalStateException("没有可用的 API Key");
+        }
+        String key = credential.credential().apiKey();
+        StringBuilder body = new StringBuilder("{\"model\":").append(quote(model)).append(",\"input\":[");
         for (int i = 0; i < texts.size(); i++) {
             body.append(i == 0 ? "" : ",").append(quote(texts.get(i)));
         }
         body.append("]}");
 
-        URI endpoint = URI.create(egress.check(stripSlash(config.url())).toString() + "/embeddings");
+        // The pool owns the trust decision for its endpoint (an internal gateway is allowed, link-local / metadata is not).
+        URI endpoint = keys.checkEndpoint(stripSlash(credential.credential().baseUrl()) + "/embeddings");
         HttpRequest.Builder request = HttpRequest.newBuilder(endpoint)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")
@@ -135,18 +154,16 @@ public class KnowledgeEmbeddingService {
             throw new IllegalStateException("embedding 接口返回 " + response.statusCode());
         }
         try {
-            JsonNode data = JSON.readTree(response.body()).path("data");
+            JsonNode root = JSON.readTree(response.body());
+            JsonNode data = root.path("data");
             if (!data.isArray() || data.size() != texts.size()) {
                 throw new IllegalStateException("embedding 返回的条数与请求不一致");
             }
-            long tokens = JSON.readTree(response.body()).path("usage").path("prompt_tokens").asLong(
-                    JSON.readTree(response.body()).path("usage").path("total_tokens").asLong(0));
+            long tokens = root.path("usage").path("prompt_tokens").asLong(
+                    root.path("usage").path("total_tokens").asLong(0));
             List<float[]> out = new ArrayList<>(texts.size());
             for (JsonNode item : data) {
                 JsonNode vector = item.path("embedding");
-                if (vector.size() != config.dim()) {
-                    throw new IllegalStateException("embedding 维度是 " + vector.size() + "，配置的是 " + config.dim());
-                }
                 float[] values = new float[vector.size()];
                 for (int i = 0; i < values.length; i++) {
                     values[i] = (float) vector.get(i).asDouble();
@@ -156,38 +173,6 @@ public class KnowledgeEmbeddingService {
             return new EmbeddingResult(out, tokens);
         } catch (java.io.IOException e) {
             throw new IllegalStateException("embedding 返回无法解析：" + e.getMessage(), e);
-        }
-    }
-
-    private JsonNode raw() {
-        String stored = settings.all().get(SETTING);
-        if (stored == null || stored.isBlank()) {
-            return null;
-        }
-        try {
-            return JSON.readTree(stored);
-        } catch (Exception e) {
-            log.warn("knowledge embedding setting is not valid JSON, vectors stay off: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    private String savedKey() {
-        JsonNode node = raw();
-        String stored = node == null ? "" : node.path("key").asText("");
-        return stored.isBlank() ? null : stored;
-    }
-
-    private String decryptKey() {
-        String stored = savedKey();
-        if (stored == null) {
-            return null;
-        }
-        try {
-            return cipher.decrypt(stored);
-        } catch (RuntimeException e) {
-            log.warn("the saved embedding key cannot be decrypted, sending without it: {}", e.getMessage());
-            return null;
         }
     }
 

@@ -44,6 +44,22 @@ public class ProjectController {
         return ApiResponse.ok(projects.get(id, auth.getName()));
     }
 
+    /** The project at a glance: work counts, this month's spend, budget, spend by day / agent / task. */
+    @GetMapping(ApiPaths.PROJECTS + "/{id}/overview")
+    public ApiResponse<com.superagent.api.project.ProjectOverviewDto> overview(@PathVariable String id,
+                                                                               Authentication auth) {
+        return ApiResponse.ok(projects.overview(id, auth.getName()));
+    }
+
+    /** The owner sets the project's monthly budget (USD); a null amount takes it away. */
+    @PutMapping(ApiPaths.PROJECTS + "/{id}/budget")
+    public ApiResponse<com.superagent.api.project.ProjectOverviewDto> budget(@PathVariable String id,
+                                                                             @RequestBody ProjectRequests.Budget request,
+                                                                             Authentication auth) {
+        projects.setBudget(id, auth.getName(), request == null ? null : request.amount());
+        return ApiResponse.ok(projects.overview(id, auth.getName()));
+    }
+
     @PutMapping(ApiPaths.PROJECTS + "/{id}")
     public ApiResponse<ProjectDto> update(@PathVariable String id, @RequestBody ProjectRequests.Save request, Authentication auth) {
         return ApiResponse.ok(projects.update(id, auth.getName(), request.name(), request.description()));

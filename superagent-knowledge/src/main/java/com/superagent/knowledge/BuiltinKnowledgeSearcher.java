@@ -1,5 +1,6 @@
 package com.superagent.knowledge;
 
+import com.superagent.core.file.FileAccess;
 import com.superagent.core.knowledge.KnowledgeBase;
 import com.superagent.core.knowledge.KnowledgeChunk;
 import com.superagent.core.knowledge.KnowledgeChunkStore;
@@ -35,6 +36,7 @@ public class BuiltinKnowledgeSearcher {
     private final KnowledgeEmbeddingService embeddings;
     private final UsageRecorder usage;
     private KnowledgeSearchSettings settings; // optional: null in tests uses the defaults
+    private FileAccess files; // required for file hits: null denies them (fail closed), never trusts the index alone
 
     public BuiltinKnowledgeSearcher(KnowledgeChunkStore chunks, KnowledgeEmbeddingService embeddings) {
         this(chunks, embeddings, null);
@@ -51,6 +53,11 @@ public class BuiltinKnowledgeSearcher {
     @Autowired(required = false)
     void setSearchSettings(KnowledgeSearchSettings settings) {
         this.settings = settings;
+    }
+
+    @Autowired(required = false)
+    void setFileAccess(FileAccess files) {
+        this.files = files;
     }
 
     public List<KnowledgeHit> search(KnowledgeSearchQuery query) {
@@ -93,7 +100,7 @@ public class BuiltinKnowledgeSearcher {
                 return List.of();
             }
             float[] target = embedded.vectors().get(0);
-            return chunks.searchVector(target, config.model(), config.dim(), query.owner(), query.agentId(),
+            return chunks.searchVector(target, config.model(), target.length, query.owner(), query.agentId(),
                     query.projectId(), limit);
         } catch (RuntimeException e) {
             log.warn("knowledge vector search fell back to text: {}", e.getMessage());
@@ -112,12 +119,16 @@ public class BuiltinKnowledgeSearcher {
                         + "\",\"input\":" + tokens + "}]");
     }
 
-    /** A chunk is the caller's, their agent's or their project's, and only their own memory when asked. */
-    private static boolean visible(KnowledgeChunk c, KnowledgeSearchQuery query) {
+    /** A chunk is the caller's, their agent's or their project's, and only their own memory when asked; a file hit
+     * must also be a file the caller may read now, not just when it was indexed. */
+    private boolean visible(KnowledgeChunk c, KnowledgeSearchQuery query) {
         if (!query.types().isEmpty() && !query.types().contains(c.sourceType())) {
             return false;
         }
-        return !query.ownMemory() || query.agentId().equals(c.agentId());
+        if (query.ownMemory() && !query.agentId().equals(c.agentId())) {
+            return false;
+        }
+        return !"file".equals(c.sourceType()) || (files != null && files.canRead(c.sourceId(), query.owner()));
     }
 
     private static void rankText(List<KnowledgeChunk> list, Map<String, KnowledgeChunk> found, Map<String, Double> scores) {
@@ -145,7 +156,7 @@ public class BuiltinKnowledgeSearcher {
 
     private static KnowledgeHit hit(KnowledgeChunk c, String query, double score, int snippetChars) {
         return new KnowledgeHit(KnowledgeBase.BUILTIN_ID, "内置", c.sourceType(), key(c), c.title(), c.locator(),
-                snippet(c.text(), query, snippetChars), null, c.sourceUpdatedAt(), score);
+                snippet(c.text(), query, snippetChars), null, c.sourceUpdatedAt(), score, c.sourceId(), List.of());
     }
 
     /** The hit's surroundings, so the agent sees where the query (its first word to occur) actually is. */

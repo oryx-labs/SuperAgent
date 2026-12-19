@@ -32,7 +32,7 @@ class ProviderServiceTest {
         FakeInference inference = new FakeInference();
         ProviderService service = new ProviderService(store, new FakeProbe(true, true), new FakeFetcher(), inference, credentials);
         ModelProvider provider = new ModelProvider("no-key", "codex", true, true, true, "1.2.3", null,
-                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+                "ok", null, null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         assertThat(service.refreshInference(provider)).isTrue();
         assertThat(inference.calls).isZero();
         org.mockito.Mockito.verify(credentials, org.mockito.Mockito.never()).current("codex");
@@ -274,7 +274,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
         ProviderService service = new ProviderService(store, probe, new FakeFetcher(), inference, credentials);
         ModelProvider p = new ModelProvider("codex-test", "codex", true, false, false, null, null,
-                "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+                "no_auth", null, null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
         assertThat(service.refreshLocal(p).canInfer()).isTrue();
         ModelProvider fetched = service.refreshModels(p);
@@ -294,7 +294,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.current("codex")).thenReturn(new CredentialService.Choice(null));
         ProviderService service = new ProviderService(store, new FakeProbe(true, true), fetcher, inference, credentials);
         ModelProvider provider = new ModelProvider("codex-local-login", "codex", true, true, true, "1.2.3", null,
-                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+                "ok", null, null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(provider);
 
         service.refreshLocalLoginModelsNow();
@@ -319,7 +319,7 @@ class ProviderServiceTest {
         ProviderService service = new ProviderService(store, probe, fetcher, inference, credentials);
         var now = java.time.Instant.now();
         ModelProvider provider = new ModelProvider("codex-worker", "codex", true, true, true, "1", null,
-                "ok", null, null, null, null, now, now);
+                "ok", null, null, null, null, null, now, now);
         store.save(provider);
         ModelProvider old = service.refreshModels(provider);
         service.markModelsUnavailable(old);
@@ -344,7 +344,7 @@ class ProviderServiceTest {
                 .thenReturn(new CredentialService.Choice(new RunCredential("key", null, "secret", true)));
         ProviderService service = new ProviderService(store, new FakeProbe(true, true), new FakeFetcher(), new FakeInference(), credentials);
         ModelProvider provider = new ModelProvider("codex-key-loss", "codex", true, true, true, "1.2.3", null,
-                "ok", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+                "ok", null, null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(provider);
 
         ModelProvider fetched = service.refreshModels(provider);
@@ -372,7 +372,7 @@ class ProviderServiceTest {
         org.mockito.Mockito.when(credentials.allowsCliLogin("claude")).thenReturn(true);
         ProviderService service = new ProviderService(store, probe, new FakeFetcher(), new FakeInference(), credentials);
         ModelProvider p = new ModelProvider("claude-test", "claude", true, false, false, null, null,
-                "no_auth", null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
+                "no_auth", null, null, null, null, null, java.time.Instant.now(), java.time.Instant.now());
         store.save(p);
         assertThat(service.refreshLocal(p).status()).isNotEqualTo("no_auth");
         probe.claudeAuthed = false;

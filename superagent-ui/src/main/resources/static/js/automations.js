@@ -229,9 +229,6 @@ function taskStatusBadge(status) {
 }
 
 function enabledSwitch(a) {
-  const label = document.createElement("label");
-  label.className = "auto-switch";
-  label.title = L(a.enabled ? "auto.pause" : "auto.resume");
   const input = document.createElement("input");
   input.type = "checkbox";
   input.checked = a.enabled;
@@ -245,8 +242,7 @@ function enabledSwitch(a) {
     }
     await refreshAutomationViews();
   });
-  label.append(input, document.createElement("span"));
-  return label;
+  return toggleControl(input, "");
 }
 
 async function refreshAutomationViews() {
@@ -293,12 +289,7 @@ async function openAutomation(id, freshToken) {
     .filter(Boolean).join(" · ");
 
   ael2.dActions.replaceChildren();
-  const toggle = document.createElement("div");
-  toggle.className = "auto-toggle";
-  const toggleText = document.createElement("span");
-  toggleText.textContent = L(a.enabled ? "auto.enabled" : "auto.paused");
-  toggle.append(enabledSwitch(a), toggleText);
-  ael2.dActions.appendChild(toggle);
+  ael2.dActions.appendChild(enabledSwitch(a));
   if (canEditAuto(a)) {
     const run = document.createElement("button");
     run.type = "button";
@@ -525,7 +516,7 @@ ael2.form.addEventListener("submit", async e => {
 // (now that admin visibility is known) so a refresh stays on the same page.
 initAuth().then(async ok => {
   if (!ok) return;
-  await Promise.all([loadSystemSettings(), loadPluginScripts()]);  // settings before agents: the panel shows the effective model
+  await Promise.all([loadSystemSettings(), loadPluginScripts(), loadMeta()]);  // settings before agents: the panel shows the effective model
   const firstView = initialView();
   loadAgents(firstView !== "projects"); // the Projects page picks the agent its conversation is with
   setView(firstView);

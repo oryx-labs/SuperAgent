@@ -477,7 +477,7 @@ function rqConfirm({ tone, title, name, label, note, confirmKey }) {
     actions.className = "modal__actions";
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "btn";
+    cancel.className = "btn btn--ghost";
     cancel.textContent = L("common.cancel");
     const ok = document.createElement("button");
     ok.type = "button";

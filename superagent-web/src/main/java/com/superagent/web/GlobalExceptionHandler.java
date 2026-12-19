@@ -34,6 +34,9 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    @org.springframework.beans.factory.annotation.Value("${superagent.files.max-mb:200}")
+    private long maxUploadMb = 200;
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(MethodArgumentNotValidException ex) {
         String detail = ex.getBindingResult().getFieldErrors().stream()
@@ -75,7 +78,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleTooLarge(MaxUploadSizeExceededException ex) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error("too_large", "单个文件不能超过 50 MB"));
+                .contentType(MediaType.APPLICATION_JSON).body(ApiResponse.error("too_large", "单个文件不能超过 " + maxUploadMb + " MB"));
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

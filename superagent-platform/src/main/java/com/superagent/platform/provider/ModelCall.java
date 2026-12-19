@@ -66,6 +66,16 @@ public class ModelCall {
         }
     }
 
+    /** The same context with the managed run id filled in, so the gateway's settlement and the CLI row pair up. */
+    private static com.superagent.core.usage.UsageContext withRunId(
+            com.superagent.core.usage.UsageContext c, String runId) {
+        if (c == null || runId == null) {
+            return c;
+        }
+        return new com.superagent.core.usage.UsageContext(c.user(), c.source(), c.agentId(), c.taskId(), c.sessionId(),
+                c.cli(), c.messageId(), c.step(), runId);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setUsageRecorder(com.superagent.core.usage.UsageRecorder usage) {
         this.usage = usage;
@@ -88,21 +98,42 @@ public class ModelCall {
     public String ask(String model, String prompt, long timeoutSeconds, com.superagent.core.usage.UsageContext paying) {
         AgentType type = providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
                 .orElseThrow(() -> new IllegalStateException("No CLI can run " + model));
-        com.superagent.core.chat.RunCredential credential = credentials.current(type.cliName(), model).credential();
+        String cli = type.cliName();
+        com.superagent.core.chat.RunCredential credential = credentials.current(cli, model).credential();
         com.superagent.core.usage.UsageContext context = paying == null ? null : new com.superagent.core.usage.UsageContext(
-                paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(), type.cliName());
-        if (ModelApi.reaches(type.cliName(), credential)) {
-            try {
-                ModelApi.Answer answer = api.ask(type.cliName(), model, prompt, credential, timeoutSeconds);
-                book(context, answer.usage());
+                paying.user(), paying.source(), paying.agentId(), paying.taskId(), paying.sessionId(), cli,
+                paying.messageId(), paying.step(), null);
+        String payer = paying == null || paying.user() == null || paying.user().isBlank()
+                ? ProviderInferenceProbe.SYSTEM_USER : paying.user();
+        String turnId = paying != null && paying.taskId() != null && !paying.taskId().isBlank()
+                ? paying.taskId() : "ask-" + UUID.randomUUID();
+        // Small calls go through the model gateway when the company has it on for this CLI (a run token, the gateway
+        // holds the key, rate-limits and meters it like a run); else straight to the API on a company key.
+        com.superagent.core.gateway.ModelRunLease lease = null;
+        try {
+            lease = modelRunLeases == null ? null : modelRunLeases.issueLocal(turnId, UUID.randomUUID().toString(),
+                    payer, cli, model, java.time.Duration.ofSeconds(Math.max(60, timeoutSeconds + 30)),
+                    com.superagent.core.gateway.RunAttribution.of(paying));
+            ModelApi.Answer answer = null;
+            if (lease != null) {
+                answer = api.askViaGateway(lease.gatewayBaseUrl(), lease.token(), cli, model, prompt, timeoutSeconds);
+            } else if (ModelApi.reaches(cli, credential)) {
+                answer = api.ask(cli, model, prompt, credential, timeoutSeconds);
+            }
+            if (answer != null) {
+                book(withRunId(context, lease == null ? null : lease.runId()), answer.usage());
                 if (!answer.text().isBlank()) {
                     return answer.text();
                 }
-            } catch (IOException e) {
-                log.info("{}: direct API call failed, asking through the CLI instead: {}", model, e.getMessage());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(model + " was interrupted", e);
+            }
+        } catch (IOException e) {
+            log.info("{}: API call failed, asking through the CLI instead: {}", model, e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(model + " was interrupted", e);
+        } finally {
+            if (lease != null) {
+                modelRunLeases.revoke(lease.token());
             }
         }
         com.superagent.runtime.workspace.Scratch scratch;
@@ -110,7 +141,7 @@ public class ModelCall {
             // Where the payer's runs go: on their own computer, their CLI's own sign-in and default model.
             scratch = com.superagent.runtime.workspace.Scratch.openFor(machines, paying == null ? null : paying.user(),
                     paying == null ? null : paying.agentId(), type.cliName(), "ask-",
-                    cli -> AgentRunner.onOwnSignIn(runners, cli));
+                    name -> AgentRunner.onOwnSignIn(runners, name));
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -133,15 +164,10 @@ public class ModelCall {
         var timeout = timer.schedule(cancellation::cancel, timeoutSeconds, TimeUnit.SECONDS);
         com.superagent.core.gateway.ManagedRun managed = null;
         try {
-            String cli = type.cliName();
             com.superagent.core.chat.RunCredential runCredential = own ? null : credentials.current(cli, model).credential();
             if (managedRuns != null && !own) {
-                String payer = paying == null || paying.user() == null || paying.user().isBlank()
-                        ? ProviderInferenceProbe.SYSTEM_USER : paying.user();
-                String turnId = paying != null && paying.taskId() != null && !paying.taskId().isBlank()
-                        ? paying.taskId()
-                        : "ask-" + UUID.randomUUID();
-                managed = managedRuns.open(cli, turnId, payer, model);
+                managed = managedRuns.open(cli, turnId, payer, model,
+                        com.superagent.core.gateway.RunAttribution.of(paying));
                 runCredential = managed.credential();
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;

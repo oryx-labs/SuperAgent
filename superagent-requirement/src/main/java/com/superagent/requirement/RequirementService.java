@@ -130,8 +130,28 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     // --- reading ---
 
+    /**
+     * Approved to-do requirements nobody has started and nothing is waiting on: the planner may turn the first one
+     * into a task. External sources (no autonomous work) and the company pool give none. Highest priority first,
+     * then board order.
+     */
+    public List<Requirement> readyToPlan(String projectId) {
+        if (projectId == null) {
+            return List.of();
+        }
+        Bound b = bound(projectId);
+        if (!b.source.capabilities().autonomous()) {
+            return List.of();
+        }
+        return b.source.list(b.binding).requirements().stream()
+                .filter(r -> r.approved() && r.status() == RequirementStatus.TODO && r.needsYou() == null)
+                .sorted(Comparator.comparing(Requirement::priority).thenComparingInt(Requirement::sortOrder)
+                        .thenComparing(Requirement::key))
+                .toList();
+    }
+
     public RequirementDtos.Board board(String projectId, String user) {
-        requireMember(projectId, user);
+        requireVisible(projectId, user);
         Bound b = bound(projectId, user);
         Map<String, List<String>> taskIds = trail.tasksByRequirement(scopeOf(projectId));
         Map<String, List<RequirementTrailStore.Tag>> tags = trail.tagsByRequirement(scopeOf(projectId));
@@ -214,7 +234,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     }
 
     public RequirementDtos.Detail detail(String projectId, String key, String user) {
-        requireMember(projectId, user);
+        requireVisible(projectId, user);
         Bound b = bound(projectId, user);
         Requirement r = localProposal(projectId, key).map(this::withTags).orElseGet(() -> withTags(require(b, key)));
         List<Task> its = visibleTasks(projectId, user, trail.tasks(scopeOf(projectId), r.ref()));
@@ -554,7 +574,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     }
 
     public RequirementDtos.Binding binding(String projectId, String user) {
-        requireMember(projectId, user);
+        requireVisible(projectId, user);
         RequirementSource.SourceBinding b = bound(projectId).binding;
         return new RequirementDtos.Binding(b.externalProject(), b.externalProjectLabel());
     }
@@ -572,7 +592,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     /** The external tool's projects, for the owner's picker; empty when there is no external source or no such tool. */
     public List<RequirementDtos.ExternalOption> externalProjects(String projectId, String user) {
-        requireMember(projectId, user);
+        requireVisible(projectId, user);
         RequirementSource source = sourceOf(projectId);
         if (!(source instanceof McpRequirementSource mcpSource)) {
             return List.of();
@@ -942,6 +962,14 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     private void requireMember(String projectId, String user) {
         if (projectId != null && projects != null && !projects.member(projectId, user)) {
+            throw new RequirementNotFoundException("（项目 " + projectId + "）");
+        }
+    }
+
+    /** Reading is also open to someone in one of the project's departments; changing anything still needs membership. */
+    private void requireVisible(String projectId, String user) {
+        if (projectId != null && projects != null
+                && !projects.member(projectId, user) && !projects.visible(projectId, user)) {
             throw new RequirementNotFoundException("（项目 " + projectId + "）");
         }
     }

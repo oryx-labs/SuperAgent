@@ -38,6 +38,10 @@ public final class ProjectRequests {
     public record Memory(String title, String content) {
     }
 
+    /** The project's monthly budget in USD; null or blank takes the budget away. */
+    public record Budget(java.math.BigDecimal amount) {
+    }
+
     private ProjectRequests() {
     }
 }

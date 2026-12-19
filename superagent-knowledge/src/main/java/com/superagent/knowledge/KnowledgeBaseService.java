@@ -49,6 +49,12 @@ public class KnowledgeBaseService {
         return chunks != null && chunks.indexedTextSearch();
     }
 
+    /** Chunks of the built-in index and how many of them have a vector of {@code model} (null: none configured). */
+    public com.superagent.core.knowledge.KnowledgeChunkStore.VectorCoverage vectorCoverage(String model) {
+        return chunks == null ? new com.superagent.core.knowledge.KnowledgeChunkStore.VectorCoverage(0, 0)
+                : chunks.coverage(model);
+    }
+
     public KnowledgeBaseService(KnowledgeBaseStore store, KnowledgeMcpTester tester,
                                 KnowledgeCredentialService credentials, SecretCipher cipher, KnowledgeAdapters adapters) {
         this.store = store;

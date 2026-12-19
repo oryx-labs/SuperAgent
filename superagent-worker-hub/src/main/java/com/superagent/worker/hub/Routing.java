@@ -52,10 +52,22 @@ public class Routing {
 
     private WorkerRoom room; // null in tests: no waiting for room
     private com.superagent.core.worker.WorkerStore workers; // null in tests: no personal Workers known
+    private IsolationSettings isolation; // null in tests: no expected isolation level
+    private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing recorded
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setWorkers(com.superagent.core.worker.WorkerStore workers) {
         this.workers = workers;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setIsolation(IsolationSettings isolation) {
+        this.isolation = isolation;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(com.superagent.core.audit.AuditRecorder audit) {
+        this.audit = audit;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -69,6 +81,18 @@ public class Routing {
     @org.springframework.beans.factory.annotation.Autowired
     void setGateway(org.springframework.beans.factory.ObjectProvider<com.superagent.core.gateway.WorkerGateway> gateway) {
         this.gateway = gateway;
+    }
+
+    /**
+     * This router's own address in a cluster (superagent.node.advertise-url): a run's MCP grant and file transfers live
+     * in this router's memory, so a Worker must call back here, not whichever router the company's public address
+     * lands on. Blank on a single node: the company's public address as before.
+     */
+    private volatile String advertise = "";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAdvertise(@org.springframework.beans.factory.annotation.Value("${superagent.node.advertise-url:}") String url) {
+        this.advertise = url == null ? "" : url.strip().replaceAll("/+$", "");
     }
 
     /** Tests: large files go in their messages too. */
@@ -87,24 +111,58 @@ public class Routing {
      * public address. Without one it's left as is (right only for a Worker on this machine), with a warning. The
      * embedded Worker is on this machine: loopback is the way here for it.
      */
-    LaunchSpec outbound(LaunchSpec spec) {
+    LaunchSpec outbound(LaunchSpec spec) throws IOException {
         com.superagent.core.gateway.WorkerGateway g = gateway == null ? null : gateway.getIfAvailable();
         if (g != null) {
             g.sentTo(spec.worker(), spec); // its run token, if any, is good on that Worker alone
         }
-        if (settings == null || port <= 0 || WorkerService.EMBEDDED.equals(spec.worker())) {
-            return spec;
+        LaunchSpec out = withIsolation(spec);
+        if (settings == null || port <= 0 || WorkerService.embeddedId().equals(spec.worker())) {
+            return out;
         }
         String company = TenantContext.current().orElse("");
-        String base = settings.all().getOrDefault(PUBLIC_URL, "").strip().replaceAll("/+$", "");
+        String base = !advertise.isEmpty() ? advertise
+                : settings.all().getOrDefault(PUBLIC_URL, "").strip().replaceAll("/+$", "");
         if (base.isEmpty()) {
             if (warned.add(company)) {
                 log.warn("company {} has no public address (Settings → Basic): a Worker on another machine can't reach "
                         + "this server's MCP tools", company);
             }
+            return out;
+        }
+        return PublicAddress.forWorker(out, port, base);
+    }
+
+    /**
+     * The spec with the isolation level its Worker is expected to run at: the Worker's own desired level, else the
+     * platform default. A Worker that can't run that level is refused here too (never run it at a weaker one); an
+     * expectation of none leaves the spec as it is (the Worker's own default level).
+     */
+    private LaunchSpec withIsolation(LaunchSpec spec) throws IOException {
+        if (isolation == null || workers == null || spec.local()) {
             return spec;
         }
-        return PublicAddress.forWorker(spec, port, base);
+        com.superagent.core.worker.Worker w = workers.find(spec.worker()).orElse(null);
+        if (w == null) {
+            return spec;
+        }
+        String expected = isolation.expected(w.desiredIsolation());
+        if (expected == null) {
+            return spec;
+        }
+        java.util.List<String> supported = IsolationSettings.supported(w);
+        if (!supported.contains(expected)) {
+            String why = "没有满足隔离期望级别（" + expected + "）的执行机器：Worker「" + w.name() + "」只能运行 "
+                    + (supported.isEmpty() ? "无" : String.join(" / ", supported))
+                    + "。不会降级运行；调整「执行机器」页的期望级别，或接入支持该级别的机器后继续";
+            log.warn("Worker {} refused a run: it can't run isolation {} (it can: {})", w.id(), expected, supported);
+            if (audit != null) {
+                audit.record(com.superagent.core.audit.AuditRecorder.SYSTEM, "isolation.refuse", "worker", w.id(),
+                        w.name(), "expected " + expected + "; can run " + supported);
+            }
+            throw new IOException(why);
+        }
+        return spec.isolation(expected);
     }
 
     /** In front of the static holders every caller goes through. */

@@ -14,9 +14,9 @@ final class Embeddings {
     private Embeddings() {
     }
 
-    /** No model configured: the built-in base is searched by text only. */
+    /** No model or key: the built-in base is searched by text only. */
     static KnowledgeEmbeddingService none() {
-        return new KnowledgeEmbeddingService(settings(), cipher());
+        return new KnowledgeEmbeddingService(settings());
     }
 
     /** A model whose query embedding is always {@code vector}, so vector ranking is deterministic. */
@@ -26,10 +26,10 @@ final class Embeddings {
 
     /** As above, reporting {@code tokens} of input so the search's own usage can be checked. */
     static KnowledgeEmbeddingService answering(float[] vector, String model, int dim, long tokens) {
-        return new KnowledgeEmbeddingService(settings(), cipher()) {
+        return new KnowledgeEmbeddingService(settings()) {
             @Override
             public Optional<Config> config() {
-                return Optional.of(new Config("http://127.0.0.1:9/embeddings", model, dim));
+                return Optional.of(new Config(model));
             }
 
             @Override
@@ -41,10 +41,10 @@ final class Embeddings {
 
     /** A configured model whose endpoint fails, for the fallback to text. */
     static KnowledgeEmbeddingService failing(String model, int dim) {
-        return new KnowledgeEmbeddingService(settings(), cipher()) {
+        return new KnowledgeEmbeddingService(settings()) {
             @Override
             public Optional<Config> config() {
-                return Optional.of(new Config("http://127.0.0.1:9/embeddings", model, dim));
+                return Optional.of(new Config(model));
             }
 
             @Override

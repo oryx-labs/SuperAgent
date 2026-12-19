@@ -108,6 +108,31 @@ superagent-worker-tck        the contracts of ProcessLauncher and WorkspaceFiles
 The server sets `@ComponentScan(basePackages = "com.superagent")`, so every module's beans are discovered —
 keep packages under `com.superagent.*`.
 
+## UI controls
+
+Every admin and settings page uses the same controls; style them through the shared classes and tokens in
+`app.css`, not with per-page sizes.
+
+- **Buttons**: one size — `var(--control-h)` (32px) high, `var(--control-font)` (12.5px) text,
+  `var(--control-radius)` corners, 12px side padding. Main actions are black (`.btn`, `var(--ink)` background, white
+  text); `btn--primary` is the same. Cancel and other light actions are white (`btn btn--ghost`, white background,
+  ink text) — not every button is black. Destructive actions are `btn--danger` (red). `btn--sm` is the same size
+  (kept only so old markup still works). Don't add page-specific button heights, paddings or outline variants.
+  Light actions inside a table row are `link-btn`, not small buttons.
+- **Dropdowns, inputs**: the same 32px height, `var(--control-font)` text, `var(--line-strong)` border and corner
+  radius as buttons. Selects draw their own chevron (`appearance: none` + `var(--select-arrow)`, with room on the
+  right), so the arrow never sits cramped against the edge. Textareas share the border, radius and font size.
+- **Rows of controls** (filters, a select with its button): put them in one flex row with `align-items: flex-end`
+  and a gap of 12px, so the button lines up with the inputs under their labels instead of floating above them.
+- **On / off**: a switch, never a bare checkbox or a black enable/disable button. Call `toggleControl(input)`
+  (core.js) on a checkbox, or mark a static one `data-toggle`; it renders a pill switch (blue when on, grey when
+  off) with the state in words. The checkbox stays hidden, so code keeps reading `.checked` and listening for
+  `change`. Checkboxes remain for choosing items in a list (multi-select, bulk select), not for enabling a thing.
+- **Pages with several parts** use tabs (`model-tabs page-tabs settings-tabs` + `bindPageTabs`, the tab kept in the
+  URL hash), not stacked sections with headings.
+- Settings that configure the company (including alerts and notifications) live under **System Settings** in the
+  admin sidebar; Analytics only holds read-only views.
+
 ## Deployment
 
 `scripts/diff_build.sh <commit-id> [-m <msg>] [-o <dir>]` packages what changed since that commit, for someone to

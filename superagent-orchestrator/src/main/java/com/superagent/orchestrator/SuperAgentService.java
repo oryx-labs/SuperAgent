@@ -482,7 +482,8 @@ public class SuperAgentService {
                     own || credentials == null ? null : credentials.current(cli, model).credential();
             if (managedRuns != null && !own) {
                 // #34: SuperAgent background round — payer is the owner who owns this SuperAgent.
-                managed = managedRuns.open(cli, session.id(), owner, model);
+                managed = managedRuns.open(cli, session.id(), owner, model,
+                        com.superagent.core.gateway.RunAttribution.of(sa.id(), null, session.id(), null, null));
                 runCredential = managed.credential();
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;

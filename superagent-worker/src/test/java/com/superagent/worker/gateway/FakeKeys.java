@@ -25,6 +25,7 @@ final class FakeKeys implements Keys {
     private final Map<String, List<Key>> pools = new ConcurrentHashMap<>();
     final List<String> used = new CopyOnWriteArrayList<>();
     final List<String> failures = new CopyOnWriteArrayList<>();
+    volatile Keys.Refused refuse; // when set: the first ask of any call is refused with it
 
     /** The company's keys for {@code cli}, in the order they're tried: id, vendor address, secret. */
     void pool(String cli, String... idBaseSecret) {
@@ -51,7 +52,10 @@ final class FakeKeys implements Keys {
     }
 
     @Override
-    public Optional<Key> key(String token, Key failed, String reason) {
+    public Optional<Key> key(String token, String callId, Key failed, String reason) {
+        if (refuse != null && failed == null) {
+            throw refuse;
+        }
         Grant g = grants.get(token);
         if (g == null || revoked.contains(token)) {
             throw new Refused(401, "invalid or revoked run token");
@@ -70,7 +74,7 @@ final class FakeKeys implements Keys {
     }
 
     @Override
-    public void used(String token, String model, long input, long output) {
+    public void used(String token, String model, long input, long output, long cacheRead, long cacheWrite) {
         used.add(model + " " + input + "/" + output);
     }
 }

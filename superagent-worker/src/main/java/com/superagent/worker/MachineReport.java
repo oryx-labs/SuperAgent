@@ -64,6 +64,8 @@ public final class MachineReport {
         info.put("workspaces", o.dataDir().resolve("workspaces").toString());
         info.put("capacity", o.capacity() > 0 ? o.capacity() : capacity(totalMemory()));
         info.put("isolation", RunSandbox.current().isolation());
+        info.put("supported", RunSandbox.supported());
+        info.put("isolationChecks", RunSandbox.probes());
         info.put("capabilities", CAPABILITIES);
         return info;
     }

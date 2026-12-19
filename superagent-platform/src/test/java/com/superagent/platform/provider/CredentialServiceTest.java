@@ -139,7 +139,7 @@ class CredentialServiceTest {
         InMemoryPool pool = new InMemoryPool();
         ModelProviderStore providers = mock(ModelProviderStore.class);
         when(providers.findByKey(anyString())).thenReturn(Optional.of(new ModelProvider("p", "claude", true, true, true,
-                null, null, "ok", null, "[{\"id\":\"claude-x\",\"inferStatus\":\"ok\"}]", null, null, Instant.now(), Instant.now())));
+                null, null, "ok", null, "[{\"id\":\"claude-x\",\"inferStatus\":\"ok\"}]", null, null, null, Instant.now(), Instant.now())));
         FakeProbe probe = new FakeProbe(tmp);
         CredentialService svc = new CredentialService(pool, providers,
                 new SecretCipher("", tmp.resolve("secret.key").toString()), probe, null);
@@ -262,7 +262,7 @@ class CredentialServiceTest {
         ModelProviderStore providers = mock(ModelProviderStore.class);
         String models = "[{\"id\":\"retired-model\",\"inferStatus\":\"error\"},{\"id\":\"live-model\",\"inferStatus\":\"error\"}]";
         when(providers.findByKey("claude")).thenReturn(Optional.of(new ModelProvider("p1", "claude", true, true, true,
-                null, null, "ok", Instant.now(), models, null, Instant.now(), Instant.now(), Instant.now())));
+                null, null, "ok", Instant.now(), models, null, null, Instant.now(), Instant.now(), Instant.now())));
         MachineCredentials machine = new MachineCredentials(Map.<String, String>of()::get, tmp.resolve("claude"), tmp.resolve("codex"));
         CredentialService svc = new CredentialService(pool, providers,
                 new SecretCipher("", tmp.resolve("secret.key").toString()),

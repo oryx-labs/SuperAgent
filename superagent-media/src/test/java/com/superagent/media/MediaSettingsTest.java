@@ -37,4 +37,12 @@ class MediaSettingsTest {
         assertThat(settings.save(new MediaSettings.Settings(true, 0)).maxMinutes()).isEqualTo(1);
         assertThat(settings.current()).isEqualTo(new MediaSettings.Settings(true, 1));
     }
+
+    @Test
+    void indexingMediaFilesIsOffByDefaultAndKept() {
+        assertThat(MediaSettings.DEFAULTS.indexFiles()).isFalse();
+        assertThat(settings.save(new MediaSettings.Settings(false, 60, true)).indexFiles()).isTrue();
+        assertThat(settings.current().indexFiles()).isTrue();
+        assertThat(settings.save(new MediaSettings.Settings(false, 60)).indexFiles()).isFalse();
+    }
 }

@@ -39,7 +39,7 @@ load_env "$APP_HOME/config/superagent.env"
 SERVER_PORT="${SERVER_PORT:-18080}"
 # The embedded Worker (runs go to it): the one in libs/ unless config/superagent.env names another.
 export SUPERAGENT_WORKER_BINARY="${SUPERAGENT_WORKER_BINARY:-$APP_HOME/libs/superagent-worker.jar}"
-STOP_TIMEOUT="${STOP_TIMEOUT:-180}"  # running task turns get up to 2 min (superagent.task.shutdown.timeout), requests 30s
+STOP_TIMEOUT="${STOP_TIMEOUT:-180}"  # running chats and task turns get up to 2 min (superagent.shutdown.grace), requests 30s
 
 # PID of the running server, or empty. Trusts the pid file only if that pid is still our jar
 # (a stale file can point at an unrelated process after a reboot); falls back to a jar-path match.

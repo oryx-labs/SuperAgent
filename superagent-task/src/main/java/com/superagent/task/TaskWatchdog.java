@@ -49,6 +49,13 @@ public class TaskWatchdog {
     private final long intervalSeconds;
     private final Duration stall;
     private volatile TaskRecovery recovery;
+
+    private com.superagent.cluster.ClusterJobService cluster; // null in tests: runs on this node
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCluster(com.superagent.cluster.ClusterJobService cluster) {
+        this.cluster = cluster;
+    }
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "task-watchdog");
         t.setDaemon(true);
@@ -82,8 +89,13 @@ public class TaskWatchdog {
             log.info("task watchdog dormant: no TaskRecovery wired yet");
             return;
         }
-        companies.forEach(this::recoverInterruptedAfterRestart);
-        scheduler.scheduleWithFixedDelay(() -> companies.forEach(this::scanSafely), intervalSeconds, intervalSeconds, TimeUnit.SECONDS);
+        // Tasks run on the node holding the task scheduler's lease (docs/prd/superagent-cluster.html §13): only that
+        // node resumes the ones a restart interrupted; another node's restart leaves the holder's running tasks alone.
+        com.superagent.cluster.ClusterJobs.run(cluster, TaskScheduler.LEASE, TaskScheduler.HOLD,
+                () -> companies.forEach(this::recoverInterruptedAfterRestart));
+        scheduler.scheduleWithFixedDelay(() -> com.superagent.cluster.ClusterJobs.run(cluster, TaskScheduler.LEASE,
+                TaskScheduler.HOLD, () -> companies.forEach(this::scanSafely)), intervalSeconds, intervalSeconds,
+                TimeUnit.SECONDS);
         log.info("task watchdog started (interval={}s, stall={}s)", intervalSeconds, stall.toSeconds());
     }
 
