@@ -25,6 +25,7 @@
     { title: "平台与任务", items: [
       { href: "superagent-tenancy.html", label: "多租户与权限" },
       { href: "superagent-company-mcp.html", label: "公司内置 MCP" },
+      { href: "superagent-permission.html", label: "权限体系模块" },
       { href: "superagent-project.html", label: "项目实现方案" },
       { href: "superagent-plugins.html", label: "任务插件化与工作类型" },
       { href: "superagent-rsi.html", label: "工作类型自我改进（RSI）" },
@@ -32,12 +33,14 @@
       { href: "superagent-knowledge.html", label: "文件存储与知识库" },
       { href: "superagent-memory.html", label: "Agent 记忆" },
       { href: "model-routing.html", label: "模型选择与路由" },
+      { href: "superagent-model-evaluation.html", label: "模型评测" },
       { href: "superagent-cost.html", label: "成本优化" },
       { href: "superagent-observability.html", label: "可观测体系" }
     ] },
     { title: "执行与隔离", items: [
       { href: "superagent-worker-router.html", label: "Worker 与路由" },
       { href: "superagent-runtime-isolation.html", label: "运行时隔离" },
+      { href: "superagent-agent-security.html", label: "Agent 执行安全" },
       { href: "superagent-model-gateway.html", label: "内部模型网关" }
     ] },
     { title: "渠道、事件与推进", items: [

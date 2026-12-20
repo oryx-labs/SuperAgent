@@ -63,6 +63,21 @@ class SsoServiceTest {
     }
 
     @Test
+    void groupsTheProviderVouchesForAreReportedAndNothingWhenItSaysNone() {
+        List<Object> published = new ArrayList<>();
+        service.setEvents(published::add);
+        bindings.add(new UserIdentity("u1", "oidc", "sub-1", "Ada", Instant.now(), Instant.now()));
+
+        service.callback("oidc", param(service.start("acme", "oidc", "https://ai.acme.com/cb"), "state"), "c1");
+        assertThat(published).isEmpty();
+
+        client.groups = List.of("sales", "eng");
+        service.callback("oidc", param(service.start("acme", "oidc", "https://ai.acme.com/cb"), "state"), "c2");
+        assertThat(published).singleElement().isEqualTo(
+                new com.superagent.core.user.SsoGroupsReported("acme", "u1", "oidc", List.of("sales", "eng")));
+    }
+
+    @Test
     void anIdentityNobodyBoundIsRefused() {
         String url = service.start("acme", "oidc", "https://ai.acme.com/cb");
         String state = param(url, "state");
@@ -157,8 +172,9 @@ class SsoServiceTest {
             return authorizeUrl(redirectUri, state) + "&code_challenge=" + codeChallenge
                     + "&code_challenge_method=S256";
         }
+        List<String> groups; // null: the provider says nothing about groups
         @Override public SsoIdentity exchange(String code, String redirectUri) {
-            return new SsoIdentity("oidc", "sub-1", "Ada");
+            return new SsoIdentity("oidc", "sub-1", "Ada", groups);
         }
         @Override public SsoIdentity exchange(String code, String redirectUri, String codeVerifier) {
             verifier = codeVerifier;

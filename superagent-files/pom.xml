@@ -26,6 +26,10 @@
       <artifactId>superagent-runtime</artifactId>
     </dependency>
     <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-permission</artifactId>
+    </dependency>
+    <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>s3</artifactId>
       <exclusions>

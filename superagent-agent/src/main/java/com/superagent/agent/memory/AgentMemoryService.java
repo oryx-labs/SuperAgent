@@ -227,7 +227,7 @@ public class AgentMemoryService implements TaskMemoryHook {
         String transcript = all.isEmpty() ? "" : AgentMemoryRules.carryOver(all, zone, recentMessages);
         String madeFiles = filesSection(agent, user);
         java.util.List<String> parts = new java.util.ArrayList<>();
-        String common = companySummary();
+        String common = companySummary(user);
         if (common != null) {
             parts.add(common);
         }
@@ -281,7 +281,7 @@ public class AgentMemoryService implements TaskMemoryHook {
         String transcript = AgentMemoryRules.chatCarryOver(recent, zone, Math.min(recentMessages, 2000));
         String related = relatedSection(agent, user, focusOf(agent.id(), exclude), remembered);
         StringBuilder out = new StringBuilder();
-        String common = companySummary();
+        String common = companySummary(user);
         if (common != null) {
             out.append(common);
         }
@@ -331,7 +331,7 @@ public class AgentMemoryService implements TaskMemoryHook {
             if (summary != null && summary.contains(fact.text().strip())) {
                 continue; // already injected with the summary
             }
-            String common = companySummary();
+            String common = companySummary(user);
             if (common != null && common.contains(fact.text().strip())) {
                 continue; // already told to the agent with the company summary
             }
@@ -454,9 +454,9 @@ public class AgentMemoryService implements TaskMemoryHook {
     }
 
     /** What every agent is told about the company; null when the company hasn't written anything. */
-    private String companySummary() {
-        if (companyMemory == null) {
-            return null;
+    private String companySummary(String user) {
+        if (companyMemory == null || !companyMemory.canRead(user)) {
+            return null; // the company's permissions keep it from this person (null user: no one to check)
         }
         String summary = companyMemory.summary();
         return summary == null || summary.isBlank() ? null : summary.strip();
@@ -642,7 +642,7 @@ public class AgentMemoryService implements TaskMemoryHook {
     /** The company's facts matching the query, labelled as such; empty without a company in context. */
     private List<KnowledgeHit> companyHits(String user, String query, int limit, Instant now) {
         String companyId = TenantContext.current().orElse(null);
-        if (companyId == null) {
+        if (companyId == null || companyMemory == null || !companyMemory.canRead(user)) {
             return List.of();
         }
         return factStore.search(MemoryScope.COMPANY, companyId, query, Math.min(4, Math.max(1, limit / 2))).stream()

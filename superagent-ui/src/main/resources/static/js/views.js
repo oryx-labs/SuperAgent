@@ -23,6 +23,7 @@ const inboxSettingsPane = document.querySelector('[data-pane="inbox-settings"]')
 const companyMemoryPane = document.querySelector('[data-pane="company-memory"]');
 const alertsPane = document.querySelector('[data-pane="alerts"]');
 const loginConfigPane = document.querySelector('[data-pane="login-config"]');
+const permissionPane = document.querySelector('[data-pane="permission"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
 const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
@@ -39,7 +40,7 @@ const placeholderLabels = {
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
-  "users", "org", "settings", "login-config", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "cluster", "analytics", "usage",
+  "users", "org", "settings", "login-config", "permission", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "cluster", "analytics", "usage",
   "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm",
   "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "company-memory", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
@@ -47,7 +48,7 @@ const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
 // Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
 const MANAGE_VIEWS = new Set(["users", "org", "analytics", "company-usage", "observability", "audit"]);
 const OPS_VIEWS = new Set(["api-keys", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "worker-settings",
-  "settings", "login-config", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
+  "settings", "login-config", "permission", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
   "office-suites", "integrations", "req-source", "file-storage"]);
 const ADMIN_VIEWS = new Set([...MANAGE_VIEWS, ...OPS_VIEWS]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
@@ -150,6 +151,7 @@ function setView(view) {
   const isAlerts = view === "alerts";
   const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
+  const isPermission = view === "permission";
   const isOfficeSuites = view === "office-suites";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
@@ -208,6 +210,7 @@ function setView(view) {
   if (alertsPane) alertsPane.hidden = !isAlerts;
   if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
+  if (permissionPane) permissionPane.hidden = !isPermission;
   if (officeSuitesPane) officeSuitesPane.hidden = !isOfficeSuites;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
@@ -220,7 +223,7 @@ function setView(view) {
   syncProjectChrome(isProjects, from);
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
-    || isSettings || isReqSource || isLoginConfig || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
+    || isSettings || isReqSource || isLoginConfig || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
     || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isWorkerTokens || isWorkerSettings || isCluster || isComputers || isApiKeys
     || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isCompanyMemory || isAlerts;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
@@ -269,6 +272,11 @@ function setView(view) {
   }
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
+  if (isPermission && typeof loadPermissionPage === "function") {
+    loadPermissionPage();
+    if (pendingDetail && document.querySelector('[data-perm-tab="' + pendingDetail + '"]'))
+      showPageTab("permTabs", "data-perm-tab", "data-perm-panel", "permission", pendingDetail);
+  }
   if (isIntegrations) loadIntegrations();
   if (isOfficeSuites) {
     if (typeof loadOfficeSuites === "function") loadOfficeSuites();

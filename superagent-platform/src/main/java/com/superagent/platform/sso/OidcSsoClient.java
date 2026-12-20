@@ -108,7 +108,35 @@ class OidcSsoClient implements SsoClient {
             throw new IOException("身份提供方没有返回 sub");
         }
         String name = me.path("name").asText(null);
-        return new SsoIdentity(provider(), sub, name == null || name.isBlank() ? null : name);
+        return new SsoIdentity(provider(), sub, name == null || name.isBlank() ? null : name, groups(me));
+    }
+
+    /**
+     * The groups and roles the identity provider vouches for, from its {@code groups} and {@code roles} claims (a list
+     * or a space / comma separated string); null when it sends neither, so earlier ones aren't wiped.
+     */
+    static java.util.List<String> groups(JsonNode me) {
+        if (!me.has("groups") && !me.has("roles")) {
+            return null;
+        }
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String claim : java.util.List.of("groups", "roles")) {
+            JsonNode v = me.path(claim);
+            if (v.isArray()) {
+                v.forEach(x -> {
+                    if (x.isTextual() && !x.asText().isBlank()) {
+                        out.add(x.asText().strip());
+                    }
+                });
+            } else if (v.isTextual()) {
+                for (String part : v.asText().split("[,\\s]+")) {
+                    if (!part.isBlank()) {
+                        out.add(part.strip());
+                    }
+                }
+            }
+        }
+        return java.util.List.copyOf(out);
     }
 
     private String scopes() {

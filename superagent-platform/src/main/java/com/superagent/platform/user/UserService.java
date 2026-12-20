@@ -155,6 +155,15 @@ public class UserService {
             // A demoted admin keeps no admin session; a promoted one signs in again to get it.
             events.publishEvent(new com.superagent.core.user.RolesChanged(TenantContext.require(), existing.id()));
         }
+        if (events != null && (existing.enabled() != updated.enabled()
+                || !java.util.Objects.equals(existing.phone(), updated.phone())
+                || !java.util.Objects.equals(existing.email(), updated.email())
+                || !java.util.Objects.equals(existing.username(), updated.username())
+                || !java.util.Objects.equals(existing.externalId(), updated.externalId()))) {
+            // What permission decisions know about them changed: decide afresh.
+            events.publishEvent(new com.superagent.core.permission.SubjectChanged(TenantContext.require(),
+                    existing.id(), "profile"));
+        }
         return toDto(updated);
     }
 

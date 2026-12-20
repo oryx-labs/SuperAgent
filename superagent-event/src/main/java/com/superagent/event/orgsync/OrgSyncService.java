@@ -161,6 +161,11 @@ public class OrgSyncService {
         settings.put(OrgSuiteService.SYNC_STATUS, run.status());
         settings.put(OrgSuiteService.SYNC_ERROR, run.error() == null ? "" : run.error());
         if ("ok".equals(run.status())) {
+            if (events != null && (run.added() + run.updated() + run.disabled()) > 0) {
+                // Departments, phones, emails or accounts changed: permission decisions start afresh.
+                events.publishEvent(new com.superagent.core.permission.SubjectChanged(TenantContext.require(), null,
+                        "org-sync"));
+            }
             settings.put("org.sync.added", String.valueOf(run.added()));
             settings.put("org.sync.updated", String.valueOf(run.updated()));
             settings.put(OrgSuiteService.SYNC_DISABLED, String.valueOf(run.disabled()));

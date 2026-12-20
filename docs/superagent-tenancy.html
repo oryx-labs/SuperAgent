@@ -346,8 +346,8 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <li><a href="#s5">公司与管理员</a></li>
       <li><a href="#s6">认证</a></li>
       <li><a href="#s7">组织信息对接</a></li>
-      <li><a href="#s8">授权模型</a></li>
-      <li><a href="#s9">权限矩阵</a></li>
+      <li><a href="#s8">角色与资源关系</a></li>
+      <li><a href="#s9">权限矩阵（已并入权限体系模块）</a></li>
       <li><a href="#s10">隔离与 fail-closed</a></li>
       <li><a href="#s11">审计</a></li>
       <li><a href="#s12">数据表</a></li>
@@ -475,6 +475,10 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>登录、设置变更、登录配置变更入审计</td><td><span class="st st-done">已实现</span></td><td>密码 / 验证码登录成功与失败均记录</td></tr>
         <tr><td>角色、用户、组织同步、令牌、管理员操作入审计</td><td><span class="st st-done">已实现</span></td><td>角色变更、用户创建/停用/启用/删除/重置密码、所有权转让、组织同步、Worker 与自动化令牌、模型 Key（只记掩码）、连接器、技能/工作类型均已接入 <code>AuditRecorder</code></td></tr>
         <tr><td>审计保留期、导出、防篡改</td><td><span class="st st-done">已实现</span></td><td>只追加、无更新 / 删除接口；CSV / JSON 导出；<code>audit.retentionDays</code> 按天清理。方案调整：不做行级哈希链（能改表的本地管理员同样能改链尾；需要强不可变时用数据库账号权限或外部日志归档）</td></tr>
+        <tr class="grp"><td colspan="3">身份与权限联动（见权限体系模块第十三节）</td></tr>
+        <tr><td>登录身份统一为权限主体 + 外部标识映射</td><td><span class="st st-done">已实现</span></td><td>所有登录方式统一到 <code>user.id</code>；手机号 / 邮箱 / 工号 / SSO 外部身份按公司映射给外部 PDP 或属性同步。由权限体系模块 <code>SubjectResolver</code> 实现</td></tr>
+        <tr><td>OIDC 登录声明（groups / roles）同步为权限组属性</td><td><span class="st st-done">已实现</span></td><td>自有 OIDC 登录校验通过后按来源写入 <code>permission_group</code> / <code>permission_group_member</code>；SCIM / LDAP 同步后续</td></tr>
+        <tr><td>身份变化触发权限缓存失效</td><td><span class="st st-done">已实现</span></td><td>停用 / 离职 / 角色 / 所有权 / 部门 / 手机号 / 邮箱 / SSO 绑定 / 组织同步 / 权限配置变更时发 <code>SubjectChanged</code> 等事件，清内置规则缓存与外部 PDP allow 缓存</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -572,43 +576,31 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <section id="s8">
-    <h2><span class="num">8</span>授权模型</h2>
+    <h2><span class="num">8</span>角色与资源关系（授权见权限体系模块）</h2>
     <div class="stack-text prose">
-      <p>两层：<b>公司级角色</b>（所有者/管理员/成员）× <b>资源级角色</b>（项目所有者/成员、Agent 所有者/协作者、文件可见性等）。检查分两处，缺一不可：</p>
+      <p>本页保留<b>身份和关系事实</b>；所有「谁能不能做这件事」的判定统一由 <a href="superagent-permission.html">权限体系模块（superagent-permission）</a> 负责，不再在本页定义另一套授权规则。权限模块按公司配置权限来源：默认用内置规则（含本文的默认语义），也可以对接公司自己的权限系统（属性同步 / 外部 PDP）。</p>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>层</th><th>职责</th></tr></thead>
+      <thead><tr><th>数据（事实）</th><th>内容</th></tr></thead>
       <tbody>
-        <tr><td><b>入口</b></td><td><code>SecurityConfig</code> 只做粗粒度：登录、认证、管理员端点（<code>/users</code>、<code>/admin</code>、<code>/providers</code>、<code>/connectors</code>、<code>/settings</code>）</td></tr>
-        <tr><td><b>服务层</b></td><td>每个用例在服务里检查「这个人对这个资源能不能做这个动作」；不依赖控制器路径，内部调用也走同一套</td></tr>
-        <tr><td><b>租户</b></td><td>所有查询带 <code>company_id</code>；拿不到公司就拒绝；跨公司 id 一律当作不存在</td></tr>
+        <tr><td><b>公司角色</b></td><td><code>isOwner = company.owner_user_id == userId</code>；<code>isAdmin = isOwner || roles.contains("ADMIN")</code>。既有 <code>User.isAdmin()</code> 按此口径覆盖 OWNER。角色作为权限判定的 <code>Subject.roles</code>；角色的具体能力见权限体系模块的内置默认策略（5.5 权限矩阵）。</td></tr>
+        <tr><td><b>资源级关系</b></td><td>项目所有者 / 成员（<code>ProjectAccess</code>）、Agent 所有者 / 协作者（<code>AgentMember</code>）、文件的可见范围、任务的发起人 / Agent 成员。由各资源模块的 <code>RelationResolver</code> 作为 relation 事实交给权限模块（owner / member / collaborator / viewer…），不复制到权限表。</td></tr>
+        <tr><td><b>部门</b></td><td>组织同步得到的部门树与成员；作为 <code>Subject.departments</code>。部门可见范围（项目 / 文件 / 需求可设「部门内可见」）作为可选策略后续接入；不开启时部门只用于展示与上下级关系。外部协作者（非公司成员）作为后续 guest 概念，只能进被邀请的项目，没有公司级角色。</td></tr>
+        <tr><td><b>入口与租户</b></td><td><code>SecurityConfig</code> 只做粗粒度：登录认证、管理员端点路径拦截（<code>/users</code>、<code>/admin</code>、<code>/providers</code>、<code>/connectors</code>、<code>/settings</code>），作为防御纵深；真正的「能不能做」在服务层调 <code>PermissionService</code>。所有查询带 <code>company_id</code>，拿不到公司就拒绝，跨公司 id 当作不存在（见第 10 节）。</td></tr>
+        <tr><td><b>登录身份（SSO、手机号等）</b></td><td>所有登录方式（账号密码、手机验证码、企微 / 飞书 / 钉钉 SSO、自有 OIDC、个人令牌）都落到同一个平台 <code>user.id</code>；<code>user_identity</code> 记各渠道外部身份（企微 userid / 飞书 open_id / 钉钉 userid / OIDC sub），手机号、邮箱、工号是用户 / 组织同步的数据。这些作为权限模块 Subject 的外部标识与主体属性来源；自有 OIDC 登录的 <code>groups</code> / <code>roles</code> 声明同步成组属性；停用 / 离职 / 角色 / 部门 / 手机号 / SSO 绑定变化会清权限缓存。登录方式不影响权限大小；强制 SSO、MFA、会话与设备只在认证层（详见权限体系模块第十三节）。</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
-      <p><b>公司级角色的判定</b>：<code>isOwner = company.owner_user_id == userId</code>；<code>isAdmin = isOwner || roles.contains("ADMIN")</code>。既有的 <code>User.isAdmin()</code> 判断统一按此口径覆盖 OWNER，避免各处漏判。</p>
-      <p><b>资源级角色沿用现有语义</b>：项目所有者/成员（<code>ProjectAccess</code>）、Agent 所有者/协作者（<code>AgentMember</code>）、文件的可见范围、任务的发起人/Agent 成员。公司管理员不是自动拥有所有资源的内容权限——管理设置不等于能读写别人的文件，避免越权（需要显式支持的管理动作再逐项放开）。</p>
-      <p><b>部门范围（初步规划）</b>：部门作为可选的可⻅范围绑定（项目、文件、需求可设「部门内可见」）；不开启时部门只用于展示与上下级关系。外部协作者（非公司成员）作为后续的 guest 概念，只能进被邀请的项目，没有公司级角色。</p>
+      <p><b>迁移方式</b>：现行实现里散落在各服务的「是不是管理员 / 是不是成员 / 能不能读」检查，分阶段改为调用 <code>PermissionService</code>，默认策略复现当前行为（现有测试锁住语义）；新能力（公司内置 MCP）从一开始就走模块。授权模型、判定顺序、每公司权限来源和试算见 <a href="superagent-permission.html">权限体系模块</a>。</p>
+      <p><b>与登录的联动（设计，见权限体系模块第十三节）</b>：一个平台用户不管用密码、手机验证码、企微 / 飞书 / 钉钉还是自有 OIDC 登录，都是同一个 <code>user.id</code>、同一套权限；权限模块按公司配置把手机号 / 邮箱 / 工号 / SSO 外部身份映射给外部 PDP 或属性同步；自有 OIDC 登录声明里的 <code>groups</code> / <code>roles</code> 同步为权限组属性；用户停用、离职、角色 / 部门 / 手机号变更、SSO 绑定变化时同步清空权限缓存。强制 SSO、MFA 和会话吊销属于认证层，不改变权限判定逻辑。</p>
     </div>
   </section>
 
   <section id="s9">
-    <h2><span class="num">9</span>权限矩阵</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>资源</th><th>成员</th><th>管理员</th><th>超级管理员</th><th>说明</th></tr></thead>
-      <tbody>
-        <tr><td>公司基本信息 / 公司设置</td><td>看</td><td>改</td><td>改</td><td>OWNER 在公司基本信息页展示并可转让</td></tr>
-        <tr><td>配额（人数/并发/月 token）</td><td>看</td><td>看</td><td>看</td><td>配额由平台配置，公司内只读</td></tr>
-        <tr><td>用户与组织</td><td>看自己</td><td>管成员</td><td>管</td><td>邀请、停用、重置密码、组织同步；不能动 OWNER / 其他管理员</td></tr>
-        <tr><td>管理员授予</td><td>—</td><td>—</td><td>授予/撤销</td><td>只有 OWNER 能授予管理员</td></tr>
-        <tr><td>所有权转让</td><td>—</td><td>—</td><td>发起</td><td>二次确认；原 OWNER 降为 ADMIN</td></tr>
-        <tr><td>模型与 Key / 连接器</td><td>用自己的授权</td><td>管</td><td>管</td><td>Key 加密、只显掩码</td></tr>
-        <tr><td>项目</td><td>自己参与的</td><td>自己参与的</td><td>自己参与的</td><td>管理设置不等于看别人项目</td></tr>
-        <tr><td>Agent</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>管理员不自动拥有</td></tr>
-        <tr><td>任务 / 文件 / 记忆</td><td>发起人或成员</td><td>同成员</td><td>同成员</td><td>按资源归属</td></tr>
-        <tr><td>技能 / 工作类型</td><td>个人或公司内可见</td><td>管公司级</td><td>管公司级</td><td></td></tr>
-        <tr><td>审计日志</td><td>看自己的</td><td>看公司</td><td>看公司</td><td></td></tr>
-      </tbody>
-    </table></div>
+    <h2><span class="num">9</span>权限矩阵（已并入权限体系模块）</h2>
+    <div class="stack-text prose">
+      <p>原权限矩阵（成员 / 管理员 / 超级管理员对各资源的能力）已迁到 <a href="superagent-permission.html">权限体系模块 · 5.5 现有资源的默认策略</a>，作为内置权限引擎的默认规则；本页不再单独维护。现行实现的行为与之一致；租户隔离与 fail-closed 仍见第 10 节。</p>
+    </div>
   </section>
 
   <section id="s10">
@@ -780,7 +772,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
   </section>
 
   <footer class="doc-foot">
-    <span>多租户与权限 · v0.6</span><span>与《项目实现方案》《消息渠道与对外连接》配套阅读</span>
+    <span>多租户与权限 · v0.7</span><span>与《项目实现方案》《消息渠道与对外连接》配套阅读</span>
   </footer>
 </div>
 <script src="nav.js"></script>

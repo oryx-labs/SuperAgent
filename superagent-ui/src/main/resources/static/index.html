@@ -649,6 +649,7 @@
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Company</span></a>
             <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login settings</span></a>
+            <a class="nav__item nav__item--sub" href="#permission" data-view="permission"><span data-i18n="nav.permission">Permissions</span></a>
             <a class="nav__item nav__item--sub" href="#quota-settings" data-view="quota-settings"><span data-i18n="nav.quotaSettings">Quota &amp; billing</span></a>
             <a class="nav__item nav__item--sub" href="#chat-tasks" data-view="chat-tasks"><span data-i18n="nav.chatTasks">Conversations &amp; tasks</span></a>
             <a class="nav__item nav__item--sub" href="#inbox-settings" data-view="inbox-settings"><span data-i18n="nav.inboxSettings">Inbox</span></a>
@@ -1590,6 +1591,224 @@
         </div>
       </div>
     </section>
+
+    <section class="admin" data-pane="permission" aria-label="Permissions" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title"><span data-i18n="perm.title">Permissions</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="perm.sub">Who may do what in this company. Decisions come from the permission source below: the built-in rules, or (later) your company's own permission system.</span></span></h2>
+        </div>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="permTabs" role="tablist">
+        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-perm-tab="rules" data-i18n="perm.tabRules">Rules</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-perm-tab="check" data-i18n="perm.tabCheck">Try a decision</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-perm-tab="source" data-i18n="perm.tabSource">Permission source</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-perm-tab="groups" data-i18n="perm.tabGroups">Directory sync</button>
+      </div>
+      <div class="admin__body settings-body">
+        <p class="field-hint" id="permStatus"></p>
+        <div data-perm-panel="rules">
+          <div class="perm-rule-bar">
+            <label class="field"><span data-i18n="perm.colType">Resource type</span>
+              <select id="permTypeFilter"><option value="" data-i18n="perm.allTypes">All types</option></select></label>
+            <button type="button" class="btn btn--ghost" id="permExportRules" data-i18n="perm.exportRules">Export</button>
+            <button type="button" class="btn btn--ghost" id="permImportRules" data-i18n="perm.importRules">Import</button>
+            <input type="file" id="permImportInput" accept="application/json,.json" hidden />
+            <button type="button" class="btn btn--primary" id="permAddRule" data-i18n="perm.addRule">+ Add rule</button>
+          </div>
+          <div class="table-wrap">
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="perm.colEffect">Effect</th><th data-i18n="perm.colSubject">Who</th>
+                  <th data-i18n="perm.colType">Resource type</th><th data-i18n="perm.colResource">Resource</th>
+                  <th data-i18n="perm.colAction">Action</th><th data-i18n="perm.colUpdated">Updated</th>
+                  <th class="ctable__actions-col"></th></tr>
+              </thead>
+              <tbody id="permRuleRows"></tbody>
+            </table>
+          </div>
+          <p class="kb-empty" id="permRulesEmpty" data-i18n="perm.rulesEmpty" hidden>No rules: each resource type's default decides (a deny always wins over an allow).</p>
+        </div>
+        <div data-perm-panel="check" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="perm.checkTitle">Try a decision</h3>
+            <p class="field-hint" data-i18n="perm.checkHint">Shows what would be decided for a person; nothing is carried out.</p>
+            <div class="field-row">
+              <label class="field"><span data-i18n="perm.checkUser">Employee</span><select id="permCheckUser"></select></label>
+              <label class="field"><span data-i18n="perm.colType">Resource type</span><select id="permCheckType"></select></label>
+              <label class="field"><span data-i18n="perm.colAction">Action</span><select id="permCheckAction"></select></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span data-i18n="perm.colResource">Resource</span><input type="text" id="permCheckResource" autocomplete="off" list="permCheckResources" /></label>
+              <datalist id="permCheckResources"></datalist>
+              <label class="field"><span data-i18n="perm.checkAttrs">Attributes (key=value, comma separated)</span><input type="text" id="permCheckAttrs" placeholder="risk=read" autocomplete="off" /></label>
+            </div>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="permCheckBtn" data-i18n="perm.checkRun">Check</button>
+            </div>
+            <div class="perm-result" id="permCheckResult" hidden></div>
+          </section>
+        </div>
+        <div data-perm-panel="source" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="perm.sourceTitle">Permission source</h3>
+            <label class="check-field"><input type="radio" name="permMode" value="BUILTIN" checked />
+              <span data-i18n="perm.modeBuiltin">OryxWork built-in permissions (rules on this page)</span></label>
+            <label class="check-field"><input type="radio" name="permMode" value="EXTERNAL" />
+              <span data-i18n="perm.modeExternal">Your company's own permission system (it decides every check)</span></label>
+            <div id="permExternalFields" hidden>
+              <p class="field-hint" data-i18n="perm.externalHint">Every check is sent to this address and its answer is final; if it can't be reached, everything is denied. Test it before saving.</p>
+              <label class="field"><span data-i18n="perm.preset">Protocol</span>
+                <select id="permPreset">
+                  <option value="STANDARD" data-i18n="perm.presetStandard">Standard JSON contract</option>
+                  <option value="OPA" data-i18n="perm.presetOpa">OPA (Data API: input / result)</option>
+                  <option value="OPENFGA" data-i18n="perm.presetOpenfga">OpenFGA (/check URL)</option>
+                  <option value="CEDAR" data-i18n="perm.presetCedar">Cedar (is_authorized)</option>
+                </select></label>
+              <p class="field-hint" data-i18n="perm.presetHint">Common engines: OPA takes the request under input; OpenFGA needs the full /check URL (with the store and model); Cedar gets principal / action / resource in its own form.</p>
+              <label class="field"><span data-i18n="perm.endpoint">Address</span>
+                <input type="url" id="permEndpoint" placeholder="https://pdp.example.com/decide" autocomplete="off" /></label>
+              <div class="field-row">
+                <label class="field"><span data-i18n="perm.authType">Authentication</span>
+                  <select id="permAuthType">
+                    <option value="NONE" data-i18n="perm.authNone">None</option>
+                    <option value="BEARER">Bearer token</option>
+                    <option value="API_KEY">API key (X-API-Key)</option>
+                  </select></label>
+                <label class="field"><span data-i18n="perm.secret">Credential</span>
+                  <input type="password" id="permSecret" autocomplete="new-password" /></label>
+              </div>
+              <p class="field-hint" id="permSecretHint"></p>
+              <div class="field-row">
+                <label class="field"><span data-i18n="perm.timeout">Timeout (ms)</span>
+                  <input type="number" id="permTimeout" min="200" max="30000" step="100" /></label>
+                <label class="field"><span data-i18n="perm.cacheTtl">Cache allows for at most (ms)</span>
+                  <input type="number" id="permCacheTtl" min="0" max="300000" step="1000" /></label>
+              </div>
+              <label class="check-field"><input type="checkbox" id="permAllowPrivate" data-toggle />
+                <span data-i18n="perm.allowPrivate">Allow an internal or plain-http address</span></label>
+              <label class="check-field"><input type="checkbox" id="permLocalDeny" data-toggle />
+                <span data-i18n="perm.localDeny">Also apply built-in deny rules (mixed mode)</span></label>
+              <p class="field-hint" data-i18n="perm.localDenyHint">Your permission system still decides every allow; a matching built-in deny rule refuses on top of it. Built-in allow rules never apply in this mode.</p>
+              <p class="field-hint" id="permExternalStatus"></p>
+            </div>
+            <h3 class="settings-card__title" data-i18n="perm.idsTitle">Identifiers that may be sent out</h3>
+            <p class="field-hint" data-i18n="perm.idsHint">When your own permission system decides, it identifies people by these. The platform user id is always sent.</p>
+            <div class="check-row" id="permIds"></div>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--ghost" id="permSourceTest" data-i18n="perm.test">Test connection</button>
+              <button type="button" class="btn btn--primary" id="permSourceSave" data-i18n="common.save">Save</button>
+            </div>
+            <p class="field-hint" id="permTestResult" hidden></p>
+          </section>
+        </div>
+        <div data-perm-panel="groups" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="perm.groupsTitle">Directories for external groups</h3>
+            <p class="field-hint" data-i18n="perm.groupsHint">Sync external groups and business roles from your directory (SCIM 2.0 or LDAP); built-in rules can then use them as Group subjects. A sync replaces what that source says — groups that disappeared are removed.</p>
+            <div class="perm-rule-bar">
+              <button type="button" class="btn btn--primary" id="permAddGroupSource" data-i18n="perm.addGroupSource">+ Add directory</button>
+            </div>
+            <div class="table-wrap">
+              <table class="ctable">
+                <thead>
+                  <tr><th data-i18n="perm.gs.id">Name</th><th data-i18n="perm.gs.kind">Kind</th>
+                    <th data-i18n="perm.gs.endpoint">Address</th><th data-i18n="perm.gs.last">Last sync</th>
+                    <th data-i18n="perm.gs.every">Every (min)</th><th class="ctable__actions-col"></th></tr>
+                </thead>
+                <tbody id="permGroupSourceRows"></tbody>
+              </table>
+            </div>
+            <p class="kb-empty" id="permGroupSourcesEmpty" data-i18n="perm.gsEmpty" hidden>No directory connected yet.</p>
+            <h3 class="settings-card__title" data-i18n="perm.syncedGroups">Synced groups</h3>
+            <div class="table-wrap">
+              <table class="ctable">
+                <thead>
+                  <tr><th data-i18n="perm.g.name">Group</th><th data-i18n="perm.g.source">Source</th>
+                    <th data-i18n="perm.g.members">Members</th><th data-i18n="perm.g.synced">Synced</th></tr>
+                </thead>
+                <tbody id="permGroupRows"></tbody>
+              </table>
+            </div>
+            <p class="kb-empty" id="permGroupsEmpty" data-i18n="perm.groupsEmpty" hidden>No groups synced yet.</p>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- A built-in permission rule: who, effect, resource type, resource, action. -->
+    <div class="modal" id="permRuleModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="permRuleForm">
+        <h3 class="modal__title" id="permRuleTitle" data-i18n="perm.addRule">+ Add rule</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="perm.colEffect">Effect</span>
+            <select id="permRuleEffect">
+              <option value="allow" data-i18n="perm.allow">Allow</option>
+              <option value="deny" data-i18n="perm.deny">Deny</option>
+            </select></label>
+          <label class="field"><span data-i18n="perm.subjectType">Who</span>
+            <select id="permRuleSubjectType">
+              <option value="ALL" data-i18n="perm.subjAll">Everyone</option>
+              <option value="ROLE" data-i18n="perm.subjRole">Role</option>
+              <option value="DEPARTMENT" data-i18n="perm.subjDept">Department</option>
+              <option value="USER" data-i18n="perm.subjUser">Employee</option>
+              <option value="GROUP" data-i18n="perm.subjGroup">Group</option>
+              <option value="AGENT" data-i18n="perm.subjAgent">Agent</option>
+            </select></label>
+        </div>
+        <label class="field" id="permRuleSubjectField" hidden><span data-i18n="perm.subjectValue">Which</span>
+          <select id="permRuleSubjectSelect"></select>
+          <input type="text" id="permRuleSubjectText" autocomplete="off" hidden /></label>
+        <div class="field-row">
+          <label class="field"><span data-i18n="perm.colType">Resource type</span><select id="permRuleType"></select></label>
+          <label class="field"><span data-i18n="perm.colAction">Action</span><select id="permRuleAction"></select></label>
+        </div>
+        <label class="field"><span data-i18n="perm.colResource">Resource</span>
+          <input type="text" id="permRuleResource" placeholder="*" autocomplete="off" list="permRuleResources" /></label>
+        <datalist id="permRuleResources"></datalist>
+        <p class="field-hint" data-i18n="perm.resourceHint">* is every resource of the type; a name ending in * matches a prefix (ticketing_*).</p>
+        <label class="field"><span data-i18n="perm.condition">Condition (optional, JSON)</span>
+          <input type="text" id="permRuleCondition" placeholder='{"runKind":"chat"}' autocomplete="off" /></label>
+        <p class="field-hint" data-i18n="perm.conditionHint">The rule applies only when every entry matches the request context or the resource attributes; a list value matches any of them ({"risk":["write","destructive"]}). Leave empty for no condition.</p>
+        <p class="field-hint kb-modal__error" id="permRuleError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="modal" id="permGroupSourceModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="permGroupSourceForm">
+        <h3 class="modal__title" id="permGroupSourceTitle" data-i18n="perm.addGroupSource">+ Add directory</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="perm.gs.id">Name</span>
+            <input type="text" id="permGsId" placeholder="corp" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="perm.gs.kind">Kind</span>
+            <select id="permGsKind"><option value="SCIM">SCIM 2.0</option><option value="LDAP">LDAP</option></select></label>
+        </div>
+        <label class="field"><span data-i18n="perm.gs.endpoint">Address</span>
+          <input type="text" id="permGsEndpoint" placeholder="https://idp.example.com/scim/v2" autocomplete="off" /></label>
+        <div class="field-row">
+          <label class="field"><span data-i18n="perm.gs.secret">Token / bind password</span>
+            <input type="password" id="permGsSecret" autocomplete="new-password" /></label>
+          <label class="field"><span data-i18n="perm.gs.every">Every (min)</span>
+            <input type="number" id="permGsMinutes" min="0" max="1440" step="10" /></label>
+        </div>
+        <p class="field-hint" id="permGsSecretHint"></p>
+        <label class="field"><span data-i18n="perm.gs.config">Settings (JSON)</span>
+          <textarea id="permGsConfig" rows="4" placeholder='{"baseDn":"ou=groups,dc=acme,dc=com"}'></textarea></label>
+        <p class="field-hint" data-i18n="perm.gsConfigHint">LDAP: baseDn (required), bindDn, groupFilter, groupNameAttr, memberAttr, userAttrs. SCIM: {"allowPrivate":true} for an internal or plain-http address.</p>
+        <label class="check-field"><input type="checkbox" id="permGsEnabled" data-toggle />
+          <span data-i18n="perm.gs.enabled">Sync on schedule</span></label>
+        <p class="field-hint kb-modal__error" id="permGroupSourceError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
 
     <section class="admin" data-pane="login-config" aria-label="Login configuration" hidden>
       <div class="admin__head">
@@ -3700,6 +3919,7 @@
   <script src="/js/integrations.js"></script>
   <script src="/js/office-suites.js"></script>
   <script src="/js/file-storage.js"></script>
+  <script src="/js/permission.js"></script>
   <script src="/js/knowledge.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/cluster.js"></script>

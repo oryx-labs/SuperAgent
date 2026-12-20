@@ -141,6 +141,15 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         this.users = users;
         this.root = Path.of(dir).toAbsolutePath().normalize();
         this.maxBytes = Math.max(1, maxMb) * 1024 * 1024;
+        this.access = new FilePermissions(store, agents, members);
+    }
+
+    // Who may read and manage which file: the file's own facts, then the company's permissions.
+    private FilePermissions access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(FilePermissions access) {
+        this.access = access;
     }
 
     // --- producing files (agent tools) ---
@@ -201,7 +210,8 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
 
     /** Every tag on the files {@code user} can see, most used first — the vocabulary agents should reuse. */
     public List<String> tagsInUse(String user, String agentId) {
-        List<WorkFile> files = agentId != null ? store.listFor(user, List.of(agentId)) : store.listFor(user, accessibleAgents(user));
+        List<WorkFile> files = (agentId != null ? store.listFor(user, List.of(agentId)) : store.listFor(user, accessibleAgents(user)))
+                .stream().filter(f -> readable(f, user)).toList();
         Map<String, Integer> counts = new java.util.HashMap<>();
         files.forEach(f -> f.tags().forEach(t -> counts.merge(t, 1, Integer::sum)));
         return counts.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
@@ -753,7 +763,8 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
             return List.of();
         }
         List<WorkFile> files = projects.itemsInProject(projectId, com.superagent.core.project.ProjectItemKind.FILE, user).stream()
-                .map(store::find).flatMap(java.util.Optional::stream).filter(f -> !f.deleted()).toList();
+                .map(store::find).flatMap(java.util.Optional::stream).filter(f -> !f.deleted())
+                .filter(f -> readable(f, user)).toList();
         Map<String, List<String>> refs = store.messages(files.stream().map(WorkFile::id).toList());
         Map<String, String> placed = folders.placements(user);
         Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = knowledgeStates(files);
@@ -771,6 +782,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         } else {
             files = store.listFor(user, accessibleAgents(user));
         }
+        files = files.stream().filter(f -> readable(f, user)).toList();
         Map<String, List<String>> refs = store.messages(files.stream().map(WorkFile::id).toList());
         Map<String, String> placed = folders.placements(user);
         Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = knowledgeStates(files);
@@ -786,7 +798,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
             return List.of();
         }
         return store.listFor(null, List.of(agentId)).stream().filter(f -> agentId.equals(f.agentId()))
-                .limit(Math.max(0, limit)).toList();
+                .filter(f -> readable(f, user)).limit(Math.max(0, limit)).toList();
     }
 
     /** The start of a text file {@code user} may see (as {@link #readText} reads it); null when it has no text. */
@@ -794,7 +806,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         WorkFile f;
         try {
             f = visible(file.id(), user);
-        } catch (WorkFileNotFoundException e) {
+        } catch (WorkFileNotFoundException | WorkFileForbiddenException e) {
             return null; // not theirs to read: left out of the context, not a failed turn
         }
         if (WorkFile.LINK.equals(f.storage()) || f.kind() != WorkFileKind.DOCUMENT || !(f.mimeType().startsWith("text/")
@@ -929,6 +941,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectAccess projects) {
         this.projects = projects;
+        access.useProjects(projects);
     }
 
     /** Whether {@code user} may see the file: what {@link #visible} throws for, as a question. */
@@ -939,22 +952,24 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
 
     @Override
     public boolean canManage(String id, String user) {
-        return store.find(id).filter(x -> !x.deleted())
-                .map(f -> readable(f, user) && canManage(f, user)).orElse(false);
+        return store.find(id).filter(x -> !x.deleted()).map(f -> canManage(f, user)).orElse(false);
     }
 
-    /** Who sees a file: whoever gave the instruction (its owner), the Agent's people, or those who reach it by a project. */
+    /**
+     * Who sees a file: whoever gave the instruction (its owner), the Agent's people, or those who reach it by a
+     * project — as far as the company's permissions let them.
+     */
     private boolean readable(WorkFile f, String user) {
-        return user != null && (user.equals(f.owner())
-                || (f.agentId() != null && canAccessAgent(f.agentId(), user))
-                || (projects != null && projects.visibleThroughProject(
-                        com.superagent.core.project.ProjectItemKind.FILE, f.id(), user)));
+        return access.permits(user, f, FilePermissions.READ);
     }
 
     private WorkFile visible(String id, String user) {
         WorkFile f = store.find(id).filter(x -> !x.deleted()).orElseThrow(() -> new WorkFileNotFoundException(id));
+        if (access.relation(user, f) == null) {
+            throw new WorkFileNotFoundException(id); // someone else's file reads as "not found"
+        }
         if (!readable(f, user)) {
-            throw new WorkFileNotFoundException(id);
+            throw new WorkFileForbiddenException("公司的权限设置不允许你查看这个文件");
         }
         return f;
     }
@@ -968,8 +983,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
     }
 
     private boolean canManage(WorkFile f, String user) {
-        return user != null && (user.equals(f.owner())
-                || (f.agentId() != null && agents.find(f.agentId()).map(Agent::owner).filter(user::equals).isPresent()));
+        return access.permits(user, f, FilePermissions.MANAGE);
     }
 
     private boolean canAccessAgent(String agentId, String user) {

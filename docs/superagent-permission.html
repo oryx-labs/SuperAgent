@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OryxWork 权限体系模块技术方案</title>
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--line:#e5e5e5;--bg:#fafafa;--brand:#2f6bff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.75 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+.page{max-width:1120px;margin:24px auto;padding:0 20px 60px}
+h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}h4{font-size:14px;margin:18px 0 6px}
+p{margin:8px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);margin:10px 0 16px;font-size:13px}
+td,th{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f3f3f3;color:var(--muted);font-weight:600}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px;font-size:12px}
+pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;line-height:1.55}
+pre code{background:none;padding:0}
+blockquote{margin:8px 0;border-left:3px solid var(--brand);background:#f5f8ff;padding:6px 12px;color:#333}
+li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin-right:4px;color:var(--muted)}
+.note{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body><div class="page">
+<h1>权限体系模块（superagent-permission）技术方案</h1>
+<blockquote>版本：2026-12-19 · 修订 3 · 状态：方案讨论稿 · 相关：<a href="superagent-company-mcp.html">公司内置 MCP</a>、<a href="superagent-tenancy.html">多租户与权限</a>、<a href="superagent-configuration.html">配置说明</a></blockquote>
+
+<p>平台需要一个独立的、<b>唯一的授权判定模块</b>：在操作的上下文里判断「谁、能不能对什么资源、以什么关系做哪件事」，并把理由、附加约束和审计留给调用方。它服务公司内置 MCP 的工具调用，也覆盖平台现有的资源权限（公司设置、用户与组织、项目、Agent、文件、任务、技能、连接器、模型 Key 等）。所有业务模块只调这一个判定入口。</p>
+<p>原《<a href="superagent-tenancy.html">多租户与权限</a>》里的授权模型和权限矩阵并入本方案（见 3.3、5.5）；该文档保留租户模型与隔离、认证（登录 / SSO / MFA / 会话 / 令牌）、组织同步、用户角色和资源成员关系这些<b>事实数据</b>，以及审计与 fail-closed 约定。</p>
+<p><b>多公司默认支持</b>：每家公司各自保存权限配置、规则和主体；互不可见。每家公司可以选自己的权限来源：<b>用 OryxWork 内置的规则引擎（默认）</b>，或者<b>对接公司已有的权限体系</b>（属性对接或实时决策对接）。只支持一个公司的私有部署走同一套机制，只是库里只有一家公司，不需要单独的模式。</p>
+
+<h2>一、目标与边界</h2>
+<div class="scroll"><table>
+<thead><tr><th>做什么</th><th>不做什么</th></tr></thead>
+<tbody>
+<tr><td>统一的判定模型：主体（Subject）× 动作（Action）× 资源（Resource）× 关系（Relation）× 上下文（Context）→ allow / deny + 理由 + obligations；覆盖平台全部授权判定（现有资源权限 + 公司 MCP 工具）。</td><td>不做认证（登录、SSO、MFA、运行 grant 的签发是其他模块的事）。</td></tr>
+<tr><td>每家公司一个权限来源：内置规则引擎，或对接公司自己的权限系统（属性同步 / PDP 决策接口）。</td><td>不做租户隔离本身：公司数据归属由 <code>company_id</code>、<code>TenantContext.require()</code> 和 RLS 保证；权限只在这家公司内部生效。</td></tr>
+<tr><td>判定可解释（命中了哪条规则、哪一层硬规则）、可试算、可审计；失败即拒绝。</td><td>不做下游系统的数据行级权限：那是后端 ACL 或身份透传（见公司内置 MCP L5）；平台只判「能不能调这个工具 / 做这个动作」。</td></tr>
+<tr><td>给调用方提供 PEP 式的检查接口：单次判定、批量判定（列表过滤用）。</td><td>不绑定任何业务模块，规则里不写死某个工具或系统的字段；资源类型和动作由调用方注册。</td></tr>
+<tr><td>当公司选外部 PDP 时，平台负责发判定请求、带凭据、做缓存和失败处理，PDP 的决策权交给公司的权限系统。</td><td>不替公司重新实现一套 IAM / 角色体系；公司已有的角色、组、部门原样使用。</td></tr>
+</tbody>
+</table></div>
+
+<h2>二、核心模型</h2>
+<h3>2.1 一次判定请求</h3>
+<div class="scroll"><table>
+<thead><tr><th>要素</th><th>内容</th><th>例子</th></tr></thead>
+<tbody>
+<tr><td><b>Subject 主体</b></td><td>发起人（永远是发起这一轮运行的人，不来自模型参数）；平台用户 id 是主体，附带属性：登录 / SSO 带来的外部标识（手机号、邮箱、工号、SSO 外部 id，按公司配置）、平台角色（ADMIN / 成员）、部门（组织同步）、外部组 / 业务角色（属性对接）、Agent（如果本轮运行属于某个 Agent）。详见第十三节。</td><td><code>user:u1</code>（角色 ADMIN，部门 研发部，组 sales，SSO sub），<code>agent:a1</code></td></tr>
+<tr><td><b>Action 动作</b></td><td>资源类型声明的动作，字符串。</td><td><code>invoke</code>（调用工具）、<code>read</code>、<code>manage</code></td></tr>
+<tr><td><b>Resource 资源</b></td><td>类型 + id + 属性（由资源类型注册决定，调用方填）。</td><td><code>company_mcp.tool / ticketing_ticket_get</code>，属性：<code>systemId=ticketing, risk=read</code></td></tr>
+<tr><td><b>Relation 关系</b></td><td>主体与这个资源之间的关系事实（由资源所属模块的 <code>RelationResolver</code> 提供）：owner / member / collaborator / viewer / shared…；没有关系为 none。关系是数据，不是判定结果。</td><td>项目 owner / member、Agent 协作者、文件共享对象</td></tr>
+<tr><td><b>Context 上下文</b></td><td>运行上下文：chat / task / superagent、是否已确认、参数摘要（可选）、时间等。</td><td><code>runKind=chat, confirmed=false</code></td></tr>
+</tbody>
+</table></div>
+
+<h3>2.2 判定结果</h3>
+<pre><code>record Decision(
+    boolean allowed,
+    String reason,              // 给人看的说明（命中规则 / 外部返回 / 硬规则）
+    String source,              // builtin | external | hard（哪一层做的决定）
+    String ruleId,              // 命中的本地规则 id（有的话）
+    List&lt;Obligation&gt; obligations,
+    Instant decidedAt,
+    Duration ttl                // 可缓存时长（0 = 不缓存）
+)</code></pre>
+<p><b>Obligation（附加约束）</b>：判定返回的、由调用方执行的限制，例如 <code>require_confirm</code>（额外要求确认）、<code>max_result_bytes</code>（调小返回上限）。平台硬规则不能被 obligation 放宽；不认识的 obligation 记录告警后忽略，不放宽任何限制。</p>
+
+<h3>2.3 主体来源与「发起人原则」</h3>
+<ul>
+<li>主体来自<b>运行上下文</b>：对话是聊天的人，任务是任务发起人，SuperAgent 是它所属的人。模型在参数里写「查别人」「userId=x」不改变主体。</li>
+<li>Agent 本身可以作为一个主体维度（例如「只允许某个 Agent 调某工具」）：判定时同时带发起人和 Agent，规则可以匹配任意一方；不是给 Agent 发独立身份。</li>
+<li>外部权限系统里的身份：每个用户可带一个或多个外部标识（SSO 的 <code>sub</code>、邮箱、工号），按公司单独映射，不跨公司复用。</li>
+<li><b>部门</b>复用现有组织同步（飞书 / 钉钉 / 企微）；<b>业务角色 / 组</b>可以来自属性对接（见第四节）。</li>
+<li><b>登录方式不影响主体</b>：账号密码、手机验证码、企微 / 飞书 / 钉钉 SSO、自有 OIDC、个人令牌解析出的都是同一个平台用户 id；手机号登录和 SSO 登录是同一个人、同一套权限。登录 / SSO / 手机号的细节见第十三节。</li>
+</ul>
+
+<h3>2.4 资源类型注册</h3>
+<p>权限模块不知道「工具」是什么。每个业务模块注册自己的资源类型：</p>
+<pre><code>ResourceType(
+    type = "project",
+    actions = ["read", "update", "manage_members", "delete"],
+    relations = ["owner", "member"],             // 资源级关系
+    attributesSchema = { ... },
+    relationResolver: (subject, resourceId) -> relation | null,  // 资源模块提供关系事实
+    defaultPolicy(subject, action, resource, relation, context)  // 没有命中规则时的默认，可拒绝
+)</code></pre>
+<p>资源类型由各业务模块注册：第一版有 <code>company_mcp.tool</code>（<code>invoke</code>）；现有资源类型（<code>company</code>、<code>user_org</code>、<code>project</code>、<code>agent</code>、<code>file</code>、<code>task</code>、<code>skill</code>、<code>knowledge_base</code>、<code>connector</code>、<code>model_key</code> 等）随迁移逐个注册，默认策略见 5.5。没有显式默认的资源类型一律默认拒绝。</p>
+
+<h2>三、多公司模型</h2>
+<h3>3.1 公司隔离与权限判定是两层</h3>
+<div class="scroll"><table>
+<thead><tr><th>层</th><th>问题</th><th>怎么保证</th></tr></thead>
+<tbody>
+<tr><td>多租户</td><td>这条数据 / 这个操作属于哪家公司？</td><td>表带 <code>company_id</code>，所有查询走 <code>TenantContext.require()</code>（无公司即拒绝，fail-closed）；数据库 RLS 兜底；跨公司根本查不到。权限判定不负责隔离，只在已确定公司内部判断。</td></tr>
+<tr><td>授权</td><td>在这家公司里，这个主体能不能对这个资源做这个动作？</td><td>本模块：公司自己的权限来源（内置规则或外部 PDP），失败默认拒绝。</td></tr>
+<tr><td>凭据</td><td>以谁的身份去调下游系统？</td><td>调用方（公司内置 MCP / 连接器）按系统配置选择公司凭据、个人凭据或身份透传；与授权判定分开。</td></tr>
+</tbody>
+</table></div>
+
+<h3>3.2 每家公司独立配置</h3>
+<ul>
+<li>权限来源配置（<code>permission_provider_config</code>）按公司一行：模式、外部 PDP 地址与认证、超时、缓存、失败策略、主体映射等。</li>
+<li>规则、外部组 / 角色属性、试算记录、配置变更审计全部按公司存；公司 A 的规则、外部地址、密钥对任何其他公司不可见，也不会被其他公司的请求用到。</li>
+<li><b>单公司部署 = 多公司模型的退化</b>：只有一个公司，走同一条代码路径；不需要「单公司模式」开关。内置的「平台运营方」公司也只是其中一家。</li>
+<li>平台级硬规则是全局的（不随公司配置关闭）：租户一致、运行 grant 有效、资源已启用、写 / 高危必须确认（高危不可代确认）、限流。</li>
+</ul>
+
+<h3>3.3 与「多租户与权限」的分工：一套权限系统</h3>
+<div class="scroll"><table>
+<thead><tr><th>事项</th><th>放在哪</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>租户模型、公司范围、<code>company_id</code> 过滤、RLS、隔离与 fail-closed</td><td><a href="superagent-tenancy.html">多租户与权限</a></td><td>存储层 / 租户上下文的事情；授权模块只在已确定公司内部判定，不负责隔离。</td></tr>
+<tr><td>认证：登录、SSO、MFA、会话与设备、个人令牌、邀请</td><td>多租户与权限</td><td>回答「你是谁」，不回答「你能做什么」。登录身份（<code>user_identity</code> 的外部身份、手机号、邮箱、OIDC 声明、组织数据）作为 Subject 的外部标识与属性来源交给本模块，联动见第十三节。</td></tr>
+<tr><td>组织、部门、公司角色（OWNER / ADMIN / 成员）</td><td>多租户与权限（数据）→ 本模块（使用）</td><td>角色和部门是 Subject 的属性；角色能做什么由本模块的默认策略 / 公司规则 / 外部 PDP 决定。</td></tr>
+<tr><td>资源成员 / 共享数据：<code>ProjectAccess</code>、<code>AgentMember</code>、文件可见范围、任务发起人与成员</td><td>各资源模块（数据）→ 本模块（使用）</td><td>由各资源模块的 <code>RelationResolver</code> 提供 relation 事实，不复制到权限表，避免两份真相。</td></tr>
+<tr><td>授权判定、规则、默认策略、每公司权限来源（内置 / 外部 PDP）、试算</td><td><b>本模块</b></td><td>平台唯一判定入口 <code>PermissionService</code>；原「授权模型」「权限矩阵」并入本方案（3.3、5.5）。</td></tr>
+<tr><td>凭据（公司 / 个人 / 透传）</td><td>调用方（公司 MCP / 连接器）</td><td>回答「以谁的身份调下游」，与授权判定分开。</td></tr>
+</tbody>
+</table></div>
+<p><b>一套系统的两条落地规则</b>：① 任何业务代码都不再自己写「是不是管理员 / 是不是成员 / 能不能读」的 if，改为调 <code>PermissionService</code>；<code>SecurityConfig</code> 只保留登录认证和粗粒度管理员路径拦截（防御纵深，不代替服务层判定）。② 现有检查分阶段接入同一模块（不改行为、测试锁住语义），新能力（公司内置 MCP）从一开始就走模块；换名为外部 PDP 的公司，对已接入的资源类型自动生效。</p>
+
+<h2>四、每家公司怎么选权限来源</h2>
+<p>公司已有的权限体系形态不同：有的有完整的 IAM / PDP，有的只有 AD / 飞书群组和业务角色。三种对接方式覆盖这两种情况，管理员在「系统设置 → 权限」里选择（默认内置）。</p>
+<div class="scroll"><table>
+<thead><tr><th>方式</th><th>模式值</th><th>决策在哪里做</th><th>适合什么样的公司</th><th>管理员配置</th></tr></thead>
+<tbody>
+<tr><td><b>内置权限</b>（默认）</td><td><code>BUILTIN</code></td><td>OryxWork 内置规则引擎</td><td>没有独立权限系统，或先用平台规则起步</td><td>无，开箱即用；在「公司 MCP → 权限」里维护规则</td></tr>
+<tr><td><b>属性对接</b></td><td><code>BUILTIN</code> + 属性源</td><td>仍是内置规则引擎，只是主体属性来自公司的目录 / IdP</td><td>公司有角色 / 组 / 部门体系（AD、LDAP、SCIM、OIDC groups、飞书 / 钉钉部门），但没有实时 PDP</td><td>配置属性来源与映射（外部的组 / 角色 ↔ 平台主体类型）；内置规则里可以直接按公司的组 / 部门授权</td></tr>
+<tr><td><b>决策对接</b></td><td><code>EXTERNAL</code></td><td>公司自己的权限系统（PDP）实时决定；平台只做 PEP 和硬规则</td><td>公司有 IAM / OPA / Cedar / OpenFGA / 自研权限服务，权限策略以外部系统为准</td><td>PDP 地址、认证方式、超时、缓存、失败策略、主体映射；先点「测试连接」</td></tr>
+</tbody>
+</table></div>
+<p class="note">外部 PDP 为主时，第一版不支持「外部允许 + 本地规则也允许」这种并集语义（容易放大权限）。后续可加「本地禁止规则补充」（外部必须 allow，本地 deny 仍可拒绝），默认不加。属性对接可以和决策对接同时用：外部 PDP 收到的主体属性里可以带同步过来的部门 / 组。</p>
+
+<h3>4.1 外部 PDP 对接协议（决策对接）</h3>
+<p>平台在每个需要判定的调用上向公司配置的 PDP 发一次 HTTP 请求，拿到 allow / deny。第一版用简单的 JSON 契约；公司权限系统是 OPA / OpenFGA / Cedar 或自研服务的，用一个几十行的适配层（或后续的官方适配器）按这个契约返回即可。</p>
+<pre><code>POST {company configured PDP URL}
+Authorization: &lt;config: API Key / Bearer / OAuth2 client credentials&gt;
+
+{
+  "requestId": "dec_...",
+  "companyId": "acme",
+  "action": "invoke",
+  "subject": {
+    "type": "USER",
+    "id": "u1",
+    "externalIds": { "sso": "sub-123", "email": "alice@acme.com", "phone": "+8613800000000", "employeeId": "E001" },
+    "roles": ["ADMIN"],
+    "departments": ["dept-rd"],
+    "groups": ["sales"]
+  },
+  "agent": { "id": "a1" },
+  "resource": {
+    "type": "company_mcp.tool",
+    "id": "ticketing_ticket_get",
+    "attributes": { "systemId": "ticketing", "risk": "read", "enabled": true }
+  },
+  "context": { "runKind": "chat", "confirmed": false }
+}
+
+# 200 OK
+{
+  "decision": "allow",
+  "reason": "销售部可以查询工单",
+  "obligations": [{ "type": "max_result_bytes", "value": 4000 }],
+  "ttlSeconds": 30
+}</code></pre>
+<ul>
+<li><b>主体与资源的关系</b>：现有资源（项目、Agent、文件、任务等）的判定请求在 <code>resource</code> 里多一个 <code>subjectRelation</code>（owner / member / collaborator / viewer / none，由资源模块的事实算出来）；外部 PDP 可以按它判定，也可以忽略。公司外部 PDP 收到的是事实与上下文，决定由它做。</li>
+<li><b>认证</b>：公司配置，支持 API Key / Bearer（放 header）、OAuth2 客户端凭据（取 token 后 Bearer）、可选 mTLS（后续）；密钥用现有 <code>SecretCipher</code> 按公司加密存，任何接口不回显。</li>
+<li><b>网络</b>：复用 <code>EgressGuard</code>；要求 HTTPS，允许内网 / 明文需要管理员显式打开并记审计；不跟随跨主机重定向；响应大小上限；连接 / 读取超时默认 2 秒。</li>
+<li><b>失败处理</b>：超时、非 2xx、非 JSON、缺字段、decision 不是 allow/deny → 一律<b>拒绝</b>（fail-closed），记原因与指标；连续失败打开熔断并在管理页显示「外部权限系统不可用」状态。</li>
+<li><b>缓存</b>：只缓存 <code>allow</code>，TTL 取响应 <code>ttlSeconds</code> 与配置上限的较小值（默认上限 30 秒）；缓存键 = 公司 + 主体 + 动作 + 资源 + 上下文哈希；拒绝不缓存（下次重新问）；配置变更、PDP 地址 / 密钥改变时清空；有缓存时略过调用但硬规则仍每次执行。</li>
+<li><b>批量</b>：过滤工具列表时需要对几十个工具判定；有机会用 PDP 的批量接口（请求带 <code>requests[]</code>），没有就并发单条（限并发 4）并受缓存保护。批量结果只用于「模型看到哪些工具」的体验，实际调用时再做单次实时判定。</li>
+<li><b>试算 / 测试连接</b>：管理员在「系统设置 → 权限」填完地址后点测试：发送一条带假主体 / 示例资源的请求，展示原始请求与响应（请求头中的密钥打码），不触发任何实际业务调用。</li>
+<li><b>常见引擎的接法</b>：OPA（<code>POST /v1/data/&lt;policy&gt;</code>，input 即上面的 JSON）、OpenFGA / SpiceDB（<code>/check</code>，resource / relation 按工具映射）、Cedar（授权服务）都放在公司侧做一层映射；后续可在平台里内置这些适配器（配置字段不同，统一产出同一个 Decision）。</li>
+</ul>
+
+<h3>4.2 属性对接（让内置规则用公司的角色 / 组 / 部门）</h3>
+<ul>
+<li>已有的组织同步（飞书 / 钉钉 / 企微）已经给每个用户带部门，内置规则可以直接按<b>部门</b>授权。</li>
+<li>外部角色 / 组：自有 OIDC 登录返回的 <code>groups</code> / <code>roles</code> 声明在登录校验通过后同步成本公司的组和组成员（第一版即接入）；SCIM / LDAP 定时同步放后续。内置规则里多一种主体类型 <code>GROUP</code>（业务角色 / 用户组）可以直接选。</li>
+<li>属性数据有同步时间与来源；同步失败保留上次数据并在管理页提示；用户改部门 / 离职后规则在下次同步生效。</li>
+<li>内置规则的主体类型：全体（ALL）、平台角色（ROLE：ADMIN / 成员）、部门（DEPARTMENT）、外部组 / 业务角色（GROUP）、指定人（USER）、指定 Agent（AGENT）。</li>
+</ul>
+
+<h2>五、内置规则引擎（BUILTIN）</h2>
+<h3>5.1 规则模型</h3>
+<pre><code>permission_rule(
+  id, company_id,
+  resource_type,        -- 如 company_mcp.tool
+  resource_id,          -- 具体资源 id；或用 system:{id}:* 表示一个系统下全部
+  subject_type,         -- ALL | ROLE | DEPARTMENT | GROUP | USER | AGENT
+  subject_id,           -- ALL 时为空；ROLE=ADMIN；DEPARTMENT=dept-rd；USER=u1；AGENT=a1
+  effect,               -- allow | deny
+  created_by, created_at, updated_at
+)</code></pre>
+<h3>5.2 判定顺序（每个请求都是这一套）</h3>
+<ol>
+<li><b>硬规则</b>：公司上下文存在、主体属于这家公司、运行 grant 有效、资源已启用 / 未停用、写 / 高危确认要求。任一失败 → 拒绝，不进入公司策略。</li>
+<li><b>公司权限来源</b>：
+  <ul>
+    <li><code>BUILTIN</code>：按顺序 ① 显式 <code>deny</code> → 拒绝；② 显式 <code>allow</code>（主体 / 角色 / 部门 / 组规则，或公司默认规则）→ 允许；③ 资源关系 + 资源类型的默认策略（项目 owner 管理、member 读；管理员不自动拥有别人的项目 / 文件；只读工具默认允许，写 / 高危默认拒绝；见 5.5）→ 允许或拒绝；④ 都没有 → 默认拒绝。</li>
+    <li><code>EXTERNAL</code>：调用公司 PDP（附上主体关系事实）；allow → 允许，deny → 拒绝；失败 → 拒绝。</li>
+  </ul>
+</li>
+<li><b>Obligations</b>：合并平台硬规则与来源返回的约束（如额外确认、减小返回上限），交调用方执行。</li>
+<li>记录判定（主体、动作、资源、结果、来源、原因、耗时、是否命中缓存）。</li>
+</ol>
+<p>新建的资源 / 工具默认不启用、不暴露；管理员启用后才进入可判定范围。</p>
+<h3>5.3 缓存与即时生效</h3>
+<ul>
+<li>内置模式的规则按公司维护版本号，写规则 / 换权限来源时递增；内存缓存按版本失效，判定即时生效。</li>
+<li>规则变更、启用 / 停用、外部 PDP 配置变化都记配置审计（谁、改了什么、旧值 → 新值）。</li>
+</ul>
+<h3>5.4 管理员的试算</h3>
+<p>「权限试算」走与真实调用相同的判定链，只是不执行动作：选一个员工（可再选一个 Agent）、选或搜索工具，显示允许 / 拒绝、命中的规则或外部返回的原因、以及硬规则是否拦截。批量试算可以列出「这个人现在能看到的所有工具」。试算只读，不调用外部系统，也不产生业务调用记录。</p>
+
+<h3>5.5 现有资源的默认策略（从「多租户与权限」迁入）</h3>
+<p>下面这张矩阵原在《多租户与权限》第 9 节，现在作为 BUILTIN 引擎对现有资源的默认策略；现行实现的行为与之一致，迁移到 <code>PermissionService</code> 时逐项用测试锁住语义。</p>
+<div class="scroll"><table>
+<thead><tr><th>资源</th><th>成员</th><th>管理员</th><th>超级管理员</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>公司基本信息 / 公司设置</td><td>看</td><td>改</td><td>改</td><td>OWNER 在公司基本信息页展示并可转让</td></tr>
+<tr><td>配额（人数/并发/月 token）</td><td>看</td><td>看</td><td>看</td><td>配额由平台配置，公司内只读</td></tr>
+<tr><td>用户与组织</td><td>看自己</td><td>管成员</td><td>管</td><td>邀请、停用、重置密码、组织同步；不能动 OWNER / 其他管理员</td></tr>
+<tr><td>管理员授予</td><td>—</td><td>—</td><td>授予/撤销</td><td>只有 OWNER 能授予管理员</td></tr>
+<tr><td>所有权转让</td><td>—</td><td>—</td><td>发起</td><td>二次确认；原 OWNER 降为 ADMIN</td></tr>
+<tr><td>模型与 Key / 连接器</td><td>用自己的授权</td><td>管</td><td>管</td><td>Key 加密、只显掩码</td></tr>
+<tr><td>项目</td><td>自己参与的</td><td>自己参与的</td><td>自己参与的</td><td>管理设置不等于看别人项目</td></tr>
+<tr><td>Agent</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>自己的 / 协作的</td><td>管理员不自动拥有</td></tr>
+<tr><td>任务 / 文件 / 记忆</td><td>发起人或成员</td><td>同成员</td><td>同成员</td><td>按资源归属</td></tr>
+<tr><td>技能 / 工作类型</td><td>个人或公司内可见</td><td>管公司级</td><td>管公司级</td><td></td></tr>
+<tr><td>审计日志</td><td>看自己的</td><td>看公司</td><td>看公司</td><td></td></tr>
+</tbody>
+</table></div>
+<p>与上述矩阵对应的资源关系默认（各资源类型的 <code>defaultPolicy</code>）：</p>
+<ul>
+<li><b>项目</b>：<code>owner</code> 全部操作；<code>member</code> 读并在项目内工作与产出；非成员不可见；管理员不因管理员身份自动获得未参与项目的权限。</li>
+<li><b>Agent</b>：<code>owner</code> 管理与删除；<code>collaborator</code> 可与该 Agent 协作；其他人不可见。</li>
+<li><b>文件 / 记忆 / 任务</b>：文件按可见范围（私有 / 公司 / 部门 / 指定人 / 项目），任务按发起人与 Agent 成员，记忆按归属；管理员同成员。</li>
+<li><b>技能 / 工作类型</b>：个人或公司内可见；公司级的由管理员管理。</li>
+<li><b>公司设置 / 用户与组织 / 模型 Key / 连接器</b>：管理员按矩阵可管；成员只读或仅自己的授权；只有 OWNER 能授予管理员、转让所有权。</li>
+<li><b>审计日志</b>：成员看自己的，管理员看公司。</li>
+<li><b>公司内置 MCP 工具</b>：按风险默认（<code>read</code> 启用后全员，<code>write</code> / <code>destructive</code> 默认无）。</li>
+</ul>
+<p class="note">部门可见范围（项目 / 文件 / 需求）作为关系或主体属性的可选策略后续加入；不开启时部门只用于展示与上下级关系。</p>
+
+<h2>六、模块划分与调用链</h2>
+<h3>6.1 模块</h3>
+<div class="scroll"><table>
+<thead><tr><th>模块 / 位置</th><th>内容</th><th>依赖</th></tr></thead>
+<tbody>
+<tr><td><code>superagent-permission</code>（新，L1）</td><td>模型：Subject / Action / Resource / Relation / Context / Decision / Obligation；<code>PermissionService</code>（check / checkBatch / explain，平台唯一判定入口）；<code>PolicyProvider</code> SPI 与两个实现：<code>BuiltinPolicyProvider</code>、<code>ExternalPdpPolicyProvider</code>；<code>ResourceTypeRegistry</code>（资源类型 + 动作 + 关系 + 默认策略 + <code>RelationResolver</code> SPI）；<code>SubjectResolver</code>（从公司用户 / 角色 / 部门 / 组解析）；外部 PDP HTTP 客户端、缓存、熔断、指标。</td><td><code>superagent-core</code>（领域记录、store 接口、TenantContext、SecretCipher）</td></tr>
+<tr><td><code>superagent-core</code></td><td>领域记录与 store 接口：<code>PermissionRule</code>、<code>PermissionProviderConfig</code>、<code>PermissionGroup</code>（后续）、<code>PermissionRuleStore</code>、<code>PermissionProviderStore</code></td><td>无</td></tr>
+<tr><td><code>superagent-storage</code></td><td>PostgreSQL 实现 + Flyway 公司脚本（带 <code>company_id</code>，开 RLS）</td><td>core</td></tr>
+<tr><td><code>superagent-web</code></td><td>管理员接口 <code>/api/v1/admin/permission/**</code>（权限来源配置、连接测试、规则、试算）；调用方模块自己的业务接口调 Java 服务，不各自写判定</td><td>向下</td></tr>
+<tr><td>调用方（所有业务模块）</td><td>如项目、Agent、文件、任务、技能、连接器、模型 Key、公司内置 MCP：注册自己的资源类型与关系事实；服务层在「能不能做」之前调 <code>PermissionService.check</code>（列表用 <code>checkBatch</code> 过滤）；执行 obligations；写调用 / 审计记录。现有检查分阶段改为调用该模块，安全语义不变。</td><td>permission</td></tr>
+</tbody>
+</table></div>
+
+<h3>6.2 调用链</h3>
+<pre><code>业务请求（服务层）或 Agent 工具调用（平台 MCP 端点校验运行 grant）
+  ↓
+调用方（业务模块 / company-mcp ToolInvoker）组装 PermissionRequest
+  （资源所属模块的 RelationResolver 给出主体与资源的关系事实）
+  ↓
+PermissionService.check(request)                      ← 权限模块（唯一判定入口）
+  ├─ 硬规则（租户、主体属于本公司、运行 grant、资源启用、写 / 高危确认要求）
+  ├─ 按公司的权限来源配置：
+  │    BUILTIN  → BuiltinPolicyProvider（显式 deny / allow → 关系与资源默认策略 → 默认拒绝）
+  │    EXTERNAL → ExternalPdpPolicyProvider（HTTP PDP，带关系事实，缓存 allow，失败拒绝）
+  └─ 合并 obligations → Decision
+  ↓
+调用方执行 Decision（拒绝则停；允许则继续 / 选凭据 / 确认 / 发请求）
+  ↓
+调用方写调用 / 审计记录（含 Decision 的来源、规则、原因）</code></pre>
+<p class="note">「工具可见性」与「调用判定」是两件事：列表过滤（批量判定）只是让模型少看没权限的工具、省上下文；每次真正调用必须重新判定。权限变更立即生效，不信任之前算出来的列表。</p>
+
+<h2>七、管理界面与交互</h2>
+<h3>7.1 权限来源配置（系统设置 → 权限）</h3>
+<p>公司级配置放在「系统设置 → 权限」独立一页（多公司各自一份）：</p>
+<ul>
+<li>顶部单选：<b>使用 OryxWork 内置权限（默认）</b> / <b>对接公司自己的权限系统（外部 PDP）</b>。切换时说明差异与影响范围，保存前可先测试。</li>
+<li>选外部 PDP 时展开：地址、认证方式（API Key / Bearer / OAuth2 客户端凭据）与密钥（只写不读，显示已设置）、超时（默认 2 秒）、缓存上限（默认 30 秒）、是否允许内网 / 明文地址（打开要确认并记审计）、主体映射（平台用户的外部标识从哪来：SSO sub / 邮箱 / 工号）。</li>
+<li>「测试连接」：发一条示例判定请求，显示是否收到合法 Decision、原因、耗时；失败就阻止保存还是允许保存？<b>建议允许保存但显示醒目的失败状态</b>（可能管理员先填配置后配网络），并提示外部不可用时所有相关调用都会被拒绝。</li>
+<li>属性对接（后续）：列出属性来源（组织同步 / OIDC groups / SCIM）及上次同步时间；组映射表。</li>
+<li>下方显示当前状态条：模式、上次测试时间、外部 PDP 最近错误 / 熔断状态。</li>
+<li>规则管理也在「系统设置 → 权限」：按资源类型（公司管理 / 项目 / Agent / 文件 / 任务 / 技能 / 工具…）分组查看和编辑内置规则，展示生效的默认权限矩阵（5.5）为只读参考；成员关系（项目成员、Agent 协作者、文件可见范围）仍在各资源自己的页面维护，那是事实不是策略。</li>
+<li><b>主体映射</b>：勾选发给外部 PDP / 用于属性同步的外部标识（手机号、邮箱、工号、SSO 外部身份等）；显示用户资料 / 组织同步 / OIDC 声明各来源的最近同步时间与状态（见第十三节）。</li>
+</ul>
+
+<h3>7.2 与「公司 MCP → 权限」的关系</h3>
+<ul>
+<li>内置模式：「公司 MCP → 权限」页可编辑工具级规则、看风险默认、做试算；每个工具的「可用范围」就是这些规则的常用入口。</li>
+<li>外部 PDP 模式：「公司 MCP → 权限」页的规则表变为只读（或隐藏），顶部横幅显示「当前权限由公司自己的权限系统（地址）判定」，保留试算（会实际询问外部 PDP）和查看 / 解释判定。</li>
+<li>外部 PDP 不可用时，管理员在权限页和调用记录里都能看到拒绝原因「权限服务不可用」。</li>
+</ul>
+
+<h3>7.3 判定记录</h3>
+<ul>
+<li>每次调用判定（允许和拒绝）都记：公司、主体、动作、资源、结果、来源（hard / builtin / external）、规则 / 外部原因、耗时、是否缓存、上下文（runKind、agent）。</li>
+<li>归入现有审计 / 可观测；公司内置 MCP 的调用记录详情里直接展示判定链（见该方案 14.2）。保留期跟随审计设置。</li>
+</ul>
+
+<h2>八、数据模型（草案）</h2>
+<div class="scroll"><table>
+<thead><tr><th>表</th><th>关键字段</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>permission_provider_config</code></td><td><code>company_id (PK), mode (BUILTIN | EXTERNAL), endpoint, auth_type, secret_cipher, timeout_ms, cache_ttl_ms, allow_private, subject_mapping_json, enabled, updated_by, updated_at</code></td><td>每公司一行；密钥用 <code>SecretCipher</code> 加密；<code>company_id</code> + RLS</td></tr>
+<tr><td><code>permission_rule</code></td><td><code>id, company_id, resource_type, resource_id, subject_type, subject_id, effect, created_by, created_at, updated_at</code></td><td>内置规则；<code>company_id</code> + RLS；常用查询按 (company_id, resource_type, resource_id) 建索引</td></tr>
+<tr><td><code>permission_group</code></td><td><code>id, company_id, source (oidc | scim | ldap | org | manual), external_id, name, synced_at</code></td><td>属性对接：外部组 / 业务角色；第一版接入 OIDC 登录声明（按来源覆盖）</td></tr>
+<tr><td><code>permission_group_member</code></td><td><code>company_id, group_id, user_id, synced_at</code></td><td>组成员；同步覆盖，保留上次数据直到下次成功</td></tr>
+</tbody>
+</table></div>
+<p>判定日志不单独建大表：走现有审计 / 可观测管道（或由调用方记录在各自的调用记录里）；需要统计时从审计聚合。</p>
+<p class="note">身份数据不复制到权限表：平台用户 id、手机号 / 邮箱 / 用户名用现有用户表，SSO 外部身份用现有 <code>user_identity</code>，部门与工号用组织同步数据；权限模块只读取并组成 Subject。</p>
+
+<h2>九、接口（草案）</h2>
+<div class="scroll"><table>
+<thead><tr><th>接口</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>GET /api/v1/admin/permission/provider</code> · <code>PUT</code></td><td>读取 / 保存本公司的权限来源配置（密钥只写不读）</td></tr>
+<tr><td><code>POST /api/v1/admin/permission/provider/test</code></td><td>测试外部 PDP 连接（示例主体 / 资源，不触发业务动作）</td></tr>
+<tr><td><code>GET/POST/PUT/DELETE /api/v1/admin/permission/rules</code></td><td>内置规则 CRUD（外部模式返回只读 / 409）</td></tr>
+<tr><td><code>POST /api/v1/admin/permission/check</code></td><td>试算：给定主体 / 动作 / 资源，返回 Decision 与原因（不执行动作）</td></tr>
+<tr><td><code>PermissionService.check(request)</code>、<code>checkBatch(requests)</code>、<code>explain(request)</code></td><td>Java 内部接口：调用方（company-mcp 等）使用；返回 <code>Decision</code></td></tr>
+</tbody>
+</table></div>
+
+<h2>十、安全与失败处理</h2>
+<ul>
+<li><b>失败即拒绝</b>：没有公司上下文、外部 PDP 超时 / 报错 / 返回不合法、未知资源类型、没有规则且没有默认策略 → 拒绝。</li>
+<li><b>硬规则不可委托</b>：租户隔离、运行 grant、资源启用、写 / 高危确认、限流由平台执行；外部 PDP 只能在这些之上再收紧，不能放宽。</li>
+<li><b>主体不可伪造</b>：Subject 只从服务端的运行上下文解析；模型参数不能指定主体。</li>
+<li><b>外部调用安全</b>：PDP 地址走 EgressGuard + HTTPS（内网 / 明文需显式打开并审计）+ 禁跨主机重定向 + 响应大小上限 + 超时；PDP 响应按不可信输入校验（decision 只能是 allow / deny；obligation 类型白名单）。</li>
+<li><b>数据最小化</b>：发给公司 PDP 的只有判定需要的字段（用户外部标识、角色、部门、组、资源、上下文）；不发凭据、不发对话内容；日志不记密钥和完整敏感参数。</li>
+<li><b>可观测</b>：权限判定延迟、外部 PDP 成功率 / 超时 / 熔断状态、拒绝原因分布；异常告警走现有告警机制。</li>
+</ul>
+
+<h2>十一、第一版范围与后续</h2>
+<div class="scroll"><table>
+<thead><tr><th>范围</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><b>第一版（框架 + 新能力）</b></td><td><code>superagent-permission</code> 模块：统一判定模型（含 Relation）、硬规则、<code>BuiltinPolicyProvider</code>（ALL / ROLE / DEPARTMENT / GROUP / USER / AGENT × allow / deny + 关系与资源默认策略，解释与试算）、<code>ExternalPdpPolicyProvider</code>（每公司配置 HTTP PDP、认证、缓存 allow、失败拒绝、熔断、测试连接）、每公司 provider 配置（<code>permission_provider_config</code>）、规则表、管理接口与「系统设置 → 权限」页面、公司内置 MCP 接入（工具列表过滤 + 调用判定）、判定审计与可观测。<br><b>登录身份联动</b>：Subject 外部标识映射（平台 user id + 手机号 / 邮箱 / 工号 / SSO 外部身份，按公司配置）、自有 OIDC 登录声明 groups / roles 同步为组属性、身份生命周期事件（停用 / 离职 / 角色 / 部门 / 手机号 / SSO 绑定 / 配置变更）触发权限缓存失效；主体属性：平台角色 + 组织同步部门 + 同步的外部组。</td></tr>
+<tr><td><b>现有权限并入（同一模块）</b></td><td><b>第一轮已完成</b>：资源类型 <code>admin_area</code>（动作 read / write；资源 = 管理接口的区域：users、org、settings、providers、connectors、workers，以及 <code>/api/v1/admin/</code> 下的各区域），默认策略 = 现行为（ADMIN / OWNER 允许，其余拒绝），<code>AdminAreaFilter</code> 在角色检查与公司上下文之后对每个管理请求调用 <code>PermissionService</code>，规则或公司权限系统只能收窄；「系统设置 → 权限」接口本身不经引擎判定，避免错误规则把管理员锁在外面。<b>第二轮已完成</b>：资源类型 <code>project</code>（动作 view / use / manage；关系 owner / reviewer / member / department 由项目自己的数据解析），默认策略 = 现行为（负责人全部、成员查看与参与、可见部门只读），<code>ProjectService</code> 的查看 / 参与 / 管理检查改走 <code>PermissionService</code>：规则可收窄任一动作，也可放宽「查看」（例如让管理员看到所有项目），但「参与」「管理」仍要求真实的成员 / 负责人身份。<b>第三轮已完成</b>：资源类型 <code>agent</code>（动作 use / manage；关系 owner / collaborator / project 由 Agent 成员表和项目归属解析），默认策略 = 现行为（所有者全部、协作者与同项目成员使用），并且默认就是上限：规则或公司权限系统只能收窄，不能把别人的 Agent 交给没有关系的人；<code>AgentService</code>（require / requireViewer / 侧栏列表）与 <code>ChatService</code> 的会话访问都改走同一判定，有关系但被拒绝时返回 403、没有关系仍是「不存在」；每个人自己的 SuperAgent 不受规则限制（它是这个人使用平台的入口），协作者退出共享也不受限制。<b>第四轮已完成</b>：文件与记忆——资源类型 <code>file</code>（动作 read / manage；关系 owner / agent_owner / agent_user / project 由文件归属、所属 Agent 的成员与项目归属解析），默认策略 = 现行为（发起人与 Agent 所有者管理、其余可见者只读），默认即上限，规则或公司权限系统只能收窄；<code>FileService</code> 的可见 / 可改判断、列表与搜索过滤改走同一判定，有关系但被拒绝返回 403、没有关系仍是「不存在」，知识检索命中文件同样经 <code>FileAccess</code> 过滤。资源类型 <code>company_memory</code>（资源 = 公司，动作 read / write；无关系），默认策略 = 现行为（成员都可读、管理员 / 所有者可写），规则只能收窄：读权限同时约束「公司设置 → 公司记忆」页面与每个 Agent 上下文里携带的公司摘要与搜索命中，写权限约束新增 / 修改 / 删除；Agent 记忆与项目记忆随所属 Agent / 项目的使用 / 管理权限（第三轮、第二轮）判定。<b>第五轮已完成</b>：资源类型 <code>task</code>（动作 view / use / manage；关系 owner / project_owner / project_member / project_viewer 由任务创建人与所在项目解析，子任务跟随父任务的项目），默认策略 = 现行为（创建人全部、项目负责人全部、项目成员查看与操作、部门可见者只查看），默认即上限，规则或公司权限系统只能收窄；<code>TaskService</code> 的详情 / 事件 / 记忆 / 耗时等查看、回复 / 继续 / 立即运行 / 接续、停止 / 删除等操作、人工任务处理以及任务列表 / 筛选 / 状态卡片改走同一判定，有关系但被拒绝返回 403、没有关系仍是「不存在」；<code>canView</code>（记忆来源可见性等）同步按该判定。<b>第六轮已完成</b>：资源类型 <code>skill</code>（技能与工作类型同表，一并覆盖；动作 view / manage；关系 owner / admin / member 由 skill 的归属解析：个人 skill 只有本人，公司级 skill 全员可读、管理员可管；资源 id <code>company</code> 代表公司级这一层，新建或移入公司级按层判定），默认策略 = 现行为（个人 skill 仅所有者、公司级 skill 成员可读、管理员可管），默认即上限，规则或公司权限系统只能收窄；<code>SkillService</code> 的可见 / 可改 / 新建公司级 skill（<code>target</code>）/ 挂到 Agent / 运行时对 Agent 与任务下发 skill 都改走 <code>PermissionService</code>，有关系但被拒绝返回 403、没有关系仍是「不存在」；工作类型（<code>WorkTypeService</code>）的列表、查找、保存均经 <code>SkillService</code>，随之受控。<b>第七轮已完成</b>：资源类型 <code>knowledge_base</code>（动作 view / manage；资源 = 知识库 id，<code>company</code> 代表公司级层即新建知识库），默认策略 = 现行为（成员都可查看 / 搜索 / 授权，管理员 / 所有者可管理），默认即上限，规则或公司权限系统只能收窄；<code>KnowledgeBaseService</code> 的可用列表 / 个人授权列表 / 授权与撤销 / 选择 Agent 与项目的知识库范围按查看权限过滤或拒绝，新建 / 修改 / 删除 / 测试连接按管理权限判定；<code>KnowledgeSearchService</code>（含 <code>knowledge_search</code> 工具）按搜索人的查看权限过滤知识库，被拒绝的按「不存在」处理。后续：把现有资源类型逐个注册进 <code>ResourceTypeRegistry</code>，服务层检查改为调 <code>PermissionService</code>，默认策略复现 5.5 的行为、用现有用例和新增用例锁住：先公司管理员 / 公司设置 / 用户与组织 / 模型 Key 与连接器，再项目、Agent、文件 / 记忆、任务、技能 / 工作类型、知识库；<code>SecurityConfig</code> 保留登录认证与粗粒度管理员路径拦截作防御纵深。迁完后任何一家公司切外部 PDP，这些资源也自动按公司权限体系判定。</td></tr>
+<tr><td><b>后续</b></td><td><b>已完成（修订 4）</b>：「外部为主 + 本地 deny 补充」混合模式（<code>local_deny</code>：外部 PDP 允许后仍可被本地禁止规则拒绝，内置允许规则永不生效）；带条件的规则（ABAC：<code>permission_rule.condition_json</code>，按请求上下文 / 资源属性匹配，值为数组时任一命中即可）；政策包导入导出（<code>/admin/permission/policy/export|import</code>，合并导入、相同跳过、校验失败整包不写入）；外部 PDP 批量判定（<code>requests[]</code> / <code>decisions[]</code>，PDP 不支持时回退单条）；OPA / OpenFGA / Cedar 配置预设（<code>preset</code>：OPA <code>input/result</code>、OpenFGA <code>/check</code>、Cedar <code>is_authorized</code>）；SCIM 2.0 / LDAP 目录组同步（<code>permission_group_source</code> 表、定时任务与「系统设置 → 权限 → 目录同步」页，来源 <code>scim:&lt;id&gt;</code> / <code>ldap:&lt;id&gt;</code>，每次同步以目录为准）；部门可见范围作为 Relations 接入（项目关系里的 department，文件与任务经项目继承）。<b>未做</b>：参数级 / 数据级策略（或交给外部 PDP / 身份透传，依赖公司 MCP 工具）；每公司多 PDP 路由（由公司 PDP 自己做或平台按资源路由，仍待定）。</td></tr>
+</tbody>
+</table></div>
+
+<h2>十二、默认值与待讨论</h2>
+<div class="scroll"><table>
+<thead><tr><th>问题</th><th>先定的默认值</th></tr></thead>
+<tbody>
+<tr><td>默认权限来源</td><td><code>BUILTIN</code>；每家公司可改；单公司部署同样走这套。</td></tr>
+<tr><td>外部 PDP 失败 / 超时</td><td>拒绝（fail-closed）；超时 2 秒；连续失败熔断并告警；管理页显示状态。</td></tr>
+<tr><td>外部结果缓存</td><td>只缓存 allow，TTL = min(响应 ttl, 30s)；拒绝不缓存；配置变更清缓存。</td></tr>
+<tr><td>PDP 地址与认证</td><td>HTTPS；支持 API Key / Bearer / OAuth2 客户端凭据；允许内网 / 明文需要显式打开并记审计；密钥加密存。</td></tr>
+<tr><td>外部模式下的本地规则</td><td>默认不参与判定（页面只读）；勾选「混合模式」后仅本地禁止规则生效（外部 PDP 允许 + 本地 deny → 拒绝），本地允许规则永不生效。</td></tr>
+<tr><td>判定入口</td><td>平台唯一入口 <code>PermissionService.check</code>：所有业务模块（现有资源 + 公司 MCP 工具）都走它；列表过滤只是体验，不缓存为安全边界。</td></tr>
+<tr><td>现有权限并入</td><td>只有一套判定，不并存两套结果；现有检查分阶段改为调用 PermissionService，默认策略 = 现行为（5.5 权限矩阵），测试锁住语义；新功能直接走模块。</td></tr>
+<tr><td>Subject 身份源</td><td>平台 <code>user.id</code>；外部标识（手机号 / 邮箱 / 工号 / SSO 外部身份）按公司配置发外部 PDP，全部来自服务端用户数据，不接受请求参数。</td></tr>
+<tr><td>登录方式与权限</td><td>不影响：同一 user.id 同一套权限；强制 SSO、MFA、会话设备只在认证层。</td></tr>
+<tr><td>SSO 属性同步</td><td>自有 OIDC 的 groups / roles 声明登录即同步（第一版），按来源覆盖；SCIM / LDAP 后续。</td></tr>
+<tr><td>身份事件清缓存</td><td>停用 / 离职 / 角色 / 部门 / 手机号 / 邮箱 / SSO 绑定变化 / 配置变更 → 同步清内置与外部 allow 缓存，不等 TTL。</td></tr>
+<tr><td>待讨论</td><td>① 属性对接第一版做到什么程度（只复用组织同步的部门，还是同时做 OIDC groups 解析）；② 同一家公司是否允许按资源 / 系统配置不同的外部 PDP（建议先一个公司级 PDP，由公司侧路由）；③ 外部 PDP 的批量协议是否现在定义（建议协议预留 <code>requests[]</code>，实现可后置）；④ 是否把「权限来源配置」放在系统设置还是公司 MCP 内部（当前建议系统设置，公司 MCP 的权限页联动显示）。</td></tr>
+</tbody>
+</table></div>
+
+<h2>十三、与登录、SSO、手机号的联动</h2>
+<p>Subject 必须来自登录后的真实身份，并随身份变化实时收敛。登录体系（账号密码、手机验证码、企微 / 飞书 / 钉钉 SSO、自有 OIDC、MFA、会话、个人令牌）回答「你是谁」；权限模块只在它之上回答「你能做什么」。两者通过<b>平台用户 id + 身份属性</b>联动，登录方式不同不改变权限。</p>
+
+<h3>13.1 一个平台用户 = 一个 Subject</h3>
+<ul>
+<li>所有登录方式（账号密码、手机验证码、企业微信 / 飞书 / 钉钉 SSO、自有 OIDC、邀请激活）最终都落到同一个平台 <code>user.id</code>；<code>user_identity</code> 记的各渠道外部身份（企微 userid、飞书 open_id、钉钉 userid、OIDC sub）都指向它。权限判定的主体永远是 <code>user.id</code>，不按登录方式分叉：手机号登录和 SSO 登录是同一个人、同一套权限。</li>
+<li>对话 / 任务 / SuperAgent 运行通过 <code>McpGrants</code> 等带发起人 <code>user.id</code>；个人令牌 <code>api_token</code> 解析为签发它的用户；后台运行没有登录会话，Subject 仍是发起人。</li>
+<li>登录失败、未绑定 SSO、被停用、强制 SSO 拒绝等发生在认证层，不产生 Subject；权限模块只接收认证通过后的身份。</li>
+</ul>
+
+<h3>13.2 外部标识映射（给外部 PDP / 属性同步）</h3>
+<p>公司的权限系统可能按人事系统里的手机号、邮箱、工号或 SSO sub 认人。管理员在「系统设置 → 权限 → 主体映射」按公司勾选发送哪些标识：</p>
+<div class="scroll"><table>
+<thead><tr><th>标识</th><th>来源</th><th>默认</th></tr></thead>
+<tbody>
+<tr><td>平台用户 id</td><td><code>user.id</code></td><td>总是发送</td></tr>
+<tr><td>手机号</td><td>用户资料（与手机验证码登录、组织同步匹配同一字段；已验证）</td><td>可选</td></tr>
+<tr><td>邮箱</td><td>用户资料 / 组织同步 / SSO 声明</td><td>有则发送</td></tr>
+<tr><td>工号 / 外部人员 id</td><td>组织同步的 <code>Person.externalId</code></td><td>可选</td></tr>
+<tr><td>SSO 外部身份</td><td><code>user_identity</code>：企微 userid / 飞书 open_id / 钉钉 userid / OIDC sub，按 provider 分别发送</td><td>可选</td></tr>
+<tr><td>用户名</td><td>公司内唯一</td><td>可选</td></tr>
+</tbody>
+</table></div>
+<p>这些字段全部从服务端用户数据读取，不接受模型参数或请求头伪造（数据最小化：默认只发 user id + 有则发邮箱，手机号 / 工号 / SSO 外部身份按需勾选）。同一员工换一种登录方式，发出去的标识集合不变。</p>
+
+<h3>13.3 SSO / 目录声明成为主体属性（属性对接）</h3>
+<ul>
+<li>自有 OIDC 登录返回的 <code>groups</code> / <code>roles</code> 声明、飞书 / 钉钉 / 企微组织同步带来的部门与外部组，都是公司权限体系的数据，同步成 Subject 的属性：<code>roles</code>、<code>departments</code>、<code>groups</code>。</li>
+<li>OIDC 声明在登录校验通过（换码、会话建立、MFA 通过）后写入，按来源覆盖该来源的组成员；SCIM / LDAP 定时同步放后续。不同来源合并；同步失败保留上次数据并在管理页提示。</li>
+<li>管理员在「属性对接」里配「外部组 / 角色名 → 平台组 / 角色」映射，可限制只采信某些来源；外部组名来自 IdP 校验过的令牌 / 同步数据，不来自用户输入。</li>
+<li>外部 PDP 模式下，这些属性同样放进判定请求的 <code>subject</code>（<code>roles</code> / <code>departments</code> / <code>groups</code> / <code>externalIds</code>）；公司 PDP 可用自己的数据，也可直接使用这些属性。</li>
+</ul>
+
+<h3>13.4 身份变化 → 权限立即收敛</h3>
+<p>以下事件发生时，立刻递增本公司权限版本、清空内置规则缓存与外部 PDP 的 allow 缓存、刷新 SSO 属性来源，不等 TTL：</p>
+<div class="scroll"><table>
+<thead><tr><th>事件</th><th>例子</th></tr></thead>
+<tbody>
+<tr><td>账号状态</td><td>停用、启用、离职（<code>EmployeeLeft</code>）、删除</td></tr>
+<tr><td>公司角色</td><td>授予 / 撤销 ADMIN、所有权转让</td></tr>
+<tr><td>组织</td><td>部门变更、上级变更、组织同步完成</td></tr>
+<tr><td>联系方式</td><td>手机号 / 邮箱 / 用户名修改（手机号全局唯一；改号后旧号不再作为标识）</td></tr>
+<tr><td>SSO 绑定</td><td><code>user_identity</code> 新增 / 解绑 / 换绑；OIDC groups / roles 声明变化</td></tr>
+<tr><td>配置</td><td>权限来源配置、规则、属性映射、主体映射变更</td></tr>
+</tbody>
+</table></div>
+<p>会话吊销（改密、启动下线、离职）后，已有会话的请求被 <code>SecurityConfig</code> 401 挡住，绑定该会话的运行 grant 也随之失效；权限模块判定前仍校验运行 grant 有效（硬规则）。allow 缓存 TTL 很短（最多 30 秒），即使遗漏事件也会在 TTL 内收敛；安全敏感事件同步清理。</p>
+
+<h3>13.5 边界：登录 / 认证与权限不互相替代</h3>
+<div class="scroll"><table>
+<thead><tr><th>问题</th><th>谁负责</th></tr></thead>
+<tbody>
+<tr><td>能不能登录、用哪种方式登录（密码 / 手机验证码 / SSO / 强制 SSO / MFA / 会话设备 / 个人令牌）</td><td><a href="superagent-tenancy.html">多租户与权限</a>（认证层）</td></tr>
+<tr><td>登录成功后能不能调某个工具、看某个项目 / 文件</td><td>本模块</td></tr>
+<tr><td>管理员用哪种方式登录是否影响权限</td><td>不影响：同一个 <code>user.id</code>，同一套权限</td></tr>
+<tr><td>未登录 / 未绑定 SSO / 被停用 / 强制 SSO 拒绝</td><td>认证层直接拒绝，不进入权限判定</td></tr>
+<tr><td>SSO 单点登出</td><td>不在范围；本地会话吊销即可</td></tr>
+</tbody>
+</table></div>
+
+<h3>13.6 管理页联动</h3>
+<ul>
+<li>「系统设置 → 权限 → 主体映射」：勾选对外发送的标识；显示用户资料 / 组织同步 / OIDC 声明各来源的最近同步时间与状态。</li>
+<li>试算：选一个员工，显示将发给外部 PDP 的 subject 字段（user id、外部标识、角色、部门、组），方便核对映射；不显示其他公司数据。</li>
+<li>「多租户与权限」的用户页保留角色 / 部门 / 外部身份的管理（那是事实）；用户被停用 / 离职 / 角色变更时，权限页的判定随之变化。</li>
+</ul>
+
+</div><script src="nav.js"></script>
+</body></html>

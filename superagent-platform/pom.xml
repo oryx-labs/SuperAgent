@@ -25,6 +25,10 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-runtime</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-permission</artifactId>
+    </dependency>
     <!-- BCrypt for user passwords (just the crypto jar, not the web security stack). -->
     <dependency>
       <groupId>org.springframework.security</groupId>

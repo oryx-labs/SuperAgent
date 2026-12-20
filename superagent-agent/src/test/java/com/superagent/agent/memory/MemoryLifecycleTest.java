@@ -109,6 +109,7 @@ class MemoryLifecycleTest {
                 null, 0));
         var company = mock(com.superagent.platform.memory.CompanyMemoryService.class);
         when(company.summary()).thenReturn("# 公司记忆\n\n## 工作约定\n- 金额保留两位");
+        when(company.canRead("alice")).thenReturn(true);
         ChatStore chats = mock(ChatStore.class);
         when(chats.listSessionsByAgent("a1")).thenReturn(List.of());
         var service = new AgentMemoryService(null, chats, null, store, store, store, null, null, List.of(), 10, 2, 30, 3,

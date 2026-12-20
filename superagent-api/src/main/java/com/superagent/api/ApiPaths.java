@@ -182,6 +182,9 @@ public final class ApiPaths {
     /** The company's audit trail: admins see all of it, a member only their own sign-ins. */
     public static final String AUDIT = V1 + "/audit";
 
+    /** The company's permission source, built-in rules and the decision simulator (admins). */
+    public static final String ADMIN_PERMISSION = V1 + "/admin/permission";
+
     /** Admin employee handover: preview and execute ownership transfer. */
     public static final String HANDOVER = V1 + "/admin/handover";
 

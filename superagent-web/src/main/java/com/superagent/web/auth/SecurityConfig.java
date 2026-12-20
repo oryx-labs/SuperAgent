@@ -80,6 +80,8 @@ public class SecurityConfig {
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.cluster.ClusterNodeService> clusterNodes,
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.core.cluster.ClusterLeaseStore> clusterLeases,
                                     com.superagent.platform.tenant.CompanyService companies,
+                                    org.springframework.beans.factory.ObjectProvider<com.superagent.permission.PermissionService> permissions,
+                                    org.springframework.beans.factory.ObjectProvider<com.superagent.permission.SubjectResolver> subjects,
                                     @org.springframework.beans.factory.annotation.Value("${superagent.cluster.secret:}") String clusterSecret,
                                     @org.springframework.beans.factory.annotation.Value("${superagent.cluster.allow-plain:false}") boolean clusterPlain)
             throws Exception {
@@ -90,9 +92,12 @@ public class SecurityConfig {
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
                 .addFilterAfter(new PasswordChangeFilter(account), TenantFilter.class)
                 .addFilterAfter(new GuestAccessFilter(), PasswordChangeFilter.class)
+                // Admin areas also answer to the company's permissions (rules can narrow what an admin may do).
+                .addFilterAfter(new AdminAreaFilter(permissions.getIfAvailable(), subjects.getIfAvailable()),
+                        GuestAccessFilter.class)
                 // Task requests go to the router that runs tasks (the task scheduler lease's holder).
                 .addFilterAfter(new ClusterTaskForwardFilter(clusterSecret, clusterPlain, clusterNodes.getIfAvailable(),
-                        clusterLeases.getIfAvailable()), GuestAccessFilter.class)
+                        clusterLeases.getIfAvailable()), AdminAreaFilter.class)
                 .csrf(csrf -> csrf.disable())
                 // The Files drawer shows a PDF in a frame of this same site; other sites still can't frame any page.
                 .headers(h -> h.frameOptions(f -> f.sameOrigin()))

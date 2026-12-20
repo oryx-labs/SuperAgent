@@ -62,6 +62,23 @@ public class KnowledgeBaseService {
         this.credentials = credentials;
         this.cipher = cipher;
         this.adapters = adapters;
+        this.access = new KnowledgeBasePermissions();
+    }
+
+    // Who may view and manage which knowledge base: the company's permissions, on top of the role checks.
+    private KnowledgeBasePermissions access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(KnowledgeBasePermissions access) {
+        this.access = access;
+    }
+
+    private void requirePermitted(String user, String baseId, String action) {
+        if (!access.permits(user, baseId, action)) {
+            throw new com.superagent.core.error.ForbiddenException(
+                    KnowledgeBasePermissions.MANAGE.equals(action)
+                            ? "公司的权限设置不允许你管理这个知识库" : "公司的权限设置不允许你使用这个知识库");
+        }
     }
 
     /** The code adapters installed, for the "add knowledge base" form. */
@@ -75,10 +92,11 @@ public class KnowledgeBaseService {
         return store.list().stream().map(KnowledgeBaseService::dto).toList();
     }
 
-    /** What a non-admin may see: names to filter by, not endpoints or upstream errors. */
-    public List<com.superagent.api.knowledge.KnowledgeBaseSummaryDto> available() {
+    /** What a non-admin may see: names to filter by, not endpoints or upstream errors — as far as permissions allow. */
+    public List<com.superagent.api.knowledge.KnowledgeBaseSummaryDto> available(String user) {
         ensureBuiltin();
         return store.list().stream()
+                .filter(b -> access.permits(user, b.id(), KnowledgeBasePermissions.VIEW))
                 .map(b -> new com.superagent.api.knowledge.KnowledgeBaseSummaryDto(b.id(), b.name(),
                         b.kind().name().toLowerCase(Locale.ROOT), b.enabled(),
                         b.authMode().name().toLowerCase(Locale.ROOT), b.kind() == KnowledgeBaseKind.BUILTIN))
@@ -92,6 +110,7 @@ public class KnowledgeBaseService {
                 .collect(Collectors.toMap(KnowledgeBaseAuth::baseId, a -> a, (a, b) -> b));
         return store.list().stream()
                 .filter(b -> b.kind() != KnowledgeBaseKind.BUILTIN && b.authMode() != KnowledgeAuthMode.NONE)
+                .filter(b -> access.permits(owner, b.id(), KnowledgeBasePermissions.VIEW))
                 .map(b -> {
                     KnowledgeBaseAuth auth = stored.get(b.id());
                     return new KnowledgeAuthDto(b.id(), credentials.status(b, owner),
@@ -107,12 +126,15 @@ public class KnowledgeBaseService {
 
     /** Tests the connection (MCP) as this person and stores the health; the built-in one is always healthy. */
     public KnowledgeBaseDto test(String id, String owner) {
-        return dto(tester.test(require(id), owner));
+        KnowledgeBase base = require(id);
+        requirePermitted(owner, base.id(), KnowledgeBasePermissions.VIEW);
+        return dto(tester.test(base, owner));
     }
 
     /** Stores this person's own key for a base that asks for authorisation; the key is never returned. */
     public KnowledgeAuthDto authorize(String id, String owner, AuthorizeKnowledgeBaseRequest request) {
         KnowledgeBase base = require(id);
+        requirePermitted(owner, base.id(), KnowledgeBasePermissions.VIEW);
         if (base.kind() == KnowledgeBaseKind.BUILTIN) {
             throw new ConflictException("内置知识库不需要授权");
         }
@@ -135,6 +157,7 @@ public class KnowledgeBaseService {
     /** Takes this person's authorisation away; searches report the base as needing authorisation again. */
     public void revoke(String id, String owner) {
         KnowledgeBase base = require(id);
+        requirePermitted(owner, base.id(), KnowledgeBasePermissions.VIEW);
         if (base.kind() == KnowledgeBaseKind.BUILTIN || base.authMode() == KnowledgeAuthMode.NONE) {
             throw new ConflictException("这个知识库不需要授权");
         }
@@ -145,6 +168,11 @@ public class KnowledgeBaseService {
     }
 
     public KnowledgeBaseDto create(CreateKnowledgeBaseRequest request) {
+        return create(request, null);
+    }
+
+    public KnowledgeBaseDto create(CreateKnowledgeBaseRequest request, String user) {
+        requirePermitted(user, KnowledgeBasePermissions.LAYER, KnowledgeBasePermissions.MANAGE);
         KnowledgeBaseKind kind = kind(request.kind());
         if (kind == KnowledgeBaseKind.BUILTIN) {
             throw new ConflictException("内置知识库每家公司只有一个，不用新建");
@@ -164,7 +192,12 @@ public class KnowledgeBaseService {
     }
 
     public KnowledgeBaseDto update(String id, UpdateKnowledgeBaseRequest request) {
+        return update(id, request, null);
+    }
+
+    public KnowledgeBaseDto update(String id, UpdateKnowledgeBaseRequest request, String user) {
         KnowledgeBase base = require(id);
+        requirePermitted(user, base.id(), KnowledgeBasePermissions.MANAGE);
         Instant now = Instant.now();
         String adapterType = base.kind() == KnowledgeBaseKind.ADAPTER ? KnowledgeAdapters.typeOf(base.config()) : null;
         KnowledgeAdapter adapter = adapterType == null ? null : adapters.find(adapterType).orElse(null);
@@ -193,8 +226,15 @@ public class KnowledgeBaseService {
     }
 
     public KnowledgeSelectionDto selection(String scopeType, String scopeId) {
+        return selection(scopeType, scopeId, null);
+    }
+
+    /** The bases the scope is narrowed to, as far as {@code user} may view them. */
+    public KnowledgeSelectionDto selection(String scopeType, String scopeId, String user) {
         String scope = KnowledgeSelection.scope(scopeType);
-        return new KnowledgeSelectionDto(scope, scopeId, store.selection(scope, scopeId));
+        List<String> ids = store.selection(scope, scopeId).stream()
+                .filter(id -> access.permits(user, id, KnowledgeBasePermissions.VIEW)).toList();
+        return new KnowledgeSelectionDto(scope, scopeId, ids);
     }
 
     /**
@@ -202,6 +242,10 @@ public class KnowledgeBaseService {
      * already have checked that the person owns the Agent / project.
      */
     public KnowledgeSelectionDto select(String scopeType, String scopeId, List<String> baseIds) {
+        return select(scopeType, scopeId, baseIds, null);
+    }
+
+    public KnowledgeSelectionDto select(String scopeType, String scopeId, List<String> baseIds, String user) {
         String scope = KnowledgeSelection.scope(scopeType);
         if (scopeId == null || scopeId.isBlank()) {
             throw new IllegalArgumentException("需要指定 Agent 或项目");
@@ -210,12 +254,20 @@ public class KnowledgeBaseService {
                 : baseIds.stream().filter(s -> s != null && !s.isBlank()).map(String::strip).distinct().toList();
         for (String id : ids) {
             require(id);
+            if (!access.permits(user, id, KnowledgeBasePermissions.VIEW)) {
+                throw new com.superagent.core.error.ForbiddenException("公司的权限设置不允许你使用这个知识库：" + id);
+            }
         }
         store.saveSelection(scope, scopeId, ids);
         return new KnowledgeSelectionDto(scope, scopeId, ids);
     }
 
     public void delete(String id) {
+        delete(id, null);
+    }
+
+    public void delete(String id, String user) {
+        requirePermitted(user, id, KnowledgeBasePermissions.MANAGE);
         if (KnowledgeBase.BUILTIN_ID.equals(id)) {
             throw new ConflictException("内置知识库不能删除");
         }

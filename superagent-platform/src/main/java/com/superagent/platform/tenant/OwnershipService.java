@@ -34,6 +34,21 @@ public class OwnershipService {
         this.audit = audit;
     }
 
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
+    /** What permission decisions know about someone changed ({@code userId} null: many people). */
+    private void subjectChanged(String userId, String what) {
+        if (events != null) {
+            events.publishEvent(new com.superagent.core.permission.SubjectChanged(
+                    com.superagent.core.tenant.TenantContext.require(), userId, what));
+        }
+    }
+
     /** Who owns the company, and whether {@code actor} is that person (only they see the transfer controls). */
     public com.superagent.api.org.OrgOwnerDto current(String actor) {
         Company company = companies.find(TenantContext.require())
@@ -67,6 +82,7 @@ public class OwnershipService {
         users.save(withAdmin(target));
         users.save(withAdmin(previous));
         companies.save(company.withOwner(target.id()));
+        subjectChanged(null, "owner");
         if (audit != null) {
             audit.record(actor, "owner.transfer", "user", target.id(), label(target), "from " + actor);
         }

@@ -13,6 +13,7 @@ import com.superagent.core.memory.MemorySummary;
 import com.superagent.core.memory.MemorySummaryStore;
 import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectStore;
+import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.tenant.TenantContext;
 import org.springframework.stereotype.Service;
 
@@ -48,14 +49,33 @@ public class CompanyMemoryService {
     private final MemoryEventStore events;
     private final AgentStore agents;
     private final ProjectStore projects;
+    private final CompanyMemoryPermissions access;
 
     public CompanyMemoryService(MemoryFactStore facts, MemorySummaryStore summaries, MemoryEventStore events,
                                 AgentStore agents, ProjectStore projects) {
+        this(facts, summaries, events, agents, projects, new CompanyMemoryPermissions());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CompanyMemoryService(MemoryFactStore facts, MemorySummaryStore summaries, MemoryEventStore events,
+                                AgentStore agents, ProjectStore projects, CompanyMemoryPermissions access) {
         this.facts = facts;
         this.summaries = summaries;
         this.events = events;
         this.agents = agents;
         this.projects = projects;
+        this.access = access;
+    }
+
+    /** Whether {@code user} may read the company's memory (its summary and facts). */
+    public boolean canRead(String user) {
+        return access.permits(user, CompanyMemoryPermissions.READ);
+    }
+
+    private void requireWrite(String user) {
+        if (!access.permits(user, CompanyMemoryPermissions.WRITE)) {
+            throw new ForbiddenException("公司的权限设置不允许你修改公司记忆");
+        }
     }
 
     private static String company() {
@@ -78,6 +98,7 @@ public class CompanyMemoryService {
 
     /** An administrator adds a fact; the summary follows immediately. */
     public MemoryFact add(String by, String category, String text) {
+        requireWrite(by);
         String cat = category(category);
         String body = text(text);
         synchronized (this) {
@@ -94,6 +115,7 @@ public class CompanyMemoryService {
     }
 
     public MemoryFact update(String by, String id, String category, String text) {
+        requireWrite(by);
         MemoryFact now = fact(id);
         Instant at = Instant.now();
         MemoryFact next = now.withText(category(category), text(text), by, at).withPinned(true, by, at);
@@ -105,6 +127,7 @@ public class CompanyMemoryService {
     }
 
     public void delete(String by, String id) {
+        requireWrite(by);
         MemoryFact now = fact(id);
         synchronized (this) {
             save(now.withStatus(MemoryFact.Status.DELETED, by, Instant.now()), MemoryEvent.Action.DELETE,

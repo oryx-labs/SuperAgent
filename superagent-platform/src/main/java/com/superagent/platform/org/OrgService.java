@@ -69,6 +69,21 @@ public class OrgService implements OrgDirectory {
         this.companies = companies;
     }
 
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
+    /** What permission decisions know about someone changed ({@code userId} null: many people). */
+    private void subjectChanged(String userId, String what) {
+        if (events != null) {
+            events.publishEvent(new com.superagent.core.permission.SubjectChanged(
+                    com.superagent.core.tenant.TenantContext.require(), userId, what));
+        }
+    }
+
     // ---- reading ----
 
     public OrgOverviewDto overview() {
@@ -280,6 +295,7 @@ public class OrgService implements OrgDirectory {
         }
         users.save(updated);
         store.setMemberships(userId, rows);
+        subjectChanged(userId, "org");
         return member(userId);
     }
 
@@ -294,6 +310,7 @@ public class OrgService implements OrgDirectory {
             String title = rows.stream().map(DepartmentMember::title).filter(Objects::nonNull).findFirst().orElse(null);
             rows.add(new DepartmentMember(userId, departmentId, !hasPrimary, title));
             store.setMemberships(userId, rows);
+            subjectChanged(userId, "org");
         }
         return member(userId);
     }

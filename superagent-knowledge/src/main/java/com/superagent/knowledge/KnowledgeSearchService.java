@@ -67,6 +67,14 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         this.projects = projects;
     }
 
+    // Who may use which knowledge base: the company's permissions, on top of the base's own rules.
+    private KnowledgeBasePermissions access = new KnowledgeBasePermissions();
+
+    @Autowired(required = false)
+    void setAccess(KnowledgeBasePermissions access) {
+        this.access = access;
+    }
+
     @Override
     public KnowledgeSearchResult search(KnowledgeSearchQuery query) {
         KnowledgeSearchSettings.Settings limits = settings == null ? KnowledgeSearchSettings.DEFAULTS : settings.current();
@@ -95,7 +103,7 @@ public class KnowledgeSearchService implements KnowledgeSearch {
             if (!narrowed.isEmpty() && !narrowed.contains(id)) {
                 // The owner narrowed this Agent / project; a run cannot widen it by naming another base.
                 unavailable.add(new KnowledgeSearchResult.Unavailable(id, "not_selected"));
-            } else if (base == null) {
+            } else if (base == null || !access.permits(query.owner(), base.id(), KnowledgeBasePermissions.VIEW)) {
                 unavailable.add(new KnowledgeSearchResult.Unavailable(id, "not_found"));
             } else if (!base.enabled()) {
                 unavailable.add(new KnowledgeSearchResult.Unavailable(id, "disabled"));

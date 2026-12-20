@@ -51,6 +51,10 @@ class AgentSidebarOrderTest {
         put("a2", AgentKind.STANDARD, "alice", 2);
         put("b1", AgentKind.STANDARD, "bob", 3);
         when(members.agentsOf("bob")).thenReturn(List.of("a1", "a2"));
+        for (String id : List.of("a1", "a2")) {
+            when(members.members(id)).thenReturn(List.of(new com.superagent.core.agent.AgentMember(id, "bob", "alice",
+                    true, Instant.now(), Instant.now())));
+        }
         put("sb", AgentKind.SUPER, "bob", 0);
 
         agents.reorder("alice", List.of("a1", "a2"));

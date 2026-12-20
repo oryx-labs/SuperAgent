@@ -81,6 +81,15 @@ public class SkillService {
         this.settings = settings;
         this.users = users;
         this.root = Path.of(dir).toAbsolutePath().normalize();
+        this.access = new SkillPermissions(store, users);
+    }
+
+    // Who may see and manage which skill: the skill's own facts (personal / company), then the company's permissions.
+    private SkillPermissions access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(SkillPermissions access) {
+        this.access = access;
     }
 
     // --- CRUD ---
@@ -327,11 +336,14 @@ public class SkillService {
         return store.find(id).filter(s -> !s.deleted()).orElseThrow(() -> new SkillNotFoundException(id));
     }
 
-    /** A skill the user can't see reads as not found. */
+    /** A skill the user can't see reads as not found; one they may see but the company's permissions deny is forbidden. */
     private Skill readable(String id, String user) {
         Skill s = require(id);
-        if (!visibleTo(user).test(s)) {
+        if (access.relation(user, s) == null) {
             throw new SkillNotFoundException(id);
+        }
+        if (!access.permits(user, s, SkillPermissions.VIEW)) {
+            throw new SkillForbiddenException("公司的权限设置不允许你查看这个 skill");
         }
         return s;
     }
@@ -340,9 +352,9 @@ public class SkillService {
         return readableBy(user);
     }
 
-    /** Personal skills: only their owner; company skills: everyone. */
-    private static Predicate<Skill> readableBy(String user) {
-        return s -> ownerOf(s) == null || ownerOf(s).equals(user);
+    /** Personal skills: their owner; company skills: everyone — as far as the company's permissions allow. */
+    private Predicate<Skill> readableBy(String user) {
+        return s -> access.permits(user, s, SkillPermissions.VIEW);
     }
 
     private Skill writable(String id, String user) {
@@ -353,10 +365,9 @@ public class SkillService {
         return s;
     }
 
-    /** Personal skills: their owner; company skills: administrators. */
+    /** Personal skills: their owner; company skills: administrators — as far as the company's permissions allow. */
     private Predicate<Skill> editableBy(String user) {
-        boolean admin = isAdmin(user);
-        return s -> ownerOf(s) == null ? admin : ownerOf(s).equals(user);
+        return s -> access.permits(user, s, SkillPermissions.MANAGE);
     }
 
     /** An administrator of the company: a user with that role. */
@@ -372,7 +383,7 @@ public class SkillService {
         if (!COMPANY.equals(spaceId)) {
             throw new IllegalArgumentException("Skills are personal or company-wide");
         }
-        if (!isAdmin(user)) {
+        if (!access.permitsLayer(user, SkillPermissions.MANAGE)) {
             throw new SkillForbiddenException("Only administrators can add company skills");
         }
         return COMPANY;

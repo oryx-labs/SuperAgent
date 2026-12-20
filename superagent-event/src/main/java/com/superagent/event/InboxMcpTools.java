@@ -167,7 +167,7 @@ public class InboxMcpTools implements McpToolProvider {
         if (agents != null) {
             try {
                 agents.require(grant.agentId(), owner);
-            } catch (com.superagent.core.error.NotFoundException e) {
+            } catch (com.superagent.core.error.NotFoundException | com.superagent.core.error.ForbiddenException e) {
                 return;
             }
         }

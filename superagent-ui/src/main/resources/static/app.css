@@ -4974,3 +4974,14 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 /* A Worker's CLIs dialog: wide enough for a CLI's model list. */
 .wk-cli-modal { width: min(720px, calc(100vw - 32px)); }
 .wk-cli-modal .ctable td { vertical-align: top; }
+
+/* System Settings → Permissions */
+.perm-rule-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.perm-rule-bar .field { min-width: 220px; }
+.perm-result { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--control-radius); padding: 12px; }
+.perm-result__head { font-weight: 600; margin-bottom: 8px; }
+.perm-result__head.is-allow { color: #047857; }
+.perm-result__head.is-deny { color: #b91c1c; }
+.perm-result__facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 12.5px; }
+.perm-result__facts dt { color: var(--muted); }
+.perm-result__facts dd { margin: 0; }

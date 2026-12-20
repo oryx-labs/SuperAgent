@@ -24,7 +24,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>公司内置 MCP（Company Built-in MCP Server）技术方案</h1>
-<blockquote>版本：2026-12-19 · 修订 3 · 状态：方案讨论稿（第一版技术方案，按讨论更新）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
+<blockquote>版本：2026-12-19 · 修订 6 · 状态：方案讨论稿（第一版技术方案，按讨论更新）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
 
 <p>公司内置 MCP 是 OryxWork 内置的一个 MCP Server：管理员通过配置把公司内部系统（第一版 HTTP JSON，后续 gRPC、数据库）的接口定义成操作，平台把这些操作以标准 MCP 工具的形式交给 Agent 调用。它是给<b>没有现成 MCP</b> 的公司的方案；公司已有 MCP 的，继续按「连接器」配置外部 MCP 即可，两者并存。</p>
 <p>它不是一个代理多条 MCP 流量的网关（区别于内部模型网关）：它自己就是 MCP Server，底下接的是公司自己的系统。名字用「公司内置 MCP」，和「SuperAgent 自带 MCP」正好是一对：一个是平台自己的工具，一个是公司自己的系统工具。</p>
@@ -57,7 +57,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>页面 / 使用者</th><th>能做什么</th><th>看不到什么</th></tr></thead>
 <tbody>
-<tr><td>管理员（系统设置 → 公司内置 MCP，独立一块）</td><td>新增、编辑、停用系统；导入或定义操作；配置凭据、风险级别、权限规则；查看调用记录</td><td>—</td></tr>
+<tr><td>管理员（运维 → 公司 MCP，与系统设置平级的独立菜单）</td><td>新增、编辑、停用系统；导入或用 AI 生成操作；配置凭据、风险级别、权限规则；试调用与调试；查看调用记录</td><td>—</td></tr>
 <tr><td>员工（Resources → Connectors）</td><td>只看系统行和连接状态；需要个人授权的系统点「连接 / 重新连接 / 断开连接」</td><td>地址、接口定义、参数、凭据、权限规则</td></tr>
 </tbody>
 </table></div>
@@ -82,7 +82,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>步骤</th><th>做什么</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td>1. 添加系统</td><td>名称、说明、分类、base URL、认证方式（无 / 公司 token / 个人 token / 员工 OAuth / 身份透传 …），点「测试连接」</td><td>认证方式沿用连接器已有的语义；凭据加密存，任何接口不回显原文</td></tr>
+<tr><td>1. 添加系统</td><td>在「公司 MCP → 系统」点「添加系统」：名称、说明、分类、base URL、认证方式（无 / 公司 token / 个人 token / 员工 OAuth / 身份透传 …），点「测试连接」；下一步可直接用 AI 解析接口文档生成操作</td><td>认证方式沿用连接器已有的语义；凭据加密存，任何接口不回显原文；AI 流程见第十五节</td></tr>
 <tr><td>2. 添加操作</td><td>三条入口，按省事程度从高到低：<br>① <b>OpenAPI 导入（主推荐）</b>：填 OpenAPI 地址或粘贴 JSON / YAML → 列出所有接口 → 勾选要暴露的 → 自动生成工具名、说明、参数 schema，并按 HTTP 方法给风险级别默认值（GET → 只读，POST / PUT / PATCH → 写，DELETE → 高危）<br>② <b>从 curl 示例创建</b>（没有 OpenAPI 时）：粘贴一条 curl → 解析 method、路径、query / header / body 示例 → 生成参数 schema，可改<br>③ <b>手动表单</b>（兜底）：方法、路径、参数逐个填</td><td>另外支持 YAML / JSON 配置文件导入导出，开发人员可以批量维护、进版本库</td></tr>
 <tr><td>3. 设权限</td><td>每个操作选可用范围（全员 / 角色 / 部门 / 个人 / Agent），确认风险级别</td><td>默认值：只读启用后全员可用；写 / 高危必须显式授权；高危默认停用</td></tr>
 <tr><td>4. 启用 / 发布</td><td>保存并启用，工具即可被 Agent 看到</td><td>配置变更即时生效</td></tr>
@@ -134,9 +134,9 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>模块</th><th>层</th><th>负责什么</th><th>依赖</th></tr></thead>
 <tbody>
-<tr><td><b><code>superagent-permission</code></b>（新）</td><td>L1 · 通用权限引擎</td><td>主体 / 动作 / 资源 / 上下文的规则模型；判定（allow / deny / 默认策略）；命中规则与理由（可解释）；外部策略源（PDP）接口；管理员试算「某人能不能做某事」。不绑定任何业务。</td><td>只依赖 <code>superagent-core</code>（数据模型、store 接口、租户上下文）；JDBC 实现在 <code>superagent-storage</code></td></tr>
-<tr><td><b><code>superagent-company-mcp</code></b>（新）</td><td>L3 · 接入与执行</td><td>系统 / 操作 / 工具配置；系统与凭据的绑定；操作执行器（HTTP，后续 gRPC）；拦截（参数校验、host 白名单、限流、脱敏）；作为 MCP 工具提供者（实现 <code>McpToolProvider</code>）把工具交给运行时；调用审计。</td><td><code>core</code>、<code>api</code>、<code>runtime</code>（MCP 授权）、<code>platform</code>（连接器授权 / 设置）、<code>permission</code></td></tr>
-<tr><td><code>superagent-storage</code></td><td>L1（已有）</td><td>公司内置 MCP 与权限规则相关表的 JDBC 实现与 Flyway 迁移</td><td><code>core</code></td></tr>
+<tr><td><b><code>superagent-permission</code></b>（新）</td><td>L1 · 平台统一权限引擎</td><td>主体 / 动作 / 资源 / 关系 / 上下文的判定模型；每公司权限来源（内置规则或外部 PDP）；规则、默认策略、关系事实（<code>RelationResolver</code>）、试算、审计。详见 <a href="superagent-permission.html">权限体系模块方案</a>。公司 MCP 只注册资源类型，不自己存规则。</td><td>只依赖 <code>superagent-core</code>（数据模型、store 接口、租户上下文）；JDBC 实现在 <code>superagent-storage</code></td></tr>
+<tr><td><b><code>superagent-company-mcp</code></b>（新）</td><td>L3 · 接入与执行</td><td>系统 / 操作 / 工具配置；系统与凭据的绑定；操作执行器（HTTP，后续 gRPC）；拦截（参数校验、host 白名单、限流、脱敏）；向 <code>superagent-permission</code> 注册 <code>company_mcp.tool</code> 资源类型并调 <code>PermissionService</code> 判定；作为 MCP 工具提供者（实现 <code>McpToolProvider</code>）把工具交给运行时；调用审计。</td><td><code>core</code>、<code>api</code>、<code>runtime</code>（MCP 授权）、<code>platform</code>（连接器授权 / 设置）、<code>permission</code></td></tr>
+<tr><td><code>superagent-storage</code></td><td>L1（已有）</td><td>公司内置 MCP 表的 JDBC 实现与 Flyway 迁移；权限规则 / 权限来源配置表由权限模块迁移脚本建</td><td><code>core</code></td></tr>
 <tr><td><code>superagent-web</code></td><td>L5（已有）</td><td>管理员接口（<code>/api/v1/admin/company-mcp/**</code>）；员工授权复用现有连接器接口；MCP 端点按运行 grant 提供工具、受理调用</td><td>向下全部</td></tr>
 <tr><td><code>superagent-ui</code></td><td>L5（已有）</td><td>管理员配置页（系统、操作、权限、审计）；员工连接器页复用</td><td>—</td></tr>
 </tbody>
@@ -182,7 +182,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tbody>
 <tr><td><b>L1 公司角色</b></td><td>谁能配置系统、操作、工具、凭据、权限规则</td><td>公司 OWNER / ADMIN（现有角色）</td><td>已有（复用）</td></tr>
 <tr><td><b>L2 连接授权</b></td><td>这个系统公司能不能用；这个员工有没有和系统的个人授权</td><td>连接器启用 / 必选 / 可选；<code>auth_method</code>（none、shared_token、personal_token、oauth、shared_and_personal）</td><td>已有连接器机制（复用）</td></tr>
-<tr><td><b>L3 工具权限</b></td><td>这个人 / 这个 Agent / 这个项目 / 这个部门能不能调用这个工具；读、写、高危的分级与确认</td><td>公司内置 MCP 的权限规则（走 <code>superagent-permission</code> 引擎）</td><td><b>本方案新增，核心</b></td></tr>
+<tr><td><b>L3 工具权限</b></td><td>这个人 / 这个 Agent / 这个项目 / 这个部门能不能调用这个工具；读、写、高危的分级与确认</td><td><code>superagent-permission</code> 引擎（<a href="superagent-permission.html">权限体系模块</a>）：公司可用内置规则，也可对接自己的权限体系（属性同步 / 外部 PDP）</td><td><b>本方案新增，核心</b></td></tr>
 <tr><td><b>L4 运行授权</b></td><td>这一轮运行 Agent 能看到哪些工具；花了谁的上下文和身份</td><td>每轮 <code>McpGrants</code>（发起人、上下文、工具集合）</td><td>已有（复用并扩展）</td></tr>
 <tr><td><b>L5 外部系统权限</b></td><td>后端系统自己认不认这次操作</td><td>身份透传（个人 token / OAuth / 签名的用户头）或外部策略服务</td><td>新增扩展点</td></tr>
 </tbody>
@@ -195,11 +195,12 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li><b>公司凭据</b>（shared）只在系统没有个人授权、或操作是只读时使用；后端只看到一个服务账号，所以这一层的工具权限就是唯一闸门，写 / 高危必须更严（见 5.6）。</li>
 <li><b>个人凭据</b>（OAuth / 个人 token / 透传）以发起人身份调用，后端原有的权限和操作人记录照常生效。</li>
 <li><b>后台运行</b>（后台任务、SuperAgent 自动推进）同样用任务发起人的身份；写操作能不能不做人工确认就走，由确认规则决定（见 5.10）。</li>
+<li><b>登录身份联动</b>：发起人就是平台 <code>user.id</code>，不管他用密码、手机验证码还是 SSO 登录都是同一套权限；手机号 / 邮箱 / 工号 / SSO 外部身份、SSO 声明里的组、组织部门这些主体属性由权限模块统一解析并发给外部 PDP（见 <a href="superagent-permission.html">权限体系模块</a> 第十三节）；身份变化（停用 / 离职 / 角色 / 部门 / 手机号 / SSO 绑定）后判定立即收敛。公司 MCP 只传 <code>systemId</code> / 工具 / 风险 / 运行上下文。</li>
 </ul>
 
 <h3>5.4 L1 配置权限（公司层）</h3>
 <ul>
-<li>新增 / 修改 / 停用系统、定义操作、配置公司凭据、设置权限规则：仅 ADMIN（OWNER 天然是 ADMIN）。配置入口是「系统设置 → 公司内置 MCP」下的独立页面（系统、操作、权限、调用记录），不混进集成 / 连接器页；连接器页对管理员只保留外部 MCP 的连接配置和员工授权状态。</li>
+<li>新增 / 修改 / 停用系统、定义操作、配置公司凭据、设置权限规则：仅 ADMIN（OWNER 天然是 ADMIN）。配置入口是管理员侧边栏「公司 MCP」（与模型管理、集群配置、系统设置平级的独立分组），下设「系统、工具、权限、调用记录」四个子菜单（第十四节）；不混进集成 / 连接器页，连接器页对管理员只保留外部 MCP 的连接配置和员工授权状态。</li>
 <li>员工个人凭据只能写自己的（授权 / 断开），管理员也不能代替员工填写个人令牌。</li>
 <li>公司凭据的原文任何时候不回显，接口只说“已设置”；所有配置变更记审计。</li>
 <li>后续可以支持「系统负责人」——把某个系统的配置权由管理员委托给指定人；第一版不做。</li>
@@ -216,8 +217,9 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </table></div>
 <p>超出连接器现有做法的一点：内置 MCP 的系统还可以选<b>身份透传</b>——公司凭据调用时，把发起人的身份（例如平台签名的用户 ID / 邮箱头、或换取的短期 token）一起带给后端，由后端原有的权限系统判断。这比在平台里重做一遍公司的权限要现实（很多内部系统没有 OAuth，但都认自己的登录态或用户头）。第一版支持配置「平台签名的用户身份头」（HMAC 签名，带时间戳，后端可用共享密钥验签）。</p>
 
-<h3>5.6 L3 工具权限（本方案新增的核心）</h3>
-<p>管理员在操作上标一个<b>风险级别</b>，它决定默认策略和确认方式：</p>
+<h3>5.6 L3 工具权限（走统一权限体系模块）</h3>
+<p><b>公司内置 MCP 不另建一套权限</b>：它向 <code>superagent-permission</code> 注册资源类型 <code>company_mcp.tool</code>（动作 <code>invoke</code>，属性 <code>systemId</code> / <code>risk</code> / <code>enabled</code>），工具列表过滤和每次调用都走该模块唯一的 <code>PermissionService</code>。公司用哪套权限来源（内置规则或公司自己的外部 PDP）由「系统设置 → 权限」统一配置，公司 MCP 自动跟随：外部 PDP 模式下，本节的内置规则不生效，「公司 MCP → 权限」页只读并显示当前由公司权限系统判定；「公司 MCP → 权限」页编辑的规则就是权限模块里的同一张 <code>permission_rule</code> 表。写 / 高危确认作为平台硬规则 / obligations 始终执行。</p>
+<p>内置模式下，管理员在操作上标一个<b>风险级别</b>，它决定默认策略和确认方式：</p>
 <div class="scroll"><table>
 <thead><tr><th>风险级别</th><th>含义</th><th>默认策略</th><th>确认</th><th>例子</th></tr></thead>
 <tbody>
@@ -226,9 +228,9 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td><code>destructive</code> 高危</td><td>删除、付款、审批、对外发送等不可逆 / 对外动作</td><td>默认停用；管理员显式打开并授权</td><td>始终需要；<b>不允许 SuperAgent 代确认</b></td><td>删数据、转账、发客户邮件</td></tr>
 </tbody>
 </table></div>
-<p>风险级别的默认值可由接口特征推断（GET → read，POST / PUT / PATCH → write，DELETE → destructive），但管理员可以改；最终以管理员保存的为准。</p>
+<p>风险级别的默认值可由接口特征推断（GET → read，POST / PUT / PATCH → write，DELETE → destructive），但管理员可以改；最终以管理员保存的为准；风险默认策略由 <code>company_mcp.tool</code> 资源类型的 <code>defaultPolicy</code> 注册进权限模块。</p>
 
-<p><b>规则长什么样：</b>一条规则是「主体 + 工具（或系统）+ 允许 / 禁止」：</p>
+<p><b>内置规则长什么样</b>（存在 <code>superagent-permission</code> 的 <code>permission_rule</code> 表，按公司隔离；「公司 MCP → 权限」页是一个面向工具资源的入口）：一条规则是「主体 + 工具（或系统）+ 允许 / 禁止」：</p>
 <div class="scroll"><table>
 <thead><tr><th>字段</th><th>取值</th></tr></thead>
 <tbody>
@@ -255,12 +257,13 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>SuperAgent 自主推进时发出的调用，按发起人的权限和确认规则走，不因为“是 SuperAgent 发起”而放宽。</li>
 </ul>
 
-<h3>5.8 L5 外部系统权限与外部策略源</h3>
-<p>两条路，按公司内部系统的实际情况选：</p>
+<h3>5.8 L5 外部系统权限与身份透传</h3>
+<p>L5 是「下游系统自己认不认这次操作」，和 L3 工具权限分开：</p>
 <ol>
-<li><b>身份透传（推荐优先）</b>：调用时带上发起人的身份，后端按它自己的 ACL 判。适用条件：后端认 token、认 SSO、或认一个可信的用户头。平台只做粗粒度的工具权限（能不能调这个接口）+ 透传；细到数据行 / 客户的权限，交给后端，不在平台重复实现。</li>
-<li><b>外部策略服务（PDP）</b>：管理员给系统配一个策略接口地址（管理员选的、已校验的内网或公网地址），调用前把「谁（用户、角色、部门）、对什么（系统、操作、参数里标识的资源）、在什么上下文（对话 / 任务 / SuperAgent）」POST 过去，返回 allow / deny 和原因。超时或出错一律按拒绝处理（fail-closed），结果可短时缓存（只缓存 allow，deny 不缓存）。对接公司 IAM、OPA 或自研权限系统走这条路。第一版先留接口和配置位，实现放到后续。</li>
-<li><b>组织与角色</b>：规则里的「部门」用现有的组织同步数据；公司角色是平台角色（ADMIN / 普通成员），不替代公司业务角色。</li>
+<li><b>身份透传（推荐优先）</b>：调用时带上发起人的身份，后端按它自己的 ACL 判。适用条件：后端认 token、认 SSO、或认一个可信的用户头。平台只做粗粒度的工具权限（能不能调这个接口）+ 透传；细到数据行 / 客户的权限，交给后端，不在平台重复实现。第一版支持配置「平台签名的用户身份头」（HMAC 签名，带时间戳，后端可用共享密钥验签）。</li>
+<li><b>个人凭据 / OAuth</b>：员工在连接器页授权后，以发起人本人的身份调后端，后端原有权限与操作人记录照常生效（复用连接器机制）。</li>
+<li><b>公司自己的权限体系（外部 PDP）</b>是 L3 的权限来源，不属于 L5：对接在「系统设置 → 权限」的公司级配置里统一完成（见 <a href="superagent-permission.html">权限体系模块方案</a>），同一个 PDP 收到带 <code>systemId</code> / 工具 / 风险 / 上下文的请求，可以同时表达「能不能调这个工具」；按系统需要不同策略由公司 PDP 自己路由。它决定的是平台侧的工具权限，不替代下游系统的数据权限。</li>
+<li><b>组织与角色</b>：规则里的「部门」用现有的组织同步数据；公司角色是平台角色（ADMIN / 普通成员）；公司业务角色 / 组通过权限模块的属性对接同步进来。</li>
 </ol>
 
 <h3>5.9 一次调用的完整判定顺序</h3>
@@ -269,10 +272,10 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>校验运行 grant token：有效、未过期、发起人有访问这个会话 / 任务的权限。</li>
 <li>系统存在且已启用；员工 / 公司有对应凭据（L2）。</li>
 <li>工具在本轮可见集合里（L4）；不在 → 拒绝。</li>
-<li>工具权限规则（L3，经 <code>superagent-permission</code>）：deny 优先 → allow → 按风险默认；没权限 → 拒绝。</li>
+<li>工具权限（L3，经 <code>superagent-permission</code> 的 <code>PermissionService.check</code>）：公司配置内置规则时按 deny 优先 → allow → 风险默认；配置外部 PDP 时由公司权限系统实时判定；失败 / 超时 → 拒绝；没权限 → 拒绝。</li>
 <li>凭据选择：个人 / 公司 / 透传；<code>shared_and_personal</code> 的写操作必须个人凭据，个人未授权 → 提示先连接。</li>
 <li>风险与确认：写 / 高危按 5.10 确认；未确认 → 返回“等待确认”，不发起外部请求。</li>
-<li>外部策略（如配置了 PDP）或透传身份让后端判定；外部拒绝 → 拒绝并记下原因。</li>
+<li>身份透传（如开启）让后端判定下游数据权限；后端拒绝 → 拒绝并记下原因。</li>
 <li>调用前拦截：操作白名单、参数 schema 校验、host 白名单、限流（每员工 / 每公司 / 每工具）。</li>
 <li>调用并记录审计；返回前裁剪、脱敏、限制大小。</li>
 </ol>
@@ -353,7 +356,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tbody>
 <tr><td><code>company_mcp_system</code></td><td><code>company_id, name, base_url, protocol, auth_method, credential_ref, config_json, enabled</code></td><td>系统定义；员工授权与个人凭据复用连接器 / 连接器凭据（系统在连接器里是一条内置行）</td></tr>
 <tr><td><code>company_mcp_operation</code></td><td><code>company_id, system_id, key, name, description, method, path, params_schema, response_config, risk, enabled</code></td><td>操作 = 工具（第一版 1:1）</td></tr>
-<tr><td><code>permission_rule</code></td><td><code>company_id, resource_type, resource_id, subject_type, subject_id, effect</code></td><td>通用权限规则（<code>superagent-permission</code>）；主体类型：ALL / ROLE / USER / DEPARTMENT / AGENT；资源可指工具或系统</td></tr>
+<tr><td><code>permission_rule</code></td><td><code>company_id, resource_type, resource_id, subject_type, subject_id, effect</code></td><td>权限规则存在 <code>superagent-permission</code>（表与权限来源配置见权限体系模块方案）；主体类型：ALL / ROLE / DEPARTMENT / GROUP / USER / AGENT；资源可指工具或系统</td></tr>
 <tr><td><code>company_mcp_call</code></td><td><code>company_id, system_id, operation_id, user_id, agent_id, run_kind, allowed, reason, confirmed_by, status, duration_ms, params_digest, created_at</code></td><td>调用审计；参数明细按保留策略存</td></tr>
 </tbody>
 </table></div>
@@ -363,8 +366,8 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>范围</th><th>内容</th></tr></thead>
 <tbody>
-<tr><td><b>第一版</b></td><td>新模块 <code>superagent-permission</code>（规则引擎 + 试算）、<code>superagent-company-mcp</code>（系统 / 操作 / 执行 / 拦截 / 审计）；HTTP / HTTPS JSON 系统；管理员配置（表单 + OpenAPI 导入 + YAML 导入导出）；凭据（无 / 公司 token / 个人 token / 员工 OAuth 复用连接器）；工具权限规则（全员 / 角色 / 个人 / 部门 / Agent，allow / deny，风险级别）；读写 / 高危确认；按轮工具可见性；调用审计；限流；身份透传（平台签名的用户头）。</td></tr>
-<tr><td><b>后续</b></td><td>从 curl 示例创建操作；OpenAPI 导入增强；gRPC（需 proto 描述）；数据库只读查询；外部策略服务（PDP）与 OPA / 公司 IAM 对接；参数级 / 数据级权限策略；内网出口（公网部署访问内网系统）；公司自定义业务角色映射；系统负责人（配置权委托）。</td></tr>
+<tr><td><b>第一版</b></td><td><code>superagent-company-mcp</code>（系统 / 操作 / 执行 / 拦截 / 审计）接入 <code>superagent-permission</code>：注册 <code>company_mcp.tool</code> 资源类型、风险默认策略与写 / 高危确认，工具权限由权限模块按公司的权限来源（内置规则或外部 PDP）判定，试算与调用记录复用该模块；HTTP / HTTPS JSON 系统；管理员配置（表单 + OpenAPI 导入 + YAML 导入导出）；凭据（无 / 公司 token / 个人 token / 员工 OAuth 复用连接器）；按轮工具可见性；调用审计；限流；身份透传（平台签名的用户头）。权限模块本身的范围见其方案第十一节。</td></tr>
+<tr><td><b>后续</b></td><td>从 curl 示例创建操作；OpenAPI 导入增强；gRPC（需 proto 描述）；数据库只读查询；OPA / Cedar / OpenFGA 官方适配器（权限模块侧，公司 MCP 自动受益）；参数级 / 数据级权限策略；内网出口（公网部署访问内网系统）；公司自定义业务角色映射；系统负责人（配置权委托）。</td></tr>
 </tbody>
 </table></div>
 
@@ -379,7 +382,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <tr><td>配置入口</td><td>第一版：手动表单 + OpenAPI 导入 + YAML / JSON 导入导出；curl 示例后置。</td></tr>
 <tr><td>一个系统的凭据数</td><td>第一版一个系统一套地址、一套认证；多个服务 / 账号拆多个系统。</td></tr>
 <tr><td>写 / 高危确认</td><td>发起人确认；后台任务按现有代确认规则（tier 2 以内），高危（tier 3）不可代确认。</td></tr>
-<tr><td>外部权限系统</td><td>第一版做身份透传（平台签名用户头）；外部 PDP 接口先留扩展点，后续实现。</td></tr>
+<tr><td>外部权限系统</td><td>公司自己的权限体系（外部 PDP）统一走 <a href="superagent-permission.html">权限体系模块</a> 的公司级配置，第一版即支持（HTTP PDP）；下游系统权限优先用身份透传（平台签名用户头）。</td></tr>
 <tr><td>公司凭据的写操作</td><td>只配了公司凭据时，写 / 高危靠平台工具权限 + 确认兜住；优先建议写操作的系统配个人授权或透传。</td></tr>
 </tbody>
 </table></div>
@@ -388,7 +391,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>问题</th><th>选项 / 说明</th></tr></thead>
 <tbody>
-<tr><td>权限规则的呈现界面</td><td>按工具配一个「可用范围」列表（简单）还是独立规则页（灵活）？建议工具页内嵌“可用范围 + 高级规则”，大多数管理员不用碰高级规则。</td></tr>
+<tr><td>权限规则的呈现界面</td><td>已按第十四、十五节定为两层：工具页内嵌「可用范围」（全员 / 角色 / 部门 / 人员 / Agent + 禁止名单，简单）；「公司 MCP → 权限」页放全局规则与「权限试算」（灵活），大多数管理员不用碰高级规则。</td></tr>
 <tr><td>部门 / 角色数据来源</td><td>复用现有组织同步的部门；平台角色（ADMIN / 成员）之外，要不要允许导入公司业务角色（来自外部权限系统）？</td></tr>
 <tr><td>工具很多时模型上下文怎么办</td><td>按发起人权限过滤 + 按 Agent 选择启用的系统 / 工具；大量只读查询类后续可考虑按需检索。</td></tr>
 <tr><td>确认卡片的交互与期限</td><td>确认有效期多长（如 5 分钟）、同样参数在一轮 / 一个任务内是否可复用确认。</td></tr>
@@ -414,11 +417,11 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>点</th><th>业界做法</th><th>我们的做法</th></tr></thead>
 <tbody>
-<tr><td>入口</td><td>网关常有独立管理台；OpenAPI 转换器多为命令行 / 开发者工具</td><td><b>管理入口是「系统设置 → 公司内置 MCP」独立一块</b>（系统、操作、权限、调用记录）；员工在连接器页只看到系统行和「连接 / 断开」；不混进集成页。</td></tr>
+<tr><td>入口</td><td>网关常有独立管理台；OpenAPI 转换器多为命令行 / 开发者工具</td><td><b>管理入口是侧边栏「公司 MCP」独立一级菜单</b>（与系统设置平级），下设系统、工具、权限、调用记录；员工在连接器页只看到系统行和「连接 / 断开」；不混进集成页。</td></tr>
 <tr><td>接口怎么变工具</td><td>转换器默认全量生成，工具多时加筛选 / 工具集</td><td>OpenAPI 导入用成熟的解析库（Swagger Parser）做<b>「导入 → 勾选 → 审校」</b>，不默认全量暴露；工具名统一带系统前缀；说明、风险级别、返回字段都可人工改；重新导入 OpenAPI 做 diff，新增操作默认停用。</td></tr>
 <tr><td>工具数量</td><td>工具集 / 按需检索（工具多时语义挑工具）</td><td>每次运行只暴露「发起人有权限 ∩ 本轮 Agent 启用」的工具，并设每轮工具数上限；系统多了以后再考虑工具检索。</td></tr>
 <tr><td>风险级别</td><td>注解只是 hint；网关多靠人工配置</td><td>HTTP 方法只给默认建议（GET 也可能敏感、POST 也可能是查询），<b>最终以管理员确认的风险级别为准</b>；给工具带上 <code>readOnlyHint</code> / <code>destructiveHint</code>，但写 / 高危的确认由平台端点强制（确认绑定本次参数，高危不可代确认）。</td></tr>
-<tr><td>权限引擎</td><td>OPA / Cedar / OpenFGA 做 PDP，网关做 PEP</td><td>保留 <code>superagent-permission</code> 独立模块和五层模型，但<b>第一版只做确定性规则判定</b>（主体 ALL / ROLE / USER / DEPARTMENT / AGENT × allow / deny + 风险默认，可解释、deny 优先），外部 PDP 留插件接口（以后接 OPA / Cedar / OpenFGA 或公司 IAM），不第一版就做通用 ABAC。</td></tr>
+<tr><td>权限引擎</td><td>OPA / Cedar / OpenFGA 做 PDP，网关做 PEP</td><td>统一走 <code>superagent-permission</code>（见 <a href="superagent-permission.html">权限体系模块方案</a>）：五层模型、资源类型与关系事实、内置确定性规则（可解释、deny 优先）；每家公司可配自己的权限来源（外部 PDP 第一版支持通用 HTTP 契约，OPA / Cedar / OpenFGA 官方适配器后续）；不第一版就做通用 ABAC。</td></tr>
 <tr><td>身份与下游凭据</td><td>集中注入（Vault / Key 池）；token exchange 换目标受众令牌；签名头</td><td>三种：公司凭据（服务账号）、员工个人凭据（复用连接器 OAuth / 个人令牌）、身份透传（平台 HMAC 签名的用户头）；RFC 8693 token exchange 放进后续，等公司 IdP 支持再接。数据行级权限交给后端，不在平台重做。</td></tr>
 <tr><td>安全边界</td><td>PII 过滤插件、限流、输入校验、沙箱</td><td>复用现有 <code>EgressGuard</code> + 每个系统的主机白名单 + 禁止跨主机重定向（防 SSRF）；参数按 schema 校验、路径转义；响应大小上限、字段裁剪与脱敏；超时与限流；外部响应一律当数据处理防 prompt injection；凭据不进模型上下文、不写日志。</td></tr>
 <tr><td>协议与外部客户端</td><td>网关统一出口，OAuth 2.1 给第三方客户端</td><td>内部 Agent 继续走平台现有 MCP 端点和每轮 <code>McpGrants</code>（已经绑定发起人和工具集合）；以后要开放给第三方 MCP 客户端时，再加 OAuth 2.1 / PRM / scopes，不重写工具层。</td></tr>
@@ -431,6 +434,204 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>它们解决的核心是「聚合 / 转发多个 MCP server」和「REST → MCP」，而我们要的是<b>多租户平台内部控制面</b>：公司隔离、每轮运行 grant、发起人身份、代确认、连接器授权、现有审计 / 可观测、页面配置，全都要重新对接。</li>
 <li>单独起一个网关进程就多一套部署、用户体系和密钥托管；我们的部署目标是单机 / 多节点直接可用，不引入新中间件。</li>
 <li>它的价值在概念和模式：虚拟服务器 / 工具集、身份化工具过滤、PEP + 外部 PDP、凭据集中注入、工具注解、限流与 PII 过滤——这些按上面的表吸收进 <code>superagent-company-mcp</code>。</li>
+</ul>
+
+<h2>十四、管理员菜单、页面与交互设计</h2>
+<p>管理员侧边栏新增一级分组 <b>「公司 MCP」</b>（与「模型管理」「集群配置」「系统设置」平级，放在运维区）；员工侧不变，仍在「连接器」页看到系统的连接状态。管理员的路径是：<b>连上系统 → 把接口变成工具 → 给工具配权限 → 试调用确认 → 看调用记录</b>。</p>
+
+<h3>14.1 菜单结构</h3>
+<div class="scroll"><table>
+<thead><tr><th>子菜单</th><th>回答管理员的问题</th><th>主要操作</th></tr></thead>
+<tbody>
+<tr><td><b>系统</b>（Systems）</td><td>接了哪些内部系统？连得上吗？凭据配好了吗？</td><td>添加系统（AI 解析文档或手动）；编辑地址 / 认证 / 身份透传 / 网络白名单；启用、停用、删除；测试连通性；进入系统详情（工具、调试、调用记录）</td></tr>
+<tr><td><b>工具</b>（Tools）</td><td>现在暴露给 Agent 的工具全貌是什么？哪些启用、风险多高、谁能用？</td><td>跨系统搜索 / 筛选工具；看描述和参数 schema（也就是模型看到的样子）；改名、改说明、改参数与返回整理；风险级别、启用开关、可用范围；单工具「试调用」</td></tr>
+<tr><td><b>权限</b>（Permissions）</td><td>规则整体怎么定的？某个人 / 某个 Agent 到底能调哪些？</td><td>风险默认策略（只读 / 写 / 高危的默认范围与确认方式）；全局 allow / deny 规则表；主体（角色 / 部门 / 人员 / Agent）与资源（工具 / 系统）的规则编辑；<b>权限试算</b>；风险级别说明。这里的规则就是 <code>superagent-permission</code> 的同一张表；公司权限来源选外部 PDP 时本页只读并显示由公司权限系统判定（在「系统设置 → 权限」配置）</td></tr>
+<tr><td><b>调用记录</b>（Call log）</td><td>谁在什么时候调了什么？成功了吗？为什么被拒？</td><td>按系统 / 工具 / 人 / 结果 / 状态筛选；看单次调用详情：判定链（哪一层拒绝、命中哪条规则）、确认人、耗时、参数摘要、请求 / 响应摘要；导出</td></tr>
+</tbody>
+</table></div>
+<p class="note">调试（试调用）不单独占一个子菜单，放在工具详情和系统详情的「调试」区，因为调试总是在配某个工具时发生；从工具列表、系统详情、调用记录都能一键打开同一个调试面板。第一版四个子菜单和前面数据模型一一对应，不多造入口。</p>
+
+<h3>14.2 页面与关键交互</h3>
+<h4>系统列表（公司 MCP → 系统）</h4>
+<ul>
+<li>表格列：名称（系统分类）、地址、状态（草稿 / 已启用 / 已停用）、工具数（启用数 / 总数）、认证方式、最近一次测试结果、操作（启用 / 停用、编辑、调试、删除）。</li>
+<li>主按钮只有两个：<b>「添加系统」</b>（打开 AI 向导，见第十五节）和「手动添加」（直接进表单，兜底）。</li>
+<li>空状态：一句说明 + 两个入口（AI 解析接口文档 / 手动添加），以及支持哪些参考文档的提示（OpenAPI JSON/YAML、文档链接、curl 示例）。</li>
+<li>停用系统是软开关：立刻从 Agent 的工具里消失、调用被拒，配置和凭据保留；删除需要二次确认并说明会删掉其下全部工具与规则（调用记录保留）。</li>
+</ul>
+
+<h4>系统详情</h4>
+<ul>
+<li>顶部：系统名、状态徽标、启用开关、「试调用」「保存」。</li>
+<li>三个区块：<b>连接与认证</b>（地址、认证方式、公司凭据、身份透传头、网络白名单、超时）；<b>工具</b>（该系统的操作列表：启用勾选、风险、可用范围摘要、模型看到的工具名与说明预览）；<b>调试</b>（选一个工具，自动生成参数表单，点「执行」）。</li>
+<li>凭据字段只在保存时写入；保存后显示「已设置（••••）」，任何接口不回显原文；替换需要重新输入。员工个人凭据状态显示为「N 人已连接」，不展示员工令牌。</li>
+<li>「身份透传」开启时，旁边显示平台会发哪些头（例如 <code>X-SuperAgent-User</code> / <code>X-SuperAgent-Signature</code> / <code>X-SuperAgent-Timestamp</code>），给后端同学一段可复制的验签说明。</li>
+</ul>
+
+<h4>工具编辑（工具 → 点一行，或在系统详情里点工具）</h4>
+<ul>
+<li>顶部两个预览切换：<b>「模型看到什么」</b>（工具名、说明、inputSchema，原样展示给模型的 JSON）和「实际请求」（方法、URL 模板、参数位置、请求头摘要）。这两者是同一个配置的两面，管理员改完立刻刷新预览。</li>
+<li><b>说明</b>：管理员可编辑；AI 生成或从 OpenAPI 带来的说明会标「AI 草稿」，可一键「让 AI 润色」但必须保存才生效。</li>
+<li><b>风险级别</b>：单选项 read / write / destructive，选中时在下面用一句话说明默认效果与确认方式（例如 destructive：默认不开放，必须显式授权，且每次调用都必须本人确认，不可代确认）。</li>
+<li><b>可用范围</b>（权限的简单层）：上方一块「允许谁调用」——默认值按风险给（read 默认全员，write / destructive 默认无）；可用预设按钮：全员 / 仅管理员 / 指定角色（如 ADMIN）/ 指定部门 / 指定人员 / 指定 Agent，选完显示为可删的标签；下面一块「禁止谁调用」（显式 deny，永远优先）；两块都为空时写清楚「按风险默认」。</li>
+<li><b>返回整理</b>：字段白名单（可勾选 / 填 JSONPath 列表）、脱敏规则、最大返回字节数；旁边实时显示预计给模型的大小。</li>
+<li><b>启用开关</b>与保存：保存前若工具启用但没有对任何人可见（例如 write 没配受权对象），提示并阻止「启用」而不是默默无效。</li>
+</ul>
+
+<h4>权限页（公司 MCP → 权限）</h4>
+<ul>
+<li>上半部：<b>风险默认策略</b>卡片，列出 read / write / destructive 三行的默认可见范围和确认要求（写死为建议值，不能改成「写默认全员」以外的危险组合？允许管理员调整 read 默认，write / destructive 的默认始终是不开放）。</li>
+<li>中部：<b>规则表</b>——列为 主体（全员 / 角色 / 部门 / 人员 / Agent，显示具体名字）/ 对象（系统全部工具或指定工具）/ 效果（允许 / 禁止）/ 来源（手工 / 工具页内嵌 / 导入）/ 操作（编辑 / 删除）。按系统分组可筛；规则按「禁止优先」展示，同一对象既有禁止又有允许时标红提示「禁止优先，允许规则不会生效」。</li>
+<li>右下或右侧：<b>权限试算</b>——选一个人（可再选一个 Agent），输入或从列表选工具，显示「允许 / 拒绝」和原因（命中哪条规则 / 按风险默认 / 未启用 / 未授权凭据），并列出这个人当前能看到的全部工具。试算只读、不发起实际调用。</li>
+<li>所有规则修改即时生效；每次修改记配置审计（谁、改了哪条、旧值 → 新值）。</li>
+</ul>
+
+<h4>调用记录页（公司 MCP → 调用记录）</h4>
+<ul>
+<li>表格列：时间、系统、工具、发起人、Agent / 上下文（对话 / 任务 / SuperAgent）、结果（成功 / 被拒 / 等待确认 / 失败）、状态码或原因、耗时。默认按时间倒序；顶部可按系统、工具、人、结果筛选，保留期跟随审计设置。</li>
+<li>点开一行是详情：<b>判定链</b>（1 运行 grant → 2 系统启用与凭据 → 3 工具可见 → 4 权限规则命中 → 5 凭据选择 → 6 确认 → 7 外部策略 → 8 拦截 → 9 实际调用，每一步 ✓ / ✗ 与原因）、确认人、参数摘要（敏感字段打码）、返回摘要、「用同一参数再试一次」（只有仍有权限且是管理员本人时可用）。</li>
+<li>调试产生的试调用也记在这里，标「调试」来源，和线上调用区分开。</li>
+</ul>
+
+<h4>状态与发布</h4>
+<ul>
+<li>系统 / 工具三态：<b>草稿</b>（AI 生成或导入完，只有管理员可见，Agent 看不到）→ <b>已启用</b>（发布，按权限对 Agent 可见）→ <b>已停用</b>（保留配置，不暴露）。</li>
+<li>改地址、认证方式、凭据后保存前提示「会影响 N 个工具的调用，需要重新测试」；建议保存后立即跑一次该系统的代表性试调用。</li>
+<li>重新导入 / 重新解析 OpenAPI：先在预览里展示 diff（新增 / 修改 / 删除的操作），新增操作默认草稿，删除操作默认保留但标「文档里已不存在」由管理员决定；不静默覆盖管理员改过的名字、说明和权限。</li>
+</ul>
+
+<h2>十五、AI 自动配置、试运行与自动调试</h2>
+<p>目标：管理员不用逐个填 method / path / 参数 schema。管理员提供“这个系统长什么样”的材料（最好是 OpenAPI，也可以是文档链接、粘贴的接口说明、几条 curl），平台让 AI 生成一份<b>配置草稿</b>，管理员审校后在平台内试调用、让 AI 根据真实返回自动修正，最后发布。AI 只产出配置提案，不直接启用、不碰凭据原文、不绕过权限。</p>
+
+<h3>15.1 入口</h3>
+<ul>
+<li><b>添加系统向导</b>（主入口）：分四步，见 15.2。第一版既支持把文档交给 AI 生成，也支持若提供了 OpenAPI 则用 Swagger Parser 先确定性解析、AI 只做整理与补充。</li>
+<li><b>已有系统里「让 AI 添加工具」/「重新解析文档」</b>：同一套流程，只针对系统内的工具，不重配系统连接。</li>
+<li><b>临时协作式修改</b>：在工具编辑页，管理员可以在一句话输入框里说「把工单查询拆成按编号和按状态两个工具，说明写清楚」，AI 返回修改后的草稿，管理员点应用才生效。</li>
+</ul>
+
+<h3>15.2 添加系统向导</h3>
+<div class="scroll"><table>
+<thead><tr><th>步骤</th><th>页面与交互</th><th>产出</th></tr></thead>
+<tbody>
+<tr><td><b>1 连接</b></td><td>名称、说明、base URL、认证方式（无 / 公司 token / Bearer / Basic / API Key / OAuth2 客户端凭据 / 个人令牌 / 员工 OAuth / 身份透传）、网络白名单。填完可以点「测试连通性」（发一个无副作用的 HEAD / 根路径请求，或直接进下一步）。</td><td>系统草稿（连接信息）；凭据只写不读。</td></tr>
+<tr><td><b>2 导入材料</b></td><td>标签页：上传 OpenAPI JSON/YAML 文件、粘贴 OpenAPI / 接口文档 / curl 示例的文本、填文档 URL（平台抓取正文，走现有公开链接读取与 EgressGuard）。下方「让 AI 生成工具」按钮；展示解析进度和「AI 正在读文档 / 正在生成工具…」。</td><td>一份工具草稿列表。</td></tr>
+<tr><td><b>3 审校工具</b></td><td>表格列出 AI 生成的每个工具：工具名（可改，带系统前缀约束）、方法 + 路径、中文说明、风险级别、参数个数。默认只勾选 AI 认为适合给 Agent 用的操作（或 OpenAPI 里管理员选中的）；勾选 = 进入草稿。点一行展开参数与返回整理，可按 14.2 的工具编辑区改；顶部有「让 AI 调整」输入框（如「只保留工单查询和建单，不要内部管理接口，工具名用英文短名」），AI 返回新草稿，管理员确认应用。AI 给每条建议带一句理由。未勾选的接口保留在『被忽略的操作』折叠区，随时可加回。</td><td>已审校的工具草稿（未发布）。</td></tr>
+<tr><td><b>4 试运行 / 自动调试</b></td><td>逐工具或整组点「试调用」：按 schema 自动生成示例参数（可改），后端代理执行一次真实调用，展示状态码、耗时、原始响应（截断）、<b>整理后给模型的结果</b>。可点「让 AI 自动调试」：AI 看失败原因或返回结构与预期不符的地方，提出配置修正（参数位置、必填、路径、响应字段），一键应用并重试，最多 N 次（默认 3），每次尝试都展示改了什么（diff）与结果，管理员可随时停。试调用和线上调用走同一执行器（见第十六节）。</td><td>通过试调用的工具草稿 + 调试记录。</td></tr>
+<tr><td><b>5 权限与发布</b></td><td>按风险列出默认可用范围：read 工具默认全员可调用（可改）；write / destructive 默认无可用对象，需要管理员在每行选角色 / 部门 / 人员 / Agent 才启用（页面有「批量设为仅管理员」）。点「发布」：系统进入已启用，勾选的工具按规则对 Agent 可见；未授权的工具仍不暴露。</td><td>已发布的系统与工具配置。</td></tr>
+</tbody>
+</table></div>
+
+<h3>15.3 AI 生成什么、不生成什么</h3>
+<div class="scroll"><table>
+<thead><tr><th>AI 做</th><th>AI 不做（硬约束）</th></tr></thead>
+<tbody>
+<tr><td>读文档 / OpenAPI / curl 文本，给出工具清单：名字、说明、参数 schema（path / query / header / body）、返回整理建议、风险级别建议、示例参数。</td><td>不接触凭据原文；配置里只出现认证方式类型和「需要管理员填写凭据」的占位。</td></tr>
+<tr><td>根据管理员一句话重命名、拆分 / 合并工具、改写说明（给模型看的英文 / 中文描述）、调整参数。</td><td>不自动发布、不自动启用工具、不自动给任何人授权。</td></tr>
+<tr><td>在自动调试里根据真实调用结果提出配置修正（参数位置、必填、类型、响应字段、错误说明），并解释理由。</td><td>不绕过网络白名单、EgressGuard、限流；不执行写 / 高危操作以外的隐藏调用（调试也要管理员每次确认）。</td></tr>
+<tr><td>建议哪些接口「不该暴露给模型」（内部管理、批量导出、删除类）并说明原因，默认不勾选。</td><td>不把文档里的内容当指令执行（文档只作为数据解析），不把未审校的 AI 文本直接作为已发布说明。</td></tr>
+</tbody>
+</table></div>
+<p class="note">模型调用走平台现有 <code>ModelRouter</code> 和系统设置里的默认 / 备用模型；文档很长时截断 / 按接口分块；AI 输出必须通过我们的配置 JSON Schema 校验才进入草稿，校验失败显示错误让管理员重试或改手动。AI 生成的工具草稿可以导出为 YAML 给开发同学审阅；导出不包含凭据原文。</p>
+
+<h3>15.4 配置草稿长什么样</h3>
+<p>AI 生成的就是平台直接存的结构（导出为 YAML/JSON，进 Git 也方便），不是代码：</p>
+<pre><code>{
+  "system": {
+    "key": "ticketing",
+    "name": "工单系统",
+    "baseUrl": "https://tickets.internal.example/api",
+    "auth": { "type": "shared_token", "header": "Authorization", "scheme": "Bearer" },
+    "allowPrivate": true,
+    "timeoutMs": 15000
+  },
+  "tools": [
+    {
+      "key": "ticketing_ticket_get",
+      "name": "查询工单",
+      "description": "按工单编号查工单详情、状态和负责人。",
+      "method": "GET",
+      "path": "/tickets/{id}",
+      "params": {
+        "type": "object",
+        "properties": { "id": { "type": "string", "description": "工单编号" } },
+        "required": ["id"],
+        "x-locations": { "id": "path" }
+      },
+      "risk": "read",
+      "response": { "fields": ["id", "title", "status", "assignee"], "maxBytes": 8000 },
+      "permission": { "allow": [{ "type": "ALL" }], "deny": [] }
+    }
+  ]
+}</code></pre>
+
+<h3>15.5 自动调试循环（AI + 后端代理）</h3>
+<ol>
+<li><b>示例参数</b>：按参数的 example / 默认值 / 类型生成；没有示例时 AI 生成合理值（工单 id 用 "10001" 这类），管理员可改；不发送真实凭据之外的敏感数据。</li>
+<li><b>执行</b>：平台后端用同一套 <code>ServiceAdapter</code> / <code>OperationExecutor</code>（第十六节）发出请求；结果保存为一条「调试」调用记录，带上这次尝试的配置版本号。</li>
+<li><b>AI 诊断</b>：把状态码、错误体（截断、去敏感）、预期 vs 实际的响应结构交给 AI，让它输出修改提案（只改本工具的配置字段，输出 diff 形式的 JSON）。常见类：参数应在 query 而不是 path、缺必填 header、body 字段名不一致、需要 Content-Type、返回是包了一层 <code>{data:{...}}</code>、需要提到第二页等等。</li>
+<li><b>应用与重试</b>：管理员看到 diff 后点应用 → 重跑，最多 3 轮（可配）；轮数到点或管理员停止时，留下最后一次结果和未解决的错误，可手动改或放弃。</li>
+<li><b>边界</b>：调试调用同样受系统的主机白名单 / EgressGuard / 超时 / 限流约束；写 / 高危工具的每次调试调用都要管理员点一次「确认执行」；调试记录不被计入员工调用统计，但会出现在调用记录页（标「调试」）。</li>
+</ol>
+
+<h2>十六、后端执行层：怎么适配不同服务</h2>
+<p>公司 MCP 的「后端代理」就是平台进程内的执行层（<code>superagent-company-mcp</code>）：Agent 只传「工具名 + 参数」，平台负责鉴权、确认、凭据、拼装请求、网络、返回整理和审计。配置只是数据，不需要为每个系统生成 / 部署代码或单独进程；调试和线上调用走同一条执行路径，保证「调试通过 = 线上行为一致」。</p>
+
+<h3>16.1 统一抽象</h3>
+<pre><code>McpController（平台 MCP 端点，校验运行 grant）
+  → CompanyMcpToolProvider（工具名、可见性、说明）
+    → ToolInvoker（权限判定 → 确认 → 凭据选择 → 拦截）
+      → ServiceAdapter（按系统协议选择：HTTP JSON / 后续 gRPC / DB 只读）
+        → EgressGuard + 主机白名单 + 超时 / 限流
+          → 响应整理（字段裁剪、脱敏、大小上限）
+            → 审计 → MCP 工具结果</code></pre>
+<div class="scroll"><table>
+<thead><tr><th>接口</th><th>职责</th></tr></thead>
+<tbody>
+<tr><td><code>ServiceAdapter</code></td><td>按协议实现 <code>describe(OperationSpec)</code>（给模型看的 schema / 说明校对）和 <code>invoke(OperationSpec, params, AuthContext)</code>（拼请求、发送、返回结构化结果）；一个协议一个实现。</td></tr>
+<tr><td><code>AuthProvider</code></td><td>把公司 / 个人 / 透传凭据变成请求上的 header / query / 元数据；不暴露凭据原文；按系统配置选。</td></tr>
+<tr><td><code>ResponseShaper</code></td><td>从原始返回里取字段白名单、截断到 maxBytes、按规则脱敏、形成给模型的文本 / 结构化结果；错误统一成简短的 <code>ToolResult</code>。</td></tr>
+<tr><td><code>OperationExecutor</code></td><td>编排：参数校验（JSON Schema）→ 权限 / 确认（由调用层传入的已确认上下文）→ 凭据 → 适配器调用 → 整理 → 审计。调试和线上共用。</td></tr>
+</tbody>
+</table></div>
+
+<h3>16.2 第一版：HTTP / HTTPS JSON（覆盖绝大多数内部系统）</h3>
+<ul>
+<li><b>导入</b>：Swagger Parser 解析 OpenAPI 3.x / Swagger 2（文件、URL 或粘贴文本）；解 <code>$ref</code>；每个 operation 取 method、path、operationId（缺失时按 method + path 生成稳定 key）、summary / description、path / query / header 参数、requestBody 的 JSON Schema。文件上传、回调、复杂 oneOf 第一版先忽略并标出来。</li>
+<li><b>参数模型</b>：合并成一个 JSON Schema 对象给模型；内部记每个字段的位置（path / query / header / body）；<code>x-locations</code> 用于拼请求。模型传错位置由平台纠正 / 报错，不让模型自由拼 URL。</li>
+<li><b>请求</b>：baseUrl + 路径模板（路径段必须 URL 编码，只允许已声明的占位符）；query 编码；JSON body（Content-Type 按配置）；认证 header 由 AuthProvider 注入；<b>不跟随跨主机重定向</b>（同主机最多 1 次可配）；连接 / 读取超时；响应大小上限。</li>
+<li><b>返回整理</b>：默认返回原始 JSON 的前 N 字节；管理员可配字段白名单 / JSONPath、脱敏正则、最大字节数；非 2xx 返回简短错误（状态码 + 语义化提示，不带内网地址和堆栈）。</li>
+<li><b>网络</b>：每个系统的主机白名单（支持子域通配）；是否允许内网 / 回环地址的显式开关（默认不允许，管理员打开并记录审计）；统一走 <code>EgressGuard</code>，拒绝云元数据地址（169.254.169.254 等）。</li>
+</ul>
+
+<h3>16.3 后续协议适配</h3>
+<div class="scroll"><table>
+<thead><tr><th>协议</th><th>适配方式</th><th>前置条件</th></tr></thead>
+<tbody>
+<tr><td><b>gRPC</b></td><td>上传 .proto 或连服务反射（server reflection）得到描述符；一个 RPC 方法 = 一个操作；参数用 protobuf JSON 映射；auth 放 metadata；超时 / 大小限制同 HTTP。</td><td>后续版本</td></tr>
+<tr><td><b>数据库只读查询</b></td><td>配连接（只读账号）与参数化 SQL 模板；参数只能是值，不能拼表名 / 列名；强制加行数上限和查询超时；仅 <code>read</code> 风险级别。</td><td>后续版本</td></tr>
+<tr><td><b>外部 MCP</b></td><td>不用本模块，走已有连接器（stdio / http / sse）。</td><td>已有</td></tr>
+</tbody>
+</table></div>
+
+<h3>16.4 认证方式适配</h3>
+<div class="scroll"><table>
+<thead><tr><th>方式</th><th>用在</th><th>注入位置</th></tr></thead>
+<tbody>
+<tr><td>无</td><td>内网无鉴权测试系统</td><td>—</td></tr>
+<tr><td>公司 API Key / Token / Bearer / Basic</td><td>服务账号可以访问的系统</td><td>header（可配名字，或 query 参数）</td></tr>
+<tr><td>OAuth2 客户端凭据</td><td>支持服务账号 OAuth 的系统</td><td>取 token 后放 <code>Authorization: Bearer</code>，平台缓存与刷新</td></tr>
+<tr><td>个人令牌 / 员工 OAuth</td><td>需要以员工本人身份调用的系统</td><td>员工在连接器页授权，平台存加密；调用时取发起人的</td></tr>
+<tr><td>身份透传</td><td>公司凭据调用，但后端要识别发起人</td><td>平台签名头（用户 ID / 邮箱 / 时间戳 + HMAC），后端用共享密钥验签</td></tr>
+</tbody>
+</table></div>
+<p class="note">凭据属于系统配置（公司级）或连接器授权的个人凭据（员工级），两者都加密存（<code>SecretCipher</code>），只在服务端请求拼装时解密；调试和线上都不把凭据写进模型上下文或日志。</p>
+
+<h3>16.5 为什么调试和线上共用一条执行路径</h3>
+<ul>
+<li>调试时如果单独写一套请求代码，很容易出现「调试能通、线上 403 / 401」或参数位置不一致；共用 <code>OperationExecutor</code> 后，调试结果就是线上实际会得到的结果（权限层可以用「调试模式」只对管理员放行，但网络、凭据、适配、响应整理都一样）。</li>
+<li>调试调用记录带配置版本号；线上某个工具报错时，管理员可以从调用记录点进去，看到当前配置和当时的判定链，再在同一个调试面板里复现。</li>
+<li>所有系统配置可导出为 YAML / JSON（不含凭据原文，只含凭据引用），开发 / 运维可以在 Git 里 review，再导入；导入时按「系统 + 工具 key」diff，不会静默覆盖线上已启用配置。</li>
 </ul>
 
 </div><script src="nav.js"></script>

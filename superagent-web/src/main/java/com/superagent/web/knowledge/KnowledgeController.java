@@ -205,14 +205,14 @@ public class KnowledgeController {
     public ApiResponse<KnowledgeSelectionDto> selection(@RequestParam String scopeType, @RequestParam String scopeId,
                                                         Authentication auth) {
         requireOwner(scopeType, scopeId, auth.getName());
-        return ApiResponse.ok(bases.selection(scopeType, scopeId));
+        return ApiResponse.ok(bases.selection(scopeType, scopeId, auth.getName()));
     }
 
     /** Narrows an Agent / project to some bases; only its owner may. An empty list goes back to every enabled base. */
     @PutMapping(ApiPaths.KNOWLEDGE + "/selection")
     public ApiResponse<KnowledgeSelectionDto> select(@RequestBody KnowledgeSelectionDto request, Authentication auth) {
         requireOwner(request.scopeType(), request.scopeId(), auth.getName());
-        return ApiResponse.ok(bases.select(request.scopeType(), request.scopeId(), request.bases()));
+        return ApiResponse.ok(bases.select(request.scopeType(), request.scopeId(), request.bases(), auth.getName()));
     }
 
     private void requireOwner(String scopeType, String scopeId, String user) {
@@ -238,8 +238,8 @@ public class KnowledgeController {
 
     /** Names and status only: what a normal user may filter a search by. */
     @GetMapping(ApiPaths.KNOWLEDGE + "/bases/available")
-    public ApiResponse<List<KnowledgeBaseSummaryDto>> available() {
-        return ApiResponse.ok(bases.available());
+    public ApiResponse<List<KnowledgeBaseSummaryDto>> available(Authentication auth) {
+        return ApiResponse.ok(bases.available(auth.getName()));
     }
 
     /** The company's embedding model for the built-in base's vectors. */
@@ -296,8 +296,8 @@ public class KnowledgeController {
 
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping(ApiPaths.KNOWLEDGE + "/bases")
-    public ApiResponse<KnowledgeBaseDto> create(@RequestBody CreateKnowledgeBaseRequest request) {
-        return ApiResponse.ok(bases.create(request));
+    public ApiResponse<KnowledgeBaseDto> create(@RequestBody CreateKnowledgeBaseRequest request, Authentication auth) {
+        return ApiResponse.ok(bases.create(request, auth.getName()));
     }
 
     /** Handshake and list tools as the administrator; the outcome is stored as the base's health. */
@@ -310,14 +310,14 @@ public class KnowledgeController {
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping(ApiPaths.KNOWLEDGE + "/bases/{id}")
     public ApiResponse<KnowledgeBaseDto> update(@PathVariable String id,
-                                                @RequestBody UpdateKnowledgeBaseRequest request) {
-        return ApiResponse.ok(bases.update(id, request));
+                                                @RequestBody UpdateKnowledgeBaseRequest request, Authentication auth) {
+        return ApiResponse.ok(bases.update(id, request, auth.getName()));
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping(ApiPaths.KNOWLEDGE + "/bases/{id}")
-    public ApiResponse<Void> delete(@PathVariable String id) {
-        bases.delete(id);
+    public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
+        bases.delete(id, auth.getName());
         return ApiResponse.empty();
     }
 

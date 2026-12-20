@@ -91,6 +91,15 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         this.chatService = chatService;
         this.skills = skills;
         this.memory = memory;
+        this.access = new AgentPermissions(store, members);
+    }
+
+    // Who may use and manage which agent: the owner / collaborator / project facts, then the company's permissions.
+    private AgentPermissions access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(AgentPermissions access) {
+        this.access = access;
     }
 
     public AgentDto create(CreateAgentRequest request, String owner) {
@@ -183,7 +192,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     public List<AgentDto> list(String owner) {
         ensureSuperAgent(owner);
         Map<String, Integer> saved = order == null ? Map.of() : order.positions(owner);
-        List<Agent> mine = owned(owner);
+        List<Agent> mine = owned(owner).stream().filter(a -> access.permits(owner, a, AgentPermissions.USE)).toList();
         List<AgentDto> out = new ArrayList<>();
         mine.stream().filter(Agent::isSuper).forEach(a -> out.add(toDto(a, ensureSession(a), owner)));
         sidebarOrder(mine.stream().filter(a -> !a.isSuper()).toList(), saved)
@@ -272,9 +281,13 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     }
 
     public Agent require(String id, String owner) {
-        return store.find(id)
+        Agent agent = store.find(id)
                 .filter(a -> a.status() != AgentStatus.DELETED && Objects.equals(a.owner(), owner))
                 .orElseThrow(() -> new AgentNotFoundException(id));
+        if (!access.permits(owner, agent, AgentPermissions.MANAGE)) {
+            throw new AgentForbiddenException("公司的权限设置不允许你管理这个 Agent");
+        }
+        return agent;
     }
 
     public AgentDto update(String id, UpdateAgentRequest request, String owner) {
@@ -514,6 +527,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectAccess projects) {
         this.projects = projects;
+        access.useProjects(projects);
     }
 
     // --- collaboration ---
@@ -522,11 +536,13 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     public Agent requireViewer(String id, String user) {
         Agent agent = store.find(id).filter(a -> a.status() != AgentStatus.DELETED)
                 .orElseThrow(() -> new AgentNotFoundException(id));
-        if (Objects.equals(agent.owner(), user) || isMember(id, user)
-                || (projects != null && projects.sharesProject(id, user))) {
-            return agent;
+        if (access.relation(user, id) == null) {
+            throw new AgentNotFoundException(id); // someone else's private agent reads as "not found"
         }
-        throw new AgentNotFoundException(id); // someone else's private agent reads as "not found"
+        if (!access.permits(user, agent, AgentPermissions.USE)) {
+            throw new AgentForbiddenException("公司的权限设置不允许你使用这个 Agent");
+        }
+        return agent;
     }
 
     public boolean isMember(String agentId, String user) {
@@ -541,6 +557,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         }
         return ids.stream().map(store::find).flatMap(Optional::stream)
                 .filter(a -> a.status() != AgentStatus.DELETED && !Objects.equals(a.owner(), user))
+                .filter(a -> access.permits(user, a, AgentPermissions.USE))
                 .toList();
     }
 
@@ -589,10 +606,14 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     /** The owner removes someone, or a collaborator leaves (themselves). {@code who}: a user id or username. */
     public void removeMember(String id, String caller, String who) {
         String username = people.resolve(who).map(User::id).orElse(who);
-        Agent agent = requireViewer(id, caller);
-        boolean self = Objects.equals(caller, username);
+        Agent agent = store.find(id).filter(a -> a.status() != AgentStatus.DELETED && access.relation(caller, id) != null)
+                .orElseThrow(() -> new AgentNotFoundException(id));
+        boolean self = Objects.equals(caller, username); // leaving is always allowed, even when using it no longer is
         if (!self && !Objects.equals(agent.owner(), caller)) {
             throw new AgentForbiddenException("Only the owner can remove collaborators");
+        }
+        if (!self && !access.permits(caller, agent, AgentPermissions.MANAGE)) {
+            throw new AgentForbiddenException("公司的权限设置不允许你管理这个 Agent");
         }
         members.members(id).stream().filter(m -> m.username().equals(username)).findFirst()
                 .ifPresent(m -> members.save(new AgentMember(id, username, m.addedBy(), false, m.createdAt(), Instant.now())));

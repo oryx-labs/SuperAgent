@@ -360,6 +360,16 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectAccess projects) {
         this.projects = projects;
+        access.useProjects(projects);
+    }
+
+    // Who may view, use and manage which task: the task's own facts, then the company's permissions.
+    private TaskPermissions access;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPermissions(com.superagent.permission.PermissionService permissions,
+                        com.superagent.permission.SubjectResolver subjects) {
+        access.useEngine(permissions, subjects);
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -429,6 +439,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLinks(com.superagent.core.task.TaskLinkStore links) {
         this.links = links;
+        access.useLinks(links);
     }
 
     private TaskDependencies dependencies; // null in tests: tasks never wait for one another
@@ -546,6 +557,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             ApplicationEventPublisher events,
             FileService files) {
         this.tasks = tasks;
+        this.access = new TaskPermissions(tasks);
         this.phaseStore = phaseStore;
         this.runStates = runStates;
         this.runStore = runStore;
@@ -691,6 +703,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private java.util.stream.Stream<Task> owned(String owner) {
         return tasks.listTasks().stream()
                 .filter(t -> t.status() != TaskStatus.DELETED && t.createdBy() != null && t.createdBy().equals(owner))
+                .filter(t -> access.permits(owner, t, TaskPermissions.VIEW))
                 .sorted(Comparator.comparing(Task::createdAt).reversed());
     }
 
@@ -721,6 +734,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         java.util.stream.Stream<Task> base = projectId == null || projectId.isBlank() || projects == null ? owned(owner)
                 : projects.itemsInProject(projectId, com.superagent.core.project.ProjectItemKind.TASK, owner).stream()
                 .map(tasks::findTask).flatMap(java.util.Optional::stream).filter(t -> t.status() != TaskStatus.DELETED)
+                .filter(t -> access.permits(owner, t, TaskPermissions.VIEW))
                 .sorted(Comparator.comparing(Task::createdAt).reversed());
         List<Task> live = base.filter(t -> !v.isChild(t.id()) && matches(t, status))
                 .filter(t -> tag == null || tag.isBlank() || v.tags(t.id()).contains(tag))
@@ -1993,6 +2007,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         if (t.assigneeType() != AssigneeType.USER || !java.util.Objects.equals(t.assigneeUserId(), user)) {
             throw new NotFoundException("Task not found: " + id);
         }
+        if (!access.permits(user, t, TaskPermissions.USE)) {
+            throw new TaskForbiddenException("公司的权限设置不允许你操作这个任务");
+        }
         String projectId = projects == null ? null : projects.projectOfTask(id).orElse(null);
         if (projectId != null && projects.projectArchived(projectId)) {
             throw new ConflictException("项目已归档");
@@ -2067,7 +2084,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 HumanTaskState.BLOCKED);
         return tasks.listTasks().stream()
                 .filter(t -> t.assigneeType() == AssigneeType.USER && user.equals(t.assigneeUserId())
-                        && open.contains(t.humanState()))
+                        && open.contains(t.humanState()) && access.permits(user, t, TaskPermissions.VIEW))
                 .sorted(Comparator.comparing(Task::updatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(this::toDto).toList();
     }
@@ -4529,14 +4546,20 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     }
 
     private Task requireVisible(String id, String user) {
-        return visible(id, user).orElseThrow(() -> new TaskNotFoundException(id));
+        Task task = live(id);
+        if (access.relation(user, task) == null) {
+            throw new TaskNotFoundException(id); // someone else's task reads as "not found"
+        }
+        if (!access.permits(user, task, TaskPermissions.VIEW)) {
+            throw new TaskForbiddenException("公司的权限设置不允许你查看这个任务");
+        }
+        return task;
     }
 
     private java.util.Optional<Task> visible(String id, String user) {
         return tasks.findTask(id)
                 .filter(t -> t.status() != TaskStatus.DELETED)
-                .filter(t -> (t.createdBy() != null && t.createdBy().equals(user))
-                        || (projects != null && projects.visibleThroughProject(com.superagent.core.project.ProjectItemKind.TASK, id, user)));
+                .filter(t -> access.permits(user, t, TaskPermissions.VIEW));
     }
 
     /**
@@ -4545,14 +4568,15 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
      */
     private Task requireCollaborator(String id, String user) {
         Task task = live(id);
-        if (user != null && user.equals(task.createdBy())) {
-            return task;
-        }
-        String project = projectOf(task);
-        if (project == null || !projects.member(project, user)) {
+        if (user == null || !(user.equals(task.createdBy())
+                || (projectOf(task) != null && projects.member(projectOf(task), user)))) {
             throw new TaskNotFoundException(id);
         }
-        if (projects.projectArchived(project)) {
+        if (!access.permits(user, task, TaskPermissions.USE)) {
+            throw new TaskForbiddenException("公司的权限设置不允许你操作这个任务");
+        }
+        String project = projectOf(task);
+        if (project != null && projects.projectArchived(project)) {
             throw new TaskForbiddenException("项目已归档，里面的任务只能查看");
         }
         return task;
@@ -4562,6 +4586,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
     private Task requireStopper(String id, String user) {
         Task task = live(id);
         if (user != null && user.equals(task.createdBy())) {
+            if (!access.permits(user, task, TaskPermissions.MANAGE)) {
+                throw new TaskForbiddenException("公司的权限设置不允许你管理这个任务");
+            }
             return task;
         }
         String project = projectOf(task);
@@ -4570,6 +4597,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
         if (!projects.owns(project, user)) {
             throw new TaskForbiddenException("只有任务的创建人和项目负责人能停止或删除它");
+        }
+        if (!access.permits(user, task, TaskPermissions.MANAGE)) {
+            throw new TaskForbiddenException("公司的权限设置不允许你管理这个任务");
         }
         return task;
     }
@@ -4590,9 +4620,13 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
 
     /** The live task if it belongs to {@code owner}; anything else — missing or someone else's — is "not found". */
     private Task require(String id, String owner) {
-        return tasks.findTask(id)
+        Task task = tasks.findTask(id)
                 .filter(t -> t.status() != TaskStatus.DELETED && t.createdBy() != null && t.createdBy().equals(owner))
                 .orElseThrow(() -> new TaskNotFoundException(id));
+        if (!access.permits(owner, task, TaskPermissions.MANAGE)) {
+            throw new TaskForbiddenException("公司的权限设置不允许你管理这个任务");
+        }
+        return task;
     }
 
     // --- mapping / parsing ---

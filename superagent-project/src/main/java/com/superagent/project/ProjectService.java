@@ -137,6 +137,44 @@ public class ProjectService implements ProjectAccess {
         this.org = org;
     }
 
+    // The company's permissions (docs/superagent-permission.html): null in tests and where the engine isn't wired,
+    // and then the project's own membership rules decide alone, as they always did.
+    private com.superagent.permission.PermissionService permissions;
+    private com.superagent.permission.SubjectResolver subjects;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPermissions(com.superagent.permission.PermissionService permissions,
+                        com.superagent.permission.SubjectResolver subjects) {
+        this.permissions = permissions;
+        this.subjects = subjects;
+    }
+
+    /**
+     * Whether the company's permissions allow {@code user} to {@code action} the project. Without the engine: always
+     * (the membership checks around it decide). A person the resolver can't resolve is denied.
+     */
+    private boolean permitted(String projectId, String user, String action) {
+        if (permissions == null || subjects == null) {
+            return true;
+        }
+        com.superagent.core.permission.Subject subject;
+        try {
+            subject = subjects.resolve(user);
+        } catch (RuntimeException e) {
+            return false; // without the person's departments and groups, a rule denying them couldn't apply
+        }
+        return permissions.check(new com.superagent.core.permission.PermissionRequest(subject, action,
+                new com.superagent.core.permission.ResourceRef(ProjectPermissions.TYPE, projectId))).allowed();
+    }
+
+    /** With the engine wired, a view can also come from a rule (or the company's permission system). */
+    private boolean viewable(String projectId, String user) {
+        if (permissions == null || subjects == null) {
+            return store.projectsOf(user).contains(projectId) || inItsDepartments(projectId, visibleDepartments(user));
+        }
+        return permitted(projectId, user, ProjectPermissions.VIEW);
+    }
+
     // Lazy: the lead's maker (the agent module) itself reads projects.
     private org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads; // null in tests: no lead agent
 
@@ -177,6 +215,12 @@ public class ProjectService implements ProjectAccess {
 
     /** The user's projects: active ones first, then archived, most recently changed first. */
     public List<ProjectDto> list(String user) {
+        if (permissions != null && subjects != null && user != null) {
+            return store.list().stream().filter(p -> viewable(p.id(), user))
+                    .sorted(Comparator.comparing(Project::archived)
+                            .thenComparing(Project::updatedAt, Comparator.reverseOrder()))
+                    .map(p -> toDto(p, user)).toList();
+        }
         Set<String> mine = new LinkedHashSet<>(store.projectsOf(user));
         Set<String> departments = visibleDepartments(user);
         if (!departments.isEmpty()) {
@@ -697,7 +741,7 @@ public class ProjectService implements ProjectAccess {
         if (projectId == null || user == null) {
             return false;
         }
-        return store.projectsOf(user).contains(projectId) || inItsDepartments(projectId, visibleDepartments(user));
+        return viewable(projectId, user);
     }
 
     @Override
@@ -955,10 +999,20 @@ public class ProjectService implements ProjectAccess {
         return toDto(p, user);
     }
 
+    /**
+     * Working in the project: a member (the relation can't come from a rule), and the company's permissions allow it.
+     * A member a rule keeps out can still read the project when viewing is allowed; then this says forbidden.
+     */
     private Project requireMember(String id, String user) {
         Project p = require(id);
         if (user == null || !store.projectsOf(user).contains(id)) {
             throw new ProjectNotFoundException(id); // someone else's project reads as "not found"
+        }
+        if (!permitted(id, user, ProjectPermissions.USE)) {
+            if (viewable(id, user)) {
+                throw new ProjectForbiddenException("公司的权限设置不允许你在这个项目里操作");
+            }
+            throw new ProjectNotFoundException(id);
         }
         return p;
     }
@@ -967,6 +1021,9 @@ public class ProjectService implements ProjectAccess {
         Project p = requireMember(id, user);
         if (!Objects.equals(p.owner(), user)) {
             throw new ProjectForbiddenException("只有项目负责人能做这个操作");
+        }
+        if (!permitted(id, user, ProjectPermissions.MANAGE)) {
+            throw new ProjectForbiddenException("公司的权限设置不允许你管理这个项目");
         }
         return p;
     }

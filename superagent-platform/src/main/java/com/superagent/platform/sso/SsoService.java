@@ -44,6 +44,12 @@ public class SsoService {
     private final UserStore users;
     private final CompanyStore companies;
     private AuditRecorder audit; // null in tests: nothing to record
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private OAuthStateStore states; // null: in memory (tests)
@@ -133,6 +139,11 @@ public class SsoService {
             if (audit != null) {
                 audit.record(user.id(), "auth.login", "user", user.id(), user.username(),
                         "method=sso-" + provider);
+            }
+            if (events != null && identity.groups() != null) {
+                // What the identity provider vouches for at this sign-in becomes the person's groups from it.
+                events.publishEvent(new com.superagent.core.user.SsoGroupsReported(p.companyId(), user.id(), provider,
+                        identity.groups()));
             }
             return new SignedIn(p.companyId(), user);
         });

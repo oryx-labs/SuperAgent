@@ -328,6 +328,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProjects(com.superagent.core.project.ProjectAccess projects) {
         this.projects = projects;
+        if (access != null) {
+            access.useProjects(projects);
+        }
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -694,12 +697,22 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     private boolean canOpenAgent(String agentId, String user) {
-        return agentStore.find(agentId)
-                .filter(a -> a.status() != com.superagent.core.agent.AgentStatus.DELETED)
-                .filter(a -> user.equals(a.owner())
-                        || members.members(a.id()).stream().anyMatch(m -> m.username().equals(user))
-                        || (projects != null && projects.sharesProject(a.id(), user)))
-                .isPresent();
+        return access().permits(user, agentId, com.superagent.agent.AgentPermissions.USE);
+    }
+
+    private com.superagent.agent.AgentPermissions access; // null until first use when not wired (tests)
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAccess(com.superagent.agent.AgentPermissions access) {
+        this.access = access;
+    }
+
+    private com.superagent.agent.AgentPermissions access() {
+        if (access == null) {
+            access = new com.superagent.agent.AgentPermissions(agentStore, members);
+            access.useProjects(projects);
+        }
+        return access;
     }
 
     /** The agents the user can open that are answering right now, so the sidebar can mark them while they look elsewhere. */

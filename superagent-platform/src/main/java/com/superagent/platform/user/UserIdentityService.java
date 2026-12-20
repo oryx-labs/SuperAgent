@@ -32,6 +32,20 @@ public class UserIdentityService {
 
     private final UserIdentityStore identities;
     private final UserStore users;
+    private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
+    /** What permission decisions know about someone changed ({@code userId} null: many people). */
+    private void subjectChanged(String userId, String what) {
+        if (events != null) {
+            events.publishEvent(new com.superagent.core.permission.SubjectChanged(
+                    com.superagent.core.tenant.TenantContext.require(), userId, what));
+        }
+    }
 
     public UserIdentityService(UserIdentityStore identities, UserStore users) {
         this.identities = identities;
@@ -67,6 +81,7 @@ public class UserIdentityService {
         Instant now = Instant.now();
         UserIdentity identity = new UserIdentity(userId, provider, externalId, displayName, now, now);
         identities.save(identity);
+        subjectChanged(userId, "identity");
         return toDto(identity);
     }
 
@@ -75,6 +90,7 @@ public class UserIdentityService {
         if (!identities.delete(userId, provider(provider))) {
             throw new NotFoundException("该员工没有绑定这个外部身份");
         }
+        subjectChanged(userId, "identity");
     }
 
     /** The employee an external identity belongs to, or empty when no one in the company is linked to it. */

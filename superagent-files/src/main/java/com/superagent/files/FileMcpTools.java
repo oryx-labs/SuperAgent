@@ -174,7 +174,8 @@ public class FileMcpTools implements McpToolProvider {
                 default -> throw new McpToolException("Unknown tool: " + name);
             };
             return McpToolResult.ok(text);
-        } catch (IllegalArgumentException | com.superagent.core.error.NotFoundException e) {
+        } catch (IllegalArgumentException | com.superagent.core.error.NotFoundException
+                 | com.superagent.core.error.ForbiddenException e) {
             throw new McpToolException(e.getMessage());
         }
     }

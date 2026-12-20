@@ -90,4 +90,14 @@ class SsoClientsTest {
         @Override public Map<String, String> all() { return new HashMap<>(values); }
         @Override public void put(String key, String value) { values.put(key, value); }
     }
+
+    @Test
+    void oidcReadsGroupsAndRolesOnlyWhenTheProviderSendsThem() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        org.assertj.core.api.Assertions.assertThat(OidcSsoClient.groups(json.readTree("{\"sub\":\"s\"}"))).isNull();
+        org.assertj.core.api.Assertions.assertThat(OidcSsoClient.groups(json.readTree(
+                "{\"groups\":[\"sales\",\" \",\"eng\"],\"roles\":\"admin, auditor sales\"}")))
+                .containsExactly("sales", "eng", "admin", "auditor");
+        org.assertj.core.api.Assertions.assertThat(OidcSsoClient.groups(json.readTree("{\"groups\":[]}"))).isEmpty();
+    }
 }
