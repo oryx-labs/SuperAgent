@@ -113,7 +113,7 @@ public class McpController {
 
     private ObjectNode toolsList(McpGrants.Grant grant) {
         ArrayNode tools = mapper.createArrayNode();
-        providersFor(grant).forEach(p -> p.tools().forEach(t -> {
+        providersFor(grant).forEach(p -> p.tools(grant).forEach(t -> {
             // A turn is given a slice of the tools (the chat loads the rest only when the message asks for that work).
             if (grant.offers(t.path("name").asText(""))) {
                 tools.add(t);
@@ -163,7 +163,7 @@ public class McpController {
             if ("describe".equals(op)) {
                 String target = args.path("name").asText("");
                 if (!grant.offers(target)) throw new McpToolException("此操作没有授权：" + target);
-                JsonNode definition = providersFor(grant).stream().flatMap(p -> p.tools().stream())
+                JsonNode definition = providersFor(grant).stream().flatMap(p -> p.tools(grant).stream())
                         .filter(t -> target.equals(t.path("name").asText())).findFirst()
                         .orElseThrow(() -> new McpToolException("Unknown operation: " + target));
                 return textContent(definition.toString(), false);

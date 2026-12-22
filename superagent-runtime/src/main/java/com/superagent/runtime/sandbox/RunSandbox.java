@@ -56,6 +56,17 @@ public final class RunSandbox {
         return v == null ? null : drivers.get(v);
     }
 
+    /** The persistent sandbox driver for {@code level}; null when this Worker has none (no level, or a weak one). */
+    public static com.superagent.core.sandbox.SandboxDriver persistent(String level) {
+        Sandbox s = forLevel(level);
+        return s == null ? null : s.persistent();
+    }
+
+    /** Every persistent sandbox driver this Worker has (across its strong isolation levels). */
+    public static List<com.superagent.core.sandbox.SandboxDriver> persisting() {
+        return drivers.values().stream().map(Sandbox::persistent).filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
     /** Every driver this Worker has (to give each the egress proxy and loopback ports). */
     public static List<Sandbox> all() {
         return List.copyOf(drivers.values());

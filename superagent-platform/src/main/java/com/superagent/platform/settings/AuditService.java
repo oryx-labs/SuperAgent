@@ -83,6 +83,12 @@ public class AuditService implements AuditRecorder {
         recordWith(actor, nameOf(actor), action, targetType, targetId, targetName, result, detail);
     }
 
+    @Override
+    public void recordOutcome(String actor, String action, String targetType, String targetId, String targetName,
+                              String result, String detail) {
+        record(actor, action, targetType, targetId, targetName, result, detail);
+    }
+
     private void recordWith(String actor, String actorName, String action, String targetType, String targetId,
                             String targetName, String result, String detail) {
         AuditContext.Origin origin = AuditContext.current();

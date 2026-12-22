@@ -12,6 +12,7 @@ import com.superagent.runtime.sandbox.Sandbox;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
@@ -48,7 +49,8 @@ public class LocalProcessLauncher implements ProcessLauncher {
 
     /** Stages its files, makes its placeholders real, starts it; what was staged goes when it ends. */
     private LaunchedProcess launchHere(LaunchSpec spec) throws IOException {
-        Staging staging = new Staging(spec.workdir());
+        Path sandboxHome = spec.sandboxHome() == null ? null : java.nio.file.Path.of(spec.sandboxHome());
+        Staging staging = new Staging(spec.workdir(), sandboxHome);
         try {
             for (com.superagent.core.process.StagedFile f : spec.files()) {
                 staging.write(f);
@@ -61,7 +63,17 @@ public class LocalProcessLauncher implements ProcessLauncher {
             java.util.function.Supplier<java.util.List<com.superagent.core.process.Collect.Collected>> collected =
                     collector(real, pb.environment());
             Runnable stop = () -> { };
-            if (real.confined() && real.workdir() != null) {
+            if (real.sandbox() != null) {
+                com.superagent.core.sandbox.SandboxDriver driver = RunSandbox.persistent(real.isolation());
+                if (driver == null) {
+                    throw new IOException("this Worker cannot run inside a persistent sandbox with isolation "
+                            + real.isolation());
+                }
+                if (real.sandboxHome() != null) {
+                    pb.environment().put("HOME", real.sandboxHome());
+                }
+                stop = driver.confine(pb, real.sandbox(), real.sandboxMaxRuns());
+            } else if (real.confined() && real.workdir() != null) {
                 Sandbox sandbox = real.isolation() == null
                         ? RunSandbox.current() : RunSandbox.forLevel(real.isolation());
                 if (sandbox == null) {
@@ -70,11 +82,21 @@ public class LocalProcessLauncher implements ProcessLauncher {
                 }
                 stop = sandbox.confine(pb, real.workdir(), real.writable());
             }
-            Process process = pb.start();
+            Process process;
+            try {
+                process = pb.start();
+            } catch (IOException | RuntimeException e) {
+                stop.run(); // a persistent sandbox's run slot is let go even when the command never started
+                throw e;
+            }
+            Runnable end = stop;
             // Waiting for it waits for this too: a process started next with the same staged paths (a conversation's
             // CLI started again) must not lose its files to the cleanup of the one before.
             java.util.concurrent.CompletableFuture<Void> ended = process.onExit().handle((p, e) -> {
                 staging.close();
+                if (real.sandbox() != null) {
+                    end.run(); // a persistent sandbox's run slot goes back when the command ends on its own
+                }
                 return null;
             });
             return new Local(process, spec.tracked(), stop, collected, ended);
@@ -109,7 +131,8 @@ public class LocalProcessLauncher implements ProcessLauncher {
         java.nio.file.Path workdir = dir == null ? null : java.nio.file.Path.of(dir);
         return new LaunchSpec(argv, workdir, env, s.keepEnv(), s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(),
                 s.writable(), s.stdout(), s.stdoutFile(), s.stderr(), s.tracked(), s.timeout(), s.company(), java.util.List.of(),
-                s.worker(), s.collect(), s.key(), s.companyKey(), s.isolation());
+                s.worker(), s.collect(), s.key(), s.companyKey(), s.isolation(), s.sandbox(), s.sandboxHome(),
+                s.sandboxMaxRuns());
     }
 
     /** What the spec's collect finds once it has ended, read in the run's own environment; asked for at most once. */

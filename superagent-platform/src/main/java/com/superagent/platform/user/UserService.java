@@ -38,6 +38,7 @@ public class UserService {
     private final QuotaService quotas;
     private final UserIdentityStore identities;
 
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
     private com.superagent.core.tenant.CompanyStore companies; // null in tests: no ownership rules to enforce
     private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
 
@@ -56,6 +57,11 @@ public class UserService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCompanies(com.superagent.core.tenant.CompanyStore companies) {
         this.companies = companies;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
     }
 
     /** Everyone in the company who can sign in. */
@@ -100,6 +106,9 @@ public class UserService {
                 source, now, now, request.password() != null && !request.password().isBlank(),
                 null, null, blankToNull(request.email()));
         users.save(user); // a password the admin set: the user replaces it at first sign-in
+        if (sandboxes != null) {
+            sandboxes.assignPersonal(user.id()); // their persistent sandbox is assigned at onboarding
+        }
         audit(actor, "user.create", user, "roles=" + user.roles());
         log.info("provisioned user {} ({}, {})", username, source, user.roles());
         return toDto(user);
@@ -204,6 +213,9 @@ public class UserService {
         requireAnAdminLeft(existing, null);
         identities.deleteByUser(id);
         users.delete(id); // its id is never given to anyone else, so nothing it owned passes to a newcomer
+        if (sandboxes != null) {
+            sandboxes.removePersonal(id); // their persistent sandbox goes with them
+        }
         audit(actor, "user.delete", existing, "roles=" + existing.roles());
         if (existing.enabled()) {
             left(id); // a disabled one was told when disabled

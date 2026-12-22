@@ -86,19 +86,28 @@ public class PermissionAdminService {
     /** The company's permission source as an administrator sets it; a blank secret keeps the stored one. */
     public record ProviderInput(String mode, String endpoint, String authType, String secret, Long timeoutMs,
                                 Long cacheTtlMs, Boolean allowPrivate, List<String> mappedIds, Boolean localDeny,
-                                String preset) {
+                                String preset, String tokenUrl, String clientId, String scope) {
         public ProviderInput(String mode, String endpoint, String authType, String secret, Long timeoutMs,
                              Long cacheTtlMs, Boolean allowPrivate, List<String> mappedIds) {
-            this(mode, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, mappedIds, null, null);
+            this(mode, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, mappedIds, null, null,
+                    null, null, null);
         }
 
         public ProviderInput(String mode, String endpoint, String authType, String secret, Long timeoutMs,
                              Long cacheTtlMs, Boolean allowPrivate, List<String> mappedIds, Boolean localDeny) {
-            this(mode, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, mappedIds, localDeny, null);
+            this(mode, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, mappedIds, localDeny, null,
+                    null, null, null);
+        }
+
+        public ProviderInput(String mode, String endpoint, String authType, String secret, Long timeoutMs,
+                             Long cacheTtlMs, Boolean allowPrivate, List<String> mappedIds, Boolean localDeny,
+                             String preset) {
+            this(mode, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, mappedIds, localDeny, preset,
+                    null, null, null);
         }
     }
 
-    private static final Set<String> AUTH_TYPES = Set.of("NONE", "BEARER", "API_KEY");
+    private static final Set<String> AUTH_TYPES = Set.of("NONE", "BEARER", "API_KEY", "OAUTH2");
     private static final Set<String> PRESETS = Set.of(PermissionProviderConfig.PRESET_STANDARD,
             PermissionProviderConfig.PRESET_OPA, PermissionProviderConfig.PRESET_OPENFGA,
             PermissionProviderConfig.PRESET_CEDAR);
@@ -140,6 +149,9 @@ public class PermissionAdminService {
         boolean allowPrivate = false;
         boolean localDeny = false;
         String preset = PermissionProviderConfig.PRESET_STANDARD;
+        String tokenUrl = null;
+        String clientId = null;
+        String scope = null;
         if (PermissionProviderConfig.EXTERNAL.equals(m)) {
             localDeny = in.localDeny() == null ? current.localDeny() : in.localDeny();
             preset = in.preset() == null || in.preset().isBlank() ? current.presetOrDefault()
@@ -158,21 +170,44 @@ public class PermissionAdminService {
             if (!AUTH_TYPES.contains(authType)) {
                 throw new IllegalArgumentException("不支持的认证方式：" + in.authType());
             }
+            if ("OAUTH2".equals(authType)) {
+                tokenUrl = in.tokenUrl() == null ? current.tokenUrl() : in.tokenUrl().strip();
+                if (tokenUrl == null || tokenUrl.isBlank()) {
+                    throw new IllegalArgumentException("请填写 OAuth2 令牌地址");
+                }
+                clientId = in.clientId() == null ? current.clientId() : in.clientId().strip();
+                if (clientId == null || clientId.isBlank()) {
+                    throw new IllegalArgumentException("请填写 OAuth2 客户端 ID");
+                }
+                scope = in.scope() == null ? current.scope() : in.scope().strip();
+                if (scope != null && scope.isBlank()) {
+                    scope = null;
+                }
+                try {
+                    ExternalPdpClient.target(tokenUrl, allowPrivate);
+                } catch (ExternalPdpClient.PdpFailure e) {
+                    throw new IllegalArgumentException("OAuth2 令牌地址不可用：" + e.getMessage());
+                }
+            }
             PermissionProviderConfig probe = new PermissionProviderConfig(TenantContext.require(), m, endpoint,
-                    authType, null, timeout, cacheTtl, allowPrivate, localDeny, null, null, null, preset);
+                    authType, null, timeout, cacheTtl, allowPrivate, localDeny, null, null, null, preset, tokenUrl,
+                    clientId, scope);
             try {
                 ExternalPdpClient.target(probe);
             } catch (ExternalPdpClient.PdpFailure e) {
                 throw new IllegalArgumentException("地址不可用：" + e.getMessage());
             }
             if (!"NONE".equals(authType)) {
+                boolean sameTarget = current.external() && authType.equals(current.authType())
+                        && endpoint.equals(current.endpoint())
+                        && java.util.Objects.equals(tokenUrl, current.tokenUrl())
+                        && java.util.Objects.equals(clientId, current.clientId());
                 if (in.secret() != null && !in.secret().isBlank()) {
                     if (cipher == null) {
                         throw new IllegalStateException("没有可用的加密组件，无法保存凭据");
                     }
                     secretCipher = cipher.encrypt(in.secret().strip());
-                } else if (current.external() && authType.equals(current.authType())
-                        && endpoint.equals(current.endpoint())) {
+                } else if (sameTarget) {
                     // The credential stays only while it goes to the same address: a new address needs it typed
                     // again, or anyone who can edit the config could point it at their own server and collect it.
                     secretCipher = current.secretCipher();
@@ -185,7 +220,7 @@ public class PermissionAdminService {
         }
         PermissionProviderConfig saved = providers.save(new PermissionProviderConfig(TenantContext.require(), m,
                 endpoint, authType, secretCipher, timeout, cacheTtl, allowPrivate, localDeny, String.join(",", ids),
-                actor, Instant.now(), preset));
+                actor, Instant.now(), preset, tokenUrl, clientId, scope));
         permissions.invalidate(TenantContext.require());
         record(actor, "permission.provider", "permission_provider", saved.companyId(), m,
                 "mode=" + m + (endpoint == null ? "" : " endpoint=" + endpoint + " auth=" + authType

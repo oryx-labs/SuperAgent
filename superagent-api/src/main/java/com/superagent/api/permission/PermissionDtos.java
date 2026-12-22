@@ -14,7 +14,7 @@ public final class PermissionDtos {
     public record Provider(String mode, List<String> mappedIds, List<String> mappableIds, String updatedBy,
                            Instant updatedAt, String endpoint, String authType, boolean secretSet, long timeoutMs,
                            long cacheTtlMs, boolean allowPrivate, boolean localDeny, ExternalStatus status,
-                           String preset) {
+                           String preset, String tokenUrl, String clientId, String scope) {
     }
 
     /** How the company's permission system is doing on this node. */
@@ -24,10 +24,18 @@ public final class PermissionDtos {
     /** A blank {@code secret} keeps the stored one (while the endpoint is unchanged). */
     public record ProviderUpdate(String mode, List<String> mappedIds, String endpoint, String authType, String secret,
                                  Long timeoutMs, Long cacheTtlMs, Boolean allowPrivate, Boolean localDeny,
-                                 String preset) {
+                                 String preset, String tokenUrl, String clientId, String scope) {
         public ProviderUpdate(String mode, List<String> mappedIds, String endpoint, String authType, String secret,
                               Long timeoutMs, Long cacheTtlMs, Boolean allowPrivate, Boolean localDeny) {
-            this(mode, mappedIds, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, localDeny, null);
+            this(mode, mappedIds, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, localDeny, null,
+                    null, null, null);
+        }
+
+        public ProviderUpdate(String mode, List<String> mappedIds, String endpoint, String authType, String secret,
+                              Long timeoutMs, Long cacheTtlMs, Boolean allowPrivate, Boolean localDeny,
+                              String preset) {
+            this(mode, mappedIds, endpoint, authType, secret, timeoutMs, cacheTtlMs, allowPrivate, localDeny, preset,
+                    null, null, null);
         }
     }
 

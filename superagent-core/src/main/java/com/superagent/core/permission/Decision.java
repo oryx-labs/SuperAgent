@@ -5,13 +5,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The result of one authorization check. */
+/** The result of one authorization check; {@code cached} when an external PDP's allow came from the allow cache. */
 public record Decision(boolean allowed, String reason, String source, String ruleId, List<Obligation> obligations,
-                       Instant decidedAt, Duration ttl) {
+                       Instant decidedAt, Duration ttl, boolean cached) {
 
     public static final String SOURCE_HARD = "hard";
     public static final String SOURCE_BUILTIN = "builtin";
     public static final String SOURCE_EXTERNAL = "external";
+
+    public Decision(boolean allowed, String reason, String source, String ruleId, List<Obligation> obligations,
+                    Instant decidedAt, Duration ttl) {
+        this(allowed, reason, source, ruleId, obligations, decidedAt, ttl, false);
+    }
 
     public Decision {
         obligations = obligations == null ? List.of() : List.copyOf(obligations);
@@ -33,10 +38,14 @@ public record Decision(boolean allowed, String reason, String source, String rul
         }
         List<Obligation> merged = new ArrayList<>(obligations);
         merged.addAll(extra);
-        return new Decision(allowed, reason, source, ruleId, merged, decidedAt, ttl);
+        return new Decision(allowed, reason, source, ruleId, merged, decidedAt, ttl, cached);
     }
 
     public Decision withTtl(Duration newTtl) {
-        return new Decision(allowed, reason, source, ruleId, obligations, decidedAt, newTtl);
+        return new Decision(allowed, reason, source, ruleId, obligations, decidedAt, newTtl, cached);
+    }
+
+    public Decision withCached(boolean value) {
+        return new Decision(allowed, reason, source, ruleId, obligations, decidedAt, ttl, value);
     }
 }

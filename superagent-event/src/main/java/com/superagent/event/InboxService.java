@@ -149,6 +149,14 @@ public class InboxService implements SmartLifecycle {
         this.projectNudge = projectNudge;
     }
 
+    /** A project's command queue: bound group messages also enter it for the project SuperAgent. */
+    private com.superagent.project.ProjectCommandService projectCommands;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setProjectCommands(com.superagent.project.ProjectCommandService projectCommands) {
+        this.projectCommands = projectCommands;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDigest(com.superagent.event.InboxDigestService digest) {
         this.digest = digest;
@@ -198,6 +206,19 @@ public class InboxService implements SmartLifecycle {
                 e.msgKind(), e.eventId(), e.senderType(), e.mentions(), e.replyTo(), null, null, e.projectId());
         if (!events.insertIfAbsent(triaged)) {
             return null;
+        }
+        if (triaged.projectId() != null && !ignored && projectCommands != null) {
+            try {
+                // The message is already in the project's inbox; the SuperAgent works it from the queue too, once.
+                String sender = triaged.senderId() != null && !triaged.senderId().isBlank()
+                        ? (triaged.senderName() == null ? "" : triaged.senderName() + " ") + "(" + triaged.senderId() + ")"
+                        : triaged.senderName();
+                projectCommands.enqueue(triaged.projectId(), com.superagent.core.project.ProjectCommand.SOURCE_CHANNEL,
+                        sender, triaged.text(), triaged.id());
+            } catch (RuntimeException failed) {
+                log.warn("inbox {}: could not queue message for project {}: {}", triaged.id(), triaged.projectId(),
+                        failed.getMessage());
+            }
         }
         if (clusters != null) {
             try {

@@ -16,6 +16,7 @@ const settingsPane = document.querySelector('[data-pane="settings"]');
 const modelSettingsPane = document.querySelector('[data-pane="model-settings"]');
 const modelGatewayPane = document.querySelector('[data-pane="model-gateway"]');
 const workerSettingsPane = document.querySelector('[data-pane="worker-settings"]');
+const sandboxesPane = document.querySelector('[data-pane="sandboxes"]');
 const workerTokensPane = document.querySelector('[data-pane="worker-tokens"]');
 const quotaPane = document.querySelector('[data-pane="quota-settings"]');
 const chatTasksPane = document.querySelector('[data-pane="chat-tasks"]');
@@ -24,6 +25,9 @@ const companyMemoryPane = document.querySelector('[data-pane="company-memory"]')
 const alertsPane = document.querySelector('[data-pane="alerts"]');
 const loginConfigPane = document.querySelector('[data-pane="login-config"]');
 const permissionPane = document.querySelector('[data-pane="permission"]');
+const companyMcpPane = document.querySelector('[data-pane="company-mcp"]');
+const companyMcpToolsPane = document.querySelector('[data-pane="company-mcp-tools"]');
+const companyMcpCallsPane = document.querySelector('[data-pane="company-mcp-calls"]');
 const integrationsPane = document.querySelector('[data-pane="integrations"]');
 const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
@@ -40,15 +44,15 @@ const placeholderLabels = {
 // back/forward restores the same view. Admin-only views fall back to the default
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
-  "users", "org", "settings", "login-config", "permission", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "cluster", "analytics", "usage",
+  "users", "org", "settings", "login-config", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "sandboxes", "cluster", "analytics", "usage",
   "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm",
   "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "company-memory", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
 // Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
 const MANAGE_VIEWS = new Set(["users", "org", "analytics", "company-usage", "observability", "audit"]);
-const OPS_VIEWS = new Set(["api-keys", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "worker-settings",
-  "settings", "login-config", "permission", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
+const OPS_VIEWS = new Set(["api-keys", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "worker-settings", "sandboxes",
+  "settings", "login-config", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
   "office-suites", "integrations", "req-source", "file-storage"]);
 const ADMIN_VIEWS = new Set([...MANAGE_VIEWS, ...OPS_VIEWS]);
 const DEFAULT_VIEW = "todo"; // the to-do list is home: the first thing to look at each day
@@ -152,12 +156,16 @@ function setView(view) {
   const isReqSource = view === "req-source";
   const isLoginConfig = view === "login-config";
   const isPermission = view === "permission";
+  const isCompanyMcp = view === "company-mcp";
+  const isCompanyMcpTools = view === "company-mcp-tools";
+  const isCompanyMcpCalls = view === "company-mcp-calls";
   const isOfficeSuites = view === "office-suites";
   const isIntegrations = view === "integrations";
   const isFileStorage = view === "file-storage";
   const isWorkers = view === "workers";
   const isWorkerTokens = view === "worker-tokens";
   const isWorkerSettings = view === "worker-settings";
+  const isSandboxes = view === "sandboxes";
   const isCluster = view === "cluster";
   const isComputers = view === "computers";
   const isAutomation = view === "automation";
@@ -211,6 +219,9 @@ function setView(view) {
   if (reqSourcePane) reqSourcePane.hidden = !isReqSource;
   if (loginConfigPane) loginConfigPane.hidden = !isLoginConfig;
   if (permissionPane) permissionPane.hidden = !isPermission;
+  if (companyMcpPane) companyMcpPane.hidden = !isCompanyMcp;
+  if (companyMcpToolsPane) companyMcpToolsPane.hidden = !isCompanyMcpTools;
+  if (companyMcpCallsPane) companyMcpCallsPane.hidden = !isCompanyMcpCalls;
   if (officeSuitesPane) officeSuitesPane.hidden = !isOfficeSuites;
   integrationsPane.hidden = !isIntegrations;
   fileStoragePane.hidden = !isFileStorage;
@@ -221,10 +232,13 @@ function setView(view) {
   document.querySelector('[data-pane="computers"]').hidden = !isComputers;
   skPane.hidden = !isSkills;
   syncProjectChrome(isProjects, from);
+  // Back on the Agent page with no agent open (a project had no agent to restore, say): open the SuperAgent so the
+  // composer has somewhere to send. No-op when one is already open or still loading.
+  if (isChat && !activeAgentId && typeof openDefaultAgent === "function") openDefaultAgent();
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
     || isSettings || isReqSource || isLoginConfig || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isWorkerTokens || isWorkerSettings || isCluster || isComputers || isApiKeys
+    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isWorkerTokens || isWorkerSettings || isCluster || isComputers || isApiKeys || isCompanyMcp || isCompanyMcpTools || isCompanyMcpCalls
     || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isCompanyMemory || isAlerts;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
@@ -272,6 +286,9 @@ function setView(view) {
   }
   if (isReqSource && typeof renderRequirementSourcePanel === "function") renderRequirementSourcePanel();
   if (isLoginConfig && typeof loadLoginConfig === "function") loadLoginConfig();
+  if (isCompanyMcp && typeof loadCompanyMcpPage === "function") loadCompanyMcpPage();
+  if (isCompanyMcpTools && typeof loadCompanyMcpToolsPage === "function") loadCompanyMcpToolsPage();
+  if (isCompanyMcpCalls && typeof loadCompanyMcpCallsPage === "function") loadCompanyMcpCallsPage();
   if (isPermission && typeof loadPermissionPage === "function") {
     loadPermissionPage();
     if (pendingDetail && document.querySelector('[data-perm-tab="' + pendingDetail + '"]'))
@@ -288,6 +305,7 @@ function setView(view) {
   if (isWorkers) loadWorkers();
   if (isWorkerTokens) loadWorkerTokens();
   if (isWorkerSettings) loadWorkerSettings();
+  if (isSandboxes && typeof loadSandboxes === "function") loadSandboxes();
   if (isCluster && typeof loadCluster === "function") loadCluster();
   if (isComputers) loadMyComputers();
   if (isSkills) loadSkills().then(() => { if (pendingDetail) openSkillDrawer(pendingDetail); });

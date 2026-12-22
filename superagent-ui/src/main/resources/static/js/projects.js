@@ -58,6 +58,8 @@ Object.assign(api, {
   unbindProjectChannel: (id, channel, chatId) => fetch("/api/v1/projects/" + id + "/channels?channel="
     + encodeURIComponent(channel) + "&chatId=" + encodeURIComponent(chatId), { method: "DELETE" }).then(kbJson),
   projectInbox: id => fetch("/api/v1/projects/" + id + "/inbox").then(kbJson),
+  projectCommands: id => fetch("/api/v1/projects/" + id + "/commands").then(kbJson),
+  addProjectCommand: (id, body) => kbPost("/api/v1/projects/" + id + "/commands", body),
 });
 
 const projPanes = Array.from(document.querySelectorAll('[data-pane="projects"]'));
@@ -439,6 +441,7 @@ async function renderProjectPanel() {
   if (pjPanelTab === "overview") await renderPanelOverview(p);
   else if (pjPanelTab === "tasks") renderPanelTasks(p);
   else if (pjPanelTab === "inbox") await renderPanelInbox(p);
+  else if (pjPanelTab === "commands") await renderPanelCommands(p);
   else if (pjPanelTab === "mine") await renderPanelMine(p);
   else if (pjPanelTab === "reviews") await renderPanelReviews(p);
   else if (pjPanelTab === "requirements") rqMount(pjel.panelBody, p.id);
@@ -555,6 +558,78 @@ async function renderPanelOverview(p) {
   section(L("proj.costByAgent"), o.agents, r => (r.agentName || r.agentId) + " · " + money(r.spend));
   section(L("proj.costByTask"), o.tasks, r => (r.title || r.taskId) + " · " + money(r.spend));
   body.replaceChildren(box);
+}
+
+async function renderPanelCommands(p) {
+  const body = pjel.panelBody;
+  let list;
+  try { list = await api.projectCommands(p.id) || []; } catch (e) { body.replaceChildren(pjNote(e.message)); return; }
+  if (pjCurrent !== p || pjPanelTab !== "commands") return;
+  const head = document.createElement("div");
+  head.className = "pj-summary";
+  const h = document.createElement("h3");
+  h.textContent = L("proj.commandsTitle");
+  const sub = document.createElement("p");
+  sub.textContent = L("proj.commandsHint");
+  head.append(h, sub);
+  const compose = document.createElement("form");
+  compose.className = "pj-tools";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "pj-search";
+  input.placeholder = L("proj.commandsPlaceholder");
+  const add = document.createElement("button");
+  add.type = "submit";
+  add.className = "btn btn--sm";
+  add.textContent = L("proj.commandsAdd");
+  add.disabled = projArchived(p);
+  compose.append(input, add);
+  compose.addEventListener("submit", async e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    try {
+      await api.addProjectCommand(p.id, { source: "api", content: text });
+      input.value = "";
+      await renderPanelCommands(p);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  if (!list.length) {
+    body.replaceChildren(head, compose, pjNote(L("proj.commandsEmpty")));
+    return;
+  }
+  const ul = document.createElement("ul");
+  ul.className = "pj-inbox";
+  list.forEach(c => {
+    const li = document.createElement("li");
+    li.className = "pj-inbox__item";
+    const top = document.createElement("div");
+    top.className = "pj-inbox__meta";
+    top.textContent = [pjCommandSource(c.source), c.sender, formatDateTime(c.createdAt),
+      c.status === "pending" ? L("proj.commandsPending") : L("proj.commandsHandled")].filter(Boolean).join(" · ");
+    const text = document.createElement("div");
+    text.className = "pj-inbox__text";
+    text.textContent = c.content || "";
+    li.append(top, text);
+    if (c.taskIds && c.taskIds.length) {
+      const made = document.createElement("div");
+      made.className = "pj-inbox__meta";
+      made.textContent = L("proj.commandsTasks", { ids: c.taskIds.join(", ") });
+      li.append(made);
+    }
+    ul.appendChild(li);
+  });
+  body.replaceChildren(head, compose, ul);
+}
+
+function pjCommandSource(source) {
+  if (source === "channel") return L("proj.commandsSourceChannel");
+  if (source === "requirement") return L("proj.commandsSourceRequirement");
+  if (source === "task") return L("proj.commandsSourceTask");
+  if (source === "api") return L("proj.commandsSourceApi");
+  return source || "";
 }
 
 async function renderPanelInbox(p) {

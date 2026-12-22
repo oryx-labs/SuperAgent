@@ -176,9 +176,15 @@ public class ProjectService implements ProjectAccess {
     }
 
     // Lazy: the lead's maker (the agent module) itself reads projects.
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
     private org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads; // null in tests: no lead agent
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLeads(org.springframework.beans.factory.ObjectProvider<ProjectLeads> leads) {
         this.leads = leads;
     }
@@ -205,6 +211,9 @@ public class ProjectService implements ProjectAccess {
                 now, now, null);
         store.save(p);
         store.saveMember(new ProjectMember(p.id(), owner, owner, true, now, now));
+        if (sandboxes != null) {
+            sandboxes.assignProject(p.id()); // the project's persistent sandbox is assigned when it is created
+        }
         ProjectLeads maker = leads == null ? null : leads.getIfAvailable();
         if (maker != null) {
             items.assign(ProjectItemKind.AGENT, maker.createLead(owner, p.name()), p.id());
@@ -259,6 +268,9 @@ public class ProjectService implements ProjectAccess {
             p = p.withStatus(status);
             store.save(p);
             log.info("project {} {} by {}", id, status == ProjectStatus.ARCHIVED ? "archived" : "reopened", user);
+            if (status == ProjectStatus.ARCHIVED && sandboxes != null) {
+                sandboxes.removeProject(id);
+            }
         }
         return toDto(p, user);
     }
@@ -711,6 +723,14 @@ public class ProjectService implements ProjectAccess {
         return kind == ProjectItemKind.FILE ? filesIn(projectId) : items.items(kind, projectId);
     }
 
+    /** Ids of the project's tasks (any status), latest first; internal use by the project SuperAgent's rounds. */
+    public List<String> taskIdsOf(String projectId) {
+        if (projectId == null) {
+            return List.of();
+        }
+        return items.items(ProjectItemKind.TASK, projectId);
+    }
+
     @Override
     public List<Project> projectsOf(String user) {
         if (user == null) {
@@ -806,7 +826,22 @@ public class ProjectService implements ProjectAccess {
             entries.add(new ProjectContextBuilder.FileEntry(f.id(), f.name(), note));
         }));
         return ProjectContextBuilder.build(p.name(), context.brief(p.id()).orElse(null), entries, context.repos(p.id()),
-                factStore.list(MemoryScope.PROJECT, p.id(), true), max);
+                factStore.list(MemoryScope.PROJECT, p.id(), true), recentTaskLines(p.id()), max);
+    }
+
+    /** The project's tasks, latest 30, one line each: what already exists, so an agent doesn't make it again. */
+    private List<String> recentTaskLines(String projectId) {
+        if (taskStore == null) {
+            return List.of();
+        }
+        return items.items(ProjectItemKind.TASK, projectId).stream()
+                .map(taskStore::findTask).flatMap(java.util.Optional::stream)
+                .sorted(java.util.Comparator.comparing(com.superagent.core.task.Task::createdAt,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .limit(30)
+                .map(t -> "- [" + t.id() + "] " + t.title() + "（" + t.status().name().toLowerCase(java.util.Locale.ROOT)
+                        + "）")
+                .toList();
     }
 
     private static String folderPath(ProjectFolder f, Map<String, ProjectFolder> byId) {

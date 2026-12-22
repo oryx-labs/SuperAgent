@@ -19,6 +19,14 @@ public interface McpToolProvider {
     List<ObjectNode> tools();
 
     /**
+     * The tool definitions one run is offered: by default every tool this provider lists; a provider whose tools
+     * depend on who is running (a company's own tools, filtered by the initiator's permissions) filters here.
+     */
+    default List<ObjectNode> tools(McpGrants.Grant grant) {
+        return tools();
+    }
+
+    /**
      * Runs one of this provider's tools for the run the grant stands for. Tool-level failures (bad
      * arguments, not found, not allowed) throw {@link McpToolException}; the agent sees them and can retry.
      */

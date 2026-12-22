@@ -81,6 +81,14 @@ public final class NoticeEvents {
                                       String needs, String note) {
     }
 
+    /**
+     * A person changed a requirement in project {@code projectId} (created, edited, moved, approved, asked): what the
+     * project SuperAgent's command queue is told about. {@code eventId} is the trail event's id (a dedupe key).
+     */
+    public record RequirementChanged(String projectId, String key, String label, String title, String action,
+                                     String detail, String reason, String actor, String eventId) {
+    }
+
     /** {@code username} was invited to collaborate on someone else's agent. */
     public record AgentShared(String agentId, String agentName, String username, String byName) {
     }

@@ -53,6 +53,12 @@ public class Routing {
     private WorkerRoom room; // null in tests: no waiting for room
     private com.superagent.core.worker.WorkerStore workers; // null in tests: no personal Workers known
     private IsolationSettings isolation; // null in tests: no expected isolation level
+    private SandboxService sandboxes; // null in tests: no persistent sandboxes
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(SandboxService sandboxes) {
+        this.sandboxes = sandboxes;
+    }
     private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing recorded
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -162,7 +168,22 @@ public class Routing {
             }
             throw new IOException(why);
         }
-        return spec.isolation(expected);
+        LaunchSpec out = spec.isolation(expected);
+        SandboxService sb = sandboxes;
+        if (sb != null && com.superagent.core.worker.IsolationLevel.rank(expected)
+                >= com.superagent.core.worker.IsolationLevel.rank(com.superagent.core.worker.IsolationLevel.DOCKER)) {
+            com.superagent.core.sandbox.Sandbox box = sb.forWorkspace(w.id(), spec.workdir()).orElse(null);
+            if (box != null) {
+                com.superagent.core.sandbox.Sandbox running = com.superagent.core.sandbox.Sandbox.STATUS_RUNNING
+                        .equals(box.status()) && box.containerRef() != null ? box : sb.acquireById(box.id());
+                if (running.containerRef() != null) {
+                    out = out.sandbox(running.containerRef()).sandboxHome(sb.homeOf(running))
+                            .sandboxMaxRuns(sb.maxRuns());
+                    sb.touch(running.id());
+                }
+            }
+        }
+        return out;
     }
 
     /** In front of the static holders every caller goes through. */

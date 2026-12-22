@@ -38,6 +38,8 @@ import java.util.Map;
         @JsonSubTypes.Type(value = Message.GatewayUsed.class, name = "gateway.used"),
         @JsonSubTypes.Type(value = Message.GatewayCallEnd.class, name = "gateway.call.end"),
         @JsonSubTypes.Type(value = Message.Update.class, name = "update"),
+        @JsonSubTypes.Type(value = Message.SandboxCall.class, name = "sandbox.call"),
+        @JsonSubTypes.Type(value = Message.SandboxResult.class, name = "sandbox.result"),
 })
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public sealed interface Message {
@@ -248,6 +250,45 @@ public sealed interface Message {
             implements Message {
     }
 
+    // --- persistent sandboxes (1.21) ---
+
+    /**
+     * Since 1.21. One persistent sandbox operation (C → W), answered by a {@link SandboxResult} with the same
+     * {@code id}. A persistent sandbox belongs to one employee or one project and outlives its runs: commands run in
+     * it with {@code exec}, not in a fresh container. Only a Worker that reports
+     * {@link Capabilities#SANDBOX_PERSISTENT} takes these.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record SandboxCall(String id, SandboxOp op, SandboxSpec spec, List<String> argv, String workdir,
+                       Map<String, String> env, Long timeoutMillis) implements Message {
+    }
+
+    /** The answer to a {@link SandboxCall}: {@code error}, or what that operation returns. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record SandboxResult(String id, ErrorBody error, SandboxInfo info, List<SandboxInfo> sandboxes,
+                         Integer exitCode, String stdout, String stderr) implements Message {
+    }
+
+    /**
+     * What one persistent sandbox operation acts on: {@code sandbox} its record's id, {@code key} the relative
+     * directory its volumes live under ({@code <company>/<employee>}, segments of safe characters), {@code isolation}
+     * the level that runs it ({@code docker}, {@code gvisor} or {@code microvm}), and its limits.
+     */
+    record SandboxSpec(String sandbox, String key, String isolation, double cpus, int memoryMb, int diskGb) {
+    }
+
+    /**
+     * A persistent sandbox on its Worker: {@code container} its container, {@code volume} and {@code home} where its
+     * work and home volumes are on the Worker's disk, {@code status} {@code provisioning} (not made yet), {@code
+     * stopped} or {@code running}; while running, its load.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record SandboxInfo(String sandbox, String container, String volume, String home, String status,
+                       Double cpuPercent, Long memoryUsedMb, Long diskUsedMb) {
+    }
+
+    enum SandboxOp { ensure, start, stop, remove, exec, adopt, stats }
+
     // --- parts ---
 
     /**
@@ -259,7 +300,27 @@ public sealed interface Message {
     record ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
                     List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
                     List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
-                    String company, List<Staged> files, List<Collect> collect, String isolation) {
+                    String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
+                    String sandboxHome, Integer sandboxMaxRuns) {
+
+        /** The shape before the concurrent-run limit inside a persistent sandbox. */
+        public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
+                        List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                        List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
+                        String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
+                        String sandboxHome) {
+            this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
+                    stderr, timeoutMillis, company, files, collect, isolation, sandbox, sandboxHome, null);
+        }
+
+        /** The shape before persistent sandboxes, so older control planes keep the same record. */
+        public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
+                        List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                        List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
+                        String company, List<Staged> files, List<Collect> collect, String isolation) {
+            this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
+                    stderr, timeoutMillis, company, files, collect, isolation, null, null, null);
+        }
 
         /** The shape before the expected isolation level, so older control planes keep the same record. */
         public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
@@ -267,7 +328,7 @@ public sealed interface Message {
                         List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
                         String company, List<Staged> files, List<Collect> collect) {
             this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
-                    stderr, timeoutMillis, company, files, collect, null);
+                    stderr, timeoutMillis, company, files, collect, null, null, null, null);
         }
 
         public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,

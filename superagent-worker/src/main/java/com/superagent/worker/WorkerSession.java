@@ -68,6 +68,8 @@ public final class WorkerSession implements Channel.Receiver {
 
     private volatile WorkerHttp http;
     private volatile FilesMcp filesMcp;
+    /** Persistent sandbox drivers at this Worker's strong isolation levels; null: none. */
+    private volatile java.util.function.Supplier<List<com.superagent.core.sandbox.SandboxDriver>> sandboxes;
     /** Where {@code ${files-mcp}} goes when there's no file MCP for a run (no workspace, or none on this Worker). */
     static final String NO_FILES_MCP = "http://127.0.0.1:9/no-files-mcp";
 
@@ -104,6 +106,11 @@ public final class WorkerSession implements Channel.Receiver {
     private void checkWithin(LaunchSpec spec) {
         checkWithin(spec.workdir(), "workdir");
         spec.writable().forEach(w -> checkWithin(java.nio.file.Path.of(w), "writable"));
+    }
+
+    /** The persistent sandbox drivers this Worker can run (docker / gvisor / microvm); absent: none. */
+    public void sandboxes(java.util.function.Supplier<List<com.superagent.core.sandbox.SandboxDriver>> drivers) {
+        this.sandboxes = drivers;
     }
 
     /** How large files go to and from the control plane (absent: a call that needs it fails). */
@@ -206,6 +213,12 @@ public final class WorkerSession implements Channel.Receiver {
             case Message.ProcTerminate t -> withRun(t.run(), p -> p.terminate(t.graceMillis()));
             case Message.WsCall c -> Thread.ofVirtual().start(() -> send(call(c)));
             case Message.UserDrop d -> Thread.ofVirtual().start(() -> drop(d));
+            case Message.SandboxCall c -> Thread.ofVirtual().start(() -> {
+                Message.SandboxResult r = sandboxCall(c);
+                if (r != null) {
+                    send(r);
+                }
+            });
             case Message.GatewayKey k -> {
                 com.superagent.worker.gateway.AskedKeys asked = keys;
                 if (asked != null) {
@@ -348,6 +361,62 @@ public final class WorkerSession implements Channel.Receiver {
         }
     }
 
+    /** One persistent sandbox operation: its answer, or an error body when it could not be carried out. */
+    private Message.SandboxResult sandboxCall(Message.SandboxCall c) {
+        try {
+            java.util.List<com.superagent.core.sandbox.SandboxDriver> drivers = sandboxes == null ? List.of()
+                    : sandboxes.get();
+            if (drivers.isEmpty()) {
+                throw new IllegalArgumentException("this Worker has no persistent sandbox driver");
+            }
+            if (c.op() == Message.SandboxOp.adopt) {
+                List<Message.SandboxInfo> all = new java.util.ArrayList<>();
+                for (var d : drivers) {
+                    d.adopt().forEach(i -> all.add(sandboxInfo(i)));
+                }
+                return new Message.SandboxResult(c.id(), null, null, List.copyOf(all), null, null, null);
+            }
+            if (c.spec() == null) {
+                throw new IllegalArgumentException("spec is required for " + c.op());
+            }
+            var d = drivers.stream().filter(x -> x.isolation().equals(c.spec().isolation())).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("this Worker cannot run sandboxes with isolation "
+                            + c.spec().isolation()));
+            var spec = new com.superagent.core.sandbox.SandboxDriver.Spec(c.spec().sandbox(), c.spec().key(),
+                    c.spec().isolation(), c.spec().cpus(), c.spec().memoryMb(), c.spec().diskGb());
+            return switch (c.op()) {
+                case ensure -> new Message.SandboxResult(c.id(), null, sandboxInfo(d.ensure(spec)), null, null, null, null);
+                case start -> new Message.SandboxResult(c.id(), null, sandboxInfo(d.start(spec)), null, null, null, null);
+                case stop -> new Message.SandboxResult(c.id(), null, sandboxInfo(d.stop(spec)), null, null, null, null);
+                case remove -> {
+                    d.remove(spec);
+                    yield new Message.SandboxResult(c.id(), null, null, null, null, null, null);
+                }
+                case exec -> {
+                    var r = d.exec(spec, c.argv() == null ? List.of() : c.argv(), c.workdir(),
+                            c.env() == null ? Map.of() : c.env(), c.timeoutMillis());
+                    yield new Message.SandboxResult(c.id(), null, null, null, r.exitCode(), r.stdout(), r.stderr());
+                }
+                case stats -> new Message.SandboxResult(c.id(), null, sandboxInfo(d.stats(spec)), null, null, null, null);
+                case adopt -> throw new IllegalStateException("adopt is answered above");
+            };
+        } catch (IllegalArgumentException e) {
+            return new Message.SandboxResult(c.id(), new Message.ErrorBody(Message.ErrorCode.invalid, e.getMessage(),
+                    false), null, null, null, null, null);
+        } catch (java.io.IOException e) {
+            return new Message.SandboxResult(c.id(), new Message.ErrorBody(Message.ErrorCode.io, e.getMessage(), true),
+                    null, null, null, null, null);
+        } catch (RuntimeException e) {
+            return new Message.SandboxResult(c.id(), new Message.ErrorBody(Message.ErrorCode.internal, e.toString(),
+                    false), null, null, null, null, null);
+        }
+    }
+
+    private static Message.SandboxInfo sandboxInfo(com.superagent.core.sandbox.SandboxDriver.Info i) {
+        return new Message.SandboxInfo(i.sandbox(), i.container(), i.volume(), i.home(), i.status(), i.cpuPercent(),
+                i.memoryUsedMb(), i.diskUsedMb());
+    }
+
     private void closeFilesMcp(String address) {
         FilesMcp mcp = filesMcp;
         if (address != null && mcp != null) {
@@ -385,7 +454,7 @@ public final class WorkerSession implements Channel.Receiver {
         return new LaunchSpec(s.argv().stream().map(a -> a.replace(p, address)).toList(), s.workdir(), env, s.keepEnv(),
                 s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(), s.writable(), s.stdout(), s.stdoutFile(), s.stderr(),
                 s.tracked(), s.timeout(), s.company(), files, s.worker(), s.collect(), s.key(), s.companyKey(),
-                s.isolation());
+                s.isolation(), s.sandbox(), s.sandboxHome(), s.sandboxMaxRuns());
     }
 
     private static int indexOf(byte[] in, byte[] what) {
@@ -419,6 +488,15 @@ public final class WorkerSession implements Channel.Receiver {
         }
         if (p.isolation() != null && !p.isolation().isBlank()) {
             spec = spec.isolation(p.isolation());
+        }
+        if (p.sandbox() != null && !p.sandbox().isBlank()) {
+            spec = spec.sandbox(p.sandbox());
+        }
+        if (p.sandboxHome() != null && !p.sandboxHome().isBlank()) {
+            spec = spec.sandboxHome(p.sandboxHome());
+        }
+        if (p.sandboxMaxRuns() != null) {
+            spec = spec.sandboxMaxRuns(p.sandboxMaxRuns());
         }
         return p.confined() ? spec.confined(p.writable()) : spec;
     }

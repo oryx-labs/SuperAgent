@@ -21,6 +21,9 @@ Object.assign(api, {
   connectorBindCode: id => connSend("POST", "/api/v1/connectors/" + id + "/bind-code"),
   connectorTools: (id, refresh) => fetch("/api/v1/connectors/" + encodeURIComponent(id) + "/tools"
     + (refresh ? "?refresh=true" : "")).then(kbJson),
+  cmcpConnections: () => fetch("/api/v1/company-mcp/connections").then(kbJson),
+  cmcpConnect: (id, token) => connSend("PUT", "/api/v1/company-mcp/connections/" + encodeURIComponent(id) + "/token", { token }),
+  cmcpDisconnect: id => connSend("DELETE", "/api/v1/company-mcp/connections/" + encodeURIComponent(id) + "/token"),
 });
 
 const cel = {
@@ -72,9 +75,21 @@ let connTab = "all";
 async function loadConnectors() {
   let list = [];
   try { list = (await api.listConnectors()) || []; } catch (e) { showToast(e.message, true); }
-  connList = mergeParts(list);
+  let company = []; // company MCP systems: company credential, or each employee's own token
+  try { company = (await api.cmcpConnections()) || []; } catch (e) { company = []; }
+  connList = mergeParts(list).concat(company.map(cmcpConnectionRow));
   renderConnectorTabs();
   renderConnectorRows();
+}
+
+/** A company MCP system as a row of this page: connect or disconnect your own token; no address or rules. */
+function cmcpConnectionRow(s) {
+  return {
+    id: s.id, cmcp: true, kind: "cmcp", name: s.name, description: s.description,
+    authMethod: s.authMethod, enabled: s.enabled, required: !s.needsAuthorization,
+    needsAuthorization: s.needsAuthorization, authorized: s.authorized, account: s.account || null,
+    setUp: true, oauthConfigured: !!s.oauthConfigured, category: "other",
+  };
 }
 
 /** Whether a row shows under {@code tab}: one app, one row — its own category (Feishu / Lark's docs ride on it). */
@@ -363,7 +378,7 @@ function renderAdminConnectorRows(tbody, apps) {
   // Connectors of an app on this page join its row; the rest get rows of their own. An office suite's app moved to
   // System Settings → Office suites, so its connectors (Feishu docs, DingTalk tools) stay listed here.
   const attached = new Set((apps || []).map(i => i.key));
-  connList.filter(c => !attached.has(c.kind) && !attached.has(c.id))
+  connList.filter(c => !c.cmcp && !attached.has(c.kind) && !attached.has(c.id))
     .forEach(c => tbody.appendChild(connectorSettingsRow(c)));
 }
 
@@ -539,7 +554,7 @@ async function connectorAction(fn) {
 }
 
 const newBindCode = c => connectorAction(() => api.connectorBindCode(c.id));
-const revoke = c => connectorAction(() => api.revokeConnector(c.id));
+const revoke = c => connectorAction(() => c.cmcp ? api.cmcpDisconnect(c.id) : api.revokeConnector(c.id));
 
 async function deleteConnector(c) {
   if (!window.confirm(L("conn.deleteConfirm", { name: c.name }))) return;
@@ -755,6 +770,15 @@ function openTokenModal(c) {
   cel.tokenTitle.textContent = L("conn.tokenTitle", { name: c.name });
   cel.tokenInput.value = "";
   cel.tokenError.hidden = true;
+  if (c.cmcp) { // company MCP: a personal token for the system, stored encrypted; nothing else to pick
+    cel.tokenHint.textContent = L("cmcp.tokenHint");
+    cel.tokenWhere.hidden = true;
+    cel.tokenAccountField.hidden = true;
+    cel.tokenAccount.required = false;
+    cel.tokenModal.hidden = false;
+    cel.tokenInput.focus();
+    return;
+  }
   // Confluence: Cloud signs in with the email and an API token, a self-hosted site with a personal access token.
   const jiraDc = c.id.startsWith("jira-dc-");
   const site = c.site;
@@ -782,7 +806,8 @@ function openTokenModal(c) {
 cel.tokenForm.addEventListener("submit", async e => {
   e.preventDefault();
   try {
-    await api.saveConnectorToken(tokenFor.id, cel.tokenInput.value, tokenFor.needsAccount ? cel.tokenAccount.value.trim() : null);
+    if (tokenFor.cmcp) await api.cmcpConnect(tokenFor.id, cel.tokenInput.value);
+    else await api.saveConnectorToken(tokenFor.id, cel.tokenInput.value, tokenFor.needsAccount ? cel.tokenAccount.value.trim() : null);
     cel.tokenModal.hidden = true;
     await reloadConnectors();
   } catch (err) {
@@ -807,6 +832,10 @@ function oauthConnect(c) {
     showToast(L("conn.oauthNotConfigured", { name: c.name }), true);
     return;
   }
+  if (c.cmcp) { // company MCP system with employee OAuth (each system has its own app and callback)
+    window.location.href = "/api/v1/company-mcp/connections/" + encodeURIComponent(c.id) + "/oauth/authorize";
+    return;
+  }
   window.location.href = "/api/v1/oauth/" + encodeURIComponent(c.id.startsWith("jira-cloud-") ? "atlassian" : c.id) + "/authorize?connectorId=" + encodeURIComponent(c.id);
 }
 
@@ -820,6 +849,9 @@ const OAUTH_ERRORS = {
   access_denied: "oauth.err.access_denied",
   no_oauth_provider: "oauth.err.no_oauth_provider",
   unknown_connector: "oauth.err.unknown_connector",
+  unknown_system: "oauth.err.unknown_system",
+  not_oauth: "oauth.err.not_oauth",
+  disabled: "oauth.err.disabled",
 };
 
 (function handleOAuthReturn() {

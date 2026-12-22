@@ -35,6 +35,10 @@ public final class ProjectRequests {
     public record Brief(String goal, String background, String norms, String glossary) {
     }
 
+    /** An instruction into the project's command queue (a channel or API; the chat box doesn't go through it). */
+    public record Command(String source, String sender, String content, String externalKey) {
+    }
+
     public record Memory(String title, String content) {
     }
 

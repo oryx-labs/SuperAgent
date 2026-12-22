@@ -107,7 +107,7 @@ class TaskSessionPool {
             return null;
         }
         String id = UUID.randomUUID().toString();
-        Session s = new Session(id, owner, agentType, placer.place(id, agentType, owner, runOn));
+        Session s = new Session(id, owner, agentType, place(id, agentType, owner, runOn, taskId));
         s.model = model;
         sessions.add(s);
         bind(s, taskId, State.BUSY);
@@ -225,7 +225,7 @@ class TaskSessionPool {
      */
     Session moveElsewhere(String owner, AgentType agentType, String taskId) {
         String id = UUID.randomUUID().toString();
-        Session s = new Session(id, owner, agentType, placer.place(id, agentType, owner, placer.runOn(taskId)));
+        Session s = new Session(id, owner, agentType, place(id, agentType, owner, placer.runOn(taskId), taskId));
         Session old = byTask.remove(taskId);
         if (old != null) {
             sessionsOf(old.owner).remove(old);
@@ -277,6 +277,11 @@ class TaskSessionPool {
         byTask.put(taskId, s);
     }
 
+    /** A new session's workspace, in the project's sandbox when task {@code taskId} belongs to one. */
+    private String place(String sessionId, AgentType cli, String owner, String runOn, String taskId) {
+        return placer.place(sessionId, cli, owner, runOn, placer.projectOf(taskId));
+    }
+
     /** One of the company's: under its directory here, or on one of its Workers (which are the company's alone). */
     private static boolean inCompany(String workspaceDir, Path company) {
         com.superagent.core.workspace.WorkspaceRef ws = com.superagent.core.workspace.WorkspaceRef.of(workspaceDir);
@@ -290,6 +295,16 @@ class TaskSessionPool {
          * says: the cloud, or their own computer.
          */
         String place(String sessionId, AgentType cli, String owner, String runOn);
+
+        /** As above, for a task in {@code projectId} (null: none): its workspace goes in the project's sandbox. */
+        default String place(String sessionId, AgentType cli, String owner, String runOn, String projectId) {
+            return place(sessionId, cli, owner, runOn);
+        }
+
+        /** The project task {@code taskId} belongs to, if any. */
+        default String projectOf(String taskId) {
+            return null;
+        }
 
         boolean usable(String workspace);
 

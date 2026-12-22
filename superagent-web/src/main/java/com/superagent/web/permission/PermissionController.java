@@ -57,7 +57,8 @@ public class PermissionController {
         }
         var saved = admin.saveProvider(new PermissionAdminService.ProviderInput(body.mode(), body.endpoint(),
                 body.authType(), body.secret(), body.timeoutMs(), body.cacheTtlMs(), body.allowPrivate(),
-                body.mappedIds(), body.localDeny(), body.preset()), actor(auth));
+                body.mappedIds(), body.localDeny(), body.preset(), body.tokenUrl(), body.clientId(),
+                body.scope()), actor(auth));
         return ApiResponse.ok(view(saved, admin.externalStatus()));
     }
 
@@ -158,7 +159,7 @@ public class PermissionController {
                 PermissionAdminService.MAPPABLE_IDS.stream().sorted().toList(), c.updatedBy(), c.updatedAt(),
                 c.endpoint(), c.authType(), PermissionAdminService.secretSet(c), c.timeoutMs(), c.cacheTtlMs(),
                 c.allowPrivate(), c.localDeny(), new PermissionDtos.ExternalStatus(st.open(), st.consecutiveFailures(),
-                st.lastError(), st.lastErrorAt()), c.presetOrDefault());
+                st.lastError(), st.lastErrorAt()), c.presetOrDefault(), c.tokenUrl(), c.clientId(), c.scope());
     }
 
     private static PermissionDtos.ResourceType view(ResourceType t) {
@@ -187,7 +188,7 @@ public class PermissionController {
                 r.subjectId(), name, r.effect(), r.createdBy(), r.createdAt(), r.updatedAt(), r.condition());
     }
 
-    static void requireAdmin(Authentication auth) {
+    public static void requireAdmin(Authentication auth) {
         boolean admin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
         if (!admin) {

@@ -58,6 +58,7 @@ public final class ApiPaths {
     public static final String GLOSSARY = V1 + "/glossary";
     /** The company's Workers, managed by admins. */
     public static final String WORKERS = V1 + "/workers";
+    public static final String SANDBOXES = V1 + "/sandboxes";
     /** The tokens new Workers register with (the platform operator's; several may exist). */
     public static final String WORKER_TOKENS = WORKERS + "/registration-tokens";
     /** The signed-in employee's own computers (personal Workers). */
@@ -184,6 +185,15 @@ public final class ApiPaths {
 
     /** The company's permission source, built-in rules and the decision simulator (admins). */
     public static final String ADMIN_PERMISSION = V1 + "/admin/permission";
+
+    /** Company built-in MCP: systems, operations (tools), call log (admins). */
+    public static final String ADMIN_COMPANY_MCP = V1 + "/admin/company-mcp";
+
+    /** Company built-in MCP: write / destructive calls waiting for their initiator to confirm (any signed-in user). */
+    public static final String COMPANY_MCP_CONFIRMATIONS = V1 + "/company-mcp/confirmations";
+
+    /** Company built-in MCP: an employee's own connection (personal token) to a system, on the Connectors page. */
+    public static final String COMPANY_MCP_CONNECTIONS = V1 + "/company-mcp/connections";
 
     /** Admin employee handover: preview and execute ownership transfer. */
     public static final String HANDOVER = V1 + "/admin/handover";

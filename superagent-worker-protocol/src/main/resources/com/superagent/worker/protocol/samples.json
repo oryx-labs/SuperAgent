@@ -40,5 +40,28 @@
   {"type": "gateway.key", "id": "g-2", "error": {"code": "not_found", "message": "no other key to try", "retryable": false}},
   {"type": "gateway.used", "token": "9f1c2e7a0b5d4c3e8a6f1b2d3c4e5f60718293a4b5c6d7e8", "model": "claude-sonnet-4", "input": 1200, "output": 80, "cacheRead": 300, "cacheWrite": 0},
   {"type": "gateway.key", "id": "g-3", "error": {"code": "busy", "message": "该用户每分钟模型调用次数已达上限（120）", "retryable": true}, "retryAfter": 23},
-  {"type": "gateway.call.end", "token": "9f1c2e7a0b5d4c3e8a6f1b2d3c4e5f60718293a4b5c6d7e8", "callId": "c-9"}
+  {"type": "gateway.call.end", "token": "9f1c2e7a0b5d4c3e8a6f1b2d3c4e5f60718293a4b5c6d7e8", "callId": "c-9"},
+  {
+    "type": "sandbox.call", "id": "sb-1", "op": "ensure",
+    "spec": { "sandbox": "sb-1", "key": "acme/alice", "isolation": "docker", "cpus": 2.0, "memoryMb": 2048, "diskGb": 5 }
+  },
+  {
+    "type": "sandbox.call", "id": "sb-2", "op": "exec",
+    "spec": { "sandbox": "sb-1", "key": "acme/alice", "isolation": "docker", "cpus": 2.0, "memoryMb": 2048, "diskGb": 5 },
+    "argv": ["claude", "-p", "hello"], "workdir": "/data/sandboxes/acme/alice/work",
+    "env": { "HOME": "/data/sandboxes/acme/alice/home" }, "timeoutMillis": 600000
+  },
+  {
+    "type": "sandbox.result", "id": "sb-1",
+    "info": { "sandbox": "sb-1", "container": "superagent-box-sb-1", "volume": "/data/sandboxes/acme/alice/work",
+              "home": "/data/sandboxes/acme/alice/home", "status": "running", "cpuPercent": 0.5, "memoryUsedMb": 128, "diskUsedMb": 42 }
+  },
+  {
+    "type": "sandbox.result", "id": "sb-2", "exitCode": 0, "stdout": "ok\n", "stderr": ""
+  },
+  {
+    "type": "sandbox.result", "id": "sb-3",
+    "sandboxes": [ { "sandbox": "sb-1", "container": "superagent-box-sb-1", "volume": "/data/sandboxes/acme/alice/work",
+                     "home": "/data/sandboxes/acme/alice/home", "status": "stopped" } ]
+  }
 ]

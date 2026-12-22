@@ -66,8 +66,20 @@ public final class MachineReport {
         info.put("isolation", RunSandbox.current().isolation());
         info.put("supported", RunSandbox.supported());
         info.put("isolationChecks", RunSandbox.probes());
-        info.put("capabilities", CAPABILITIES);
+        info.put("capabilities", capabilities());
         return info;
+    }
+
+    /** What may be asked of it: the basics, and persistent sandboxes at its strong isolation levels. */
+    static List<String> capabilities() {
+        List<String> caps = new java.util.ArrayList<>(CAPABILITIES);
+        boolean strong = RunSandbox.supported().stream().anyMatch(l ->
+                com.superagent.core.worker.IsolationLevel.rank(l) >= com.superagent.core.worker.IsolationLevel.rank(
+                        com.superagent.core.worker.IsolationLevel.DOCKER));
+        if (strong) {
+            caps.add(com.superagent.worker.protocol.Capabilities.SANDBOX_PERSISTENT);
+        }
+        return List.copyOf(caps);
     }
 
     /** Standalone workers retain discovery; the embedded worker supplies the platform's explicit enable state. */

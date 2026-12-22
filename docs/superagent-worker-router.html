@@ -430,6 +430,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>gVisor / microVM 等隔离驱动</td><td><span class="pill pill--hi">已实现</span></td><td>Docker 系 <code>--runtime runsc</code>（gvisor）/ <code>--runtime kata</code>（microvm），另有暖池、cgroups 配额；<code>--sandbox k8s</code>（每运行一个 Pod，RuntimeClass 决定级别）与 <code>--sandbox wsl</code>（Windows WSL2 内 bubblewrap，上报 bwrap）；细节见《运行时隔离》</td></tr>
         <tr><td>Rust 单文件 Worker 与安装包</td><td><span class="pill pill--low">未实现</span></td><td>现在发的是 Java 21 的 <code>superagent-worker.jar</code>；macOS <code>.pkg</code>、Windows <code>.msi</code>；macOS 开机自启（Windows 已有）、托盘 / 菜单栏状态</td></tr>
         <tr><td>个人 Worker 用公司模型</td><td><span class="pill pill--low">未实现</span></td><td>模型网关已上线（Key 按次向控制面要、不出控制面）；个人 Worker 目前仍只用本机 CLI 登录的账号</td></tr>
+        <tr><td>常驻沙箱（个人 / 项目）</td><td><span class="pill pill--ok">第一版已实现</span></td><td>沙箱固定在 Worker 上；个人沙箱、项目沙箱的归属与放置见《运行时隔离》第 16 节；沙箱的记录多一个 <code>worker_id</code>，路由不再每次挑机器；run 以 <code>LaunchSpec.sandbox</code> 在沙箱容器里执行</td></tr>
         <tr><td>「执行机器」页</td><td><span class="pill pill--hi">已实现</span></td><td>列表、令牌、禁用 / 删除、负载、版本门槛；隔离级别下拉（平台默认级别、公司最低级别、单台期望级别）与每台的「可运行级别」</td></tr>
       </tbody>
     </table></div>
@@ -669,6 +670,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>Worker 排空</td><td>不再派新活，在跑的跑完后可以关机</td></tr>
         <tr><td>系统自己的调用</td><td>模型检测、模型列表、记忆整理、打标签：按公司挑一台公共 Worker，不进个人 Worker</td></tr>
         <tr><td>协作 Agent</td><td>其他成员发起的回合始终在云端跑，不会跑到所有者的个人电脑上</td></tr>
+        <tr><td>常驻沙箱（个人 / 项目）</td><td>个人沙箱和项目沙箱各固定在一台 Worker 上（粘性）：沙箱在哪台，里面的 run 就去哪台；第一版不迁移，那台不在线或有活就排队；长期卷放共享存储 / 快照，可在另一台 Worker 重建（方案见《运行时隔离》第 16 节「常驻沙箱」）</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -791,7 +793,8 @@ CREATE TABLE worker_preference (            -- 首选 Worker：为了用上会�
 );
 -- 执行位置：agent 加 run_on（cloud / my_computer），task 加 run_on（建任务时从 Agent 带过来，可改）
 -- 会话：chat_session 记下会话缓存所在的 worker_id；不在那台就开新会话
--- 实际建表：已迁 PostgreSQL（多租户）；worker 另有 desired_isolation（单台期望隔离级别）</code></pre>
+-- 实际建表：已迁 PostgreSQL（多租户）；worker 另有 desired_isolation（单台期望隔离级别）
+-- 常驻沙箱：个人沙箱 (company, user) 与项目沙箱 (company, project) 各一个，记 worker_id、容器 / 卷、状态、最后使用时间（见《运行时隔离》第 16 节）</code></pre>
     <div class="table-wrap"><table>
       <thead><tr><th>配置</th><th>默认</th><th>说明</th></tr></thead>
       <tbody>

@@ -35,6 +35,12 @@ public class OrgPendingService {
     private final UserStore users;
     private final OrgSuiteService suite;
     private final UserIdentityStore identities;
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
+    }
 
     public OrgPendingService(PendingMemberStore pending, OrgStore store, UserStore users, OrgSuiteService suite,
                              UserIdentityStore identities) {
@@ -100,6 +106,9 @@ public class OrgPendingService {
             Instant now = Instant.now();
             user = users.save(new User(UUID.randomUUID().toString(), username(p.provider(), p.externalId()), p.name(),
                     Set.of("USER"), true, null, phone, externalId, UserSource.DIRECTORY, now, now));
+            if (sandboxes != null) {
+                sandboxes.assignPersonal(user.id());
+            }
             User created = user;
             List<DepartmentMember> rows = new ArrayList<>();
             for (String external : p.departmentExternalIds()) {

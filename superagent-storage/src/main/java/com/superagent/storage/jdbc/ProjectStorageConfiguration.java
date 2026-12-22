@@ -43,4 +43,9 @@ public class ProjectStorageConfiguration {
     ProjectDepartmentStore pgProjectDepartmentStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new PgProjectDepartmentStore(jdbc);
     }
+
+    @Bean
+    com.superagent.core.project.ProjectCommandStore pgProjectCommandStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgProjectCommandStore(jdbc);
+    }
 }

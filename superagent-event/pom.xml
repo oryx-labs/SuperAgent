@@ -39,6 +39,10 @@
       <groupId>com.superagent</groupId>
       <artifactId>superagent-requirement</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-project</artifactId>
+    </dependency>
 
     <!-- Inbound channel attachments land in Files; the channel layer only keeps the reference. -->
     <dependency>

@@ -24,6 +24,10 @@ Object.assign(api, {
   wkSaveIsolation: body => fetch("/api/v1/workers/isolation", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then(kbJson),
+  wkSandbox: () => fetch("/api/v1/workers/sandbox").then(kbJson),
+  wkSaveSandbox: body => fetch("/api/v1/workers/sandbox", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(kbJson),
   wkSetWorkerIsolation: (id, desiredIsolation) => fetch("/api/v1/workers/" + encodeURIComponent(id) + "/isolation", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ desiredIsolation }),
   }).then(kbJson),
@@ -54,6 +58,56 @@ const wkIsolation = {
   min: document.getElementById("wkIsolationMin"),
   save: document.getElementById("wkIsolationSave"),
 };
+
+const wkSandbox = {
+  idleStop: document.getElementById("wkSandboxIdleStop"),
+  autoDestroy: document.getElementById("wkSandboxAutoDestroy"),
+  destroyDays: document.getElementById("wkSandboxDestroyDays"),
+  cost: document.getElementById("wkSandboxCost"),
+  cpus: document.getElementById("wkSandboxCpus"),
+  memory: document.getElementById("wkSandboxMemory"),
+  disk: document.getElementById("wkSandboxDisk"),
+  maxRuns: document.getElementById("wkSandboxMaxRuns"),
+  save: document.getElementById("wkSandboxSave"),
+};
+
+async function loadWkSandbox() {
+  try {
+    const res = await api.wkSandbox();
+    const s = (res && res.data) || {};
+    wkSandbox.idleStop.value = s.idleStopMinutes ?? "";
+    wkSandbox.autoDestroy.checked = !!s.autoDestroy;
+    wkSandbox.destroyDays.value = s.destroyAfterDays ?? "";
+    wkSandbox.cost.value = s.costPerHour ?? 0;
+    wkSandbox.cpus.value = s.cpus ?? "";
+    wkSandbox.memory.value = s.memoryMb ?? "";
+    wkSandbox.disk.value = s.diskGb ?? "";
+    wkSandbox.maxRuns.value = s.maxRuns ?? "";
+  } catch (e) { /* keep the defaults */ }
+}
+
+if (wkSandbox.save) {
+  wkSandbox.save.addEventListener("click", async () => {
+    try {
+      const body = {
+        idleStopMinutes: Number(wkSandbox.idleStop.value),
+        autoDestroy: wkSandbox.autoDestroy.checked,
+        destroyAfterDays: Number(wkSandbox.destroyDays.value),
+        cpus: Number(wkSandbox.cpus.value),
+        memoryMb: Number(wkSandbox.memory.value),
+        diskGb: Number(wkSandbox.disk.value),
+        maxRuns: Number(wkSandbox.maxRuns.value),
+        costPerHour: Number(wkSandbox.cost.value),
+      };
+      const res = await api.wkSaveSandbox(body);
+      if (!res || !res.data) throw new Error((res && res.message) || "no data");
+      await loadWkSandbox();
+      showToast(L("settings.saved"));
+    } catch (e) {
+      showToast(e.message, true);
+    }
+  });
+}
 
 const wkBasic = {
   local: document.getElementById("wkLocalWorker"),
@@ -127,6 +181,7 @@ async function loadWorkerSettings() {
   } catch (e) {
     showToast(e.message, true);
   }
+  await loadWkSandbox();
 }
 
 function wkSetAccess(manages) {

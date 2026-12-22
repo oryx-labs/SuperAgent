@@ -334,6 +334,29 @@ class PermissionServiceTest {
     }
 
     @Test
+    void everyCheckIsRecordedButTheSimulatorIsNot() {
+        java.util.List<String> records = new java.util.concurrent.CopyOnWriteArrayList<>();
+        service.setAudit((company, request, decision, ms) -> records.add(company + "|" + decision.allowed() + "|"
+                + decision.source() + "|" + decision.ruleId() + "|" + decision.cached() + "|" + (ms >= 0)));
+        rule("r1", "ticketing_update", "invoke", PermissionRule.SUBJECT_USER, "alice", PermissionRule.DENY);
+        service.invalidate();
+        Subject alice = subject("alice", Set.of("USER"));
+
+        assertThat(service.check(toolRequest(alice, "ticketing_get", "read")).allowed()).isTrue();
+        assertThat(service.check(toolRequest(alice, "ticketing_update", "write")).allowed()).isFalse();
+        assertThat(records).containsExactly("acme|true|builtin|null|false|true", "acme|false|builtin|r1|false|true");
+
+        // The administrator's simulator reads the rules but leaves no decision record behind.
+        assertThat(service.explain(toolRequest(alice, "ticketing_get", "read")).allowed()).isTrue();
+        assertThat(records).hasSize(2);
+
+        // A batch records one decision per request.
+        service.checkBatch(List.of(toolRequest(alice, "ticketing_get", "read"),
+                toolRequest(alice, "ticketing_update", "write")));
+        assertThat(records).hasSize(4);
+    }
+
+    @Test
     void anExternalPdpCanBeSupplementedByLocalDenyRulesOnly() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/decide", exchange -> {

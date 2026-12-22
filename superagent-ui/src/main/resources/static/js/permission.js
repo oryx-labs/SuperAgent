@@ -55,6 +55,11 @@ const permEl = {
   authType: document.getElementById("permAuthType"),
   secret: document.getElementById("permSecret"),
   secretHint: document.getElementById("permSecretHint"),
+  oauthFields: document.getElementById("permOAuthFields"),
+  oauthHint: document.getElementById("permOAuthHint"),
+  tokenUrl: document.getElementById("permTokenUrl"),
+  clientId: document.getElementById("permClientId"),
+  scope: document.getElementById("permScope"),
   timeout: document.getElementById("permTimeout"),
   cacheTtl: document.getElementById("permCacheTtl"),
   allowPrivate: document.getElementById("permAllowPrivate"),
@@ -530,6 +535,14 @@ function permChosenMode() {
   return (document.querySelector('input[name="permMode"]:checked') || {}).value || "BUILTIN";
 }
 
+function permSyncAuth() {
+  const oauth = permEl.authType.value === "OAUTH2";
+  permEl.oauthFields.hidden = !oauth;
+  permEl.oauthHint.hidden = !oauth;
+}
+
+permEl.authType?.addEventListener("change", permSyncAuth);
+
 function permSyncMode() {
   const external = permChosenMode() === "EXTERNAL";
   permEl.externalFields.hidden = !external;
@@ -544,6 +557,10 @@ function permRenderSource() {
   permEl.preset.value = p.preset || "STANDARD";
   permEl.endpoint.value = p.endpoint || "";
   permEl.authType.value = p.authType || "NONE";
+  permEl.tokenUrl.value = p.tokenUrl || "";
+  permEl.clientId.value = p.clientId || "";
+  permEl.scope.value = p.scope || "";
+  permSyncAuth();
   permEl.secret.value = "";
   permEl.secretHint.textContent = L(p.secretSet ? "perm.secretSet" : "perm.secretNotSet");
   permEl.timeout.value = p.timeoutMs || 2000;
@@ -590,6 +607,9 @@ permEl.sourceSave?.addEventListener("click", async () => {
       cacheTtlMs: Number(permEl.cacheTtl.value),
       allowPrivate: permEl.allowPrivate.checked,
       localDeny: permEl.localDeny.checked,
+      tokenUrl: permEl.tokenUrl.value.trim() || null,
+      clientId: permEl.clientId.value.trim() || null,
+      scope: permEl.scope.value.trim() || null,
     });
   }
   try {

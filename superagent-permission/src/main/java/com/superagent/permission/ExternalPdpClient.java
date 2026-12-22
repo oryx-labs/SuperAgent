@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -74,6 +75,12 @@ public class ExternalPdpClient {
     private static final Duration NO_BATCH = Duration.ofMinutes(5);
     private final Map<String, Instant> noBatch = new ConcurrentHashMap<>();
 
+    /** OAuth2 client-credentials tokens, by company + token address + client id (a changed config never reuses one). */
+    private record Token(String value, Instant until) {
+    }
+
+    private final Map<String, Token> tokens = new ConcurrentHashMap<>();
+
     @Autowired(required = false)
     void setCipher(SecretCipher cipher) {
         this.cipher = cipher;
@@ -100,10 +107,12 @@ public class ExternalPdpClient {
             cache.clear();
             health.clear();
             noBatch.clear();
+            tokens.clear();
         } else {
             cache.remove(companyId);
             health.remove(companyId);
             noBatch.remove(companyId);
+            tokens.keySet().removeIf(k -> k.startsWith(companyId + "|"));
         }
     }
 
@@ -124,7 +133,7 @@ public class ExternalPdpClient {
             Ask ask = asks.get(i);
             Cached hit = byKey.get(cacheKey(ask.request(), ask.relation()));
             if (hit != null && hit.until().isAfter(Instant.now())) {
-                out.set(i, hit.decision());
+                out.set(i, hit.decision().withCached(true));
             } else {
                 misses.add(i);
             }
@@ -187,7 +196,7 @@ public class ExternalPdpClient {
         Map<String, Cached> byKey = cache.computeIfAbsent(companyId, c -> new ConcurrentHashMap<>());
         Cached hit = byKey.get(key);
         if (hit != null && hit.until().isAfter(Instant.now())) {
-            return hit.decision();
+            return hit.decision().withCached(true);
         }
         Health h = health.computeIfAbsent(companyId, c -> new Health());
         synchronized (h) {
@@ -325,13 +334,17 @@ public class ExternalPdpClient {
 
     /** The PDP address, checked every call: https unless internal addresses were allowed, never link-local / metadata. */
     static URI target(PermissionProviderConfig config) throws PdpFailure {
-        String endpoint = config.endpoint();
+        return target(config.endpoint(), config.allowPrivate());
+    }
+
+    /** An address the PDP or its token endpoint is reached at: https and public unless the administrator allowed otherwise. */
+    static URI target(String endpoint, boolean allowPrivate) throws PdpFailure {
         if (endpoint == null || endpoint.isBlank()) {
             throw new PdpFailure("没有配置地址");
         }
         try {
-            URI uri = (config.allowPrivate() ? EgressGuard.ANY : EgressGuard.PUBLIC_ONLY).check(endpoint);
-            if (!config.allowPrivate() && !"https".equalsIgnoreCase(uri.getScheme())) {
+            URI uri = (allowPrivate ? EgressGuard.ANY : EgressGuard.PUBLIC_ONLY).check(endpoint);
+            if (!allowPrivate && !"https".equalsIgnoreCase(uri.getScheme())) {
                 throw new PdpFailure("必须使用 https（或显式允许内网 / 明文地址）");
             }
             return uri;
@@ -357,8 +370,85 @@ public class ExternalPdpClient {
         switch (type) {
             case "BEARER" -> b.header("Authorization", "Bearer " + secret);
             case "API_KEY" -> b.header("X-API-Key", secret);
+            case "OAUTH2" -> b.header("Authorization", "Bearer " + accessToken(config));
             default -> throw new PdpFailure("不支持的认证方式：" + type);
         }
+    }
+
+    /**
+     * An OAuth2 client-credentials access token, asked for at the token address with the client id and secret
+     * (form-encoded), cached until shortly before it expires. The token address gets the same egress checks as the
+     * PDP's own address, redirects are never followed, and any failure denies the call (fail-closed).
+     */
+    private String accessToken(PermissionProviderConfig config) throws PdpFailure {
+        if (config.tokenUrl() == null || config.tokenUrl().isBlank()) {
+            throw new PdpFailure("没有配置 OAuth2 令牌地址");
+        }
+        if (config.clientId() == null || config.clientId().isBlank()) {
+            throw new PdpFailure("没有配置 OAuth2 客户端 ID");
+        }
+        String key = config.companyId() + "|" + config.tokenUrl() + "|" + config.clientId();
+        Token cached = tokens.get(key);
+        if (cached != null && cached.until().isAfter(Instant.now())) {
+            return cached.value();
+        }
+        String secret;
+        try {
+            secret = cipher.decrypt(config.secretCipher());
+        } catch (IllegalStateException e) {
+            throw new PdpFailure("凭据无法解密，请重新填写");
+        }
+        URI uri = target(config.tokenUrl(), config.allowPrivate());
+        StringBuilder form = new StringBuilder("grant_type=client_credentials&client_id=")
+                .append(URLEncoder.encode(config.clientId(), StandardCharsets.UTF_8))
+                .append("&client_secret=").append(URLEncoder.encode(secret, StandardCharsets.UTF_8));
+        if (config.scope() != null && !config.scope().isBlank()) {
+            form.append("&scope=").append(URLEncoder.encode(config.scope().strip(), StandardCharsets.UTF_8));
+        }
+        Duration timeout = Duration.ofMillis(Math.max(200, Math.min(config.timeoutMs(), 30_000)));
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(timeout)
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(form.toString(), StandardCharsets.UTF_8)).build();
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new PdpFailure("获取 OAuth2 令牌超时");
+        } catch (IOException e) {
+            throw new PdpFailure("获取 OAuth2 令牌失败");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PdpFailure("被中断");
+        }
+        String text;
+        try (InputStream in = response.body()) {
+            byte[] bytes = in.readNBytes(MAX_BODY + 1);
+            if (bytes.length > MAX_BODY) {
+                throw new PdpFailure("OAuth2 令牌响应过大");
+            }
+            text = new String(bytes, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new PdpFailure("读取 OAuth2 令牌响应失败");
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new PdpFailure("OAuth2 令牌接口返回 HTTP " + response.statusCode());
+        }
+        JsonNode root;
+        try {
+            root = JSON.readTree(text);
+        } catch (IOException e) {
+            throw new PdpFailure("OAuth2 令牌响应不是 JSON");
+        }
+        String token = root == null ? "" : root.path("access_token").asText("");
+        if (token.isBlank()) {
+            throw new PdpFailure("OAuth2 令牌响应缺少 access_token");
+        }
+        long expiresIn = root.path("expires_in").asLong(300);
+        if (expiresIn <= 0) {
+            expiresIn = 300;
+        }
+        tokens.put(key, new Token(token, Instant.now().plusSeconds(Math.max(5, expiresIn - 30))));
+        return token;
     }
 
     static ObjectNode payload(PermissionProviderConfig config, PermissionRequest request, String relation) {

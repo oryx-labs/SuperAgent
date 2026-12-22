@@ -24,7 +24,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </head>
 <body><div class="page">
 <h1>公司内置 MCP（Company Built-in MCP Server）技术方案</h1>
-<blockquote>版本：2026-12-19 · 修订 6 · 状态：方案讨论稿（第一版技术方案，按讨论更新）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
+<blockquote>版本：2026-12-22 · 修订 7 · 状态：开发中（后端第一版已落地：<code>superagent-company-mcp</code> 模块、<code>V20__company_mcp.sql</code>、管理接口 <code>/api/v1/admin/company-mcp/**</code>、<code>company_mcp.tool</code> 权限资源类型、HTTP 执行器与身份透传、<code>McpToolProvider</code>、调用记录、管理员页「公司 MCP」；OpenAPI 3.x / Swagger 2.0 导入（JSON / YAML，粘贴或地址拉取，按方法给默认风险，已有工具名跳过）与调试面板（按参数 schema 生成表单，与线上同一执行路径，调用记录标「调试」）已做；AI 自动配置（按文档 / 当前草稿生成或调整工具、调试失败时诊断给修复建议并一键应用重试、生成示例参数；只回填草稿不落库，模型走系统设置，记入用量来源 <code>company_mcp_ai</code>）已做；写 / 高危确认流（写 / 高危调用等发起人确认：聊天和任务页确认卡、同轮相同参数不重复确认、任务 / 后台运行 <code>write</code> 可走「代我确认」而 <code>destructive</code> 永不代确认、取消或超时即不发出请求、调用记录记确认人、调试面板写 / 高危每次须点「确认执行」）已做；个人凭据（个人令牌 / 公司凭据 + 个人令牌；员工在连接器页连接 / 断开自己的令牌，加密存储，调用时取发起人的；管理员看已连接人数）已做；限流（每员工 / 每工具 / 每系统滑动窗口，系统配置 <code>configJson.rateLimit</code> 可调，超限在请求前拦下并记被拒；调试同样受限）已做；测试连通性（HEAD 探活，同一套网络与凭据检查，结果存档并在系统列表显示）已做；YAML / JSON 配置导入导出（不含凭据，导入先看 diff 再确认，保留已有凭据与启用开关）已做；从 curl 示例创建操作已做；员工 OAuth（系统认证方式 <code>OAUTH</code>，管理员在 <code>configJson.oauth</code> 配应用、客户端密钥加密保存且导出不带；员工在连接器页 PKCE 授权，访问 / 刷新令牌加密存 <code>company_mcp_credential</code>（<code>V28</code>），过期前自动续期，续期被拒即清掉并请本人重新授权；调用时取发起人的令牌）已做；gRPC（系统配置 <code>grpc.descriptor</code> 为 base64 FileDescriptorSet，支持从服务反射拉取（v1 优先、回退 v1alpha）；一个一元 RPC = 一个操作（method <code>RPC</code>、path <code>/包.Service/方法</code>），参数按 protobuf JSON 映射，认证放 metadata，超时 / 大小限制与 HTTP 相同）已做；数据库只读（系统地址为 <code>jdbc:postgresql:</code> / <code>jdbc:mysql:</code> / <code>jdbc:h2:</code>，Basic 凭据为只读账号 <code>用户名:密码</code>；一个操作 = 一条参数化 SQL 模板（method <code>SQL</code>、path 为模板，<code>:name</code> 只绑定值），仅 <code>read</code> 风险级别，连接只读 + 事务回滚，强制行数上限 <code>database.maxRows</code> 与查询超时 <code>queryTimeoutSeconds</code>，拒绝写语句 / 多语句）已做）· 相关：<a href="superagent-connectors.html">连接器</a>、<a href="superagent-configuration.html">配置说明</a>、<a href="superagent-model-gateway.html">内部模型网关</a></blockquote>
 
 <p>公司内置 MCP 是 OryxWork 内置的一个 MCP Server：管理员通过配置把公司内部系统（第一版 HTTP JSON，后续 gRPC、数据库）的接口定义成操作，平台把这些操作以标准 MCP 工具的形式交给 Agent 调用。它是给<b>没有现成 MCP</b> 的公司的方案；公司已有 MCP 的，继续按「连接器」配置外部 MCP 即可，两者并存。</p>
 <p>它不是一个代理多条 MCP 流量的网关（区别于内部模型网关）：它自己就是 MCP Server，底下接的是公司自己的系统。名字用「公司内置 MCP」，和「SuperAgent 自带 MCP」正好是一对：一个是平台自己的工具，一个是公司自己的系统工具。</p>
@@ -135,7 +135,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <thead><tr><th>模块</th><th>层</th><th>负责什么</th><th>依赖</th></tr></thead>
 <tbody>
 <tr><td><b><code>superagent-permission</code></b>（新）</td><td>L1 · 平台统一权限引擎</td><td>主体 / 动作 / 资源 / 关系 / 上下文的判定模型；每公司权限来源（内置规则或外部 PDP）；规则、默认策略、关系事实（<code>RelationResolver</code>）、试算、审计。详见 <a href="superagent-permission.html">权限体系模块方案</a>。公司 MCP 只注册资源类型，不自己存规则。</td><td>只依赖 <code>superagent-core</code>（数据模型、store 接口、租户上下文）；JDBC 实现在 <code>superagent-storage</code></td></tr>
-<tr><td><b><code>superagent-company-mcp</code></b>（新）</td><td>L3 · 接入与执行</td><td>系统 / 操作 / 工具配置；系统与凭据的绑定；操作执行器（HTTP，后续 gRPC）；拦截（参数校验、host 白名单、限流、脱敏）；向 <code>superagent-permission</code> 注册 <code>company_mcp.tool</code> 资源类型并调 <code>PermissionService</code> 判定；作为 MCP 工具提供者（实现 <code>McpToolProvider</code>）把工具交给运行时；调用审计。</td><td><code>core</code>、<code>api</code>、<code>runtime</code>（MCP 授权）、<code>platform</code>（连接器授权 / 设置）、<code>permission</code></td></tr>
+<tr><td><b><code>superagent-company-mcp</code></b>（新）</td><td>L3 · 接入与执行</td><td>系统 / 操作 / 工具配置；系统与凭据的绑定；操作执行器（HTTP / gRPC / 数据库只读）；拦截（参数校验、host 白名单、限流、脱敏）；向 <code>superagent-permission</code> 注册 <code>company_mcp.tool</code> 资源类型并调 <code>PermissionService</code> 判定；作为 MCP 工具提供者（实现 <code>McpToolProvider</code>）把工具交给运行时；调用审计。</td><td><code>core</code>、<code>api</code>、<code>runtime</code>（MCP 授权）、<code>platform</code>（连接器授权 / 设置）、<code>permission</code></td></tr>
 <tr><td><code>superagent-storage</code></td><td>L1（已有）</td><td>公司内置 MCP 表的 JDBC 实现与 Flyway 迁移；权限规则 / 权限来源配置表由权限模块迁移脚本建</td><td><code>core</code></td></tr>
 <tr><td><code>superagent-web</code></td><td>L5（已有）</td><td>管理员接口（<code>/api/v1/admin/company-mcp/**</code>）；员工授权复用现有连接器接口；MCP 端点按运行 grant 提供工具、受理调用</td><td>向下全部</td></tr>
 <tr><td><code>superagent-ui</code></td><td>L5（已有）</td><td>管理员配置页（系统、操作、权限、审计）；员工连接器页复用</td><td>—</td></tr>
@@ -304,7 +304,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
   ├─ 3. 确认：写操作 / 高危操作是否已经由有权的人确认
   ├─ 4. 凭据选择：公司凭据 / 发起人个人凭据 / 身份透传
   ├─ 5. 调用拦截：只能调已定义的操作；参数校验；host 白名单；限流
-  ├─ 6. 调用系统：HTTP（后续 gRPC / 数据库只读，服务端发起，不在 Agent 的进程里）
+  ├─ 6. 调用系统：HTTP / gRPC / 数据库只读（服务端发起，不在 Agent 的进程里）
   ├─ 7. 结果处理：裁剪、脱敏、大小上限
   └─ 8. 审计：谁、何时、哪个工具、参数摘要、是否允许、状态、耗时
   ▼
@@ -317,7 +317,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <thead><tr><th>字段</th><th>说明</th></tr></thead>
 <tbody>
 <tr><td>名称、说明、分类、启用</td><td>员工页和连接器页展示用</td></tr>
-<tr><td>地址（base URL）、协议</td><td>第一版 HTTP / HTTPS（JSON）；gRPC、数据库只读后续</td></tr>
+<tr><td>地址（base URL）、协议</td><td>系统配置决定协议（默认 http）：HTTP / HTTPS（JSON）；gRPC（<code>grpc://</code> / <code>grpcs://</code>，<code>configJson.grpc.descriptor</code>）；数据库只读（<code>jdbc:postgresql:</code> / <code>jdbc:mysql:</code> / <code>jdbc:h2:</code>，<code>configJson.database</code>）</td></tr>
 <tr><td>认证方式</td><td>无、API Key / Token（自定义 header 或 query）、Basic、Bearer、OAuth2 客户端凭据、个人令牌、员工 OAuth；对应连接器已经有 <code>auth_method</code> 的语义</td></tr>
 <tr><td>凭据</td><td>公司凭据由管理员填，加密存储；个人凭据由员工在连接器页授权</td></tr>
 <tr><td>身份透传</td><td>是否把发起人身份带给后端、用什么头 / 格式、签名密钥（可选）</td></tr>
@@ -367,7 +367,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <thead><tr><th>范围</th><th>内容</th></tr></thead>
 <tbody>
 <tr><td><b>第一版</b></td><td><code>superagent-company-mcp</code>（系统 / 操作 / 执行 / 拦截 / 审计）接入 <code>superagent-permission</code>：注册 <code>company_mcp.tool</code> 资源类型、风险默认策略与写 / 高危确认，工具权限由权限模块按公司的权限来源（内置规则或外部 PDP）判定，试算与调用记录复用该模块；HTTP / HTTPS JSON 系统；管理员配置（表单 + OpenAPI 导入 + YAML 导入导出）；凭据（无 / 公司 token / 个人 token / 员工 OAuth 复用连接器）；按轮工具可见性；调用审计；限流；身份透传（平台签名的用户头）。权限模块本身的范围见其方案第十一节。</td></tr>
-<tr><td><b>后续</b></td><td>从 curl 示例创建操作；OpenAPI 导入增强；gRPC（需 proto 描述）；数据库只读查询；OPA / Cedar / OpenFGA 官方适配器（权限模块侧，公司 MCP 自动受益）；参数级 / 数据级权限策略；内网出口（公网部署访问内网系统）；公司自定义业务角色映射；系统负责人（配置权委托）。</td></tr>
+<tr><td><b>后续</b></td><td>OpenAPI 导入增强；OPA / Cedar / OpenFGA 官方适配器（权限模块侧，公司 MCP 自动受益）；参数级 / 数据级权限策略；内网出口（公网部署访问内网系统）；公司自定义业务角色映射；系统负责人（配置权委托）。</td></tr>
 </tbody>
 </table></div>
 
@@ -581,7 +581,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <pre><code>McpController（平台 MCP 端点，校验运行 grant）
   → CompanyMcpToolProvider（工具名、可见性、说明）
     → ToolInvoker（权限判定 → 确认 → 凭据选择 → 拦截）
-      → ServiceAdapter（按系统协议选择：HTTP JSON / 后续 gRPC / DB 只读）
+      → ServiceAdapter（按系统协议选择：HTTP JSON / gRPC / DB 只读）
         → EgressGuard + 主机白名单 + 超时 / 限流
           → 响应整理（字段裁剪、脱敏、大小上限）
             → 审计 → MCP 工具结果</code></pre>
@@ -608,8 +608,8 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <div class="scroll"><table>
 <thead><tr><th>协议</th><th>适配方式</th><th>前置条件</th></tr></thead>
 <tbody>
-<tr><td><b>gRPC</b></td><td>上传 .proto 或连服务反射（server reflection）得到描述符；一个 RPC 方法 = 一个操作；参数用 protobuf JSON 映射；auth 放 metadata；超时 / 大小限制同 HTTP。</td><td>后续版本</td></tr>
-<tr><td><b>数据库只读查询</b></td><td>配连接（只读账号）与参数化 SQL 模板；参数只能是值，不能拼表名 / 列名；强制加行数上限和查询超时；仅 <code>read</code> 风险级别。</td><td>后续版本</td></tr>
+<tr><td><b>gRPC</b></td><td>上传 .proto 或连服务反射（server reflection）得到描述符；一个 RPC 方法 = 一个操作；参数用 protobuf JSON 映射；auth 放 metadata；超时 / 大小限制同 HTTP。<br><b>已实现</b>：系统配置 <code>grpc.descriptor</code> 存 base64 编码的 <code>FileDescriptorSet</code>（<code>protoc --descriptor_set_out</code> 或系统行「拉取 gRPC 描述符」走服务反射，v1 优先、回退 v1alpha）；操作 <code>method=RPC</code>、<code>path=/包.Service/方法</code>，仅一元 RPC；请求 / 响应走 protobuf JSON 映射（严格字段检查），认证与身份透传放 metadata（<code>headerName</code> 可改认证头，不支持 query 认证），地址 <code>grpc://</code>（需 <code>allowPrivate</code>）或 <code>grpcs://</code>（TLS），同样过 EgressGuard 与 <code>hostWhitelist</code>、限流、风险与确认流；错误只回状态码 + 简短描述。</td><td>已实现（superagent-company-mcp：<code>CompanyMcpGrpc</code>）</td></tr>
+<tr><td><b>数据库只读查询</b></td><td>配连接（只读账号）与参数化 SQL 模板；参数只能是值，不能拼表名 / 列名；强制加行数上限和查询超时；仅 <code>read</code> 风险级别。<br><b>已实现</b>：系统地址为 <code>jdbc:postgresql:</code> / <code>jdbc:mysql:</code> / <code>jdbc:h2:</code> 的 JDBC URL（地址里禁止带密码；本地 H2 需 <code>allowPrivate</code>），认证只支持「无」或 Basic（凭据 <code>用户名:密码</code>，建议配只读账号）；操作 <code>method=SQL</code>、<code>path</code> 为 SQL 模板（最多 1000 字符），<code>:name</code> 占位符逐个绑定为 JDBC 参数值，未在参数 schema 里声明的占位符保存时拒绝；仅允许 <code>select</code> / <code>with</code> / <code>show</code> / <code>explain</code> / <code>describe</code> 开头的单条语句，拒绝写关键字与多语句；运行连接 <code>setReadOnly(true)</code>、事务执行后回滚，<code>setMaxRows</code>（<code>database.maxRows</code>，默认 100，最多 1000，超出标记 <code>truncated</code>）与查询超时（<code>queryTimeoutSeconds</code>，默认 10 秒，最多 60），结果按 <code>maxResultBytes</code> 截断；同样过 EgressGuard / 白名单 / 限流 / 调用记录。</td><td>已实现（superagent-company-mcp：<code>CompanyMcpDatabase</code>）</td></tr>
 <tr><td><b>外部 MCP</b></td><td>不用本模块，走已有连接器（stdio / http / sse）。</td><td>已有</td></tr>
 </tbody>
 </table></div>
@@ -626,6 +626,7 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 </tbody>
 </table></div>
 <p class="note">凭据属于系统配置（公司级）或连接器授权的个人凭据（员工级），两者都加密存（<code>SecretCipher</code>），只在服务端请求拼装时解密；调试和线上都不把凭据写进模型上下文或日志。</p>
+<p><b>员工 OAuth（<code>OAUTH</code>）的落地方式</b>：管理员在系统设置 JSON 的 <code>oauth</code> 里填 <code>authorizeUrl</code>、<code>tokenUrl</code>（均须 https）、<code>clientId</code>、<code>scopes</code>，客户端密钥填在「OAuth 客户端密钥」字段（可选，加密存为 <code>clientSecretCipher</code>，编辑留空保持原密钥，导出不含密钥）。员工在连接器页点「连接 / 重新连接」，平台以授权码 + PKCE（S256）跳转，<code>state</code> 绑定公司、系统和发起人、一次性且 10 分钟过期；回调用授权码换访问令牌和刷新令牌，连同过期时间加密存为该员工的 <code>company_mcp_credential</code>。调用时按发起人取访问令牌（默认 <code>Authorization: Bearer</code>，可用 <code>headerName</code> / <code>queryParam</code> 改位置），过期前 2 分钟自动用刷新令牌续期；续期被拒即删除该员工的凭据并要求重新授权，绝不回退到他人令牌。更换 OAuth 应用（地址或 clientId 变化）或切换认证方式会清掉已授权凭据。</p>
 
 <h3>16.5 为什么调试和线上共用一条执行路径</h3>
 <ul>

@@ -101,6 +101,37 @@ final class RunView {
     }
 
     /**
+     * What a persistent sandbox sees: the system's programs read-only, the tools the Worker has on its path, and its
+     * work and home volumes (writable, at the same paths as on the Worker). {@code relay}: the Worker's sandbox
+     * directory and its JVM, for reaching the Worker's own services.
+     */
+    static List<Mount> persistent(Path work, Path home, Path dir, Path javaHome, boolean relay) {
+        List<Mount> args = new ArrayList<>();
+        SYSTEM.forEach(p -> roBind(args, Path.of(p)));
+        installedUnderSystem(Path.of(System.getProperty("user.dir"))).ifPresent(d -> args.add(Mount.empty(d)));
+        ETC.forEach(p -> roBind(args, Path.of(p)));
+        Map<String, String> env = new java.util.HashMap<>();
+        String path = System.getenv("PATH");
+        if (path != null) {
+            env.put("PATH", path);
+        }
+        String homeEnv = System.getenv("HOME");
+        if (homeEnv != null) {
+            env.put("HOME", homeEnv);
+        }
+        TOOLCHAINS.stream().map(env::get).filter(v -> v != null && v.startsWith("/")).map(Path::of)
+                .forEach(p -> roBind(args, p));
+        tools(List.of(), env).forEach(p -> roBind(args, p));
+        if (relay) {
+            args.add(new Mount(dir, Path.of(DockerSandbox.INSIDE), false));
+            args.add(new Mount(javaHome, javaHome, false));
+        }
+        bind(args, work, work);
+        bind(args, home, home);
+        return args;
+    }
+
+    /**
      * HOME: a CLI that set it to its own state dir keeps that; otherwise the company gets a home of its own (caches,
      * dotfiles), never the operator's. A company that runs as the operator (CliHomes) keeps the machine's own CLI
      * logins and config, and its Maven repository and settings (mirrors): a build there works offline as on the

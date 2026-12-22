@@ -18,4 +18,10 @@ public interface AuditRecorder {
      * @param detail     a short, already-redacted description
      */
     void record(String actor, String action, String targetType, String targetId, String targetName, String detail);
+
+    /** As {@link #record}, with the outcome as well ({@code success} / {@code failure}); the default records success. */
+    default void recordOutcome(String actor, String action, String targetType, String targetId, String targetName,
+                               String result, String detail) {
+        record(actor, action, targetType, targetId, targetName, detail);
+    }
 }

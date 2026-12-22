@@ -1,5 +1,7 @@
 package com.superagent.runtime.sandbox;
 
+import com.superagent.core.sandbox.SandboxDriver;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +37,11 @@ public interface Sandbox {
         public Egress {
             ports = Set.copyOf(ports);
         }
+    }
+
+    /** Drives persistent sandboxes at this level; null at levels without them (none, bwrap). */
+    default SandboxDriver persistent() {
+        return null;
     }
 
     /** Told once, when the Worker's own services are up, before any run. */

@@ -109,6 +109,8 @@
       </div>
 
       <section class="task-waits" id="taskWaits" hidden></section>
+      <!-- Company MCP: a write / high-risk tool call waiting for this user's confirmation (nothing is sent before). -->
+      <section class="cmcp-confirm" id="cmcpConfirmDock" hidden></section>
       <form class="composer" id="composer">
         <div class="image-tray" id="chatImageTray" hidden></div>
         <textarea class="composer__input" id="composerInput" rows="1"
@@ -274,6 +276,7 @@
         <button type="button" class="pj-tab" data-pjtab="overview"><span data-i18n="proj.tabOverview">Overview</span><b></b></button>
         <button type="button" class="pj-tab is-active" data-pjtab="tasks"><span data-i18n="proj.tabTasks">Tasks</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="inbox"><span data-i18n="proj.tabInbox">Inbox</span><b></b></button>
+        <button type="button" class="pj-tab" data-pjtab="commands"><span data-i18n="proj.tabCommands">Command queue</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="mine"><span data-i18n="proj.tabMine">My tasks</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="reviews"><span data-i18n="proj.tabReviews">Review queue</span><b></b></button>
         <button type="button" class="pj-tab" data-pjtab="outputs"><span data-i18n="proj.tabOutputs">Outputs</span><b></b></button>
@@ -591,6 +594,8 @@
             <p class="artifact-empty" id="taskFilesEmpty" data-i18n="tasks.filesEmpty" hidden>No files yet.</p>
           </aside>
         </div>
+        <!-- Company MCP: a write / high-risk tool call the task is waiting on, confirmed here. -->
+        <section class="cmcp-confirm" id="taskCmcpConfirmDock" hidden></section>
         <div class="image-tray image-tray--steer" id="taskImageTray" hidden></div>
         <form class="task-steer" id="taskSteerForm">
           <!-- The task paused for a decision (its question is the last message above): one click says yes. -->
@@ -642,6 +647,15 @@
             <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.workerList">Worker list</span></a>
             <a class="nav__item nav__item--sub" href="#worker-tokens" data-view="worker-tokens" id="navWorkerTokens" hidden><span data-i18n="nav.workerTokens">Registration tokens</span></a>
             <a class="nav__item nav__item--sub" href="#worker-settings" data-view="worker-settings"><span data-i18n="nav.workerSettings">Worker settings</span></a>
+            <a class="nav__item nav__item--sub" href="#sandboxes" data-view="sandboxes"><span data-i18n="nav.sandboxes">Sandboxes</span></a>
+          </div>
+        </div>
+        <div class="nav__group" data-group="companymcp" data-section="ops">
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.companyMcp">Company MCP</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#company-mcp" data-view="company-mcp"><span data-i18n="nav.cmcpSystems">Systems</span></a>
+            <a class="nav__item nav__item--sub" href="#company-mcp-tools" data-view="company-mcp-tools"><span data-i18n="nav.cmcpTools">Tools</span></a>
+            <a class="nav__item nav__item--sub" href="#company-mcp-calls" data-view="company-mcp-calls"><span data-i18n="nav.cmcpCalls">Call log</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="settings" data-section="ops">
@@ -830,6 +844,7 @@
               <option value="auth.login" data-i18n="au.actionLogin">Sign-in</option>
               <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
               <option value="isolation.refuse" data-i18n="au.actionIsolation">Isolation refused</option>
+              <option value="permission.allow,permission.deny" data-i18n="au.actionPermission">Permission decisions</option>
             </select></label>
           <label class="field"><span data-i18n="au.filterTime">Time</span>
             <select id="auditPeriod">
@@ -1534,7 +1549,56 @@
               <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
             </div>
           </section>
+          <section class="settings-card" id="wkSandbox">
+            <h3 class="settings-card__title"><span data-i18n="wk.sandboxTitle">Persistent sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sandboxHint">At strong isolation levels (docker, gvisor, microvm) each employee gets one sandbox and each project gets one. Your chats and tasks run in your own sandbox, a project's work in the project's: it keeps its workspace, files and sessions between runs, starts on first use and is stopped when idle. Weaker levels (none, bwrap) run in a fresh workspace each time and don't use sandboxes.</span></span></h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="wk.sandboxIdleStop">Stop a sandbox after this many idle minutes (0: never)</span>
+                <input type="number" id="wkSandboxIdleStop" min="0" max="10080" step="5" /></label>
+              <label class="field"><span data-i18n="wk.sandboxMaxRuns">Runs at once in one sandbox</span>
+                <input type="number" id="wkSandboxMaxRuns" min="1" max="16" step="1" /></label>
+            </div>
+            <label class="check-field"><input type="checkbox" id="wkSandboxAutoDestroy" data-toggle /><span class="field__label" data-i18n="wk.sandboxAutoDestroy">Remove a sandbox unused for this many days (off by default: keep it until the employee leaves or the project ends)</span></label>
+            <div class="field-row">
+              <label class="field"><span data-i18n="wk.sandboxDestroyDays">Days unused before removal</span>
+                <input type="number" id="wkSandboxDestroyDays" min="1" max="3650" step="1" /></label>
+              <label class="field"><span data-i18n="wk.sandboxCost">Cost per running hour</span>
+                <input type="number" id="wkSandboxCost" min="0" step="any" /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span data-i18n="wk.sandboxCpus">CPUs per sandbox</span>
+                <input type="number" id="wkSandboxCpus" min="0.5" max="64" step="0.5" /></label>
+              <label class="field"><span data-i18n="wk.sandboxMemory">Memory per sandbox (MB)</span>
+                <input type="number" id="wkSandboxMemory" min="256" max="65536" step="256" /></label>
+              <label class="field"><span data-i18n="wk.sandboxDisk">Disk per sandbox (GB)</span>
+                <input type="number" id="wkSandboxDisk" min="1" max="1024" step="1" /></label>
+            </div>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="wkSandboxSave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
         </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="sandboxes" aria-label="Sandboxes" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title"><span data-i18n="nav.sandboxes">Sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="sb.sub">Each employee and each project has a sandbox at strong isolation levels: it keeps its workspace, files and CLI sessions, starts on first use and stops when idle.</span></span></h2>
+        </div>
+        <div>
+          <button type="button" class="btn btn--ghost" id="sbRefresh" data-i18n="common.refresh">Refresh</button>
+        </div>
+      </div>
+      <div class="admin__body wk-body">
+        <table class="ctable">
+          <thead>
+            <tr><th data-i18n="sb.colKind">Kind</th><th data-i18n="sb.colOwner">Owner</th><th data-i18n="sb.colWorker">Worker</th>
+              <th data-i18n="sb.colStatus">Status</th><th data-i18n="sb.colLastUsed">Last used</th>
+              <th data-i18n="sb.colUsage">Running time / cost</th><th class="ctable__actions-col"></th></tr>
+          </thead>
+          <tbody id="sbRows"></tbody>
+        </table>
+        <p class="kb-empty" id="sbEmpty" data-i18n="sb.empty" hidden>No sandboxes yet.</p>
       </div>
     </section>
 
@@ -1687,11 +1751,21 @@
                     <option value="NONE" data-i18n="perm.authNone">None</option>
                     <option value="BEARER">Bearer token</option>
                     <option value="API_KEY">API key (X-API-Key)</option>
+                    <option value="OAUTH2" data-i18n="perm.authOauth2">OAuth2 client credentials</option>
                   </select></label>
                 <label class="field"><span data-i18n="perm.secret">Credential</span>
                   <input type="password" id="permSecret" autocomplete="new-password" /></label>
               </div>
               <p class="field-hint" id="permSecretHint"></p>
+              <div class="field-row" id="permOAuthFields" hidden>
+                <label class="field"><span data-i18n="perm.tokenUrl">Token address</span>
+                  <input type="url" id="permTokenUrl" placeholder="https://idp.example.com/oauth2/token" autocomplete="off" /></label>
+                <label class="field"><span data-i18n="perm.clientId">Client ID</span>
+                  <input type="text" id="permClientId" autocomplete="off" /></label>
+                <label class="field"><span data-i18n="perm.scope">Scope (optional)</span>
+                  <input type="text" id="permScope" autocomplete="off" /></label>
+              </div>
+              <p class="field-hint" id="permOAuthHint" hidden data-i18n="perm.oauthHint">The token is fetched with the client credentials (the credential above is the client secret) and renewed before it expires; if the token address or client ID changes, the secret must be entered again.</p>
               <div class="field-row">
                 <label class="field"><span data-i18n="perm.timeout">Timeout (ms)</span>
                   <input type="number" id="permTimeout" min="200" max="30000" step="100" /></label>
@@ -1746,6 +1820,89 @@
             <p class="kb-empty" id="permGroupsEmpty" data-i18n="perm.groupsEmpty" hidden>No groups synced yet.</p>
           </section>
         </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="company-mcp" aria-label="Company MCP" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="cmcp.title">Company MCP</h2>
+          <p class="admin__sub" data-i18n="cmcp.sub">Internal systems exposed to agents as tools: connect a system, define its operations, and decide who may call them.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <p class="field-hint" id="cmcpStatus"></p>
+        <div class="perm-rule-bar">
+          <button type="button" class="btn btn--primary" id="cmcpAddSystem" data-i18n="cmcp.addSystem">+ Add system</button>
+          <button type="button" class="btn btn--ghost" id="cmcpExportConfig" data-i18n="cmcp.exportConfig">Export</button>
+          <button type="button" class="btn btn--ghost" id="cmcpImportConfig" data-i18n="cmcp.importConfig">Import</button>
+        </div>
+        <div class="table-wrap">
+          <table class="ctable">
+            <thead><tr><th data-i18n="cmcp.colName">Name</th><th data-i18n="cmcp.colUrl">Address</th>
+              <th data-i18n="cmcp.colAuth">Authentication</th><th data-i18n="cmcp.colTools">Tools</th>
+              <th data-i18n="cmcp.colLastTest">Last test</th>
+              <th data-i18n="cmcp.colStatus">Status</th><th class="ctable__actions-col"></th></tr></thead>
+            <tbody id="cmcpSystemRows"></tbody>
+          </table>
+        </div>
+        <p class="kb-empty" id="cmcpSystemsEmpty" data-i18n="cmcp.emptySystems" hidden>No system yet.</p>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="company-mcp-tools" aria-label="Company MCP tools" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="cmcp.toolsTitle">Company MCP tools</h2>
+          <p class="admin__sub" data-i18n="cmcp.toolsSub">Every operation agents can see, with its risk and whether it is enabled.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <div class="perm-rule-bar">
+          <label class="field"><span data-i18n="cmcp.colSystem">System</span>
+            <select id="cmcpToolSystemFilter"><option value="" data-i18n="cmcp.allSystems">All systems</option></select></label>
+          <button type="button" class="btn btn--primary" id="cmcpAddTool" data-i18n="cmcp.addTool">+ Add tool</button>
+          <button type="button" class="btn btn--ghost" id="cmcpAddCurl" data-i18n="cmcp.addCurl">From a curl example</button>
+        </div>
+        <div class="table-wrap">
+          <table class="ctable">
+            <thead><tr><th data-i18n="cmcp.colTool">Tool</th><th data-i18n="cmcp.colSystem">System</th>
+              <th data-i18n="cmcp.colMethod">Method</th><th data-i18n="cmcp.colPath">Path</th>
+              <th data-i18n="cmcp.colRisk">Risk</th><th data-i18n="cmcp.colStatus">Status</th>
+              <th class="ctable__actions-col"></th></tr></thead>
+            <tbody id="cmcpToolRows"></tbody>
+          </table>
+        </div>
+        <p class="kb-empty" id="cmcpToolsEmpty" data-i18n="cmcp.emptyTools" hidden>No tool yet.</p>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="company-mcp-calls" aria-label="Company MCP call log" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="cmcp.callsTitle">Call log</h2>
+          <p class="admin__sub" data-i18n="cmcp.callsSub">Who called which tool, whether it was allowed, and how it went.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <div class="perm-rule-bar">
+          <label class="field"><span data-i18n="cmcp.colTool">Tool</span><input type="text" id="cmcpCallTool" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="cmcp.colStatus">Status</span>
+            <select id="cmcpCallStatus"><option value="" data-i18n="cmcp.allStatuses">All</option>
+              <option value="ok">ok</option><option value="denied">denied</option><option value="error">error</option></select></label>
+          <button type="button" class="btn btn--ghost" id="cmcpCallRefresh" data-i18n="cmcp.refresh">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="ctable">
+            <thead><tr><th data-i18n="cmcp.colTime">Time</th><th data-i18n="cmcp.colTool">Tool</th>
+              <th data-i18n="cmcp.colUser">Person</th><th data-i18n="cmcp.colRun">Context</th>
+              <th data-i18n="cmcp.colResult">Result</th><th data-i18n="cmcp.colConfirmed">Confirmed by</th>
+              <th data-i18n="cmcp.colDuration">Duration (ms)</th>
+              <th data-i18n="cmcp.colParams">Arguments</th><th data-i18n="cmcp.colReason">Reason</th></tr></thead>
+            <tbody id="cmcpCallRows"></tbody>
+          </table>
+        </div>
+        <p class="kb-empty" id="cmcpCallsEmpty" data-i18n="cmcp.emptyCalls" hidden>No calls yet.</p>
       </div>
     </section>
 
@@ -1822,6 +1979,196 @@
           <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
         </div>
       </form>
+    </div>
+
+    <div class="modal" id="cmcpSystemModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="cmcpSystemForm">
+        <h3 class="modal__title" id="cmcpSystemTitle" data-i18n="cmcp.addSystem">+ Add system</h3>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cmcp.colName">Name</span>
+            <input type="text" id="cmcpSystemName" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="cmcp.category">Category</span>
+            <input type="text" id="cmcpSystemCategory" autocomplete="off" /></label>
+        </div>
+        <label class="field"><span data-i18n="cmcp.description">Description</span>
+          <input type="text" id="cmcpSystemDesc" autocomplete="off" /></label>
+        <label class="field"><span data-i18n="cmcp.colUrl">Address</span>
+          <input type="url" id="cmcpSystemUrl" placeholder="https://ticketing.internal/api" autocomplete="off" /></label>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cmcp.colAuth">Authentication</span>
+            <select id="cmcpSystemAuth">
+              <option value="NONE" data-i18n="perm.authNone">None</option>
+              <option value="BEARER" data-i18n="cmcp.auth.BEARER">Bearer token</option>
+              <option value="API_KEY_HEADER" data-i18n="cmcp.auth.API_KEY_HEADER">API key (header)</option>
+              <option value="API_KEY_QUERY" data-i18n="cmcp.auth.API_KEY_QUERY">API key (query)</option>
+              <option value="BASIC" data-i18n="cmcp.auth.BASIC">Basic (user:password)</option>
+              <option value="PERSONAL_TOKEN" data-i18n="cmcp.auth.PERSONAL_TOKEN">Personal token (each employee connects)</option>
+              <option value="SHARED_AND_PERSONAL" data-i18n="cmcp.auth.SHARED_AND_PERSONAL">Company credential + personal token for writes</option>
+              <option value="OAUTH" data-i18n="cmcp.auth.OAUTH">Employee OAuth (each employee authorizes)</option>
+            </select></label>
+          <label class="field" id="cmcpSystemCredentialField"><span id="cmcpSystemCredentialLabel" data-i18n="cmcp.credential">Credential</span>
+            <input type="password" id="cmcpSystemCredential" autocomplete="new-password" /></label>
+        </div>
+        <p class="field-hint" id="cmcpSystemCredentialHint"></p>
+        <label class="field"><span data-i18n="cmcp.config">Settings (JSON)</span>
+          <textarea id="cmcpSystemConfig" rows="4" placeholder='{"headerName":"X-API-Key","allowPrivate":true,"hostWhitelist":["ticketing.internal"]}'></textarea></label>
+        <p class="field-hint" data-i18n="cmcp.configHint">headerName / queryParam (API key placement), timeoutMs, maxResultBytes, allowPrivate (internal or plain-http addresses), hostWhitelist, identityPassthrough, headers.</p>
+        <label class="check-field"><input type="checkbox" id="cmcpSystemEnabled" data-toggle />
+          <span data-i18n="cmcp.enabled">Enabled (visible to agents)</span></label>
+        <p class="field-hint kb-modal__error" id="cmcpSystemError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="modal" id="cmcpToolModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="cmcpToolForm">
+        <h3 class="modal__title" id="cmcpToolTitle" data-i18n="cmcp.addTool">+ Add tool</h3>
+        <label class="field" id="cmcpToolSystemField"><span data-i18n="cmcp.colSystem">System</span>
+          <select id="cmcpToolSystem"></select></label>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cmcp.toolKey">Tool name</span>
+            <input type="text" id="cmcpToolKey" placeholder="ticket_get" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="cmcp.toolName">Display name</span>
+            <input type="text" id="cmcpToolName" autocomplete="off" /></label>
+        </div>
+        <label class="field"><span data-i18n="cmcp.description">Description</span>
+          <input type="text" id="cmcpToolDesc" autocomplete="off" /></label>
+        <div class="field-row">
+          <label class="field"><span data-i18n="cmcp.colMethod">Method</span>
+            <select id="cmcpToolMethod">
+              <option value="GET">GET</option><option value="POST">POST</option><option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option><option value="DELETE">DELETE</option>
+              <option value="RPC">RPC</option><option value="SQL">SQL</option>
+            </select></label>
+          <label class="field"><span data-i18n="cmcp.colPath">Path</span>
+            <input type="text" id="cmcpToolPath" placeholder="/tickets/{id}" autocomplete="off" /></label>
+          <label class="field"><span data-i18n="cmcp.colRisk">Risk</span>
+            <select id="cmcpToolRisk">
+              <option value="read">read</option><option value="write">write</option><option value="destructive">destructive</option>
+            </select></label>
+        </div>
+        <label class="field"><span data-i18n="cmcp.paramsSchema">Parameters (JSON Schema)</span>
+          <textarea id="cmcpToolSchema" rows="4" placeholder='{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"x-locations":{"id":"path"}}'></textarea></label>
+        <label class="field"><span data-i18n="cmcp.responseConfig">Result settings (JSON, optional)</span>
+          <textarea id="cmcpToolResponse" rows="2" placeholder='{"maxBytes":16000}'></textarea></label>
+        <label class="check-field"><input type="checkbox" id="cmcpToolEnabled" data-toggle />
+          <span data-i18n="cmcp.enabled">Enabled (visible to agents)</span></label>
+        <p class="field-hint kb-modal__error" id="cmcpToolError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="modal" id="cmcpOpenApiModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card">
+        <h3 class="modal__title" id="cmcpOpenApiTitle" data-i18n="cmcp.openapiTitle">Import from OpenAPI</h3>
+        <label class="field"><span data-i18n="cmcp.openapiUrl">Document address</span>
+          <input type="url" id="cmcpOpenApiUrl" placeholder="https://tickets.internal/openapi.json" autocomplete="off" /></label>
+        <label class="field"><span data-i18n="cmcp.openapiContent">Or paste the document (JSON / YAML)</span>
+          <textarea id="cmcpOpenApiContent" rows="6" placeholder="openapi: 3.0.1 ..."></textarea></label>
+        <label class="field"><span data-i18n="cmcp.aiInstruction">Let AI help (optional): generate tools from the material above, or adjust the list below</span>
+          <input type="text" id="cmcpAiInstruction" data-i18n-placeholder="cmcp.aiInstructionPh" placeholder="e.g. keep only ticket search and creation, short English tool names" autocomplete="off" /></label>
+        <div class="wk-created__actions">
+          <button type="button" class="btn btn--ghost" id="cmcpOpenApiParse" data-i18n="cmcp.openapiParse">Parse</button>
+          <button type="button" class="btn btn--ghost" id="cmcpAiTools" data-i18n="cmcp.aiTools">Let AI generate tools</button>
+        </div>
+        <p class="field-hint kb-modal__error" id="cmcpOpenApiError" hidden></p>
+        <div id="cmcpOpenApiResult" hidden>
+          <p class="field-hint" id="cmcpOpenApiWarnings"></p>
+          <div class="table-wrap" style="max-height:300px;overflow:auto">
+            <table class="ctable">
+              <thead><tr><th></th><th data-i18n="cmcp.colTool">Tool</th><th data-i18n="cmcp.colMethod">Method</th>
+                <th data-i18n="cmcp.colPath">Path</th><th data-i18n="cmcp.colRisk">Risk</th>
+                <th data-i18n="cmcp.description">Description</th></tr></thead>
+              <tbody id="cmcpOpenApiRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--primary" id="cmcpOpenApiImport" data-i18n="cmcp.openapiImport" disabled>Import selected</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="cmcpConfigModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card">
+        <h3 class="modal__title" id="cmcpConfigTitle" data-i18n="cmcp.exportConfig">Export</h3>
+        <div id="cmcpExportPane">
+          <label class="field"><span data-i18n="cmcp.configFormat">Format</span>
+            <select id="cmcpExportFormat"><option value="yaml">YAML</option><option value="json">JSON</option></select></label>
+          <p class="field-hint" data-i18n="cmcp.exportHint">Systems and their tools, without credentials (only whether one is set).</p>
+          <textarea id="cmcpExportContent" rows="14" readonly style="font-family:ui-monospace,Menlo,Consolas,monospace"></textarea>
+        </div>
+        <div id="cmcpImportPane" hidden>
+          <p class="field-hint" data-i18n="cmcp.importHint">Paste an exported YAML / JSON document. Nothing is changed until you confirm.</p>
+          <textarea id="cmcpImportContent" rows="10" style="font-family:ui-monospace,Menlo,Consolas,monospace"></textarea>
+          <p class="field-hint kb-modal__error" id="cmcpImportError" hidden></p>
+          <div id="cmcpImportPreview" hidden>
+            <table class="ctable"><thead><tr><th data-i18n="cmcp.colName">Name</th><th data-i18n="cmcp.colAction">Change</th>
+              <th data-i18n="cmcp.colTools">Tools</th></tr></thead><tbody id="cmcpImportRows"></tbody></table>
+          </div>
+          <p class="field-hint" id="cmcpImportWarnings" hidden></p>
+        </div>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--primary" id="cmcpImportPreviewBtn" data-i18n="cmcp.previewImport">Preview changes</button>
+          <button type="button" class="btn btn--primary" id="cmcpImportApplyBtn" data-i18n="cmcp.applyImport" hidden>Import</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="cmcpCurlModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card">
+        <h3 class="modal__title" data-i18n="cmcp.curlTitle">Create a tool from a curl example</h3>
+        <label class="field"><span data-i18n="cmcp.colSystem">System</span>
+          <select id="cmcpCurlSystem"></select></label>
+        <label class="field"><span data-i18n="cmcp.curlContent">curl command</span>
+          <textarea id="cmcpCurlContent" rows="4" placeholder="curl -X POST 'https://api.example.com/tickets' -H 'Content-Type: application/json' -d '{&quot;title&quot;:&quot;...&quot;}'"></textarea></label>
+        <p class="field-hint kb-modal__error" id="cmcpCurlError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="button" class="btn btn--primary" id="cmcpCurlParse" data-i18n="cmcp.curlParse">Parse</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="cmcpDebugModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card">
+        <h3 class="modal__title" id="cmcpDebugTitle" data-i18n="cmcp.debugTitle">Debug call</h3>
+        <p class="field-hint" id="cmcpDebugInfo"></p>
+        <div id="cmcpDebugFields"></div>
+        <div class="wk-created__actions">
+          <button type="button" class="btn btn--ghost" id="cmcpDebugAiArgs" data-i18n="cmcp.aiSampleArgs">AI sample arguments</button>
+          <button type="button" class="btn btn--primary" id="cmcpDebugRun" data-i18n="cmcp.debugRun">Run</button>
+        </div>
+        <div id="cmcpDebugResult" hidden>
+          <p class="field-hint" id="cmcpDebugStatus"></p>
+          <pre class="wk-cmd" id="cmcpDebugBody" style="max-height:320px;overflow:auto;white-space:pre-wrap"></pre>
+        </div>
+        <div id="cmcpDebugAiFix" hidden>
+          <p class="field-hint" id="cmcpDebugFixReason"></p>
+          <pre class="wk-cmd" id="cmcpDebugFixDiff" style="max-height:200px;overflow:auto;white-space:pre-wrap"></pre>
+          <div class="wk-created__actions">
+            <button type="button" class="btn btn--ghost" id="cmcpDebugAiFixBtn" data-i18n="cmcp.aiFix">Let AI diagnose and fix</button>
+            <button type="button" class="btn btn--primary" id="cmcpDebugApplyFix" data-i18n="cmcp.aiApplyFix" hidden>Apply fix and retry</button>
+          </div>
+        </div>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.close">Close</button>
+        </div>
+      </div>
     </div>
 
     <section class="admin" data-pane="login-config" aria-label="Login configuration" hidden>
@@ -3895,6 +4242,27 @@
     </div>
   </div>
 
+  <!-- Handing a persistent sandbox to another employee or project (admin). -->
+  <div class="modal" id="sbHandoverModal" hidden>
+    <div class="modal__backdrop" data-sb-handover-close></div>
+    <form class="modal__card" id="sbHandoverForm">
+      <h3 class="modal__title" data-i18n="sb.handoverTitle">Hand over sandbox</h3>
+      <label class="field"><span data-i18n="sb.handoverKind">Hand over to</span>
+        <select id="sbHandoverKind">
+          <option value="personal" data-i18n="sb.kindPersonal">Employee</option>
+          <option value="project" data-i18n="sb.kindProject">Project</option>
+        </select></label>
+      <label class="field"><span data-i18n="sb.handoverTarget">Target</span>
+        <select id="sbHandoverTarget"></select></label>
+      <p class="field-hint" data-i18n="sb.handoverHint">Only the ownership changes; the sandbox's data stays where it is.</p>
+      <p class="field-hint kb-modal__error" id="sbHandoverError" hidden></p>
+      <div class="modal__actions">
+        <button type="button" class="btn btn--ghost" id="sbHandoverCancel" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn btn--primary" data-i18n="sb.handoverSubmit">Hand over</button>
+      </div>
+    </form>
+  </div>
+
   <script src="/js/core.js"></script>
   <script src="/js/mermaid-view.js"></script>
   <script src="/js/images.js"></script>
@@ -3936,7 +4304,10 @@
   <script src="/js/office-suites.js"></script>
   <script src="/js/file-storage.js"></script>
   <script src="/js/permission.js"></script>
+  <script src="/js/company-mcp.js"></script>
+  <script src="/js/company-mcp-confirm.js"></script>
   <script src="/js/knowledge.js"></script>
+  <script src="/js/sandboxes.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/cluster.js"></script>
   <script src="/js/analytics.js"></script>

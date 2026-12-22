@@ -34,6 +34,19 @@ public class PermissionService {
     private ExternalPdpClient external; // null in tests: an external source then denies
     private final AtomicLong generation = new AtomicLong();
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
+    private PermissionAudit audit; // null in tests: decisions are not recorded
+    private io.micrometer.core.instrument.MeterRegistry metrics; // null when metrics are off
+    private final Map<String, io.micrometer.core.instrument.Counter> counters = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(PermissionAudit audit) {
+        this.audit = audit;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMetrics(io.micrometer.core.instrument.MeterRegistry metrics) {
+        this.metrics = metrics;
+    }
 
     public PermissionService(ResourceTypeRegistry types, PermissionRuleStore rules, PermissionProviderStore providers) {
         this.types = types;
@@ -61,9 +74,9 @@ public class PermissionService {
         return decide(request, false);
     }
 
-    /** As {@link #check}, always reading the current configuration and rules; used by the administrator's simulator. */
+    /** As {@link #check}, always reading the current configuration and rules; the simulator never records. */
     public Decision explain(PermissionRequest request) {
-        return decide(request, true);
+        return evaluate(TenantContext.require(), request, true);
     }
 
     /**
@@ -88,9 +101,11 @@ public class PermissionService {
         List<Integer> indexes = new ArrayList<>();
         for (int i = 0; i < requests.size(); i++) {
             PermissionRequest request = requests.get(i);
+            long started = System.nanoTime();
             Decision bad = hardChecks(request);
             if (bad != null) {
                 decisions.set(i, bad);
+                record(company, request, bad, started);
                 continue;
             }
             ResourceType type = types.find(request.resource().type()).orElseThrow();
@@ -101,6 +116,7 @@ public class PermissionService {
         if (asks.isEmpty()) {
             return decisions;
         }
+        long batchStarted = System.nanoTime();
         List<Decision> results = asks.size() == 1
                 ? List.of(external.decide(company, snapshot.config(), asks.get(0).request(), asks.get(0).relation()))
                 : external.decideBatch(company, snapshot.config(), asks);
@@ -115,6 +131,7 @@ public class PermissionService {
                 }
             }
             decisions.set(indexes.get(k), decision);
+            record(company, request, decision, batchStarted);
         }
         return decisions;
     }
@@ -161,7 +178,15 @@ public class PermissionService {
     }
 
     private Decision decide(PermissionRequest request, boolean fresh) {
+        long started = System.nanoTime();
         String company = TenantContext.require();
+        Decision decision = evaluate(company, request, fresh);
+        record(company, request, decision, started);
+        return decision;
+    }
+
+    /** One decision: the hard rules, then the company's permission source. */
+    private Decision evaluate(String company, PermissionRequest request, boolean fresh) {
         Decision bad = hardChecks(request);
         if (bad != null) {
             return bad;
@@ -186,6 +211,29 @@ public class PermissionService {
             return decision;
         }
         return builtin.evaluate(request, type, relation, snapshot.rules());
+    }
+
+    /** Every real decision (allow and deny) is recorded; the simulator's {@link #explain} is not. */
+    private void record(String company, PermissionRequest request, Decision decision, long startedNanos) {
+        long durationMs = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000);
+        PermissionAudit a = audit;
+        if (a != null && company != null) {
+            a.record(company, request, decision, durationMs);
+        }
+        io.micrometer.core.instrument.MeterRegistry m = metrics;
+        if (m != null) {
+            String result = decision.allowed() ? "allow" : "deny";
+            String source = decision.source() == null ? "unknown" : decision.source();
+            String cached = String.valueOf(decision.cached());
+            counters.computeIfAbsent(result + "|" + source + "|" + cached, k ->
+                    io.micrometer.core.instrument.Counter.builder("superagent.permission.decisions")
+                            .description("Permission decisions, by result, source and cache hit")
+                            .tags("result", result, "source", source, "cached", cached)
+                            .register(m)).increment();
+            io.micrometer.core.instrument.Timer.builder("superagent.permission.decide")
+                    .description("Time spent deciding one permission request")
+                    .register(m).record(java.time.Duration.ofMillis(durationMs));
+        }
     }
 
     private Snapshot snapshot(String company, boolean fresh) {

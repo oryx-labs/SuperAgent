@@ -294,4 +294,62 @@ class ExternalPdpClientTest {
                 });
         assertThat(ExternalPdpClient.parse("{\"decision\":\"Deny\"}", cedar).allowed()).isFalse();
     }
+
+    @Test
+    void oauth2ClientCredentialsFetchesACachedTokenAndSendsItAsBearer() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger tokenCalls = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> tokenBodies = new CopyOnWriteArrayList<>();
+        List<String> sentAuths = new CopyOnWriteArrayList<>();
+        AtomicInteger tokenStatus = new AtomicInteger(200);
+        HttpServer stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        stub.createContext("/token", exchange -> {
+            tokenCalls.incrementAndGet();
+            tokenBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            int status = tokenStatus.get();
+            String body = status == 200
+                    ? "{\"access_token\":\"tok-1\",\"expires_in\":3600,\"token_type\":\"Bearer\"}" : "{}";
+            byte[] out = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, out.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        stub.createContext("/decide", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            sentAuths.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] out = "{\"decision\":\"allow\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        stub.start();
+        try {
+            String base = "http://127.0.0.1:" + stub.getAddress().getPort();
+            PermissionProviderConfig cfg = new PermissionProviderConfig("acme", "EXTERNAL", base + "/decide",
+                    "OAUTH2", "c-1", 1000, 30000, true, false, null, "ada", null, "STANDARD",
+                    base + "/token", "cid", "perm");
+            ExternalPdpClient c = new ExternalPdpClient();
+            SecretCipher cipher = mock(SecretCipher.class);
+            when(cipher.decrypt("c-1")).thenReturn("s3cret");
+            c.setCipher(cipher);
+
+            assertThat(c.decide("acme", cfg, request("t1"), null).allowed()).isTrue();
+            assertThat(c.decide("acme", cfg, request("t2"), null).allowed()).isTrue();
+            assertThat(tokenCalls).as("the token is cached until it expires").hasValue(1);
+            assertThat(tokenBodies.get(0)).contains("grant_type=client_credentials", "client_id=cid",
+                    "client_secret=s3cret", "scope=perm");
+            assertThat(sentAuths).containsExactly("Bearer tok-1", "Bearer tok-1");
+            assertThat(c.decide("acme", cfg, request("t3"), null).cached()).isFalse();
+
+            // A failing token endpoint denies (fail-closed); clearing drops the cached token.
+            c.clear("acme");
+            tokenStatus.set(500);
+            Decision denied = c.decide("acme", cfg, request("t4"), null);
+            assertThat(denied.allowed()).isFalse();
+            assertThat(denied.reason()).contains("OAuth2");
+        } finally {
+            stub.stop(0);
+        }
+    }
 }

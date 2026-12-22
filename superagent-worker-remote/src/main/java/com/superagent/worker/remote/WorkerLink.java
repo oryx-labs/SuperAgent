@@ -34,6 +34,7 @@ public final class WorkerLink implements Channel.Receiver {
     private final Map<String, RemoteProcess> runs = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Message>> starts = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<Message.WsResult>> calls = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Message.SandboxResult>> sandboxCalls = new ConcurrentHashMap<>();
     /** Ends asked for while the connection was down: sent once it's back. */
     private final java.util.Queue<Message> held = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** The runs it had when the connection came back: what the Worker's resume speaks for (not runs started since). */
@@ -197,6 +198,12 @@ public final class WorkerLink implements Channel.Receiver {
                     f.complete(r);
                 }
             }
+            case Message.SandboxResult r -> {
+                CompletableFuture<Message.SandboxResult> f = sandboxCalls.remove(r.id());
+                if (f != null) {
+                    f.complete(r);
+                }
+            }
             default -> { } // not one a control plane is sent
         }
     }
@@ -231,8 +238,10 @@ public final class WorkerLink implements Channel.Receiver {
             runs.remove(run);
         });
         calls.values().forEach(f -> f.completeExceptionally(gone));
+        sandboxCalls.values().forEach(f -> f.completeExceptionally(gone));
         starts.clear();
         calls.clear();
+        sandboxCalls.clear();
     }
 
     /**
@@ -372,6 +381,20 @@ public final class WorkerLink implements Channel.Receiver {
             starts.remove(start.run());
             runs.remove(start.run());
             throw e;
+        }
+    }
+
+    /** One persistent sandbox call; waits as long as its command may run, plus the answer's own time. */
+    Message.SandboxResult sandbox(Message.SandboxCall call) throws IOException {
+        Duration limit = call.timeoutMillis() == null ? CALL_ANSWER
+                : Duration.ofMillis(Math.max(CALL_ANSWER.toMillis(), call.timeoutMillis() + 30_000));
+        CompletableFuture<Message.SandboxResult> answer = new CompletableFuture<>();
+        sandboxCalls.put(call.id(), answer);
+        try {
+            send(call);
+            return await(answer, limit, "sandbox " + call.op());
+        } finally {
+            sandboxCalls.remove(call.id());
         }
     }
 

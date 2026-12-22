@@ -170,17 +170,50 @@ function addAssistantBubble() {
 // ---------- agents (sidebar) ----------
 // Phase 1 is 1 agent : 1 session; each agent carries its owning sessionId, which
 // is what we actually open to chat. The agent is the named role; the session is plumbing.
+let agentsLoading = null;
+
 async function loadAgents(autoOpen) {
-  const [res] = await Promise.all([api.listAgents(), refreshProjects(), refreshAgentGroups()]);
+  const pending = agentsLoading || (agentsLoading = Promise.all([api.listAgents(), refreshProjects(),
+    refreshAgentGroups()]));
+  let res;
+  try {
+    [res] = await pending;
+  } finally {
+    if (agentsLoading === pending) agentsLoading = null;
+  }
   agents = res.data || [];
   renderThreads(agents);
   if (autoOpen && !activeAgentId) {
-    const lastId = rememberedAgentId();
-    const chattable = agents.filter(a => !projectOfAgentId(a.id)); // a project's agent is talked to on its project
-    const open = chattable.find(a => a.id === lastId && a.sessionId) || chattable.find(a => a.sessionId);
+    const open = defaultAgentToOpen();
     if (open) selectAgent(open);
     else renderComposerModel(activeAgent); // nothing opened: the composer's model picker still needs its list
   }
+}
+
+/**
+ * The agent to open when none is: the last one remembered on this browser, else the SuperAgent, else the first
+ * with a conversation. A project's agent is left out (it is talked to on its project).
+ */
+function defaultAgentToOpen() {
+  const lastId = rememberedAgentId();
+  const chattable = agents.filter(a => !projectOfAgentId(a.id));
+  return chattable.find(a => a.id === lastId && a.sessionId)
+    || chattable.find(a => a.kind === "super" && a.sessionId)
+    || chattable.find(a => a.sessionId)
+    || chattable.find(a => a.id === lastId)
+    || chattable.find(a => a.kind === "super")
+    || chattable[0] || null;
+}
+
+/** Opens the default agent when the chat page is shown without one (so sending a message never has nowhere to go). */
+async function openDefaultAgent() {
+  if (activeAgentId) return;
+  if (!agents.length) {
+    try { await loadAgents(false); } catch (e) { return; }
+  }
+  if (activeAgentId) return; // opened meanwhile (e.g. by the boot load's auto-open)
+  const open = defaultAgentToOpen();
+  if (open) await selectAgent(open);
 }
 
 // The agent last opened, so a refresh comes back to it. Keyed by user: several people may share a browser.

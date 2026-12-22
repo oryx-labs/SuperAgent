@@ -26,11 +26,17 @@ final class Staging implements AutoCloseable {
             "\\$\\{(run|cli-config:([a-z0-9-]+)|cli-session:([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)|cli-home:([a-z0-9-]+))}");
 
     private final Path workdir;
+    private final Path home; // null: the company's own CLI state; set: a persistent sandbox's home volume
     private final List<Path> placed = new ArrayList<>();
     private Path runDir;
 
     Staging(Path workdir) {
+        this(workdir, null);
+    }
+
+    Staging(Path workdir, Path home) {
         this.workdir = workdir;
+        this.home = home;
     }
 
     /** {@code text} with every placeholder made a path here; null when a CLI config directory isn't this company's own. */
@@ -58,6 +64,15 @@ final class Staging implements AutoCloseable {
         if (m.group(1).equals("run")) {
             return runDir();
         }
+        if (home != null) {
+            if (m.group(2) != null) {
+                return home.resolve(".config").resolve(m.group(2));
+            }
+            if (m.group(5) != null) {
+                return home.resolve(m.group(5));
+            }
+            return home.resolve(".sessions").resolve(m.group(3)).resolve(m.group(4));
+        }
         if (m.group(2) != null) {
             return CliHomes.companyConfig(m.group(2)); // null: the company runs as the operator, with the machine's own
         }
@@ -72,7 +87,10 @@ final class Staging implements AutoCloseable {
 
     private Path runDir() throws IOException {
         if (runDir == null) {
-            Path base = TenantContext.current().isPresent() ? CliHomes.companyDir("tmp") : Path.of(System.getProperty("java.io.tmpdir"));
+            Path base = home != null ? home.resolve(".tmp")
+                    : TenantContext.current().isPresent() ? CliHomes.companyDir("tmp")
+                    : Path.of(System.getProperty("java.io.tmpdir"));
+            Files.createDirectories(base);
             runDir = Files.createTempDirectory(base, "run-");
             privateTo(runDir, "rwx------");
         }

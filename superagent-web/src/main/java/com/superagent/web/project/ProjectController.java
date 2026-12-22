@@ -24,9 +24,11 @@ import java.util.List;
 public class ProjectController {
 
     private final ProjectService projects;
+    private final com.superagent.project.ProjectCommandService commands;
 
-    public ProjectController(ProjectService projects) {
+    public ProjectController(ProjectService projects, com.superagent.project.ProjectCommandService commands) {
         this.projects = projects;
+        this.commands = commands;
     }
 
     @GetMapping(ApiPaths.PROJECTS)
@@ -42,6 +44,22 @@ public class ProjectController {
     @GetMapping(ApiPaths.PROJECTS + "/{id}")
     public ApiResponse<ProjectDto> get(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(projects.get(id, auth.getName()));
+    }
+
+    /** The project's command queue: instructions from channels other than the chat, pending and handled. */
+    @GetMapping(ApiPaths.PROJECTS + "/{id}/commands")
+    public ApiResponse<List<com.superagent.api.project.ProjectCommandDto>> commands(@PathVariable String id,
+                                                                                    Authentication auth) {
+        return ApiResponse.ok(commands.list(id, auth.getName()));
+    }
+
+    /** Adds an instruction to the project's queue (from a channel or a script); the chat box doesn't use this. */
+    @PostMapping(ApiPaths.PROJECTS + "/{id}/commands")
+    public ApiResponse<com.superagent.api.project.ProjectCommandDto> addCommand(
+            @PathVariable String id, @RequestBody ProjectRequests.Command request, Authentication auth) {
+        return ApiResponse.ok(commands.add(id, auth.getName(), request == null ? null : request.source(),
+                request == null ? null : request.sender(), request == null ? null : request.content(),
+                request == null ? null : request.externalKey()));
     }
 
     /** The project at a glance: work counts, this month's spend, budget, spend by day / agent / task. */

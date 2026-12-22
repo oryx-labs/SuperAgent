@@ -896,8 +896,15 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     }
 
     private void record(Requirement r, String action, String detail, String reason, String taskId, String actor) {
-        trail.append(new RequirementTrailStore.Event(UUID.randomUUID().toString(), scopeOf(r.projectId()), r.ref(), action,
+        String eventId = UUID.randomUUID().toString();
+        trail.append(new RequirementTrailStore.Event(eventId, scopeOf(r.projectId()), r.ref(), action,
                 detail, reason, taskId, actor, Instant.now()));
+        // A person's change in a project: its SuperAgent's command queue is told too (agents' own moves are not).
+        if (events != null && r.projectId() != null && actor != null && !"system".equals(actor)
+                && !actor.startsWith("agent:")) {
+            events.publishEvent(new NoticeEvents.RequirementChanged(r.projectId(), r.key(), r.label(), r.title(),
+                    action, detail, reason, actor, eventId));
+        }
     }
 
     private RequirementDtos.Card card(Requirement r, List<Task> its, String projectName, boolean writable) {

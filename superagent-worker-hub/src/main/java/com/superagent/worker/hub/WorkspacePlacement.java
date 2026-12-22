@@ -63,6 +63,20 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
     private WorkerRoom workerRoom; // null in tests: only what runs there counts
     private PersonalWorkerSettings personal; // null in tests: no company allows personal Workers
     private IsolationSettings isolation; // null in tests: no expected level
+    /**
+     * Persistent sandboxes; resolved lazily because SandboxService itself asks this placement which Worker can run
+     * one (a constructor cycle otherwise). Null in tests: no persistent sandboxes.
+     */
+    private org.springframework.beans.factory.ObjectProvider<SandboxService> sandboxes;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(org.springframework.beans.factory.ObjectProvider<SandboxService> sandboxes) {
+        this.sandboxes = sandboxes;
+    }
+
+    private SandboxService sandboxService() {
+        return sandboxes == null ? null : sandboxes.getIfAvailable();
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setIsolation(IsolationSettings isolation) {
@@ -116,6 +130,9 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         if (mine && user == null) {
             throw new IllegalArgumentException("only an employee's own work runs on their computer");
         }
+        if (!mine && user != null && sandboxService() != null && strongIsolation()) {
+            return sandboxPlace(null, area, id, user);
+        }
         List<Worker> theirsAll = mine ? theirs(user, cli, false) : List.of();
         List<Worker> theirs = mine ? theirsAll.stream().filter(this::meetsIsolation).toList() : List.of();
         if (mine && theirs.isEmpty()) {
@@ -132,6 +149,33 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         String base = workspacesOf(best);
         String company = base + "/" + TenantContext.require() + "/";
         return new WorkspaceRef(best.id(), company + (user == null ? "" : person(user) + "/") + area + "/" + id).text();
+    }
+
+    /**
+     * {@link #place(String, String, String, String)} for a project's work: its workspace goes in the project's own
+     * sandbox when the deployment runs strong isolation; otherwise as any other work.
+     */
+    public String placeInProject(String projectId, String area, String id, String cli, String user, String runOn) {
+        boolean mine = com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER.equals(runOn);
+        if (!mine && projectId != null && sandboxService() != null && strongIsolation()) {
+            return sandboxPlace(projectId, area, id, user);
+        }
+        return place(area, id, cli, user, runOn);
+    }
+
+    /** A workspace under the employee's personal sandbox (or the project's, when {@code projectId} is given). */
+    private String sandboxPlace(String projectId, String area, String id, String user) {
+        try {
+            SandboxService sb = sandboxService();
+            if (sb == null) {
+                throw new BusyException("没有可用的常驻沙箱服务");
+            }
+            WorkspaceRef base = projectId == null ? sb.personalWorkspace(user)
+                    : sb.projectWorkspace(projectId);
+            return new WorkspaceRef(base.worker(), base.root() + "/" + area + "/" + id).text();
+        } catch (java.io.IOException e) {
+            throw new BusyException("常驻沙箱没有就绪：" + e.getMessage());
+        }
     }
 
     private static final java.util.regex.Pattern PLAIN = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
@@ -487,6 +531,58 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         return workers.find(ws.worker()).filter(Worker::personal)
                 .map(w -> personal != null && TenantContext.call(w.companyId(), personal::allowed))
                 .orElse(true);
+    }
+
+    /** A Worker that can run persistent sandboxes now, and the strong isolation level it runs them at. */
+    public record SandboxMachine(String worker, String isolation) {
+    }
+
+    /**
+     * Whether this deployment runs strong isolation: the platform's default expected level is docker, gvisor or
+     * microvm. Only then do employees and projects get persistent sandboxes; weaker levels keep per-run workspaces.
+     */
+    public boolean strongIsolation() {
+        if (isolation == null) {
+            return false;
+        }
+        String level = isolation.platformDefault();
+        return com.superagent.core.worker.IsolationLevel.rank(level)
+                >= com.superagent.core.worker.IsolationLevel.rank(com.superagent.core.worker.IsolationLevel.DOCKER);
+    }
+
+    /**
+     * The Worker a new persistent sandbox goes on: online, taking work, reporting {@code sandbox-persistent}, and
+     * expected to run a strong level it can run (meeting the company's minimum). Empty: none is able now, or no strong
+     * level is expected (then there are no persistent sandboxes).
+     */
+    public Optional<SandboxMachine> sandboxMachine() {
+        if (isolation == null) {
+            return Optional.empty();
+        }
+        String min = isolation.companyMin();
+        List<Worker> able = registry.online().stream()
+                .map(workers::find).flatMap(Optional::stream)
+                .filter(WorkspacePlacement::takesWork)
+                .filter(w -> !w.personal())
+                .filter(w -> !WorkerService.embeddedId().equals(w.id()) || localAllowed())
+                .filter(w -> has(reported(w).path(CAPABILITIES),
+                        com.superagent.worker.protocol.Capabilities.SANDBOX_PERSISTENT))
+                .filter(w -> {
+                    String level = isolation.expected(w.desiredIsolation());
+                    return level != null
+                            && com.superagent.core.worker.IsolationLevel.rank(level)
+                            >= com.superagent.core.worker.IsolationLevel.rank(com.superagent.core.worker.IsolationLevel.DOCKER)
+                            && IsolationSettings.supported(w).contains(level)
+                            && com.superagent.core.worker.IsolationLevel.atLeast(level, min);
+                })
+                .sorted(mostRoomFirst())
+                .toList();
+        if (able.isEmpty()) {
+            return Optional.empty();
+        }
+        Worker w = able.get(0);
+        String level = isolation.expected(w.desiredIsolation());
+        return Optional.of(new SandboxMachine(w.id(), level));
     }
 
     /** {@code cli}: a CLI, or another program it reports (npx for a connector's server); null: any. */

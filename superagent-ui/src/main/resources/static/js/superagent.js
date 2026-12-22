@@ -20,7 +20,7 @@ function setSuperMode(on) {
   clearInterval(superTimer);
   // Only while the conversation is actually on screen (tab visible, chat view shown).
   superTimer = on ? setInterval(() => {
-    if (!document.hidden && el.messages.offsetParent !== null) refreshSuper(false);
+    if (!document.hidden && currentView === "chat" && el.messages.offsetParent !== null) refreshSuper(false);
   }, 3000) : null;
   el.input.setAttribute("placeholder", on ? L("super.placeholder") : composerPlaceholder);
   document.getElementById("superWorkPanel").hidden = !on;
@@ -30,7 +30,8 @@ function setSuperMode(on) {
 
 /** {@code force}: re-render even if nothing changed (opening the chat, a turn just ended). */
 async function refreshSuper(force) {
-  if (!superMode || !activeSessionId) return;
+  // The chat pane is shared with Projects, which shows its own conversation; a SuperAgent poll must not paint over it.
+  if (!superMode || !activeSessionId || (currentView && currentView !== "chat")) return;
   if (!force && (streaming || liveWatch)) return; // a reply is coming in: leave it alone
   const agentId = activeAgentId;
   const [stateRes, historyRes] = await Promise.all([

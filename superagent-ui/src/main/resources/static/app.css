@@ -76,7 +76,8 @@ img { max-width: 100%; }
 }
 
 .brand { display: flex; align-items: center; gap: 14px; margin-left: 8px; }
-.brand__home { display: block; border-radius: 8px; }
+/* The mark's horns make the image top-heavy: centred by its box it reads high next to the menu, so nudge it down. */
+.brand__home { display: block; border-radius: 8px; transform: translateY(6px); }
 .brand__home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Top menu: plain tabs after the logo; the current one is underlined (not the dropdown's inverted pill). */
 .topnav { display: flex; align-items: stretch; gap: 4px; align-self: stretch; margin: 0 auto 0 32px; }
@@ -116,7 +117,6 @@ img { max-width: 100%; }
   background: var(--line-strong);
 }
 .brand__logo { height: 60px; width: auto; max-width: 260px; object-fit: contain; display: block; }
-.brand__home { display: block; border-radius: 8px; }
 .brand__home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* System settings: the company logo, previewed on the page's own background. */
 .logo-setting { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -3194,6 +3194,17 @@ button.t-chip { font: inherit; font-size: 11px; cursor: pointer; }
 .quick-reply::before { content: "✓ "; }
 .quick-reply:hover { background: var(--accent); color: #fff; }
 .quick-reply:disabled { opacity: .5; cursor: default; }
+/* Company MCP: a write / high-risk tool call waiting for the user's confirmation, above the composer or task input. */
+.cmcp-confirm { flex: 0 0 auto; width: calc(100% - 48px); max-width: 860px; margin: 0 auto 8px; display: flex; flex-direction: column;
+  gap: 8px; box-sizing: border-box; }
+.cmcp-confirm[hidden] { display: none; }
+.cmcp-confirm__card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 14px;
+  border: 1px solid var(--accent); border-radius: 12px; background: rgba(37, 99, 235, .05); }
+.cmcp-confirm__card.is-destructive { border-color: #dc2626; background: rgba(220, 38, 38, .05); }
+.cmcp-confirm__text { flex: 1 1 220px; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; min-width: 0; }
+.cmcp-confirm__text span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cmcp-confirm__actions { display: flex; gap: 8px; }
+
 /* Tasks waiting for the user, above the composer: each opens to its whole question and its answers. */
 .task-waits { flex: 0 0 auto; width: calc(100% - 48px); max-width: 860px; max-height: 45vh; margin: 0 auto 8px; overflow-y: auto;
   box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper); }
@@ -3759,13 +3770,16 @@ body.is-resizing-threads { cursor: col-resize; user-select: none; }
 
 /* The panel on the right. */
 .pj-panel { background: var(--paper); display: flex; flex-direction: column; padding: 0; }
-.pj-tabs { display: flex; gap: 2px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex: 0 0 auto; overflow-x: auto; }
+.pj-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
 .pj-tab {
-  display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: 12.5px;
-  color: var(--muted); padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: var(--control-h);
+  box-sizing: border-box; border: 1px solid transparent; background: transparent; font: inherit; font-size: 12.5px;
+  color: var(--muted); padding: 0 8px; border-radius: var(--control-radius); cursor: pointer; white-space: nowrap;
+  overflow: hidden;
 }
+.pj-tab > span { overflow: hidden; text-overflow: ellipsis; }
 .pj-tab:hover { color: var(--ink); background: var(--rail); }
-.pj-tab.is-active { color: var(--ink); background: var(--rail); font-weight: 600; }
+.pj-tab.is-active { color: var(--ink); background: var(--paper); border-color: var(--line-strong); font-weight: 600; }
 .pj-tab b { font-weight: 500; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pj-tab b:empty { display: none; }
 .pj-tab b.is-alert { background: var(--ink); color: var(--paper); border-radius: 8px; padding: 0 6px; line-height: 16px; }

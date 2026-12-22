@@ -323,7 +323,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
     <div class="eyebrow">技术方案 · v0.2 · 2026-12-02</div>
     <h1>运行时隔离</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · 已实现（bubblewrap、Docker、gVisor、microVM、Kubernetes Pod、Windows WSL2 驱动；后台配置隔离级别与能力握手、公司最低隔离级别、cgroups 配额、工作区磁盘软上限、Docker 系暖池、按隔离级别筛选运行与审计）；剩余 macOS / Windows 非 WSL2 本机强隔离（见 2.3）；原《运行时插件与沙箱》已并入第 16 节</dd></div>
+      <div><dt>状态</dt><dd>方案 · 已实现（bubblewrap、Docker、gVisor、microVM、Kubernetes Pod、Windows WSL2 驱动；后台配置隔离级别与能力握手、公司最低隔离级别、cgroups 配额、工作区磁盘软上限、Docker 系暖池、按隔离级别筛选运行与审计）；剩余 macOS / Windows 非 WSL2 本机强隔离（见 2.3）；常驻沙箱（个人沙箱 / 项目沙箱）第一版已实现（见第 16 节：数据与设置、Worker 驱动与协议 sandbox.call、控制面沙箱服务、对话/任务/项目接入、回收定时任务、计量与管理页；长期项未做）；原《运行时插件与沙箱》已并入第 16 节</dd></div>
       <div><dt>读者</dt><dd>研发团队</dd></div>
       <div><dt>范围</dt><dd>Agent CLI、构建命令、MCP 临时进程在 Worker / 本机上的隔离：现状、可插拔机制、各级别（none / bwrap / Docker / microVM / gVisor）</dd></div>
       <div><dt>前提</dt><dd>启用 <code>superagent.worker.sandbox</code> 的同一套运行路径；Worker 路由按注册的能力选择机器</dd></div>
@@ -432,6 +432,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>工作区磁盘软上限</td><td><span class="pill pill--hi">已实现</span></td><td>Worker 在每次运行开始前量一次该员工的工作区目录（<code>&lt;workspaces&gt;/&lt;公司&gt;/&lt;员工&gt;</code>），超过软上限（默认 5 GB，部署环境变量 <code>SUPERAGENT_WORKSPACE_QUOTA_MB</code> 可调，<code>0</code> 关闭）就拒绝新运行并说明原因（哪个人、用了多少、上限多少）；已有文件不删，清理后下一次运行立即恢复；平台 scratch 与非员工目录不计入</td></tr>
         <tr><td>按隔离级别筛选运行与审计</td><td><span class="pill pill--hi">已实现</span></td><td>任务运行的 Worker span 带本次隔离级别（<code>worker.isolation</code>）；可观测性「运行」列表可按隔离级别筛选（<code>GET /api/v1/observability/traces?isolation=…</code> 与页面下拉框）；派活被隔离级别拒绝时写一条审计事件（<code>isolation.refuse</code>），审计页可按「隔离级别拒绝」筛选</td></tr>
         <tr><td>macOS / Windows 强隔离</td><td><span class="pill pill--low">未实现</span></td><td>只有 CLI 自带的沙箱；共享部署不依赖这两级</td></tr>
+        <tr><td>常驻沙箱（个人沙箱 / 项目沙箱）</td><td><span class="pill pill--ok">第一版已实现</span></td><td>强隔离部署下每个人一个个人沙箱、每个项目一个项目沙箱，run 在沙箱里执行（docker exec，不再每 run 起容器）；默认不自动销毁、空闲停容器（系统设置可开空闲 N 天销毁）；计量按天记运行时间与费用。已做：V24 表与 store、Worker 驱动与 sandbox.call 协议、SandboxService（分配、粘性选 Worker、按需启动、重置、交接）、WorkspacePlacement / Routing 接入、空闲停止与自动销毁定时任务、管理页（「沙箱」）；长期项（共享存储 / 快照 / 迁移、模板、配额与单价）未做；弱隔离（bwrap / none）保持每 run 方式</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
@@ -792,6 +793,32 @@ interface LaunchedProcess {                    // 和 java.lang.Process 一样�
       </tbody>
     </table></div>
     <div class="stack-text prose"><p>这些都做成部署级配置，117 先用默认值，跑一段看实际占用再调。</p></div>
+
+    <h3>常驻沙箱：个人沙箱与项目沙箱（方案）</h3>
+    <div class="stack-text prose">
+      <p><b>适用范围</b>：部署选了强隔离（系统设置里配置隔离机制为 <code>docker</code> / <code>gvisor</code> / <code>microvm</code>）时，所有人都走<b>常驻沙箱</b>——沙箱是一个长期存在的隔离环境（容器 / microVM + 持久卷），run 是它里面执行的一条命令（<code>docker exec</code> / Pod exec），不再每次 run 起新容器。<code>bwrap</code>、<code>none</code> 这些弱隔离 / 不隔离级别<b>不走这套</b>，还是现在每 run 直接在工作区里跑：只用于几个人或自己用、快速、省成本、不考虑安全隔离的时候。</p>
+      <p><b>为什么弱隔离不走常驻沙箱</b>：<code>none</code> 和 <code>bwrap</code> 都是<b>共享物理机</b>，跨 run 的持久数据只有 Worker 上这个员工（或项目）的工作区目录。<code>none</code> 什么都不隔，直接以 Worker 用户跑，只靠目录和文件权限分开；<code>bwrap</code> 在同一台机器、同一个工作区上，每次 run 多一层命名空间视图（独立 mount / PID，只看得到指定的挂载，进程随父结束），但内核和网络共享，出口代理只是环境变量、绕得过去，所以是弱隔离、不是安全边界。两者都没有可停 / 可起、带持久卷的“沙箱实例”，谈不上独占，也不走常驻沙箱的生命周期、回收与计量；只有 <code>docker</code> / <code>gvisor</code> / <code>microvm</code>（以及 k8s Pod）有独立根文件系统与持久卷，才做常驻沙箱。</p>
+      <p><b>沙箱是固化的</b>：每个人一个<b>个人沙箱</b>、每个项目一个<b>项目沙箱</b>，入职（建员工）或建项目时分配——记录建好，容器第一次用到再起。它是这个人在公司环境里的执行上下文：工作区文件、代码仓库、装过的依赖、CLI 的会话文件。人进来聊天、跑任务就在自己沙箱里；下次回来还是这个沙箱、还是那个 CLI session，完全独立。聊天消息本身在平台库里，沙箱里是 CLI 的会话文件和工作区。</p>
+      <p><b>谁用哪个沙箱</b>：带项目的任务、项目 SuperAgent 的聊天与指令队列 → 项目沙箱；个人对话、个人 SuperAgent、非项目任务 → 个人沙箱。员工自己的电脑（个人 Worker，本机登录账号）是另一条路，不进公司沙箱。</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>项</th><th>第一版</th><th>长期</th></tr></thead>
+      <tbody>
+        <tr><td>隔离与安全</td><td>隔离级别沿用 Worker 的 docker / gvisor / microvm；同一沙箱里是同一个人的或同一个项目的多个 run，属于同一信任域。凭据不进沙箱（仍走模型网关 / MCP 注入），出口走 Egress；可「重置沙箱」</td><td>高风险操作可选一次性沙箱；沙箱级网络与出网策略</td></tr>
+        <tr><td>状态与回收</td><td>运行中 / 已停止两种状态；<b>默认不自动销毁</b>：不用时只停容器（保留卷），空闲 30 分钟停（可调）。系统设置可开「空闲 N 天销毁」，默认关</td><td>同左；公司配额与清理提醒；按公司配置策略</td></tr>
+        <tr><td>资源与「不占资源」</td><td>单沙箱默认 2 核 / 2 GB 内存 / 5 GB 磁盘（cgroup 上限，不是预留；没用到的物理资源其他沙箱照样用）。停着的沙箱不占 CPU / 内存，只占磁盘。沙箱内并发 1–2 个 run，超了排队</td><td>按公司 / 项目调配额；CPU / 内存计量更细</td></tr>
+        <tr><td>系统设置</td><td>隔离机制（docker / gvisor / microvm / bwrap / none）、空闲停止分钟数（默认 30）、是否自动销毁与天数（默认关）、单沙箱资源与并发、磁盘上限</td><td>再加每公司配额、计算单价、快照策略</td></tr>
+        <tr><td>数据</td><td><code>work</code> 卷（工作区、上传文件、代码仓库与依赖）、<code>home</code> 卷（CLI 会话文件与配置）；停容器留卷，删沙箱删卷</td><td>快照与模板（新员工从预置环境起）</td></tr>
+        <tr><td>交接</td><td>离职 / 转交：<b>改沙箱的归属记录</b>（从这个人改给另一个人，或改给某个项目），物理数据不动</td><td>同左；导出与归档</td></tr>
+        <tr><td>Worker 故障</td><td>沙箱钉在创建它的 Worker 上（粘性）；那台离线时 run 排队等它回来</td><td>卷放共享存储或快照，可在另一台 Worker 上重建、迁移</td></tr>
+        <tr><td>计量与成本</td><td>按沙箱记运行时间、CPU / 内存、磁盘占用、最后使用时间，费用记到人或项目；模型费（token）与计算费分开列</td><td>同左；按公司单价出账单</td></tr>
+      </tbody>
+    </table></div>
+    <div class="stack-text prose">
+      <p><b>与现在的关系</b>：选了强隔离时，每 run 一个容器的做法与暖池被常驻沙箱取代（需要一次性干净环境的场景可保留）；<code>WorkspacePlacement</code> 从按员工目录改为按沙箱（个人 / 项目）。弱隔离（bwrap / none）保持现在的每 run 方式不变。</p>
+      <p><b>不迁移老数据</b>：不迁移现有工作区和 CLI 会话文件——上线前按员工目录放的历史数据可以清空，沙箱从空卷开始（个人沙箱的 <code>work</code> 卷新建为 <code>&lt;sandboxes&gt;/&lt;公司&gt;/&lt;员工&gt;/work</code>，不再挂现有的 <code>&lt;workspaces&gt;/&lt;公司&gt;/&lt;员工&gt;</code>）；因此不需要兼容旧路径的搬迁逻辑。已有的平台数据（对话消息、任务记录）照常在库里，只是它们的旧工作区文件不再保留。</p>
+      <p><b>开发分期（第一版）</b>：S1 数据与设置（<code>sandbox</code> / <code>sandbox_usage</code> 表、store、沙箱设置与系统设置页）→ S2 Worker 驱动与协议（Docker 系常驻沙箱的建 / 启 / 停 / 删 / 执行 / 认领 / 统计，协议消息与能力上报）→ S3 控制面沙箱服务（按人 / 按项目分配、挑 Worker 并粘性、按需启动、重置、交接，接入 <code>WorkspacePlacement</code> / <code>Routing</code>）→ S4 接入对话与任务（个人对话 / 个人任务用个人沙箱，项目聊天 / 指令队列 / 项目任务用项目沙箱，CLI 会话留在沙箱）→ S5 回收与清理（空闲停容器、可选自动销毁、归档 / 删除 / 离职清理，定时任务）→ S6 计量与成本（沙箱用量按天汇总，模型费与计算费分列）→ S7 页面与文案 → S8 回归与文档。<b>进度（2026-12-21）</b>：S1–S7 已实现（<code>core.sandbox</code> / <code>sandbox</code> 与 <code>sandbox_usage</code> 表、<code>DockerPersistentSandboxes</code> 与协议 1.21 <code>sandbox.call</code>、<code>SandboxService</code> 与 <code>SandboxReaper</code>、<code>LaunchSpec.sandbox</code> / <code>sandboxHome</code> 经 <code>Routing</code> 以 docker exec 在沙箱内执行、管理页「沙箱」），长期项未做。长期：共享存储 / 快照 / 迁移、模板、配额与单价。</p>
+    </div>
 
     <h3>要搬进沙箱的调用</h3>
     <div class="stack-text prose"><p>凡是会执行 CLI 或第三方命令的地方，都改用 <code>ProcessLauncher</code>。不属于任何员工的调用，跑在这家公司的「系统沙箱」里（员工 id 固定为 <code>system</code>，不挂任何员工的工作区）。</p></div>

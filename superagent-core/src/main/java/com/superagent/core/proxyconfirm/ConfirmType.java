@@ -16,7 +16,11 @@ public enum ConfirmType {
     COLLABORATOR(3, false),
     DELETE(3, false),
     OVER_BUDGET(3, false),
-    CREDENTIALS(3, false);
+    CREDENTIALS(3, false),
+    /** A write call to one of the company's own MCP systems, from a task or a background run (tier 2: opt-in). */
+    COMPANY_MCP_WRITE(2, false),
+    /** A destructive call to one of the company's own MCP systems: never confirmed for anyone but the person. */
+    COMPANY_MCP_DESTRUCTIVE(3, false);
 
     private final int tier;
     private final boolean revocable;

@@ -41,6 +41,7 @@ public class InvitationService {
     private final UserStore users;
     private final PasswordEncoder encoder;
     private AuditRecorder audit; // null in tests: nothing to record
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
 
     public InvitationService(InvitationStore invitations, UserStore users, PasswordEncoder encoder) {
         this.invitations = invitations;
@@ -51,6 +52,11 @@ public class InvitationService {
     @Autowired(required = false)
     void setAudit(AuditRecorder audit) {
         this.audit = audit;
+    }
+
+    @Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
     }
 
     public record Issued(String token, InvitationDto invitation) {
@@ -116,6 +122,9 @@ public class InvitationService {
                     invitation.displayName(), Set.of("USER"), true, encoder.encode(password), invitation.phone(),
                     null, UserSource.LOCAL, now, now));
             invitations.save(invitation.accepted(user.id(), now));
+            if (sandboxes != null) {
+                sandboxes.assignPersonal(user.id());
+            }
             record(user.id(), "invitation.accept", invitation);
         });
     }

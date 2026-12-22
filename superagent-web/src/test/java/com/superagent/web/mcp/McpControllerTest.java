@@ -23,6 +23,7 @@ class McpControllerTest {
             when(provider.offeredTo(grant)).thenReturn(true);
             var tool = McpTools.tool("file_write", "Write a task output", McpTools.props());
             when(provider.tools()).thenReturn(List.of(tool));
+            when(provider.tools(grant)).thenReturn(List.of(tool));
             var controller = new McpController(grants, List.of(provider));
             controller.setCompactChat(true);
             var response = controller.rpc(json.readTree("{\"id\":1,\"method\":\"tools/list\"}"), "Bearer task-token").getBody();
@@ -41,10 +42,12 @@ class McpControllerTest {
         when(first.offeredTo(grant)).thenReturn(true);
         when(first.tools()).thenReturn(List.of(McpTools.tool("file_write", "write", McpTools.props()),
                 McpTools.tool("file_read", "read", McpTools.props())));
+        when(first.tools(grant)).thenAnswer(i -> first.tools());
         var second = mock(McpToolProvider.class);
         when(second.kinds()).thenReturn(Set.of(McpGrants.Kind.TASK));
         when(second.offeredTo(grant)).thenReturn(true);
         when(second.tools()).thenReturn(List.of(McpTools.tool("task_list", "list", McpTools.props())));
+        when(second.tools(grant)).thenAnswer(i -> second.tools());
         var controller = new McpController(grants, List.of(first, second));
 
         var tools = controller.rpc(json.readTree("{\"id\":1,\"method\":\"tools/list\"}"), "Bearer task-token")
@@ -68,6 +71,7 @@ class McpControllerTest {
         when(provider.offeredTo(any())).thenReturn(true);
         when(provider.handles("read")).thenReturn(true);
         when(provider.tools()).thenReturn(List.of(McpTools.tool("read", "read", McpTools.props())));
+        when(provider.tools(any())).thenAnswer(i -> provider.tools());
         when(provider.call(any(), eq("read"), any())).thenAnswer(i -> new McpToolResult(com.superagent.core.tenant.TenantContext.require(), false));
         var controller = new McpController(grants, List.of(provider));
         controller.setCompactChat(true);
@@ -89,6 +93,7 @@ class McpControllerTest {
         when(provider.kinds()).thenReturn(Set.of(McpGrants.Kind.CHAT));
         when(provider.offeredTo(grant)).thenReturn(true);
         when(provider.tools()).thenReturn(List.of(McpTools.tool("task_get", "查看任务", McpTools.props()), McpTools.tool("task_delete", "删除任务", McpTools.props())));
+        when(provider.tools(grant)).thenAnswer(i -> provider.tools());
         when(provider.handles("task_get")).thenReturn(true);
         when(provider.call(eq(grant), eq("task_get"), any())).thenAnswer(invocation -> {
             assertThat(com.superagent.core.tenant.TenantContext.require()).isEqualTo("company-a");

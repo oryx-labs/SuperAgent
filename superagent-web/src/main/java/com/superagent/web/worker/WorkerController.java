@@ -30,6 +30,8 @@ public class WorkerController {
     private final com.superagent.core.user.UserStore users;
     /** Isolation policy (platform default + company minimum); null only in a test that builds this controller alone. */
     private com.superagent.worker.hub.IsolationSettings isolation;
+    /** Persistent sandbox settings; null only in a test that builds this controller alone. */
+    private com.superagent.worker.hub.SandboxSettings sandboxes;
 
     public WorkerController(WorkerService workers, WorkerRegistry registry, com.superagent.core.user.UserStore users) {
         this.workers = workers;
@@ -40,6 +42,56 @@ public class WorkerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setIsolation(com.superagent.worker.hub.IsolationSettings isolation) {
         this.isolation = isolation;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.worker.hub.SandboxSettings sandboxes) {
+        this.sandboxes = sandboxes;
+    }
+
+    /** The company's persistent sandbox settings (one sandbox per employee, one per project). */
+    @GetMapping(ApiPaths.WORKERS + "/sandbox")
+    public ApiResponse<com.superagent.api.settings.SandboxSettingsDto> sandboxSettings(Authentication auth) {
+        requireAdmin(auth);
+        return ApiResponse.ok(sandboxDto());
+    }
+
+    /** Changes the persistent sandbox settings; every field is taken as sent and checked. */
+    @PutMapping(ApiPaths.WORKERS + "/sandbox")
+    public ApiResponse<com.superagent.api.settings.SandboxSettingsDto> updateSandboxSettings(
+            @RequestBody com.superagent.api.settings.SandboxSettingsDto body, Authentication auth) {
+        requireAdmin(auth);
+        if (sandboxes == null) {
+            throw new IllegalStateException("sandbox settings are not available");
+        }
+        if (body != null) {
+            sandboxes.setIdleStopMinutes(body.idleStopMinutes());
+            sandboxes.setAutoDestroy(body.autoDestroy());
+            sandboxes.setDestroyAfterDays(body.destroyAfterDays());
+            sandboxes.setCpus(body.cpus());
+            sandboxes.setMemoryMb(body.memoryMb());
+            sandboxes.setDiskGb(body.diskGb());
+            sandboxes.setMaxRuns(body.maxRuns());
+            sandboxes.setCostPerHour(body.costPerHour());
+        }
+        return sandboxSettings(auth);
+    }
+
+    private com.superagent.api.settings.SandboxSettingsDto sandboxDto() {
+        if (sandboxes == null) {
+            return new com.superagent.api.settings.SandboxSettingsDto(
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_IDLE_STOP_MINUTES,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_AUTO_DESTROY,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_DESTROY_AFTER_DAYS,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_CPUS,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_MEMORY_MB,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_DISK_GB,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_MAX_RUNS,
+                    com.superagent.worker.hub.SandboxSettings.DEFAULT_COST_PER_HOUR);
+        }
+        return new com.superagent.api.settings.SandboxSettingsDto(sandboxes.idleStopMinutes(), sandboxes.autoDestroy(),
+                sandboxes.destroyAfterDays(), sandboxes.cpus(), sandboxes.memoryMb(), sandboxes.diskGb(),
+                sandboxes.maxRuns(), sandboxes.costPerHour());
     }
 
     /** The isolation policy: the platform's default expected level, and this company's minimum (if any). */

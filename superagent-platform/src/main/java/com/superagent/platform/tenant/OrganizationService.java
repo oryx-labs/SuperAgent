@@ -40,6 +40,12 @@ public class OrganizationService {
     private final UserStore users;
     private final PasswordEncoder encoder;
     private final SecureRandom random = new SecureRandom();
+    private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSandboxes(com.superagent.core.sandbox.SandboxOwners sandboxes) {
+        this.sandboxes = sandboxes;
+    }
 
     /** What a new organization's admin needs to sign in; the password is shown once and never kept in clear. */
     public record Registered(String org, String name, String username, String password) {
@@ -89,7 +95,12 @@ public class OrganizationService {
                 throw new ShortNameTakenException(org);
             }
             companies.create(org, clean, owner.id());
-            TenantContext.run(org, () -> users.save(owner));
+            TenantContext.run(org, () -> {
+                users.save(owner);
+                if (sandboxes != null) {
+                    sandboxes.assignPersonal(owner.id());
+                }
+            });
         }
         log.info("organization {} ({}) registered, owner {}", org, clean, owner.id());
         return new Registered(org, clean, org, password);
@@ -105,7 +116,12 @@ public class OrganizationService {
             String password = newPassword();
             User owner = admin(org, OPERATOR_NAME, password);
             companies.create(org, OPERATOR_NAME, owner.id());
-            TenantContext.run(org, () -> users.save(owner));
+            TenantContext.run(org, () -> {
+                users.save(owner);
+                if (sandboxes != null) {
+                    sandboxes.assignPersonal(owner.id());
+                }
+            });
             log.info("platform operator's organization created: {}, owner {}", org, owner.id());
             return java.util.Optional.of(password);
         }
@@ -115,7 +131,12 @@ public class OrganizationService {
         String password = newPassword();
         User admin = admin(org, OPERATOR_NAME, password);
         companies.assignOwnerIfAbsent(org, admin.id());
-        TenantContext.run(org, () -> users.save(admin));
+        TenantContext.run(org, () -> {
+            users.save(admin);
+            if (sandboxes != null) {
+                sandboxes.assignPersonal(admin.id());
+            }
+        });
         log.info("platform operator's admin created: organization {}, username {}", org, org);
         return java.util.Optional.of(password);
     }

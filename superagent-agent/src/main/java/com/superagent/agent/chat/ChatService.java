@@ -358,7 +358,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String agentId = request != null && request.agentId() != null && !request.agentId().isBlank()
                 ? request.agentId().trim() : null;
         String agentOwner = agentId == null ? null : agentStore.find(agentId).map(Agent::owner).orElse(null);
-        String workspace = newWorkspace(id, agentOwner, runOn(agentOwner, agentId));
+        String projectId = projects == null || agentId == null ? null : projects.projectOfAgent(agentId).orElse(null);
+        String workspace = newWorkspace(id, agentOwner, runOn(agentOwner, agentId), projectId);
         Instant now = Instant.now();
         ChatSession session = new ChatSession(id, title, agentType, null,
                 workspace, agentId, SessionStatus.ACTIVE, now, now);
@@ -394,8 +395,18 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * as its conversation id).
      */
     public ChatSession ensureDetachedSession(String id, String title) {
+        return ensureDetachedSession(id, title, null);
+    }
+
+    /** As above, for {@code owner}'s own work (their sandbox when the deployment runs strong isolation). */
+    public ChatSession ensureDetachedSession(String id, String title, String owner) {
+        return ensureDetachedSession(id, title, owner, null);
+    }
+
+    /** As above, in the project's own sandbox when {@code projectId} is given (the project SuperAgent's rounds). */
+    public ChatSession ensureDetachedSession(String id, String title, String owner, String projectId) {
         return store.findSession(id).orElseGet(() -> {
-            String workspace = newWorkspace(id, null);
+            String workspace = newWorkspace(id, owner, com.superagent.worker.hub.RunLocations.CLOUD, projectId);
             Instant now = Instant.now();
             ChatSession session = new ChatSession(id, title, AgentType.CLAUDE, null, workspace, null,
                     SessionStatus.ACTIVE, now, now);
@@ -560,8 +571,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     private String newWorkspace(String id, String owner, String runOn) {
-        return placement == null ? TenantPaths.of(workspaceRoot).resolve(id).toString()
-                : placement.place("chats", id, null, owner, runOn);
+        return newWorkspace(id, owner, runOn, null);
+    }
+
+    private String newWorkspace(String id, String owner, String runOn, String projectId) {
+        if (placement == null) {
+            return TenantPaths.of(workspaceRoot).resolve(id).toString();
+        }
+        return projectId == null ? placement.place("chats", id, null, owner, runOn)
+                : placement.placeInProject(projectId, "chats", id, null, owner, runOn);
     }
 
     private com.superagent.worker.hub.RunLocations runLocations;

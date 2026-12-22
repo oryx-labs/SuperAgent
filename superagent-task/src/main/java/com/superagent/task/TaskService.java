@@ -1546,6 +1546,18 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
 
             @Override
+            public String place(String sessionId, AgentType cli, String owner, String runOn, String projectId) {
+                return projectId == null ? place(sessionId, cli, owner, runOn)
+                        : placement.placeInProject(projectId, "tasks", sessionId,
+                                cli == null ? null : cli.cliName(), owner, runOn);
+            }
+
+            @Override
+            public String projectOf(String taskId) {
+                return projects == null ? null : projects.projectOfTask(taskId).orElse(null);
+            }
+
+            @Override
             public boolean usable(String workspace) {
                 return placement.usable(workspace);
             }

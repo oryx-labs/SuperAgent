@@ -89,6 +89,7 @@ final class DockerSandbox implements Sandbox {
     private PortBridge bridge;
     private final WarmPool warm;
     private final java.util.concurrent.ExecutorService warmer;
+    private final DockerPersistentSandboxes persistent;
 
     DockerSandbox(String docker, Path dataDir, String user, Map<String, String> client) {
         this(docker, dataDir, user, client, "docker", null);
@@ -110,6 +111,7 @@ final class DockerSandbox implements Sandbox {
             t.setDaemon(true);
             return t;
         });
+        this.persistent = new DockerPersistentSandboxes(docker, dataDir, user, client, isolation, runtime);
     }
 
     private static int warmPoolSize(String raw) {
@@ -179,6 +181,11 @@ final class DockerSandbox implements Sandbox {
         return isolation;
     }
 
+    @Override
+    public com.superagent.core.sandbox.SandboxDriver persistent() {
+        return persistent;
+    }
+
     /** The bridge opened and the relay's class put where containers find it. */
     @Override
     public synchronized void egress(Egress egress) {
@@ -192,6 +199,7 @@ final class DockerSandbox implements Sandbox {
             }
             bridge = PortBridge.start(dir.resolve("bridge.sock"), egress.ports());
             this.egress = egress;
+            persistent.egress(egress);
         } catch (IOException e) {
             throw new IllegalStateException("--sandbox docker, but its runs' bridge couldn't open in " + dir
                     + " (a Unix socket path is at most 107 bytes): " + e.getMessage(), e);
@@ -436,9 +444,14 @@ final class DockerSandbox implements Sandbox {
      * {@code /sbin}: {@code --init} puts its reaper there (on most systems it's only a link to {@code /usr/sbin}).
      */
     static List<RunView.Mount> mounts(RunView view, List<RunView.Mount> extra) {
-        Map<Path, RunView.Mount> byTarget = new LinkedHashMap<>();
         List<RunView.Mount> all = new ArrayList<>(view.mounts);
         all.addAll(extra);
+        return mounts(all);
+    }
+
+    /** As above, for a list of mounts not built from a run's view (a persistent sandbox's). */
+    static List<RunView.Mount> mounts(List<RunView.Mount> all) {
+        Map<Path, RunView.Mount> byTarget = new LinkedHashMap<>();
         for (RunView.Mount m : all) {
             String s = m.isEmpty() ? "" : m.source().toString(), t = m.target().toString();
             if ((m.isEmpty() || Files.exists(m.source())) && !t.equals("/sbin") && !s.contains(":") && !s.contains(",") && !t.contains(":") && !t.contains(",")) {
@@ -452,7 +465,8 @@ final class DockerSandbox implements Sandbox {
     /** Containers of this Worker that outlived it (it was killed, so the clients that would have removed them were). */
     private void removeLeftovers() {
         try {
-            Process p = new ProcessBuilder(docker, "ps", "-aq", "--filter", "label=" + OWNER + "=" + owner)
+            Process p = new ProcessBuilder(docker, "ps", "-aq", "--filter", "label=" + OWNER + "=" + owner,
+                    "--filter", "label!=" + DockerPersistentSandboxes.PERSISTENT_LABEL)
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             List<String> ids = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines()
                     .map(String::strip).filter(s -> !s.isEmpty()).toList();

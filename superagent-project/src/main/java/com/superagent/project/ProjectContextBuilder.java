@@ -30,28 +30,35 @@ final class ProjectContextBuilder {
     private ProjectContextBuilder() {
     }
 
+    static final String TASKS_TITLE = "已有任务（建新任务前先看：同一件事已在这里就别重复建）";
+
     static String build(String projectName, ProjectBrief brief, List<FileEntry> files, List<ProjectRepo> repos,
-                        List<MemoryFact> memories, int max) {
+                        List<MemoryFact> memories, List<String> tasks, int max) {
         String head = "## 项目共同上下文（项目「" + projectName + "」）\n"
                 + "你在这个项目里，项目里所有 Agent 共享下面这份上下文。用 project_context_read 读完整内容，"
                 + "有新的决策、约定或踩过的坑，用 project_memory_write 记进项目记忆。\n"
                 + SETTLE_PROJECT + "\n";
+        List<String> taskLines = tasks == null ? List.of() : tasks;
         String full = head + briefSection(brief, Integer.MAX_VALUE) + section("资料索引", indexLines(files, repos, true))
-                + section("项目记忆", memoryLines(memories, true));
+                + section("项目记忆", memoryLines(memories, true)) + section(TASKS_TITLE, taskLines);
         if (full.length() <= max) {
             return full.strip();
         }
         StringBuilder sb = new StringBuilder(head)
-                .append("（内容超过 ").append(max).append(" 字，资料索引和项目记忆只列标题，正文用 project_context_read 读。）\n")
+                .append("（内容超过 ").append(max).append(" 字，资料索引、项目记忆和已有任务只列标题，正文用 project_context_read 读。）\n")
                 .append(briefSection(brief, Math.min(BRIEF_SHARE, max / 2)));
         List<String> titles = new ArrayList<>();
         indexLines(files, repos, false).forEach(l -> titles.add("I" + l));
         memoryLines(memories, false).forEach(l -> titles.add("M" + l));
+        taskLines.forEach(l -> titles.add("T" + l));
         boolean indexOpen = false;
         boolean memoryOpen = false;
+        boolean tasksOpen = false;
         int shown = 0;
         for (String t : titles) {
-            String heading = t.startsWith("I") ? (indexOpen ? "" : "\n### 资料索引\n") : (memoryOpen ? "" : "\n### 项目记忆\n");
+            String heading = t.startsWith("I") ? (indexOpen ? "" : "\n### 资料索引\n")
+                    : t.startsWith("M") ? (memoryOpen ? "" : "\n### 项目记忆\n")
+                    : (tasksOpen ? "" : "\n### " + TASKS_TITLE + "\n");
             String line = heading + t.substring(1) + "\n";
             if (sb.length() + line.length() + 40 > max) {
                 break;
@@ -59,6 +66,7 @@ final class ProjectContextBuilder {
             sb.append(line);
             indexOpen |= t.startsWith("I");
             memoryOpen |= t.startsWith("M");
+            tasksOpen |= t.startsWith("T");
             shown++;
         }
         if (shown < titles.size()) {

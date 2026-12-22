@@ -1224,7 +1224,7 @@ public class SuperAgentService {
      */
     private ChatSession backgroundSession(Agent sa) {
         String id = UUID.nameUUIDFromBytes(("superagent-background:" + sa.id()).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
-        return chatService.ensureDetachedSession(id, "SuperAgent 后台");
+        return chatService.ensureDetachedSession(id, "SuperAgent 后台", sa.owner());
     }
 
     private SuperAgentPlanDto plan(SuperAgentState s) {

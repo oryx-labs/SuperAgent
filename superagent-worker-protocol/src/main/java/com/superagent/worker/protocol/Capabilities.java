@@ -21,6 +21,12 @@ public final class Capabilities {
      */
     public static final String MODEL_GATEWAY = "model-gateway";
 
+    /**
+     * Since 1.21. It runs persistent sandboxes (one per employee, one per project) at strong isolation levels:
+     * {@code sandbox.call} with ensure / start / stop / remove / exec / adopt / stats.
+     */
+    public static final String SANDBOX_PERSISTENT = "sandbox-persistent";
+
     private Capabilities() {
     }
 }

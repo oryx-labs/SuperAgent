@@ -19,12 +19,19 @@ function detachStream() {
 async function sendMessage(text, images, imageUrls, fileIds, fileNames) {
   if (!activeSessionId) {
     // No conversation to send in: an agent may be selected without its session (older data, or one still being set
-    // up). Read the agents once more — the server gives an agent missing its session one — and open it; if there is
-    // still none, say so and keep the text. Never the New Agent form for a sent message.
+    // up), or nothing may be selected yet (a message typed before the list loaded, or back on this page from another
+    // view). Read the agents once more — the server gives an agent missing its session one — and open it (the
+    // SuperAgent when none is open); if there is still none, say so and keep the text. Never the New Agent form for
+    // a sent message.
     try {
-      await loadAgents(false);
+      if (!agents.length) await loadAgents(false);
       const fresh = activeAgentId ? agents.find(a => a.id === activeAgentId) : null;
-      if (fresh && fresh.sessionId) await selectAgent(fresh);
+      if (fresh && fresh.sessionId) {
+        await selectAgent(fresh);
+      } else if (!fresh) {
+        const open = defaultAgentToOpen();
+        if (open) await selectAgent(open);
+      }
     } catch (e) { /* the toast below says it isn't ready */ }
     if (!activeSessionId) {
       if (text && !el.input.value) el.input.value = text;

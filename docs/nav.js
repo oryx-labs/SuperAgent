@@ -35,7 +35,8 @@
       { href: "model-routing.html", label: "模型选择与路由" },
       { href: "superagent-model-evaluation.html", label: "模型评测" },
       { href: "superagent-cost.html", label: "成本优化" },
-      { href: "superagent-observability.html", label: "可观测体系" }
+      { href: "superagent-observability.html", label: "可观测体系" },
+      { href: "superagent-analytics.html", label: "大盘与分析" }
     ] },
     { title: "执行与隔离", items: [
       { href: "superagent-worker-router.html", label: "Worker 与路由" },

@@ -23,6 +23,10 @@
     </dependency>
     <dependency>
       <groupId>com.superagent</groupId>
+      <artifactId>superagent-cluster</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.superagent</groupId>
       <artifactId>superagent-worker-remote</artifactId>
     </dependency>
     <!-- Where the routing goes when a run or a workspace is this machine's. -->

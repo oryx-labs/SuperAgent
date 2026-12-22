@@ -28,8 +28,10 @@ public final class Wire {
      * 1.20: {@code gateway.key.ask} names its call ({@code callId}), the control plane may answer {@code busy} with
      * {@code retryAfter} seconds (over the person's or company's gateway limits), and {@code gateway.call.end} says
      * the call is over.
+     * 1.21: persistent sandboxes ({@link Capabilities#SANDBOX_PERSISTENT}): {@code sandbox.call} and
+     * {@code sandbox.result} create, start, stop, remove, run a command in, list and measure one.
      */
-    public static final int MAJOR = 1, MINOR = 20;
+    public static final int MAJOR = 1, MINOR = 21;
 
     // Fields this version doesn't know are ignored (a newer minor added them); a type it doesn't know decodes to null.
     private static final ObjectMapper JSON = new ObjectMapper()

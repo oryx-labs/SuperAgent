@@ -133,6 +133,7 @@ public final class WorkerMain {
                     WorkerSession session = new WorkerSession(new LocalProcessLauncher(cliPaths), workspaceFiles);
                     session.http(toHttp);
                     session.filesMcp(filesMcp);
+                    session.sandboxes(com.superagent.runtime.sandbox.RunSandbox::persisting);
                     if (gateway != null) {
                         session.gateway(gateway.address(), keys);
                     }
