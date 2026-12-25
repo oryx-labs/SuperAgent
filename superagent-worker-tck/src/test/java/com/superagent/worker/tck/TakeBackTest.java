@@ -44,9 +44,9 @@ class TakeBackTest {
 
         String gated = "echo one; while [ ! -f go ]; do sleep 0.05; done; echo two";
         LaunchedProcess wanted = TenantContext.call("acme", () -> launch(new RemoteProcessLauncher(before),
-                LaunchSpec.of(List.of("sh", "-c", gated), dir).key("turn-1.1")));
+                LaunchSpec.of(List.of("sh", "-c", gated), dir).key("turn-1.1").findCli(true).platform(true)));
         LaunchedProcess unwanted = TenantContext.call("acme", () -> launch(new RemoteProcessLauncher(before),
-                LaunchSpec.of(List.of("sh", "-c", "echo $$; sleep 60"), dir).key("turn-2.1")));
+                LaunchSpec.of(List.of("sh", "-c", "echo $$; sleep 60"), dir).key("turn-2.1").findCli(true).platform(true)));
         BufferedReader out = new BufferedReader(new InputStreamReader(wanted.stdout(), StandardCharsets.UTF_8));
         assertThat(out.readLine()).isEqualTo("one");
         long shell = Long.parseLong(new BufferedReader(new InputStreamReader(unwanted.stdout(), StandardCharsets.UTF_8))

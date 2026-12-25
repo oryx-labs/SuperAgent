@@ -58,6 +58,14 @@ public class UserQuotaService {
     void setPricedSpend(org.springframework.beans.factory.ObjectProvider<com.superagent.core.usage.UsageSpend> pricedSpend) {
         this.pricedSpend = pricedSpend;
     }
+    private com.superagent.core.security.AgentActionRecorder actions; // null in tests: nothing recorded
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setActions(com.superagent.core.security.AgentActionRecorder actions) {
+        this.actions = actions;
+    }
+
+    private final Map<String, Long> quotaRefusedAt = new ConcurrentHashMap<>();
     private final ZoneId zone = ZoneId.systemDefault();
     private final Map<String, Spent> spent = new ConcurrentHashMap<>();
 
@@ -109,8 +117,31 @@ public class UserQuotaService {
         }
         Status s = status(user);
         if (s.exhausted()) {
+            recordRefusal(user, s);
             throw new QuotaExceededException(String.format("本月额度已用完（$%.2f / $%.2f），%s 恢复；需要更多请联系管理员。",
                     s.usedUsd(), s.limitUsd(), s.resetsOn()));
+        }
+    }
+
+    /** One agent_action row per person per minute when their monthly quota refuses a new run. */
+    private void recordRefusal(String user, Status s) {
+        if (actions == null) {
+            return;
+        }
+        long minute = Instant.now().getEpochSecond() / 60;
+        Long before = quotaRefusedAt.get(user);
+        if (before != null && before == minute) {
+            return;
+        }
+        quotaRefusedAt.put(user, minute);
+        try {
+            actions.record(new com.superagent.core.security.AgentAction(java.util.UUID.randomUUID().toString(),
+                    Instant.now(), user, null, null, null, null, null, "quota", "start",
+                    com.superagent.core.security.AgentAction.WRITE, null,
+                    com.superagent.core.security.AgentAction.BLOCKED,
+                    String.format("本月额度已用完（$%.2f / $%.2f）", s.usedUsd(), s.limitUsd()), null));
+        } catch (RuntimeException e) {
+            // recording must never replace the refusal
         }
     }
 

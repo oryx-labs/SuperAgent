@@ -10,6 +10,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -340,15 +341,32 @@ final class Workspace {
             }
         }
         List<String> patches = patchesAt < 0 ? List.of() : List.of(out.substring(patchesAt + 1).split("\n(?=diff --git )"));
-        s.files = files;
-        s.patches.clear();
+        Map<String, String> fresh = new LinkedHashMap<>();
         int budget = 400_000;
         for (int i = 0; i < files.size() && i < patches.size() && budget > 0; i++) {
             String patch = patches.get(i).endsWith("\n") ? patches.get(i) : patches.get(i) + "\n";
             String kept = patch.length() > 40_000 ? patch.substring(0, 40_000) + "\n…（太长，只显示开头）" : patch;
-            s.patches.put(files.get(i).path(), kept);
+            fresh.put(files.get(i).path(), kept);
             budget -= kept.length();
         }
+        // The base moves forward under the task (a rebase onto a newer tip at delivery): files the task changed
+        // before may then no longer differ from the new base (upstream brought the same change), so what the task
+        // changed is kept across the move rather than read only from the new base's diff.
+        if (s.changesBase != null && !s.changesBase.equals(s.baseSha)) {
+            s.changesRebased = true;
+        }
+        if (s.changesRebased) {
+            Map<String, CodingState.ChangedFile> merged = new LinkedHashMap<>();
+            s.files.forEach(f -> merged.put(f.path(), f));
+            files.forEach(f -> merged.put(f.path(), f));
+            s.files = new ArrayList<>(merged.values());
+            s.patches.putAll(fresh);
+        } else {
+            s.files = files;
+            s.patches.clear();
+            s.patches.putAll(fresh);
+        }
+        s.changesBase = s.baseSha;
     }
 
     /**
@@ -509,12 +527,10 @@ final class Workspace {
             String target = s.deliveryBranch();
             String tip = git.text(root, "rev-parse", target);
             if (mergedAlready(s, dir, root, target)) {
-                // Someone merged the branch by hand (the agent itself, told by a spec to "merge into main"): a squash
-                // would find nothing to add and its commit fail. It's delivered as it stands there.
-                committed.accept(tip);
-                git.git(root, "worktree", "remove", "--force", Machines.abs(dir));
-                git.git(root, "branch", "-D", s.branch);
-                return new Merge(tip, null, false);
+                // The target branch already holds this task's commits although the platform never merged them: the
+                // branch was changed from inside the sandbox (docs §5.2, M2). Delivery is refused, not accepted.
+                return new Merge(null, "目标分支 " + target + " 已经包含这次任务的提交，但平台没有执行过交付："
+                        + "目标分支在任务运行期间被沙箱内直接改动了。已拒绝交付，请检查 " + target + " 后再处理。", false);
             }
             boolean rebased = false;
             if (!tip.equals(s.baseSha)) {

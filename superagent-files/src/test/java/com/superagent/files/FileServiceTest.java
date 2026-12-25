@@ -83,6 +83,29 @@ class FileServiceTest {
             return rows.values().stream().filter(f -> !f.deleted())
                     .sorted(Comparator.comparing(WorkFile::updatedAt).reversed()).toList();
         }
+        @Override public List<WorkFile> listDeleted() {
+            return rows.values().stream().filter(WorkFile::deleted)
+                    .sorted(Comparator.comparing(WorkFile::deletedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .toList();
+        }
+        @Override public List<WorkFile> listByStorage(String storage) {
+            return rows.values().stream().filter(f -> f.storage().equals(storage)).toList();
+        }
+        @Override public void remove(String id) {
+            rows.remove(id);
+            refs.remove(id);
+        }
+        @Override public Map<String, StorageUse> storageUse() {
+            Map<String, long[]> sums = new LinkedHashMap<>();
+            rows.values().forEach(f -> {
+                long[] s = sums.computeIfAbsent(f.storage(), k -> new long[4]);
+                long bytes = WorkFile.LINK.equals(f.storage()) ? 0 : f.size();
+                if (f.deleted()) { s[2]++; s[3] += bytes; } else { s[0]++; s[1] += bytes; }
+            });
+            Map<String, StorageUse> out = new LinkedHashMap<>();
+            sums.forEach((k, s) -> out.put(k, new StorageUse(k, s[0], s[1], s[2], s[3])));
+            return out;
+        }
     }
 
     @TempDir
@@ -243,6 +266,129 @@ class FileServiceTest {
         assertThat(svc.get(bin.id(), "ada").knowledgeStatus()).isEqualTo("name_only");
         assertThat(index.changes).containsExactly(md.id() + "|说明.md|content", audio.id() + "|会议.m4a|content",
                 bin.id() + "|数据.bin|name");
+    }
+
+    @Test
+    void aMarkdownFilesChaptersAreIndexedWithTheirPlaces() {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+
+        WorkFile md = svc.writeText(chat("bob", "dev", "m1"), "手册.md", "# 部署\n先备份\n## 回滚\n恢复旧版", null);
+
+        assertThat(index.pieces).containsExactly(md.id() + "|章节：部署|部署\n先备份",
+                md.id() + "|章节：部署 > 回滚|回滚\n恢复旧版");
+        assertThat(svc.get(md.id(), "ada").knowledgeStatus()).isEqualTo("indexed");
+    }
+
+    @Test
+    void deletingMovesAFileToTheTrashFromWhereItCanBeRestoredOrPurged() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        RecordedIndex index = new RecordedIndex();
+        svc.setKnowledgeIndex(index);
+        WorkFile f = svc.writeText(chat("bob", "dev", "m1"), "讲义.md", "内容", null);
+
+        svc.delete(f.id(), "ada");
+        assertThat(svc.list("ada", null)).isEmpty();
+        assertThat(store.find(f.id())).hasValueSatisfying(w -> {
+            assertThat(w.deleted()).isTrue();
+            assertThat(w.deletedAt()).isNotNull();
+        });
+        assertThat(index.changes).contains("removed|" + f.id());
+        assertThat(svc.trash("bob")).extracting(WorkFileDto::id, WorkFileDto::deletedAt)
+                .hasSize(1);
+        assertThat(svc.trash("bob").get(0).deletedAt()).isNotNull();
+        assertThat(svc.trash("carl")).isEmpty();
+        assertThatThrownBy(() -> svc.get(f.id(), "bob")).isInstanceOf(WorkFileNotFoundException.class);
+
+        svc.restore(f.id(), "ada");
+        assertThat(svc.list("ada", null)).extracting(WorkFileDto::id, WorkFileDto::deletedAt)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(f.id(), null));
+        assertThat(svc.get(f.id(), "bob").deletedAt()).isNull();
+        assertThat(index.changes).contains(f.id() + "|讲义.md|content");
+        assertThat(svc.trash("bob")).isEmpty();
+
+        svc.delete(f.id(), "ada");
+        svc.purge(f.id(), "ada");
+        assertThat(store.find(f.id())).isEmpty();
+        assertThat(svc.trash("ada")).isEmpty();
+        assertThatThrownBy(() -> svc.purge(f.id(), "ada")).isInstanceOf(WorkFileNotFoundException.class);
+    }
+
+    @Test
+    void trashedFilesPastTheRetentionArePurgedAndRetentionZeroKeepsThem() {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        WorkFile old = svc.writeText(chat("bob", "dev", "m1"), "旧.md", "旧", null);
+        WorkFile recent = svc.writeText(chat("bob", "dev", "m2"), "新.md", "新", null);
+        store.rows.put(old.id(), store.rows.get(old.id()).markDeleted(Instant.parse("2026-01-01T00:00:00Z")));
+        store.rows.put(recent.id(), store.rows.get(recent.id()).markDeleted(Instant.parse("2026-02-25T00:00:00Z")));
+
+        assertThat(storage.trashRetentionDays()).isEqualTo(30);
+        assertThat(svc.purgeExpired(Instant.parse("2026-03-01T00:00:00Z"))).isEqualTo(1);
+        assertThat(store.find(old.id())).isEmpty();
+        assertThat(store.find(recent.id())).isPresent();
+
+        assertThatThrownBy(() -> storage.saveTrashRetention(-1, "ada")).isInstanceOf(IllegalArgumentException.class);
+        storage.saveTrashRetention(0, "ada");
+        assertThat(svc.purgeExpired(Instant.parse("2030-01-01T00:00:00Z"))).isZero();
+        assertThat(store.find(recent.id())).isPresent();
+    }
+
+    @Test
+    void aChannelMigrationMovesFilesVerifiesThemAndLetsTheOldChannelRetire() throws Exception {
+        InMemoryFiles store = new InMemoryFiles();
+        FileService svc = service(store);
+        storage.setMigrationExecutor(Runnable::run);
+        WorkFile local = svc.writeText(chat("bob", "dev", "m1"), "讲义.md", "内容甲乙", null);
+        assertThat(local.storage()).isEqualTo(WorkFile.INTERNAL);
+
+        storage.save("mem", Map.of("bucket", "b1", "secret", "s"));
+        String first = storage.activeChannel();
+        WorkFile inFirst = svc.writeText(chat("bob", "dev", "m2"), "笔记.md", "笔记内容", null);
+        assertThat(inFirst.storage()).isEqualTo(first);
+        storage.save("mem", Map.of("bucket", "b2", "secret", "s"));
+        String second = storage.activeChannel();
+
+        // A channel still holding files can't be retired; the active and local ones never can.
+        assertThatThrownBy(() -> storage.deleteChannel(first, "ada")).hasMessageContaining("还有 1 个文件");
+        assertThatThrownBy(() -> storage.deleteChannel(second, "ada")).hasMessageContaining("当前正在使用");
+        assertThatThrownBy(() -> storage.deleteChannel(WorkFile.INTERNAL, "ada")).hasMessageContaining("不能下线");
+
+        storage.startMigration(first, "ada");
+        assertThat(store.find(inFirst.id())).hasValueSatisfying(w -> assertThat(w.storage()).isEqualTo(second));
+        assertThat(new String(svc.content(inFirst.id(), "ada").resource().getInputStream().readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("笔记内容");
+        storage.startMigration(WorkFile.INTERNAL, "ada");
+        assertThat(store.find(local.id())).hasValueSatisfying(w -> assertThat(w.storage()).isEqualTo(second));
+        assertThat(new String(svc.content(local.id(), "ada").resource().getInputStream().readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("内容甲乙");
+
+        com.superagent.api.file.FileStorageDto view = storage.view();
+        assertThat(view.migration().status()).isEqualTo("done");
+        assertThat(view.migration().moved()).isEqualTo(1);
+        assertThat(view.channels()).filteredOn(c -> c.id().equals(second)).singleElement().satisfies(c -> {
+            assertThat(c.files()).isEqualTo(2);
+            assertThat(c.bytes()).isEqualTo("笔记内容".getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                    + "内容甲乙".getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        });
+        assertThat(view.channels()).filteredOn(c -> c.id().equals(first)).singleElement()
+                .matches(com.superagent.api.file.FileStorageDto.Channel::removable);
+
+        // A file in the trash still counts toward its channel (and its retention keeps the bytes).
+        svc.delete(local.id(), "ada");
+        assertThat(storage.view().channels()).filteredOn(c -> c.id().equals(second)).singleElement().satisfies(c -> {
+            assertThat(c.files()).isEqualTo(1);
+            assertThat(c.trashFiles()).isEqualTo(1);
+            assertThat(c.bytes()).isEqualTo("笔记内容".getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            assertThat(c.trashBytes()).isEqualTo("内容甲乙".getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        });
+
+        storage.deleteChannel(first, "ada");
+        assertThat(storage.view().channels()).extracting(com.superagent.api.file.FileStorageDto.Channel::id)
+                .containsExactly(WorkFile.INTERNAL, second);
     }
 
     /** v0.4 §3: what a task's runs fetch or read is recorded on the control plane, per company, for its materials check. */
@@ -480,9 +626,11 @@ class FileServiceTest {
         assertThat(storage.view().channels()).extracting(c -> c.id() + ":" + c.files() + ":" + c.active()).containsExactly(
                 "internal:1:false", channelA + ":1:false", moved.active() + ":1:true");
 
-        // Going back to a place reuses its channel; deleting removes content from the file's own channel.
+        // Going back to a place reuses its channel; the trash keeps content until the file is purged.
         assertThat(storage.save("mem", Map.of("bucket", "a")).active()).isEqualTo(channelA);
         svc.delete(inB.id(), "bob");
+        assertThat(cloud).containsKey("b/" + inB.id());
+        svc.purge(inB.id(), "bob");
         assertThat(cloud).doesNotContainKey("b/" + inB.id());
     }
 
@@ -607,8 +755,25 @@ class FileServiceTest {
         final Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = new LinkedHashMap<>();
         final Set<String> indexed = new LinkedHashSet<>();
         final List<String> changes = new ArrayList<>();
+        final List<String> pieces = new ArrayList<>();
         final List<String> failures = new ArrayList<>();
         boolean failOnChange;
+
+        @Override public void changedPieces(String type, String id, String title,
+                                             List<com.superagent.core.knowledge.KnowledgeIndex.Piece> parts,
+                                             String owner, String agentId, String projectId, Instant at) {
+            if (failOnChange) {
+                throw new IllegalStateException("index down");
+            }
+            changes.add(id + "|" + title + "|content");
+            indexed.add(id);
+            for (var p : parts) {
+                pieces.add(id + "|" + p.locator() + "|" + p.text());
+            }
+            states.put(id, new com.superagent.core.knowledge.KnowledgeSourceState(type, id,
+                    com.superagent.core.knowledge.KnowledgeSourceState.Status.INDEXED, null, parts.size(),
+                    Instant.now()));
+        }
 
         @Override public void changed(String type, String id, String title, String text, String owner, String agentId,
                                       String projectId, Instant at) {

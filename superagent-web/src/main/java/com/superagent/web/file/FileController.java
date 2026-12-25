@@ -140,6 +140,12 @@ public class FileController {
         return ApiResponse.ok(files.list(auth.getName(), agent));
     }
 
+    /** The caller's trash: deleted files they may see, newest deletion first. */
+    @GetMapping(ApiPaths.FILES + "/trash")
+    public ApiResponse<List<WorkFileDto>> trash(Authentication auth) {
+        return ApiResponse.ok(files.trash(auth.getName()));
+    }
+
     @GetMapping(ApiPaths.FILES + "/{id}")
     public ApiResponse<WorkFileDto> get(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(files.get(id, auth.getName()));
@@ -226,6 +232,19 @@ public class FileController {
     @DeleteMapping(ApiPaths.FILES + "/{id}")
     public ApiResponse<Void> delete(@PathVariable String id, Authentication auth) {
         files.delete(id, auth.getName());
+        return ApiResponse.empty();
+    }
+
+    /** Takes a trashed file out of the trash. */
+    @PostMapping(ApiPaths.FILES + "/{id}/restore")
+    public ApiResponse<WorkFileDto> restore(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(files.restore(id, auth.getName()));
+    }
+
+    /** Removes a trashed file for good (content included). */
+    @DeleteMapping(ApiPaths.FILES + "/{id}/purge")
+    public ApiResponse<Void> purge(@PathVariable String id, Authentication auth) {
+        files.purge(id, auth.getName());
         return ApiResponse.empty();
     }
 }

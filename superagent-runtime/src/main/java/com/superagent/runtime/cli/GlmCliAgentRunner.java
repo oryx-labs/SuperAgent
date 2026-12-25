@@ -31,7 +31,7 @@ public class GlmCliAgentRunner extends ClaudeCliAgentRunner {
         // Another company: its own, like Claude's. The operator's: a directory of its own too, never Claude's own
         // ~/.claude (so not "left out" as Claude's is). Either is a placeholder the machine that runs it fills in.
         boolean own = com.superagent.core.tenant.TenantContext.current().isPresent() && !CliHomes.runsAsOperator();
-        env.put("CLAUDE_CONFIG_DIR", own ? com.superagent.core.process.Placeholders.cliConfig("glm")
+        env.put("CLAUDE_CONFIG_DIR", own ? com.superagent.core.process.Placeholders.cliSession("glm-home", request.sessionId())
                 : com.superagent.core.process.Placeholders.cliHome("glm"));
     }
 

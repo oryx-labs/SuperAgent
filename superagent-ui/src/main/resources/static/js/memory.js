@@ -15,6 +15,9 @@ Object.assign(api, {
     "/api/v1/agents/" + encodeURIComponent(id) + "/memory/facts/" + encodeURIComponent(factId),
     { method: "DELETE" }).then(kbJson),
   distillAgentMemory: id => kbPost("/api/v1/agents/" + encodeURIComponent(id) + "/memory/distill", {}),
+  exportAgentMemory: id => fetch("/api/v1/agents/" + encodeURIComponent(id) + "/memory/export").then(kbJson),
+  importAgentMemory: (id, mode, file) => kbPost(
+    "/api/v1/agents/" + encodeURIComponent(id) + "/memory/import?mode=" + encodeURIComponent(mode), file),
 });
 
 const memEl = {
@@ -22,17 +25,22 @@ const memEl = {
   title: document.getElementById("memTitle"),
   meta: document.getElementById("memMeta"),
   view: document.getElementById("memView"),
+  digests: document.getElementById("memDigests"),
+  tabs: document.getElementById("memTabs"),
   form: document.getElementById("memForm"),
   category: document.getElementById("memCategory"),
   text: document.getElementById("memText"),
   add: document.getElementById("memAdd"),
   distill: document.getElementById("memDistill"),
+  exportBtn: document.getElementById("memExport"),
+  importBtn: document.getElementById("memImport"),
   cancel: document.getElementById("memCancel"),
 };
 let memAgent = null;
 let memState = null;
 let memPoll = null;
 let memEditing = null; // the fact being edited, null while adding
+let memTab = "facts";
 
 // The open agent's memory; a click event is not an agent.
 async function openMemory(agent) {
@@ -41,6 +49,7 @@ async function openMemory(agent) {
   memAgent = target;
   memEl.title.textContent = L("mem.title", { name: memAgent.name });
   memEl.form.hidden = true;
+  memSetTab("facts");
   memEl.drawer.hidden = false;
   await loadMemory();
 }
@@ -60,13 +69,23 @@ async function loadMemory() {
 function renderMemory() {
   const s = memState;
   const facts = s.facts || [];
+  const editing = !memEl.form.hidden;
   memEl.meta.textContent = s.distilling ? L("mem.distilling")
     : [s.updatedAt ? L("mem.updated", { time: formatDateTime(s.updatedAt) }) : "",
       facts.length ? L("mem.count", { n: facts.length }) : "",
     ].filter(Boolean).join(" · ");
   memEl.distill.disabled = s.distilling;
-  memEl.distill.hidden = !s.canEdit || !memEl.form.hidden;
-  memEl.add.hidden = !s.canEdit || !memEl.form.hidden;
+  memEl.distill.hidden = !s.canEdit || editing;
+  memEl.add.hidden = !s.canEdit || editing;
+  memEl.exportBtn.hidden = !s.canEdit || editing;
+  memEl.importBtn.hidden = !s.canEdit || editing;
+  memEl.view.hidden = memTab !== "facts";
+  memEl.digests.hidden = memTab !== "digests";
+  renderMemFacts(facts, s.canEdit);
+  renderMemDigests();
+}
+
+function renderMemFacts(facts, canEdit) {
   memEl.view.innerHTML = "";
   if (!facts.length) {
     const p = document.createElement("p");
@@ -90,10 +109,48 @@ function renderMemory() {
     box.appendChild(h);
     const ul = document.createElement("ul");
     ul.className = "mem-cat__list";
-    list.forEach(f => ul.appendChild(memFactRow(f, s.canEdit)));
+    list.forEach(f => ul.appendChild(memFactRow(f, canEdit)));
     box.appendChild(ul);
     memEl.view.appendChild(box);
   });
+}
+
+/** L1 distillation records, newest first: what each batch of conversation was boiled down to, read-only. */
+function renderMemDigests() {
+  memEl.digests.innerHTML = "";
+  const digests = (memState.digests || []).slice().sort((a, b) =>
+    String(b.toAt || b.createdAt || "").localeCompare(String(a.toAt || a.createdAt || "")));
+  if (!digests.length) {
+    const p = document.createElement("p");
+    p.className = "kb-empty";
+    p.textContent = L("mem.digestsEmpty");
+    memEl.digests.appendChild(p);
+    return;
+  }
+  digests.forEach(d => {
+    const box = document.createElement("section");
+    box.className = "mem-cat";
+    const h = document.createElement("h4");
+    h.className = "mem-cat__title";
+    h.textContent = L("mem.digestRange", { from: formatDateTime(d.fromAt), to: formatDateTime(d.toAt) });
+    box.appendChild(h);
+    const text = document.createElement("p");
+    text.className = "mem-fact__text";
+    text.textContent = d.digestText;
+    const meta = document.createElement("span");
+    meta.className = "mem-fact__meta";
+    meta.textContent = [L("mem.digestMessages", { n: d.messageCount }),
+      d.status === "PENDING_MERGE" ? L("mem.digestPending") : L("mem.digestProduced"),
+      d.createdAt ? formatDateTime(d.createdAt) : ""].filter(Boolean).join(" · ");
+    box.append(text, meta);
+    memEl.digests.appendChild(box);
+  });
+}
+
+function memSetTab(tab) {
+  memTab = tab === "digests" ? "digests" : "facts";
+  memEl.tabs.querySelectorAll("[data-mem-tab]").forEach(b =>
+    b.classList.toggle("is-active", b.dataset.memTab === memTab));
 }
 
 function memFactRow(f, canEdit) {
@@ -137,11 +194,11 @@ function memSource(ref) {
 
 function memForm(fact) {
   memEditing = fact || null;
+  memSetTab("facts");
   memEl.category.value = fact ? fact.category : "";
   memEl.text.value = fact ? fact.text : "";
   memEl.form.hidden = false;
-  memEl.add.hidden = true;
-  memEl.distill.hidden = true;
+  renderMemory();
   memEl.text.focus();
 }
 
@@ -183,9 +240,120 @@ memEl.drawer.querySelectorAll("[data-close]").forEach(x => x.addEventListener("c
 memEl.add.addEventListener("click", () => memForm(null));
 memEl.cancel.addEventListener("click", () => closeMemForm());
 memEl.form.addEventListener("submit", e => { e.preventDefault(); saveMemFact(); });
+memEl.tabs.querySelectorAll("[data-mem-tab]").forEach(b => b.addEventListener("click", () => {
+  memSetTab(b.dataset.memTab);
+  if (memState) renderMemory();
+}));
 memEl.distill.addEventListener("click", async () => {
   try { memState = await api.distillAgentMemory(memAgent.id); } catch (e) { showToast(e.message, true); return; }
   if (!memState.distilling) showToast(L("mem.nothingNew"), false);
   renderMemory();
   loadMemory();
+});
+memEl.exportBtn.addEventListener("click", async () => {
+  const agent = memAgent;
+  if (!agent) return;
+  let file;
+  try { file = await api.exportAgentMemory(agent.id); } catch (e) { showToast(e.message, true); return; }
+  memDownload("agent-" + (agent.name || agent.id) + "-memory-" + memDate() + ".json", file);
+  showToast(L("mem.exportDone", { facts: (file.facts || []).length, digests: (file.digests || []).length }), false);
+});
+memEl.importBtn.addEventListener("click", () => {
+  const agent = memAgent;
+  if (!agent) return;
+  memOpenImport(async (mode, data) => {
+    const result = await api.importAgentMemory(agent.id, mode, data);
+    memImportDone(result);
+    if (memAgent === agent) await loadMemory();
+  });
+});
+
+// ---------- memory export / import (shared with company memory in settings.js) ----------
+function memDate() { return new Date().toISOString().slice(0, 10); }
+
+function memDownload(name, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name.replace(/[\\/:*?"<>|]+/g, "_");
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const memImportEl = {
+  modal: document.getElementById("memImportModal"),
+  source: document.getElementById("memImportSource"),
+  counts: document.getElementById("memImportCounts"),
+  mode: document.getElementById("memImportMode"),
+  error: document.getElementById("memImportError"),
+  confirm: document.getElementById("memImportConfirm"),
+};
+let memImportAction = null;
+
+/** Picks a memory file, then asks before anything is written. */
+function memOpenImport(onConfirm) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      showToast(L("mem.importBadJson"), true);
+      return;
+    }
+    memShowImport(data, onConfirm);
+  });
+  input.click();
+}
+
+function memShowImport(data, onConfirm) {
+  const src = data.source || {};
+  memImportEl.source.textContent = src.agentName
+    ? L("mem.importFromAgent", { company: src.companyId || "—", agent: src.agentName })
+    : (src.companyId ? L("mem.importFromCompany", { company: src.companyId }) : L("mem.importFromUnknown"));
+  memImportEl.counts.textContent = L("mem.importCounts", {
+    facts: Array.isArray(data.facts) ? data.facts.length : 0,
+    digests: Array.isArray(data.digests) ? data.digests.length : 0,
+  });
+  memImportEl.mode.value = "merge";
+  memImportEl.error.hidden = true;
+  memImportEl.error.textContent = "";
+  memImportAction = mode => onConfirm(mode, data);
+  memImportEl.modal.hidden = false;
+}
+
+function closeMemImport() {
+  memImportEl.modal.hidden = true;
+  memImportAction = null;
+}
+
+function memImportDone(result) {
+  const r = result || {};
+  let msg = L("mem.importDone", { added: r.added || 0, updated: r.updated || 0, skipped: r.skipped || 0 });
+  const unresolved = r.unresolvedRefs || [];
+  if (unresolved.length) msg += " " + L("mem.importUnresolved", { refs: unresolved.join(", ") });
+  showToast(msg, false);
+}
+
+memImportEl.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeMemImport));
+memImportEl.confirm.addEventListener("click", async () => {
+  const action = memImportAction;
+  if (!action) return;
+  memImportEl.confirm.disabled = true;
+  memImportEl.error.hidden = true;
+  try {
+    await action(memImportEl.mode.value);
+    closeMemImport();
+  } catch (e) {
+    memImportEl.error.textContent = e.message || String(e);
+    memImportEl.error.hidden = false;
+  } finally {
+    memImportEl.confirm.disabled = false;
+  }
 });

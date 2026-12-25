@@ -40,6 +40,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+
 /** The project SuperAgent's planning slice: a ready requirement becomes a task, or the owner is nudged to start it. */
 class RequirementPlannerTest {
 
@@ -121,5 +122,65 @@ class RequirementPlannerTest {
         when(projectService.leadOf("p1")).thenReturn(null);
         fresh.tick(now);
         verify(tasks, never()).create(any(), any(), any());
+    }
+
+    @Test
+    void aReadyRequirementCanBeSplitIntoDependentTasks() {
+        when(rules.decide("alice", "p1", ConfirmType.TASK_PARAMS, "requirement", "builtin:7", Map.of("openParams", 0)))
+                .thenReturn(new ProxyConfirmGate.Decision(true, "按规则建", "rec-1"));
+        TaskSplitPlanner splitter = mock(TaskSplitPlanner.class);
+        when(splitter.plan(ready)).thenReturn(List.of(
+                new TaskSplitPlanner.PlannedTask("写设计", "设计说明", List.of()),
+                new TaskSplitPlanner.PlannedTask("实现", "按设计实现", List.of(0)),
+                new TaskSplitPlanner.PlannedTask("验证", "验证实现", List.of(0, 1))));
+        planner.setSplitter(splitter);
+        TaskDto t1 = task("t1");
+        TaskDto t2 = task("t2");
+        TaskDto t3 = task("t3");
+        when(tasks.create(any(CreateTaskRequest.class), eq("alice"), eq("lead-1"))).thenReturn(t1, t2, t3);
+
+        planner.tick(now);
+
+        ArgumentCaptor<CreateTaskRequest> req = ArgumentCaptor.forClass(CreateTaskRequest.class);
+        verify(tasks, org.mockito.Mockito.times(3)).create(req.capture(), eq("alice"), eq("lead-1"));
+        assertThat(req.getAllValues()).extracting(CreateTaskRequest::title).containsExactly("写设计", "实现", "验证");
+        assertThat(req.getAllValues().get(0).after()).isEmpty();
+        assertThat(req.getAllValues().get(1).after()).containsExactly("t1");
+        assertThat(req.getAllValues().get(2).after()).containsExactly("t1", "t2");
+        assertThat(req.getAllValues()).allSatisfy(r -> {
+            assertThat(r.requirement()).isEqualTo("7");
+            assertThat(r.requirementScope()).isEqualTo("p1");
+        });
+        ArgumentCaptor<AdvancementRun> run = ArgumentCaptor.forClass(AdvancementRun.class);
+        verify(runs).log(run.capture());
+        assertThat(run.getValue().action()).isEqualTo(AdvanceAction.SPLIT);
+        assertThat(run.getValue().reason()).contains("3 个任务");
+        assertThat(run.getValue().detail()).isEqualTo("t1,t2,t3");
+    }
+
+    @Test
+    void whenTheSplitPlannerFindsNothingTheRequirementStaysOneTask() {
+        when(rules.decide("alice", "p1", ConfirmType.TASK_PARAMS, "requirement", "builtin:7", Map.of("openParams", 0)))
+                .thenReturn(new ProxyConfirmGate.Decision(true, "按规则建", "rec-1"));
+        TaskSplitPlanner splitter = mock(TaskSplitPlanner.class);
+        when(splitter.plan(ready)).thenThrow(new IllegalStateException("no model"));
+        planner.setSplitter(splitter);
+        TaskDto dto = task("t77");
+        when(tasks.create(any(CreateTaskRequest.class), eq("alice"), eq("lead-1"))).thenReturn(dto);
+
+        planner.tick(now);
+
+        ArgumentCaptor<CreateTaskRequest> req = ArgumentCaptor.forClass(CreateTaskRequest.class);
+        verify(tasks).create(req.capture(), eq("alice"), eq("lead-1"));
+        assertThat(req.getValue().title()).isEqualTo("做登录页");
+        assertThat(req.getValue().brief()).isEqualTo("支持手机号登录");
+        assertThat(req.getValue().after()).isEmpty();
+        verify(runs).log(any(AdvancementRun.class));
+    }
+
+    private static TaskDto task(String id) {
+        TaskDto dto = mock(TaskDto.class);
+        when(dto.id()).thenReturn(id);
+        return dto;
     }
 }

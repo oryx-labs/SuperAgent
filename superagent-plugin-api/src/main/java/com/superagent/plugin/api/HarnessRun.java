@@ -69,6 +69,18 @@ public final class HarnessRun {
         return host.turnOn(task, model, prompt, conversation, first, label, cancellation);
     }
 
+    /** A read-only turn on {@code model} (null: the task's own) in {@code conversation} ({@code first}: start it). */
+    public HarnessHost.Turn readOnlyOn(HarnessHost.Model model, String prompt, String conversation, boolean first,
+                                       String label) {
+        return host.readOnlyOn(task, model, prompt, conversation, first, label, cancellation);
+    }
+
+    /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget). */
+    public HarnessHost.Turn readOnlyOn(HarnessHost.Model model, String prompt, String conversation, boolean first,
+                                       String label, int maxTools) {
+        return host.readOnlyOn(task, model, prompt, conversation, first, label, maxTools, cancellation);
+    }
+
     /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget); see {@link HarnessHost.Turn#hitBudget()}. */
     public HarnessHost.Turn workOn(HarnessHost.Model model, String prompt, String conversation, boolean first,
                                    String label, int maxTools) {

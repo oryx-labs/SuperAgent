@@ -38,8 +38,11 @@ public class McpClient {
     private static final int MAX_PAGES = 20;
 
     private final ObjectMapper json = new ObjectMapper();
+    private static final int MAX_REDIRECTS = 5;
+    // Redirects are followed by hand (send): a hop to another origin must be a public address and carries none of
+    // the connector's own headers (M6).
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL).build();
+            .followRedirects(HttpClient.Redirect.NEVER).build();
     private CliPaths cliPaths; // null in tests: the command runs from the process PATH
 
     private com.superagent.core.worker.CliMachines machines; // null: this server (tests)
@@ -178,7 +181,7 @@ public class McpClient {
         // on the machine the company's runs go to (a Worker; this server only when the company's runs stay here).
         boolean inCompany = com.superagent.core.tenant.TenantContext.current().isPresent();
         if (!inCompany) {
-            return converse(stdio(com.superagent.core.process.LaunchSpec.of(cmd, null), spec, deadline), operation);
+            return converse(stdio(com.superagent.core.process.LaunchSpec.of(cmd, null).platform(true), spec, deadline), operation);
         }
         String program = java.nio.file.Path.of(spec.command()).getFileName().toString();
         try (com.superagent.runtime.workspace.Scratch scratch = com.superagent.runtime.workspace.Scratch.open(machines,
@@ -322,7 +325,7 @@ public class McpClient {
         if (session != null) {
             req.header("Mcp-Session-Id", session);
         }
-        return send(req);
+        return send(req, spec.headers());
     }
 
     private JsonNode firstSseMatching(InputStream body, int id) throws IOException {
@@ -349,7 +352,7 @@ public class McpClient {
         HttpRequest.Builder open = HttpRequest.newBuilder(URI.create(spec.url())).timeout(Duration.ofMillis(left(deadline)))
                 .header("accept", "text/event-stream").GET();
         headers(open, spec.headers());
-        HttpResponse<InputStream> stream = send(open);
+        HttpResponse<InputStream> stream = send(open, spec.headers());
         if (stream.statusCode() >= 400) {
             throw new IOException(httpFailure(stream));
         }
@@ -362,7 +365,12 @@ public class McpClient {
             while (endpoint == null) {
                 String[] e = poll(events, deadline);
                 if ("endpoint".equals(e[0])) {
-                    endpoint = URI.create(spec.url()).resolve(e[1].strip()).toString();
+                    URI base = URI.create(spec.url());
+                    URI resolved = base.resolve(e[1].strip());
+                    if (!sameOrigin(base, resolved)) {
+                        throw new IOException("MCP 服务返回的 endpoint 与原地址不同源：" + resolved);
+                    }
+                    endpoint = resolved.toString();
                 }
             }
             String postTo = endpoint;
@@ -401,7 +409,7 @@ public class McpClient {
                 .header("content-type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         headers(req, spec.headers());
-        HttpResponse<InputStream> resp = send(req);
+        HttpResponse<InputStream> resp = send(req, spec.headers());
         try (InputStream in = resp.body()) {
             in.readAllBytes();
         }
@@ -452,15 +460,68 @@ public class McpClient {
         }
     }
 
-    private HttpResponse<InputStream> send(HttpRequest.Builder req) throws IOException {
+    /**
+     * Sends {@code req}, following redirects by hand (M6): a hop within the same origin is sent as is; a hop to
+     * another origin must pass {@link com.superagent.core.net.EgressGuard#PUBLIC_ONLY} and carries none of the
+     * connector's own {@code own} headers.
+     */
+    private HttpResponse<InputStream> send(HttpRequest.Builder req, Map<String, String> own) throws IOException {
+        HttpRequest request = req.build();
+        URI origin = request.uri();
+        for (int hop = 0; ; hop++) {
+            HttpResponse<InputStream> resp = sendOnce(request);
+            int status = resp.statusCode();
+            String location = resp.headers().firstValue("location").orElse(null);
+            if (status < 300 || status >= 400 || location == null) {
+                return resp;
+            }
+            resp.body().close();
+            if (hop >= MAX_REDIRECTS) {
+                throw new IOException("MCP 服务跳转次数太多");
+            }
+            URI next = request.uri().resolve(location);
+            if (sameOrigin(origin, next)) {
+                request = HttpRequest.newBuilder(request, (k, v) -> true).uri(next).build();
+            } else {
+                try {
+                    com.superagent.core.net.EgressGuard.PUBLIC_ONLY.check(next.toString());
+                } catch (com.superagent.core.net.EgressDeniedException e) {
+                    throw new IOException("MCP 服务跳转到不允许的地址：" + e.getMessage());
+                }
+                java.util.Set<String> ownNames = own == null ? java.util.Set.of() : own.keySet().stream()
+                        .map(k -> k.toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
+                request = HttpRequest.newBuilder(request,
+                        (k, v) -> !ownNames.contains(k.toLowerCase(java.util.Locale.ROOT))).uri(next).build();
+            }
+        }
+    }
+
+    private HttpResponse<InputStream> sendOnce(HttpRequest request) throws IOException {
         try {
-            return http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+            return http.send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted");
         } catch (IOException e) {
             throw new IOException("连不上 MCP 服务：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         }
+    }
+
+    /** Same scheme, host and effective port. */
+    static boolean sameOrigin(URI a, URI b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.getScheme() != null && a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
+                && port(a) == port(b);
+    }
+
+    private static int port(URI u) {
+        if (u.getPort() != -1) {
+            return u.getPort();
+        }
+        return "https".equalsIgnoreCase(u.getScheme()) ? 443 : 80;
     }
 
     private static String httpFailure(HttpResponse<InputStream> resp) throws IOException {

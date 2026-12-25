@@ -35,7 +35,8 @@ public class SuperAgentTools implements McpToolProvider {
     /** Every tool name, in the order they're listed; the round's CLI allowlist is built from this. */
     static final List<String> NAMES = List.of("list_team", "list_skills", "propose_plan", "hire_member",
             "update_member", "place_member", "assign_task", "assign_human_task", "list_assigned_tasks", "list_tasks",
-            "get_task", "reply_task", "get_current_time", SuperAgentTools.TELL_USER);
+            "get_task", "get_task_report", "reply_task", "get_current_time", SuperAgentTools.TELL_USER,
+            "memory_search", "memory_write", "memory_forget");
 
     /** Background rounds only: posts into the chat. */
     static final String TELL_USER = "tell_user";
@@ -136,7 +137,9 @@ public class SuperAgentTools implements McpToolProvider {
                 "person"));
         tools.add(tool("list_assigned_tasks", "列出你派出的、仍在跟进的任务及其状态。", props()));
         tools.add(tool("list_tasks", "列出用户的全部任务（不只是你派出的）：状态、进度、代码仓库，以及在等哪些任务完成。建任务前用它查有没有改同一处的任务。", props()));
-        tools.add(tool("get_task", "查看一个任务的状态与进度，以及它在等哪些任务。", props(field("id", "string", "任务 id")), "id"));
+        tools.add(tool("get_task", "查看一个任务的状态与进度、执行 Agent，以及它在等哪些任务。", props(field("id", "string", "任务 id")), "id"));
+        tools.add(tool("get_task_report", "只读查看另一个 Agent 的任务：执行 Agent、结论、任务工作记忆和最近的执行过程摘要（内容较长时会截断）。",
+                props(field("id", "string", "任务 id")), "id"));
         tools.add(tool("reply_task", "回复一个正在等待确认的任务（你能自己判断的小问题）。编码任务不能用它：确认只能是用户本人的话。",
                 props(field("task_id", "string", "任务 id"), field("content", "string", "回复内容")),
                 "task_id", "content"));
@@ -229,11 +232,13 @@ public class SuperAgentTools implements McpToolProvider {
                 case "get_task" -> {
                     com.superagent.api.task.TaskDto t = service.taskView(owner, required(args, "id"));
                     yield t.title() + " — 状态 " + t.status() + "，进度 " + t.progress() + "%"
+                            + (t.agentName() != null ? "，执行 Agent " + t.agentName() : "")
                             + (t.repo() != null ? "，仓库 " + t.repo() : "")
                             + (t.error() != null ? "，错误：" + t.error() : "")
                             + human(t)
                             + com.superagent.task.TaskWaits.detail(t);
                 }
+                case "get_task_report" -> service.taskReport(owner, required(args, "id"));
                 case "list_tasks" -> {
                     List<com.superagent.api.task.TaskDto> list = service.userTasks(owner);
                     if (list.isEmpty()) {
@@ -244,6 +249,7 @@ public class SuperAgentTools implements McpToolProvider {
                     for (com.superagent.api.task.TaskDto t : list) {
                         sb.append("- ").append(t.id()).append(" | ").append(t.title()).append(" | ").append(t.status())
                                 .append(" | ").append(t.progress()).append("%")
+                                .append(t.agentName() == null ? "" : " | 执行 Agent " + t.agentName())
                                 .append(t.repo() == null ? "" : " | 仓库 " + t.repo())
                                 .append(projectsOf.get(t.id()) == null ? "" : " | 项目 " + projectsOf.get(t.id()))
                                 .append(human(t))

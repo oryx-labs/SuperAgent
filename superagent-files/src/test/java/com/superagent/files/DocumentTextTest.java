@@ -102,6 +102,42 @@ class DocumentTextTest {
         assertThat(DocumentText.pages(csv)).containsExactly(new DocumentText.Page(1, "姓名,部门\nAda,研发\n"));
     }
 
+    @Test
+    void sectionsSayWhereEachPartComesFrom() throws Exception {
+        Path deck = tmp.resolve("第03课.pptx");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(deck))) {
+            put(zip, "ppt/slides/slide2.xml", "<p:sld><a:p><a:r><a:t>LoRA</a:t></a:r></a:p></p:sld>");
+            put(zip, "ppt/slides/slide3.xml", "<p:sld><a:p><a:r><a:t>总结</a:t></a:r></a:p></p:sld>");
+        }
+        assertThat(DocumentText.sections(deck)).containsExactly(
+                new DocumentText.Section("slide 2", "LoRA"), new DocumentText.Section("slide 3", "总结"));
+
+        Path xlsx = tmp.resolve("预算2.xlsx");
+        try (XSSFWorkbook book = new XSSFWorkbook()) {
+            XSSFSheet people = book.createSheet("人员");
+            people.createRow(0).createCell(0).setCellValue("Ada");
+            try (OutputStream out = Files.newOutputStream(xlsx)) {
+                book.write(out);
+            }
+        }
+        assertThat(DocumentText.sections(xlsx)).containsExactly(new DocumentText.Section("工作表「人员」", "Ada"));
+    }
+
+    @Test
+    void markdownSectionsFollowItsHeadings() throws Exception {
+        Path md = Files.writeString(tmp.resolve("手册.md"), "前言\n# 部署\n先备份\n## 回滚\n恢复旧版\n# 监控\n看板\n");
+
+        assertThat(DocumentText.sections(md)).containsExactly(
+                new DocumentText.Section("章节：部署", "前言\n部署\n先备份"),
+                new DocumentText.Section("章节：部署 > 回滚", "回滚\n恢复旧版"),
+                new DocumentText.Section("章节：监控", "监控\n看板"));
+
+        Path plain = Files.writeString(tmp.resolve("便签.md"), "只有正文\n没有标题\n");
+        assertThat(DocumentText.sections(plain)).containsExactly(new DocumentText.Section(null, "只有正文\n没有标题\n"));
+        Path txt = Files.writeString(tmp.resolve("a.txt"), "正文\n");
+        assertThat(DocumentText.sections(txt)).containsExactly(new DocumentText.Section(null, "正文\n"));
+    }
+
     private static void put(ZipOutputStream zip, String name, String body) throws Exception {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(body.getBytes(StandardCharsets.UTF_8));

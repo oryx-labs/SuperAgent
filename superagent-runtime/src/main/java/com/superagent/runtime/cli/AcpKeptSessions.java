@@ -316,7 +316,8 @@ final class AcpKeptSessions {
         StringBuilder sb = new StringBuilder();
         sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
                 .append(request.allowedTools()).append('\n').append(request.skipPermissions()).append('\n')
-                .append(request.localAccount()).append('\n');
+                .append(request.localAccount()).append('\n')
+                .append(request.egressDomain() == null ? "" : request.egressDomain()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());
         String mcp = request.mcpConfig() == null ? "" : request.mcpConfig();
         sb.append(token == null ? mcp : mcp.replace(token, "")).append('\n');
@@ -609,6 +610,8 @@ final class AcpKeptSessions {
                 }
                 if (AcpEventMapper.isUsageUpdate(params)) {
                     reportUsage(request, sink, seq, params, usageReported);
+                } else if (AcpEventMapper.hasMetaUsage(params)) {
+                    reportMetaUsage(request, sink, seq, params, usageReported);
                 }
             } else if ("session/request_permission".equals(method)) {
                 answerPermission(request, sink, seq, message);
@@ -661,6 +664,21 @@ final class AcpKeptSessions {
         if (tokens.isEmpty() || !once.compareAndSet(false, true)) {
             return;
         }
+        Tokens.emit(sink, request.sessionId(), seq.getAndIncrement(), tokens);
+        Double cost = AcpEventMapper.mapCost(params);
+        if (cost != null) {
+            emit(sink, request, seq.getAndIncrement(), AgentEventType.USAGE, String.valueOf(cost));
+        }
+    }
+
+    /** Qwen's per-call usage: every update is billed (one turn can make many model calls). */
+    private static void reportMetaUsage(AgentRunRequest request, AgentEventSink sink, AtomicLong seq, JsonNode params,
+                                        AtomicBoolean reported) {
+        List<TokenUsage> tokens = AcpEventMapper.mapUsage(params, modelOf(request));
+        if (tokens.isEmpty()) {
+            return;
+        }
+        reported.set(true);
         Tokens.emit(sink, request.sessionId(), seq.getAndIncrement(), tokens);
         Double cost = AcpEventMapper.mapCost(params);
         if (cost != null) {

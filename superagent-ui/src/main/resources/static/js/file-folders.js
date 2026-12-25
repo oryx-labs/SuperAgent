@@ -324,10 +324,12 @@ function ffFillProjects(file) {
   box.replaceChildren();
   box.hidden = !inside.length && !addable.length;
   if (box.hidden) return;
-  const label = document.createElement("span");
-  label.className = "ff-projects__label";
-  label.textContent = L("ff.inProjects");
-  box.appendChild(label);
+  if (inside.length) {
+    const label = document.createElement("span");
+    label.className = "ff-projects__label";
+    label.textContent = L("ff.inProjects");
+    box.appendChild(label);
+  }
   inside.forEach(t => {
     const chip = document.createElement("span");
     chip.className = "ff-projects__chip";
@@ -345,6 +347,8 @@ function ffFillProjects(file) {
   });
   if (addable.length) {
     const sel = document.createElement("select");
+    sel.setAttribute("aria-label", L("ff.projects"));
+    sel.title = L("ff.projects");
     sel.append(new Option(L("ff.addToProject"), ""), ...addable.map(t => new Option(t.name, t.projectId)));
     sel.addEventListener("change", () => {
       const t = addable.find(x => x.projectId === sel.value);

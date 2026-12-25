@@ -12,8 +12,11 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
@@ -29,20 +32,31 @@ public final class EgressProxy implements AutoCloseable {
     private static final int MAX_HEAD = 64 * 1024;
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
 
+    /** Called when the proxy refuses a host: the run it was for (null when the request didn't say), and the host. */
+    public interface Refused {
+        void refused(String run, String host);
+    }
+
     private final ServerSocket server;
     private final EgressPolicy policy;
+    private final Refused refused;
 
-    private EgressProxy(ServerSocket server, EgressPolicy policy) {
+    private EgressProxy(ServerSocket server, EgressPolicy policy, Refused refused) {
         this.server = server;
         this.policy = policy;
+        this.refused = refused == null ? (run, host) -> { } : refused;
     }
 
     public static EgressProxy start(EgressPolicy policy) throws IOException {
+        return start(policy, null);
+    }
+
+    public static EgressProxy start(EgressPolicy policy, Refused refused) throws IOException {
         ServerSocket s = new ServerSocket(0, 128, InetAddress.getLoopbackAddress());
-        EgressProxy proxy = new EgressProxy(s, policy);
+        EgressProxy proxy = new EgressProxy(s, policy, refused);
         Thread.ofVirtual().name("egress-proxy").start(proxy::accept);
-        log.info("egress proxy on {} ({})", proxy.address(), policy.open() ? "open: SUPERAGENT_EGRESS_ALLOW not set"
-                : "only the hosts SUPERAGENT_EGRESS_ALLOW lists, and the vendors, registries, GitHub and the control plane");
+        log.info("egress proxy on {} ({})", proxy.address(), policy.open() ? "open: SUPERAGENT_EGRESS_ALLOW=*"
+                : "only the vendors, registries, GitHub and the control plane, and the hosts SUPERAGENT_EGRESS_ALLOW lists");
         return proxy;
     }
 
@@ -79,34 +93,40 @@ public final class EgressProxy implements AutoCloseable {
                 refuse(client, 400, "not an HTTP proxy request");
                 return;
             }
+            String run = runOf(head);
             if (line[0].equalsIgnoreCase("CONNECT")) {
-                tunnel(client, in, line[1]);
+                tunnel(client, in, line[1], run);
             } else {
-                forward(client, in, line, head.subList(1, head.size()));
+                forward(client, in, line, head.subList(1, head.size()), run);
             }
         } catch (IOException e) {
             log.debug("egress connection ended: {}", e.toString());
         }
     }
 
-    private void tunnel(Socket client, InputStream in, String target) throws IOException {
+    private void tunnel(Socket client, InputStream in, String target, String run) throws IOException {
         int colon = target.lastIndexOf(':');
         String host = colon < 0 ? target : target.substring(0, colon);
-        int port = colon < 0 ? 443 : Integer.parseInt(target.substring(colon + 1));
-        if (!allowed(client, host)) {
+        int port;
+        try {
+            port = colon < 0 ? 443 : Integer.parseInt(target.substring(colon + 1));
+        } catch (NumberFormatException e) {
+            refuse(client, 400, "not a host:port: " + target);
             return;
         }
-        try (Socket upstream = connect(host, port)) {
+        Socket upstream = connect(client, host, port, run);
+        if (upstream == null) {
+            return;
+        }
+        try (upstream) {
             client.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
             client.getOutputStream().flush();
             pipe(client, in, upstream, false);
-        } catch (IOException e) {
-            refuse(client, 502, "can't reach " + host + ": " + e.getMessage());
         }
     }
 
     /** Plain HTTP: the request line made origin-form, the proxy's own headers dropped, one request per connection. */
-    private void forward(Socket client, InputStream in, String[] line, List<String> headers) throws IOException {
+    private void forward(Socket client, InputStream in, String[] line, List<String> headers, String run) throws IOException {
         URI uri;
         try {
             uri = URI.create(line[1]);
@@ -118,7 +138,9 @@ public final class EgressProxy implements AutoCloseable {
             refuse(client, 400, "only http:// URLs are forwarded; use CONNECT for https");
             return;
         }
-        if (!allowed(client, uri.getHost())) {
+        int port = uri.getPort() < 0 ? 80 : uri.getPort();
+        Socket upstream = connect(client, uri.getHost(), port, run);
+        if (upstream == null) {
             return;
         }
         String path = (uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath())
@@ -131,29 +153,99 @@ public final class EgressProxy implements AutoCloseable {
             }
         }
         out.append("Connection: close\r\n\r\n");
-        try (Socket upstream = connect(uri.getHost(), uri.getPort() < 0 ? 80 : uri.getPort())) {
+        try (upstream) {
             upstream.getOutputStream().write(out.toString().getBytes(StandardCharsets.ISO_8859_1));
             pipe(client, in, upstream, true);
-        } catch (IOException e) {
-            refuse(client, 502, "can't reach " + uri.getHost() + ": " + e.getMessage());
         }
     }
 
-    private boolean allowed(Socket client, String host) throws IOException {
-        if (policy.allows(host)) {
-            log.debug("egress to {}", host);
-            return true;
+    /**
+     * A connection to {@code host:port} once it is allowed: the host is on the list, the port is allowed, and every
+     * address the host resolves to passes the address check (public, or named by the operator). The connection goes
+     * to the checked address itself, never to a second lookup that could answer differently. Null when refused; the
+     * client has then been told why.
+     */
+    private Socket connect(Socket client, String host, int port, String run) throws IOException {
+        if (host == null || host.isBlank() || !policy.allows(host)) {
+            deny(client, run, host, "a run on this Worker may not reach " + host
+                    + " (add it to the Worker's SUPERAGENT_EGRESS_ALLOW)");
+            return null;
         }
-        log.info("egress to {} refused: not on this Worker's list", host);
-        refuse(client, 403, "SuperAgent: a run on this Worker may not reach " + host
-                + " (add it to the Worker's SUPERAGENT_EGRESS_ALLOW)");
-        return false;
-    }
-
-    private static Socket connect(String host, int port) throws IOException {
+        if (!policy.portAllowed(host, port)) {
+            deny(client, run, host, "a run on this Worker may not reach " + host + " on port " + port
+                    + " (only 80 and 443, or a host named in SUPERAGENT_EGRESS_ALLOW)");
+            return null;
+        }
+        InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (UnknownHostException e) {
+            refuse(client, 502, "can't resolve " + host);
+            return null;
+        }
+        InetAddress target = null;
+        for (InetAddress a : addresses) {
+            if (!policy.addressAllowed(a)) {
+                deny(client, run, host, host + " resolves to an internal address (" + a.getHostAddress()
+                        + "): refused before connecting");
+                return null;
+            }
+            if (target == null) {
+                target = a;
+            }
+        }
+        if (target == null) {
+            refuse(client, 502, "can't resolve " + host);
+            return null;
+        }
         Socket s = new Socket();
-        s.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MILLIS);
-        return s;
+        try {
+            s.connect(new InetSocketAddress(target, port), CONNECT_TIMEOUT_MILLIS);
+            log.debug("egress to {} ({}:{})", host, target.getHostAddress(), port);
+            return s;
+        } catch (IOException e) {
+            closeQuietly(s);
+            refuse(client, 502, "can't reach " + host + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private void deny(Socket client, String run, String host, String message) throws IOException {
+        log.info("egress to {} refused: {}{}", host, message, run == null ? "" : " (run " + run + ")");
+        try {
+            refused.refused(run, host);
+        } catch (RuntimeException e) {
+            log.debug("egress refusal not reported: {}", e.toString());
+        }
+        refuse(client, 403, "SuperAgent: " + message);
+    }
+
+    /**
+     * The run named by the proxy credentials in {@code head} ({@code Proxy-Authorization: Basic base64(run:…)}), or
+     * null when the request carries none; the proxy never requires them.
+     */
+    static String runOf(List<String> head) {
+        for (String h : head) {
+            int colon = h.indexOf(':');
+            if (colon <= 0 || !h.substring(0, colon).trim().equalsIgnoreCase("Proxy-Authorization")) {
+                continue;
+            }
+            String value = h.substring(colon + 1).trim();
+            if (!value.regionMatches(true, 0, "Basic ", 0, 6)) {
+                continue;
+            }
+            try {
+                String decoded = new String(Base64.getDecoder().decode(value.substring(6).trim()), StandardCharsets.UTF_8);
+                String user = decoded.contains(":") ? decoded.substring(0, decoded.indexOf(':')) : decoded;
+                user = URLDecoder.decode(user, StandardCharsets.UTF_8);
+                if (user.matches("[A-Za-z0-9._-]{1,128}")) {
+                    return user;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // not base64 / not a run id: reported without a run
+            }
+        }
+        return null;
     }
 
     /**

@@ -9,7 +9,11 @@ function rqUrl(projectId, key, action) {
 }
 
 Object.assign(api, {
-  rqBoard: projectId => fetch(rqUrl(projectId)).then(kbJson),
+  rqBoard: (projectId, topLevelOnly = true) => {
+    let url = rqUrl(projectId);
+    if (!topLevelOnly) url += (url.includes('?') ? '&' : '?') + 'topLevelOnly=false';
+    return fetch(url).then(kbJson);
+  },
   rqCreate: (projectId, body) => kbPost(rqUrl(projectId), body),
   rqDetail: (projectId, key) => fetch(rqUrl(projectId, key)).then(kbJson),
   rqUpdate: (projectId, key, body) => fetch(rqUrl(projectId, key), {
@@ -38,6 +42,8 @@ const rqel = {
   dTitle: document.getElementById("rqDTitle"),
   dMore: document.getElementById("rqDMore"),
   dBody: document.getElementById("rqDBody"),
+  newParent: document.getElementById("rqNewParent"),
+  newError: document.getElementById("rqNewError"),
 };
 
 const RQ_ALL = Symbol("all");
@@ -48,6 +54,7 @@ let rqContext = null;
 let rqData = null;
 let rqLoading = null;
 const rqTagFilter = new Set();
+const rqExpanded = new Set();
 let rqDragging = null; // the card being dragged to another column
 let rqNeedsOnly = false;
 let rqShowParked = false;
@@ -102,6 +109,7 @@ function rqMount(host, projectId, load = true) {
     rqel.newProject.hidden = host !== rqel.main;
     rqel.newForm.hidden = true;
     rqel.error.hidden = true;
+    rqSetNewError("");
     rqel.cols.replaceChildren();
     rqel.tags.replaceChildren();
     rqel.working.textContent = "";
@@ -109,6 +117,7 @@ function rqMount(host, projectId, load = true) {
     rqel.needs.hidden = true;
     rqData = null;
     rqTagFilter.clear();
+    rqExpanded.clear();
     rqNeedsOnly = false;
     rqShowParked = false;
   }
@@ -131,7 +140,7 @@ function rqLoad(refresh = false) {
     try {
       const all = context.projectId === RQ_ALL;
       const scopes = all ? [null, ...rqProjectChoices.map(p => p.id)] : [context.projectId];
-      const results = await Promise.allSettled(scopes.map(id => api.rqBoard(id)));
+      const results = await Promise.allSettled(scopes.map(id => api.rqBoard(id, false)));
       if (rqLoading !== request || !rqVisible(context)) return;
       const boards = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
       rqel.error.hidden = boards.length === results.length;
@@ -174,7 +183,7 @@ function rqRender() {
   if (d.truncated) source.push(L("rq.sourceTruncated"));
   rqel.source.textContent = source.join(" · ");
   rqel.source.classList.toggle("is-review", d.sourceState === "needs-review");
-  const needing = d.cards.filter(c => c.needsYou).length;
+  const needing = d.cards.filter(c => !c.parentRef && c.needsYou).length;
   rqel.needs.hidden = !needing && !rqNeedsOnly;
   rqel.needs.textContent = L("rq.needsN", { n: needing });
   rqel.needs.classList.toggle("is-on", rqNeedsOnly);
@@ -191,6 +200,7 @@ function rqRender() {
     return b;
   }));
   rqel.tags.hidden = !d.tags.length;
+  rqRenderParentOptions();
   const shown = rqShown();
   const cols = rqShowParked ? ["parked"] : RQ_COLS;
   rqel.cols.classList.toggle("is-single", rqShowParked);
@@ -308,10 +318,39 @@ function rqCard(c) {
   if (c.writable && c.projectId && rqContext.projectId !== RQ_ALL) top.appendChild(rqMoveControls(c));
   const title = document.createElement("div");
   title.className = "rq-card__title";
-  title.textContent = c.title;
+  if (c.childCount > 0) {
+    const expanded = rqExpanded.has(rqCardId(c));
+    const exp = document.createElement("button");
+    exp.type = "button";
+    exp.className = "rq-card__expand";
+    exp.setAttribute("aria-expanded", String(expanded));
+    exp.setAttribute("aria-label", L("rq.children"));
+    exp.textContent = expanded ? "▼" : "▶";
+    exp.addEventListener("click", e => {
+      e.stopPropagation();
+      const id = rqCardId(c);
+      if (rqExpanded.has(id)) rqExpanded.delete(id); else rqExpanded.add(id);
+      rqRender();
+    });
+    exp.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); exp.click(); } });
+    title.appendChild(exp);
+  }
+  title.appendChild(document.createTextNode(c.title));
+  if (c.childCount > 0) {
+    const prog = document.createElement("span");
+    prog.className = "rq-card__progress";
+    prog.textContent = L("rq.childProgress", { done: c.doneChildCount || 0, n: c.childCount });
+    title.appendChild(prog);
+  }
   const line = document.createElement("div");
   line.className = "rq-card__line";
-  if (c.needsYou) {
+  if (c.childCount > 0) {
+    line.textContent = L("rq.childCount", { n: c.childCount, done: c.doneChildCount || 0 });
+    if (c.needsYouChildren) {
+      line.textContent += " · " + L("rq.needsYouChildren", { n: c.needsYouChildren });
+      line.classList.add("is-needs");
+    }
+  } else if (c.needsYou) {
     line.classList.add("is-needs");
     line.textContent = L("rq.needs." + c.needsYou) + (c.needsNote ? " · " + c.needsNote : "");
   } else if (c.activity) {
@@ -345,7 +384,7 @@ function rqCard(c) {
     });
     card.appendChild(actions);
   }
-  if (c.writable) {
+  if (c.writable && !c.childCount) {
     card.draggable = true;
     card.addEventListener("dragstart", e => {
       rqDragging = c;
@@ -361,6 +400,35 @@ function rqCard(c) {
   }
   card.addEventListener("click", () => rqOpen(c.projectId, c.key));
   card.addEventListener("keydown", e => { if (e.target === card && e.key === "Enter") rqOpen(c.projectId, c.key); });
+  if (c.childCount > 0 && rqExpanded.has(rqCardId(c)) && rqData) {
+    const children = rqChildrenOf(rqData.cards, c);
+    if (children.length) {
+      const childList = document.createElement("div");
+      childList.className = "rq-children";
+      children.forEach(ch => {
+        const row = document.createElement("div");
+        row.className = "rq-child-row";
+        const dot = rqStatusDot(ch.status);
+        const titleEl = document.createElement("span");
+        titleEl.className = "rq-child-row__title";
+        titleEl.textContent = ch.title;
+        const priVal = ch.priority || "normal";
+        const priEl = document.createElement("span");
+        priEl.className = "rq-child-row__pri rq-child-row__pri--" + priVal;
+        priEl.textContent = L("rq.priority." + priVal);
+        row.append(dot, titleEl, priEl);
+        if (ch.needsYou) {
+          const ny = document.createElement("span");
+          ny.className = "rq-muted";
+          ny.textContent = L("rq.needs." + ch.needsYou);
+          row.appendChild(ny);
+        }
+        row.addEventListener("click", e => { e.stopPropagation(); rqOpen(ch.projectId, ch.key); });
+        childList.appendChild(row);
+      });
+      card.appendChild(childList);
+    }
+  }
   return card;
 }
 
@@ -388,12 +456,33 @@ function rqMoveControls(c) {
   return wrap;
 }
 
-/** The cards the board is showing now: with the "needs you" and tag filters applied. */
+function rqCardId(c) {
+  return (c.projectId || "") + "/" + c.key;
+}
+
+function rqChildrenOf(cards, parent) {
+  return cards.filter(ch => ch.parentRef === parent.key && (ch.projectId || "") === (parent.projectId || ""));
+}
+
+/** The cards the board is showing now: top-level only, with the "needs you" and tag filters applied. */
 function rqShown() {
   const d = rqData;
   if (!d) return [];
-  return d.cards.filter(c => (!rqNeedsOnly || c.needsYou)
-    && (![...rqTagFilter].length || [...rqTagFilter].every(t => c.tags.includes(t))));
+  const tags = [...rqTagFilter];
+  return d.cards.filter(c => {
+    if (c.parentRef != null) return false; // only top-level entries on the board
+    if (rqNeedsOnly && !c.needsYou) return false;
+    if (!tags.length) return true;
+    if (tags.every(t => c.tags.includes(t))) return true;
+    if (c.childCount > 0) {
+      const children = rqChildrenOf(d.cards, c);
+      if (children.some(ch => tags.every(t => ch.tags.includes(t)))) {
+        rqExpanded.add(rqCardId(c)); // auto-expand when a filter matches a child
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
 /** The cards a card can move among: its column, and the ones sharing its "needs you" and priority (those sort first). */
@@ -422,6 +511,7 @@ async function rqMove(c, delta) {
 /** The one-click answers a card offers; anything needing words opens the requirement. */
 function rqQuickActions(c) {
   if (!c.writable) return [];
+  if (c.childCount > 0) return []; // parent cards have no direct actions
   if (c.needsYou === "approve") return [["rq.approve", "approve", true], ["rq.reject", "reject"]];
   if (c.needsYou === "confirm_done") return [["rq.done", "done", true]];
   return [];
@@ -532,12 +622,26 @@ async function rqDo(card, action, note) {
 
 rqel.needs.addEventListener("click", () => { rqNeedsOnly = !rqNeedsOnly; rqRender(); });
 rqel.parked.addEventListener("click", () => { rqShowParked = !rqShowParked; rqRender(); });
+rqel.newInput.addEventListener("input", () => rqSetNewError(""));
+rqel.newProject.addEventListener("change", () => {
+  rqSetNewError("");
+  if (rqel.newParent) rqel.newParent.value = "";
+  rqRenderParentOptions();
+});
+if (rqel.newParent) rqel.newParent.addEventListener("change", () => rqSetNewError(""));
+
+function rqSetNewError(message) {
+  if (!rqel.newError) return;
+  rqel.newError.textContent = message || "";
+  rqel.newError.hidden = !message;
+}
 
 rqel.newForm.addEventListener("submit", async e => {
   e.preventDefault();
+  rqSetNewError("");
   const title = rqel.newInput.value.trim();
   if (!title) { // the button is next to the line to write in: say so rather than do nothing
-    showToast(L("rq.newEmpty"), true);
+    rqSetNewError(L("rq.newEmpty"));
     rqel.newInput.focus();
     return;
   }
@@ -546,10 +650,12 @@ rqel.newForm.addEventListener("submit", async e => {
   const projectId = context.host === rqel.main ? rqel.newProject.value || null : context.projectId;
   rqel.newInput.disabled = true;
   try {
-    await api.rqCreate(projectId, { title });
+    const parentRef = rqel.newParent ? (rqel.newParent.value || null) : null;
+    await api.rqCreate(projectId, { title, parentRef });
     showToast(L("rq.created"), false);
     if (!rqVisible(context)) return;
     rqel.newInput.value = "";
+    if (rqel.newParent) rqel.newParent.value = "";
     if (context.host === rqel.main && rqFilter !== RQ_ALL && rqFilter !== projectId) {
       rqFilter = projectId;
       remember("superagent.rq.filter", rqFilter);
@@ -559,7 +665,7 @@ rqel.newForm.addEventListener("submit", async e => {
       await rqLoad(true);
     }
   } catch (err) {
-    showToast(err.message, true);
+    rqSetNewError(err.message);
   } finally {
     rqel.newInput.disabled = false;
     if (rqContext && rqVisible(rqContext)) rqel.newInput.focus();
@@ -602,14 +708,18 @@ function rqOpenIn(projectId, key) {
   return rqOpen(projectId || null, key);
 }
 
-async function rqUpdateDetail(card, body) {
+async function rqUpdateDetail(card, body, errEl) {
   const request = rqDetailRequest;
+  if (errEl) { errEl.textContent = ""; errEl.hidden = true; }
   try {
     const fresh = await api.rqUpdate(card.projectId, card.key, body);
     if (request === rqDetailRequest) rqRenderDetail(fresh);
     rqLoad(true);
+    return true;
   } catch (err) {
-    showToast(err.message, true);
+    if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+    else showToast(err.message, true);
+    return false;
   }
 }
 
@@ -656,7 +766,7 @@ function rqRenderDetail(d) {
 
   const state = document.createElement("div");
   state.className = "rq-d-state rq-d-state--" + c.status;
-  if (writable) {
+  if (writable && !c.childCount) {
     const pick = document.createElement("select");
     pick.className = "rq-d-status rq-d-status--" + c.status;
     pick.setAttribute("aria-label", L("rq.statusLabel"));
@@ -688,7 +798,72 @@ function rqRenderDetail(d) {
   }
   body.push(state);
 
-  if (c.needsYou && writable) body.push(rqNeedsBox(c));
+  if (d.parentRef || (writable && !c.childCount)) {
+    const wrap = document.createElement("div");
+    wrap.className = "rq-d-parent-wrap";
+    let errEl = null;
+    let pick = null;
+    if (writable) {
+      errEl = document.createElement("p");
+      errEl.className = "rq-d-err";
+      errEl.setAttribute("role", "alert");
+      errEl.hidden = true;
+    }
+    if (d.parentRef) {
+      const parentEl = document.createElement("div");
+      parentEl.className = "rq-d-parent";
+      const lbl = document.createElement("span");
+      lbl.className = "rq-d-parent__label";
+      lbl.textContent = d.parentLabel || d.parentRef;
+      lbl.addEventListener("click", () => rqOpen(c.projectId, d.parentRef));
+      const ptitle = document.createElement("span");
+      ptitle.className = "rq-d-parent__title";
+      ptitle.textContent = d.parentTitle || "";
+      ptitle.addEventListener("click", () => rqOpen(c.projectId, d.parentRef));
+      parentEl.append(document.createTextNode(L("rq.parent") + ": "), lbl, ptitle);
+      if (writable) {
+        const unparentBtn = document.createElement("button");
+        unparentBtn.type = "button";
+        unparentBtn.className = "rq-d-parent__change btn btn--sm btn--ghost";
+        unparentBtn.textContent = L("rq.unparent");
+        unparentBtn.addEventListener("click", async () => {
+          const ok = await rqUpdateDetail(c, { parentRef: "" }, errEl);
+          if (!ok && pick) pick.value = d.parentRef || "";
+        });
+        parentEl.appendChild(unparentBtn);
+      }
+      wrap.appendChild(parentEl);
+    }
+    if (writable && !c.childCount) {
+      pick = document.createElement("select");
+      pick.className = "rq-d-parent__select";
+      pick.setAttribute("aria-label", d.parentRef ? L("rq.reparent") : L("rq.setParent"));
+      const opts = [new Option(L("rq.parentPh"), "")];
+      (rqData ? rqData.cards : [])
+        .filter(x => (x.projectId || "") === (c.projectId || ""))
+        .forEach(x => opts.push(new Option(x.label + " " + x.title, x.key)));
+      if (d.parentRef && !opts.some(o => o.value === d.parentRef)) {
+        opts.push(new Option((d.parentLabel || d.parentRef) + " " + (d.parentTitle || ""), d.parentRef));
+      }
+      pick.replaceChildren(...opts);
+      pick.value = d.parentRef || "";
+      pick.addEventListener("change", async () => {
+        const ok = await rqUpdateDetail(c, { parentRef: pick.value }, errEl);
+        if (!ok) pick.value = d.parentRef || "";
+      });
+      const pickRow = document.createElement("div");
+      pickRow.className = "rq-d-parent";
+      const pickLabel = document.createElement("span");
+      pickLabel.className = "rq-d-parent__label";
+      pickLabel.textContent = d.parentRef ? L("rq.reparent") : L("rq.setParent");
+      pickRow.append(pickLabel, pick);
+      wrap.appendChild(pickRow);
+    }
+    if (errEl) wrap.appendChild(errEl);
+    body.push(wrap);
+  }
+
+  if (c.needsYou && writable) body.push(rqNeedsBox(c, d));
 
   const desc = rqSection(L("rq.description"), rqDescription(d, writable));
   desc.classList.add("rq-d-section--main");
@@ -696,6 +871,101 @@ function rqRenderDetail(d) {
   const pagePrd = rqPagePrdSection(d, writable);
   if (pagePrd) body.push(pagePrd);
   body.push(rqSection(L("rq.tags"), rqTagEditor(d, writable)));
+
+  if (c.childCount > 0 || (writable && d.children != null)) {
+    const childSect = document.createElement("section");
+    childSect.className = "rq-d-section";
+    const ch4 = document.createElement("h4");
+    ch4.textContent = L("rq.children");
+    childSect.appendChild(ch4);
+    if (c.childCount > 0) {
+      const pct = (c.doneChildCount || 0) / c.childCount * 100;
+      const progBar = document.createElement("div");
+      progBar.className = "rq-d-progress";
+      const fill = document.createElement("div");
+      fill.className = "rq-d-progress__fill";
+      fill.style.width = pct + "%";
+      progBar.appendChild(fill);
+      childSect.appendChild(progBar);
+      const cnt = document.createElement("p");
+      cnt.className = "rq-muted";
+      cnt.textContent = L("rq.childCount", { n: c.childCount, done: c.doneChildCount || 0 });
+      childSect.appendChild(cnt);
+    }
+    const childList = d.children || [];
+    childList.forEach(ch => {
+      const row = document.createElement("div");
+      row.className = "rq-d-child";
+      const titleEl = document.createElement("span");
+      titleEl.className = "rq-d-child__title";
+      titleEl.textContent = ch.title;
+      const statEl = document.createElement("span");
+      statEl.className = "rq-d-child__status";
+      statEl.textContent = L("rq.status." + ch.status);
+      const tasksEl = document.createElement("span");
+      tasksEl.className = "rq-d-child__tasks rq-muted";
+      tasksEl.textContent = ch.tasks ? L("rq.tasksDone", { done: ch.tasksDone || 0, n: ch.tasks }) : "";
+      const priVal = ch.priority || "normal";
+      const priEl = document.createElement("span");
+      priEl.className = "rq-pri rq-pri--" + priVal + " rq-d-child__pri";
+      priEl.textContent = L("rq.priority." + priVal);
+      row.append(titleEl, statEl, priEl, tasksEl);
+      row.addEventListener("click", () => rqOpen(c.projectId, ch.key));
+      childSect.appendChild(row);
+    });
+    if (!childList.length) {
+      const empty = document.createElement("p");
+      empty.className = "rq-muted";
+      empty.textContent = L("rq.emptyParent");
+      childSect.appendChild(empty);
+    }
+    if (writable) {
+      const errEl = document.createElement("p");
+      errEl.className = "rq-d-err";
+      errEl.setAttribute("role", "alert");
+      errEl.hidden = true;
+      const form = document.createElement("form");
+      form.className = "rq-d-child-form";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 500;
+      input.autocomplete = "off";
+      input.placeholder = L("rq.childTitlePh");
+      input.setAttribute("aria-label", L("rq.childTitlePh"));
+      input.addEventListener("input", () => { errEl.hidden = true; errEl.textContent = ""; });
+      const addBtn = document.createElement("button");
+      addBtn.type = "submit";
+      addBtn.className = "btn btn--sm btn--ghost";
+      addBtn.textContent = childList.length ? L("rq.addChild") : L("rq.splitInto");
+      form.append(input, addBtn);
+      form.addEventListener("submit", async e => {
+        e.preventDefault();
+        const title = input.value.trim();
+        if (!title) {
+          errEl.textContent = L("rq.newEmpty");
+          errEl.hidden = false;
+          input.focus();
+          return;
+        }
+        addBtn.disabled = true;
+        try {
+          await api.rqCreate(c.projectId, { title, parentRef: c.key });
+          showToast(L("rq.created"), false);
+          rqLoad(true);
+          if (rqOpened && rqOpened.key === c.key && rqOpened.projectId === c.projectId) {
+            await rqOpen(c.projectId, c.key);
+          }
+        } catch (err2) {
+          errEl.textContent = err2.message;
+          errEl.hidden = false;
+        } finally {
+          addBtn.disabled = false;
+        }
+      });
+      childSect.append(form, errEl);
+    }
+    body.push(childSect);
+  }
 
   const work = document.createElement("div");
   work.className = "rq-d-tasks";
@@ -768,7 +1038,7 @@ function rqSection(title, content) {
 }
 
 /** What waits on the person, at the top, with the answers it takes. */
-function rqNeedsBox(c) {
+function rqNeedsBox(c, d) {
   const box = document.createElement("div");
   box.className = "rq-needs";
   const head = document.createElement("b");
@@ -778,6 +1048,30 @@ function rqNeedsBox(c) {
     const note = document.createElement("p");
     note.textContent = c.needsNote;
     box.appendChild(note);
+  }
+  if (c.needsYou === "scope_change" && d && d.scopeProposal) {
+    const prop = document.createElement("div");
+    prop.className = "rq-scope-proposal";
+    if (d.scopeProposal.reason) {
+      const why = document.createElement("p");
+      why.className = "rq-scope-proposal__why";
+      why.textContent = L("rq.scopeReason", { text: d.scopeProposal.reason });
+      prop.appendChild(why);
+    }
+    if (d.scopeProposal.title && d.scopeProposal.title !== c.title) {
+      const title = document.createElement("p");
+      title.className = "rq-scope-proposal__title";
+      title.textContent = L("rq.scopeTitle", { title: d.scopeProposal.title });
+      prop.appendChild(title);
+    }
+    const caption = document.createElement("div");
+    caption.className = "rq-muted";
+    caption.textContent = L("rq.scopeProposal");
+    const desc = document.createElement("div");
+    desc.className = "bubble rq-d-desc";
+    desc.innerHTML = renderMarkdown(d.scopeProposal.description || "");
+    prop.append(caption, desc);
+    box.appendChild(prop);
   }
   const input = document.createElement("textarea");
   input.rows = 2;
@@ -799,6 +1093,8 @@ function rqNeedsBox(c) {
   if (c.needsYou === "approve") actions.append(button("rq.approve", "approve", true), button("rq.reject", "reject"));
   if (c.needsYou === "confirm_done") actions.append(button("rq.done", "done", true), button("rq.notDone", "not-done", false, true));
   if (c.needsYou === "stuck") actions.append(button("rq.continue", "continue", true), button("rq.park", "park"));
+  if (c.needsYou === "scope_change") actions.append(button("rq.acceptScope", "accept-scope", true),
+    button("rq.rejectScope", "reject-scope"));
   box.append(input, actions);
   return box;
 }
@@ -1084,6 +1380,21 @@ function rqTagEditor(d, writable) {
   return wrap;
 }
 
+function rqRenderParentOptions() {
+  if (!rqel.newParent) return;
+  const prev = rqel.newParent.value;
+  const target = !rqContext ? null
+    : rqContext.host === rqel.main ? (rqel.newProject.value || null) : (rqContext.projectId || null);
+  const options = [new Option(L("rq.parentPh"), "")];
+  if (rqData) {
+    rqData.cards
+      .filter(c => c.parentRef == null && (c.projectId || null) === target)
+      .forEach(c => options.push(new Option(c.label + " " + c.title, c.key)));
+  }
+  rqel.newParent.replaceChildren(...options);
+  if (options.some(o => o.value === prev)) rqel.newParent.value = prev;
+}
+
 /** The rarer moves, kept out of the way: reopen, park, resume, priority, talk about it. */
 function rqMoreButton(d) {
   const c = d.card;
@@ -1124,7 +1435,7 @@ async function rqToProjectChat(c, text, send) {
  * Only for an approved requirement nobody has started: once it is being done the button is gone.
  */
 function rqStartDevButton(c) {
-  if (!c.projectId || c.status !== "todo" || c.needsYou === "approve") return null;
+  if (!c.projectId || c.status !== "todo" || c.needsYou === "approve" || c.childCount > 0) return null;
   const b = document.createElement("button");
   b.type = "button";
   b.className = "btn btn--sm btn--primary";

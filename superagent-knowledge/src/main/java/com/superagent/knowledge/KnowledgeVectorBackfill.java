@@ -83,18 +83,36 @@ public class KnowledgeVectorBackfill {
         if (missing.isEmpty()) {
             return;
         }
-        KnowledgeEmbeddingService.EmbeddingResult embedded =
-                embeddings.embedAll(missing.stream().map(KnowledgeChunk::text).toList());
-        List<ChunkVector> out = new ArrayList<>(missing.size());
-        for (int i = 0; i < missing.size(); i++) {
-            float[] vector = embedded.vectors().get(i);
-            out.add(new ChunkVector(missing.get(i).id(), config.model(), vector.length, vector));
+        long tokens = 0;
+        RuntimeException firstError = null;
+        // Saved as each small slice comes back: vectors already paid for are kept, and one bad passage or too-large
+        // batch does not throw away the rest of this run.
+        for (int from = 0; from < missing.size(); from += KnowledgeEmbeddingService.PER_REQUEST) {
+            List<KnowledgeChunk> slice = missing.subList(from,
+                    Math.min(missing.size(), from + KnowledgeEmbeddingService.PER_REQUEST));
+            try {
+                KnowledgeEmbeddingService.EmbeddingResult embedded =
+                        embeddings.embedAll(slice.stream().map(KnowledgeChunk::text).toList());
+                List<ChunkVector> out = new ArrayList<>(slice.size());
+                for (int i = 0; i < slice.size(); i++) {
+                    float[] vector = embedded.vectors().get(i);
+                    out.add(new ChunkVector(slice.get(i).id(), config.model(), vector.length, vector));
+                }
+                chunks.saveVectors(out);
+                tokens += embedded.tokens();
+            } catch (RuntimeException e) {
+                if (firstError == null) {
+                    firstError = e;
+                }
+            }
         }
-        chunks.saveVectors(out);
-        if (embedded.tokens() > 0) {
+        if (tokens > 0) {
             usage.record(new UsageContext(null, UsageContext.SOURCE_KNOWLEDGE, null, null, null, null),
                     "[{\"model\":\"" + config.model().replace("\\", "\\\\").replace("\"", "\\\"")
-                            + "\",\"input\":" + embedded.tokens() + "}]");
+                            + "\",\"input\":" + tokens + "}]");
+        }
+        if (firstError != null) {
+            throw firstError;
         }
     }
 }

@@ -55,6 +55,12 @@ public class PgCompanyMcpCredentialStore implements CompanyMcpCredentialStore {
     }
 
     @Override
+    public void deleteByOwner(String owner) {
+        jdbc.update("DELETE FROM company_mcp_credential WHERE company_id = ? AND owner = ?",
+                TenantSchema.company(), owner);
+    }
+
+    @Override
     public void deleteAll(String systemId) {
         jdbc.update("DELETE FROM company_mcp_credential WHERE company_id = ? AND system_id = ?",
                 TenantSchema.company(), systemId);

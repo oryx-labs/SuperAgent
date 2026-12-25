@@ -69,6 +69,7 @@ public class AutomationService {
     private final SecureRandom random = new SecureRandom();
     private final Object lock = new Object();
     private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
+    private com.superagent.core.task.TaskModelSelector selector; // null when tiers are off
 
     public AutomationService(AutomationStore store, AutomationTasks tasks,
                              ProviderService providers, SettingsService settings) {
@@ -81,6 +82,11 @@ public class AutomationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAudit(com.superagent.core.audit.AuditRecorder audit) {
         this.audit = audit;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSelector(com.superagent.core.task.TaskModelSelector selector) {
+        this.selector = selector;
     }
 
     private void record(String actor, String action, String id, String name, String detail) {
@@ -143,9 +149,12 @@ public class AutomationService {
                 token = newToken(); // switched to API: mint its first token
                 tokenHash = hash(token);
             }
+            // An admin changing someone else's prompt: the automation waits for its owner to confirm before it runs.
+            boolean promptPending = !Objects.equals(cur.owner(), user) && !Objects.equals(cur.prompt(), spec.prompt)
+                    || cur.promptPendingConfirm() && Objects.equals(cur.prompt(), spec.prompt);
             Automation a = new Automation(cur.id(), spec.name, spec.prompt, spec.type, spec.cron, spec.runAt,
                     spec.timezone, spec.model, spec.overlap, spec.enabled, cur.source(), cur.owner(), tokenHash,
-                    null, cur.lastRunAt(), cur.lastTaskId(), cur.createdAt(), now, spec.tier);
+                    null, cur.lastRunAt(), cur.lastTaskId(), cur.createdAt(), now, spec.tier, promptPending);
             a = a.withNextRun(nextRun(a, now));
             store.save(a);
             if (cur.enabled() && !a.enabled()) {
@@ -267,12 +276,29 @@ public class AutomationService {
         return fired;
     }
 
+    /** The owner confirms a prompt an admin changed; the automation may run again from then on. */
+    public AutomationDto confirmPrompt(String id, String user, boolean admin) {
+        synchronized (lock) {
+            Automation cur = requireEditable(id, user, admin);
+            if (!Objects.equals(cur.owner(), user)) {
+                throw new AutomationForbiddenException("Only the owner can confirm a changed prompt");
+            }
+            Automation a = cur.withPromptPendingConfirm(false);
+            a = a.withNextRun(nextRun(a, Instant.now()));
+            store.save(a);
+            record(user, "automation.prompt.confirm", a.id(), a.name(), "owner confirmed changed prompt");
+            return toDto(a, null);
+        }
+    }
+
     /** Starts one run (or records why it was skipped). Call under the lock. */
     private AutomationRun fire(Automation a, String trigger, String input) {
         Instant now = Instant.now();
         String taskId = null;
         String skipped = null;
-        if (a.overlap() == OverlapPolicy.SKIP && stillRunning(a.lastTaskId())) {
+        if (a.promptPendingConfirm()) {
+            skipped = "管理员修改了提示词，等待所有者确认后才能运行";
+        } else if (a.overlap() == OverlapPolicy.SKIP && stillRunning(a.lastTaskId())) {
             skipped = "上一次运行尚未结束（重叠策略：跳过）";
         } else if (a.overlap() == OverlapPolicy.PARALLEL && unfinishedRuns(a) >= MAX_PARALLEL_RUNS) {
             // Parallel, but not without end: runs that can't finish (the machine asleep, a model down) mustn't pile up.
@@ -294,13 +320,12 @@ public class AutomationService {
     }
 
     private CreateTaskRequest taskRequest(Automation a, String input, Instant now) {
-        String model = a.model() != null ? a.model() : settings.agentDefaultModel();
-        String agentType = providers.cliFor(model).orElse(null);
+        String model = a.model();
+        String agentType = model != null ? providers.cliFor(model).orElse(null) : null;
         String title = a.name() + " · " + TITLE_TIME.format(now.atZone(AutomationSchedule.zone(a.timezone())));
         String brief = a.prompt()
                 + (input == null || input.isBlank() ? "" : "\n\n## 本次输入\n" + input.strip())
                 + "\n\n" + UNATTENDED_NOTE;
-        // The model is a stand-in: each run's task gets its model chosen for the job.
         return new CreateTaskRequest(title, brief, "automation", null, null, null, model, agentType, null, null);
     }
 
@@ -405,6 +430,10 @@ public class AutomationService {
         String model = r.model() == null || r.model().isBlank() ? null : r.model().strip();
         if (checkModel && model != null && providers.cliFor(model).isEmpty()) {
             throw new IllegalArgumentException("Model " + model + " has not passed the inference check");
+        }
+        if (checkModel && model != null && selector != null && selector.taskModels() != null
+                && selector.taskModels().stream().noneMatch(m -> model.equals(m.model()))) {
+            throw new IllegalArgumentException("模型 " + model + " 未启用、不可用或未允许用于任务，请在 Supported models 中检查配置。");
         }
         OverlapPolicy overlap = parse(OverlapPolicy.class, r.overlap(), OverlapPolicy.SKIP, "overlap");
         boolean enabled = r.enabled() == null || r.enabled();

@@ -648,8 +648,9 @@ public class ExternalPdpClient {
         for (JsonNode o : root.path("obligations")) {
             String type = o.path("type").asText("");
             if (!OBLIGATIONS.contains(type)) {
-                log.warn("ignoring unknown obligation from the company's permission system: {}", type);
-                continue;
+                // An obligation this platform cannot carry out: refuse rather than ignore (M4).
+                log.warn("unknown obligation from the company's permission system, denying: {}", type);
+                return Decision.deny(Decision.SOURCE_EXTERNAL, "无法识别的义务：" + type, null);
             }
             if (Obligation.MAX_RESULT_BYTES.equals(type) && o.path("value").canConvertToLong()
                     && o.path("value").asLong() > 0) {

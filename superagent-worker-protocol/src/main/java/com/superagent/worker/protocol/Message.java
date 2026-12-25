@@ -37,6 +37,7 @@ import java.util.Map;
         @JsonSubTypes.Type(value = Message.GatewayKey.class, name = "gateway.key"),
         @JsonSubTypes.Type(value = Message.GatewayUsed.class, name = "gateway.used"),
         @JsonSubTypes.Type(value = Message.GatewayCallEnd.class, name = "gateway.call.end"),
+        @JsonSubTypes.Type(value = Message.EgressRefused.class, name = "egress.refused"),
         @JsonSubTypes.Type(value = Message.Update.class, name = "update"),
         @JsonSubTypes.Type(value = Message.SandboxCall.class, name = "sandbox.call"),
         @JsonSubTypes.Type(value = Message.SandboxResult.class, name = "sandbox.result"),
@@ -205,10 +206,17 @@ public sealed interface Message {
      * many seconds to wait), {@code not_found} (no other key to try).
      */
     record GatewayKey(String id, ErrorBody error, String key, String cli, String protocol, String model, String baseUrl,
-                      String apiKey, Boolean bearer, Integer retryAfter) implements Message {
+                      String apiKey, Boolean bearer, Integer retryAfter,
+                      /** Since 1.24: the models the run token allows (its own plus small helpers); null: the model only. */
+                      java.util.Set<String> allowedModels) implements Message {
+        public GatewayKey(String id, ErrorBody error, String key, String cli, String protocol, String model, String baseUrl,
+                          String apiKey, Boolean bearer, Integer retryAfter) {
+            this(id, error, key, cli, protocol, model, baseUrl, apiKey, bearer, retryAfter, null);
+        }
+
         public GatewayKey(String id, ErrorBody error, String key, String cli, String protocol, String model, String baseUrl,
                           String apiKey, Boolean bearer) {
-            this(id, error, key, cli, protocol, model, baseUrl, apiKey, bearer, null);
+            this(id, error, key, cli, protocol, model, baseUrl, apiKey, bearer, null, null);
         }
 
         @Override
@@ -233,6 +241,16 @@ public sealed interface Message {
      * outcome: its concurrency slot goes back. Nothing answers it.
      */
     record GatewayCallEnd(String token, String callId) implements Message {
+    }
+
+    // --- egress refusals (1.22) ---
+
+    /**
+     * W → C (1.22): a run's process tried to reach {@code host} through the Worker's egress proxy and was refused
+     * (not on the Worker's allow list). {@code run}: the run it was for, when the proxy could tell from the process's
+     * proxy credentials (null otherwise). Nothing answers it.
+     */
+    record EgressRefused(String run, String host) implements Message {
     }
 
     // --- WorkspaceFiles ---
@@ -301,7 +319,31 @@ public sealed interface Message {
                     List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
                     List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
                     String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
-                    String sandboxHome, Integer sandboxMaxRuns) {
+                    String sandboxHome, Integer sandboxMaxRuns, Boolean platform, String egressDomain) {
+
+        /** Since 1.25 {@code egressDomain}: the run's security domain (company + delegate + authorization scope);
+         * the Worker gives it that domain's own egress socket. Absent: the Worker's default egress. */
+        public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
+                        List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                        List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
+                        String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
+                        String sandboxHome, Integer sandboxMaxRuns, Boolean platform) {
+            this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
+                    stderr, timeoutMillis, company, files, collect, isolation, sandbox, sandboxHome, sandboxMaxRuns,
+                    platform, null);
+        }
+
+        /** Since 1.23 {@code platform}: the platform's own process (probe, install), which may run unconfined and
+         * inherit the Worker's environment. Absent means no: the Worker refuses such a run. */
+        public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
+                        List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                        List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
+                        String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
+                        String sandboxHome, Integer sandboxMaxRuns) {
+            this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
+                    stderr, timeoutMillis, company, files, collect, isolation, sandbox, sandboxHome, sandboxMaxRuns,
+                    null);
+        }
 
         /** The shape before the concurrent-run limit inside a persistent sandbox. */
         public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,
@@ -310,7 +352,7 @@ public sealed interface Message {
                         String company, List<Staged> files, List<Collect> collect, String isolation, String sandbox,
                         String sandboxHome) {
             this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
-                    stderr, timeoutMillis, company, files, collect, isolation, sandbox, sandboxHome, null);
+                    stderr, timeoutMillis, company, files, collect, isolation, sandbox, sandboxHome, null, null);
         }
 
         /** The shape before persistent sandboxes, so older control planes keep the same record. */
@@ -319,7 +361,7 @@ public sealed interface Message {
                         List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
                         String company, List<Staged> files, List<Collect> collect, String isolation) {
             this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
-                    stderr, timeoutMillis, company, files, collect, isolation, null, null, null);
+                    stderr, timeoutMillis, company, files, collect, isolation, null, null, null, null);
         }
 
         /** The shape before the expected isolation level, so older control planes keep the same record. */
@@ -328,7 +370,7 @@ public sealed interface Message {
                         List<String> writable, Output stdout, String stdoutFile, Output stderr, Long timeoutMillis,
                         String company, List<Staged> files, List<Collect> collect) {
             this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile,
-                    stderr, timeoutMillis, company, files, collect, null, null, null, null);
+                    stderr, timeoutMillis, company, files, collect, null, null, null, null, null);
         }
 
         public ProcSpec(List<String> argv, String workdir, Map<String, String> env, List<String> keepEnv,

@@ -267,7 +267,8 @@ final class ClaudeWarmSessions {
         sb.append(request.workspaceDir()).append('\n').append(request.model()).append('\n').append(request.effort()).append('\n')
                 .append(request.allowedTools()).append('\n')
                 .append(request.skipPermissions()).append('\n').append(!request.images().isEmpty()).append('\n')
-                .append(request.addDirs()).append('\n');
+                .append(request.addDirs()).append('\n')
+                .append(request.egressDomain() == null ? "" : request.egressDomain()).append('\n');
         String token = McpGrants.tokenIn(request.mcpConfig());
         String mcp = request.mcpConfig() == null ? "" : request.mcpConfig();
         sb.append(token == null ? mcp : mcp.replace(token, "")).append('\n');

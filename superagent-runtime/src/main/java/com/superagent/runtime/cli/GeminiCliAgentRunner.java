@@ -67,17 +67,29 @@ public class GeminiCliAgentRunner extends JsonLineCliRunner {
     }
 
     /**
-     * Gemini's settings.json MCP shape uses {@code httpUrl} (streamable HTTP) plus headers — same idea as Qwen.
+     * Gemini's settings.json MCP shape uses {@code httpUrl} (streamable HTTP) plus headers, or command/args/env for stdio.
      */
     static String settingsJson(List<CodexCliAgentRunner.McpServer> servers) {
         ObjectNode root = JSON.createObjectNode();
         ObjectNode all = root.putObject("mcpServers");
         for (CodexCliAgentRunner.McpServer s : servers) {
             ObjectNode server = all.putObject(s.name());
-            server.put("httpUrl", s.url());
             server.put("trust", true);
-            if (s.token() != null) {
-                server.putObject("headers").put("Authorization", "Bearer " + s.token());
+            if (s.stdio()) {
+                server.put("command", s.command());
+                if (!s.args().isEmpty()) {
+                    var args = server.putArray("args");
+                    s.args().forEach(args::add);
+                }
+                if (!s.env().isEmpty()) {
+                    ObjectNode env = server.putObject("env");
+                    s.env().forEach(env::put);
+                }
+            } else {
+                server.put("httpUrl", s.url());
+                if (s.token() != null) {
+                    server.putObject("headers").put("Authorization", "Bearer " + s.token());
+                }
             }
         }
         return root.toString();

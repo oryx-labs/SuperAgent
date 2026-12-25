@@ -145,6 +145,7 @@ public class ProjectAdvancer implements WorkItemAdvancer {
             case APPROVE -> "等你批准";
             case CONFIRM_DONE -> "等你确认做完";
             case STUCK -> "任务反复失败，等你决定怎么继续";
+            case SCOPE_CHANGE -> "项目 SuperAgent 提议改范围，等你确认";
         };
         return r.label() + "「" + r.title() + "」" + what;
     }

@@ -19,11 +19,13 @@ class RequirementControllerTest {
         var user = new UsernamePasswordAuthenticationToken("ada", null);
 
         mvc.perform(get("/api/v1/requirements").principal(user)).andExpect(status().isOk());
-        mvc.perform(get("/api/v1/requirements").param("project", "p1").principal(user)).andExpect(status().isOk());
-        mvc.perform(get("/api/v1/projects/p2/requirements").param("project", "p1").principal(user)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/requirements").param("project", "p1").param("topLevelOnly", "false").principal(user))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/projects/p2/requirements").param("project", "p1").param("parentRef", "5").principal(user))
+                .andExpect(status().isOk());
 
-        verify(service).board(null, "ada");
-        verify(service).board("p1", "ada");
-        verify(service).board("p2", "ada");
+        verify(service).board(null, "ada", true, null);
+        verify(service).board("p1", "ada", false, null);
+        verify(service).board("p2", "ada", true, "5");
     }
 }

@@ -12,6 +12,11 @@ Object.assign(api, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, values }),
   }).then(kbJson),
   fsTest: (type, values) => kbPost("/api/v1/admin/file-storage/test", { type, values }),
+  fsMigrate: from => kbPost("/api/v1/admin/file-storage/migrate", { from }),
+  fsDeleteChannel: id => fetch("/api/v1/admin/file-storage/channels/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
+  fsSaveTrash: days => fetch("/api/v1/admin/file-storage/trash", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days }),
+  }).then(kbJson),
 });
 
 const fsEl = {
@@ -24,14 +29,23 @@ const fsEl = {
   save: document.getElementById("fsSave"),
   channels: document.getElementById("fsChannels"),
   channelList: document.getElementById("fsChannelList"),
+  migration: document.getElementById("fsMigration"),
+  trashDays: document.getElementById("fsTrashDays"),
+  trashSave: document.getElementById("fsTrashSave"),
+  trashResult: document.getElementById("fsTrashResult"),
 };
 let fsState = null;     // FileStorageDto
 let fsChosen = null;    // the type being looked at / set up
+let fsPollTimer = null; // keeps refreshing while a channel migration runs
 
 async function loadFileStorage() {
   try { fsState = await api.fsGet(); } catch (e) { showToast(e.message, true); return; }
   fsChosen = fsState.activeType;
   renderFileStorage();
+  const m = fsState.migration;
+  if (m && m.status === "running" && !fsPollTimer) {
+    fsPollTimer = setTimeout(() => { fsPollTimer = null; loadFileStorage(); }, 2000);
+  }
 }
 
 const fsLabel = p => L("fs.type." + p.type) !== "fs.type." + p.type ? L("fs.type." + p.type) : p.label;
@@ -57,6 +71,7 @@ function renderFileStorage() {
   fsEl.none.hidden = p.fields.length > 0;
   fsEl.test.hidden = p.fields.length === 0;
   fsEl.save.disabled = p.type === fsState.activeType && p.fields.length === 0;
+  fsEl.trashDays.value = String(fsState.trashRetentionDays ?? 30);
   renderFsChannels();
 }
 
@@ -78,17 +93,58 @@ function renderFsChannels() {
     const side = document.createElement("div");
     side.className = "fs-channel__side";
     const count = document.createElement("span");
-    count.textContent = L("fs.fileCount", { n: c.files });
+    const parts = [L("fs.fileCount", { n: c.files })];
+    if (c.trashFiles) parts.push(L("fs.trashCount", { n: c.trashFiles }));
+    if (c.bytes + c.trashBytes) parts.push(kbFormatSize(c.bytes + c.trashBytes));
+    count.textContent = parts.join(" · ");
     side.appendChild(count);
     if (c.active) {
       const badge = document.createElement("span");
       badge.className = "fs-type__badge";
       badge.textContent = L("fs.inUse");
       side.appendChild(badge);
+    } else if (c.type !== "internal" && c.files + c.trashFiles > 0) {
+      side.appendChild(linkBtn(L("fs.migrate"), () => {
+        kbOpenModal({
+          title: L("fs.migrate"), submit: L("fs.migrate"), message: L("fs.migrateConfirm", { n: c.files + c.trashFiles }),
+          action: async () => { fsState = await api.fsMigrate(c.id); renderFileStorage(); fsEl.migration.hidden = false; },
+        });
+      }));
+    } else if (c.removable) {
+      side.appendChild(linkBtn(L("fs.channelRemove"), () => {
+        kbOpenModal({
+          title: L("fs.channelRemove"), submit: L("fs.channelRemove"), danger: true,
+          message: L("fs.channelRemoveConfirm"),
+          action: async () => {
+            fsState = await api.fsDeleteChannel(c.id);
+            renderFileStorage();
+            showToast(L("fs.channelRemoved"));
+          },
+        });
+      }, "link-btn--danger"));
     }
     li.append(main, side);
     return li;
   }));
+  const m = fsState.migration;
+  fsEl.migration.hidden = !m;
+  if (m) {
+    fsEl.migration.className = "fs-result " + (m.status === "failed" ? "is-error" : m.status === "done" ? "is-ok" : "");
+    fsEl.migration.textContent = renderFsMigration(m);
+  }
+}
+
+function renderFsMigration(m) {
+  const where = (id) => {
+    const c = fsState.channels.find(x => x.id === id);
+    if (!c) return id;
+    const p = fsState.providers.find(x => x.type === c.type);
+    return (p ? fsLabel(p) : c.type) + " · " + id;
+  };
+  const pair = where(m.from) + " → " + where(m.to);
+  if (m.status === "running") return L("fs.migrating", { moved: m.moved, total: m.total }) + " · " + pair;
+  if (m.status === "done") return L("fs.migrated", { moved: m.moved, total: m.total }) + " · " + pair;
+  return L("fs.migratedFailed", { moved: m.moved, total: m.total, failed: m.failed, error: m.lastError || "" }) + " · " + pair;
 }
 
 function fsField(f) {
@@ -140,4 +196,21 @@ fsEl.form.addEventListener("submit", async e => {
     renderFileStorage();
     fsShow(true, L("fs.saved"));
   } catch (err) { fsShow(false, err.message); fsEl.save.disabled = false; }
+});
+
+fsEl.trashSave.addEventListener("click", async () => {
+  fsEl.trashSave.disabled = true;
+  fsEl.trashResult.hidden = true;
+  try {
+    const days = parseInt(fsEl.trashDays.value, 10);
+    fsState = await api.fsSaveTrash(Number.isFinite(days) ? days : 30);
+    fsEl.trashResult.hidden = false;
+    fsEl.trashResult.className = "fs-result is-ok";
+    fsEl.trashResult.textContent = L("fs.trashSaved");
+    renderFileStorage();
+  } catch (e) {
+    fsEl.trashResult.hidden = false;
+    fsEl.trashResult.className = "fs-result is-error";
+    fsEl.trashResult.textContent = e.message;
+  } finally { fsEl.trashSave.disabled = false; }
 });

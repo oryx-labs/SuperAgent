@@ -15,6 +15,7 @@ import com.superagent.core.notice.NoticeStore;
 import com.superagent.core.notify.NotificationMessage;
 import com.superagent.core.notify.NotificationPublisher;
 import com.superagent.core.notify.NotificationSeverity;
+import com.superagent.core.proxyconfirm.ConfirmType;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.task.AssigneeType;
 import com.superagent.core.task.HumanTaskState;
@@ -179,6 +180,10 @@ public class NoticeService {
                         actor(existing, e), "task", e.taskId());
                 default -> existing.ifPresent(n -> save(n.withState(Notice.State.IGNORED))); // stopped / deleted
             }
+            if (!"needs_confirmation".equals(e.status()) && !"error".equals(e.status())) {
+                // The task moved on: SuperAgent's "couldn't confirm this for you" item no longer waits on the user.
+                hideIfOpen(e.owner(), "proxyconfirm:refer:task:" + e.taskId());
+            }
         });
     }
 
@@ -296,11 +301,27 @@ public class NoticeService {
     @EventListener
     public void onProxyConfirmed(NoticeEvents.ProxyConfirmed e) {
         guard(() -> {
-            String what = e.revoked() ? "你撤回了 SuperAgent 的代确认：" : "SuperAgent 已代你确认：";
-            String trace = e.revoked() ? "已撤回。" + e.reason() : e.reason() + (e.revocable() ? "" : "\n不可撤回");
-            upsert(e.owner(), "proxyconfirm:" + e.recordId(), e.revoked() ? Notice.Kind.CONFIRM : Notice.Kind.NOTICE, what + e.type() + "（" + e.objectType() + " " + e.objectId() + "）",
-                    trace, "SuperAgent", e.revocable() && !e.revoked() ? "proxyconfirm" : e.objectType(), e.revocable() && !e.revoked() ? e.recordId() : e.objectId());
+            String label = typeLabel(e.type());
+            String subject = "task".equals(e.objectType())
+                    ? tasks.findTask(e.objectId()).map(t -> "任务「" + t.title() + "」").orElse("任务")
+                    : e.objectType();
+            String title = e.revoked() ? "你撤回了 SuperAgent 的代确认：" + subject + "的" + label
+                    : "SuperAgent 已代你确认：" + subject + "的" + label;
+            String trace = e.revoked() ? "已撤回。" + e.reason()
+                    : "理由：" + e.reason() + (e.revocable() ? "\n不想这样处理的话，可以到任务里撤回。" : "\n不可撤回");
+            upsert(e.owner(), "proxyconfirm:" + e.recordId(), e.revoked() ? Notice.Kind.CONFIRM : Notice.Kind.NOTICE,
+                    title, trace, "SuperAgent",
+                    e.revocable() && !e.revoked() ? "proxyconfirm" : e.objectType(),
+                    e.revocable() && !e.revoked() ? e.recordId() : e.objectId());
         });
+    }
+
+    private static String typeLabel(String type) {
+        try {
+            return ConfirmType.valueOf(type).label();
+        } catch (RuntimeException e) {
+            return type;
+        }
     }
 
     private com.superagent.core.user.UserStore users; // null in tests: no one to tell
@@ -434,12 +455,34 @@ public class NoticeService {
         if (task.assigneeType() == AssigneeType.USER) {
             return n; // a person's task: its own states are settled below, its status stays pending until they finish
         }
+        if (n.key().startsWith("proxyconfirm:refer:")) {
+            n = clarifyProxyRefer(n, task);
+        }
         return switch (task.status()) {
             case NEEDS_CONFIRMATION, ERROR -> n;
             case PENDING, RUNNING, WAITING -> save(n.with(Notice.Kind.TRACK, Notice.State.OPEN, n.title(), null, n.actor()));
             case DONE -> save(n.with(Notice.Kind.DONE, Notice.State.DONE, n.title(), "已完成", n.actor()));
             case STOPPED, DELETED -> save(n.withState(Notice.State.IGNORED));
         };
+    }
+
+    /** Items saved before the wording changed still read plainly: task title, kind in words, and why. */
+    private Notice clarifyProxyRefer(Notice n, Task task) {
+        String old = "SuperAgent 没有代你确认：";
+        if (!n.title().startsWith(old)) {
+            return n;
+        }
+        String code = n.title().substring(old.length()).trim();
+        String label;
+        try {
+            label = ConfirmType.valueOf(code).label();
+        } catch (RuntimeException e) {
+            return n;
+        }
+        String title = "「" + task.title() + "」等你确认：" + label;
+        String body = "SuperAgent 没有代你确认，原因：" + (n.body() == null || n.body().isBlank() ? "需要你处理" : n.body())
+                + "。\n处理完这一项后任务会继续；也可以点「确认继续」按当前方案放行，或打开任务查看细节。";
+        return save(n.with(Notice.Kind.CONFIRM, Notice.State.OPEN, title, body, n.actor()));
     }
 
     /**

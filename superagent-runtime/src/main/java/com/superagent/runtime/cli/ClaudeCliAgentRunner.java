@@ -124,7 +124,7 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
         com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
                 .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
                 .confined(request.addDirs()).key(request.runKey())
-                .companyKey(request.credential() != null);
+                .companyKey(request.credential() != null).egressDomain(request.egressDomain());
         for (StagedFile f : staged) {
             if (f != null) {
                 spec = spec.stage(f);
@@ -152,8 +152,10 @@ public class ClaudeCliAgentRunner implements AgentRunner, com.superagent.core.pr
     protected void applyEnvironment(java.util.Map<String, String> env, AgentRunRequest request) {
         applyCredential(env, request.credential());
         pinHelperModelsToRun(env, request);
-        // Another company's runs keep their own config dir (transcripts, settings, login), not the operator's ~/.claude.
-        env.put("CLAUDE_CONFIG_DIR", Placeholders.cliConfig("claude")); // left out where the company has none of its own
+        // Another company's runs keep their own config dir for this session (transcripts, settings), never the
+        // operator's ~/.claude and never a company-wide shared one; the operator's company uses the machine's own.
+        env.put("CLAUDE_CONFIG_DIR", CliHomes.runsAsOperator() ? Placeholders.cliConfig("claude")
+                : Placeholders.cliSession("claude-home", request.sessionId()));
         // No update check, telemetry or error reporting on each run: measured 4.7s → 3.2s to the CLI's first event.
         env.put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         // Some platform tools take minutes (transcribing an hour of audio).

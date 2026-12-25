@@ -70,9 +70,19 @@ class BwrapSandboxTest {
         List<List<String>> rw = binds(args, "--bind");
         List<List<String>> ro = binds(args, "--ro-bind-try");
         String acme = root.toAbsolutePath().normalize().resolve("acme").toString();
-        assertThat(rw).contains(List.of(ws.toString(), ws.toString()), List.of(acme, acme));
+        assertThat(rw).contains(List.of(ws.toString(), ws.toString()));
+        assertThat(rw).as("the company's whole CLI state root is never mounted").noneMatch(b -> b.get(0).equals(acme));
         assertThat(rw).contains(List.of(acme + "/home", tmp.resolve("home").toString())); // a home of its own
         assertThat(rw).noneMatch(b -> b.get(0).contains("/beta") || b.get(0).equals(tmp.resolve("data").toString()));
+        // Only the session state and run directory this run resolved (passed as writable) are mounted.
+        Path session = Files.createDirectories(root.resolve("acme/people/u-1/claude-home/s1"));
+        Path runDir = Files.createDirectories(root.resolveSibling("runs/run-abc"));
+        List<String> scoped = TenantContext.call("acme", () -> box.command(List.of("claude"), env, ws,
+                List.of(session.toString(), runDir.toString())));
+        List<List<String>> scopedRw = binds(scoped, "--bind");
+        assertThat(scopedRw).contains(List.of(session.toString(), session.toString()), List.of(runDir.toString(), runDir.toString()));
+        assertThat(scopedRw).noneMatch(b -> b.get(0).equals(acme) || (b.get(0).startsWith(acme + "/")
+                && !b.get(0).equals(acme + "/home") && !b.get(0).equals(session.toString())));
         assertThat(ro).contains(List.of("/usr", "/usr"), List.of("/etc/resolv.conf", "/etc/resolv.conf"));
         assertThat(ro).noneMatch(b -> b.get(0).equals("/etc") || b.get(0).equals("/") || b.get(0).equals(tmp.resolve("home").toString()));
         assertThat(ro).contains(List.of(tmp.resolve("home/.npm-global/lib").toString(), tmp.resolve("home/.npm-global/lib").toString()));
@@ -117,6 +127,27 @@ class BwrapSandboxTest {
         assertThat(binds(withRepo, "--bind")).contains(List.of(repo.toString(), repo.toString()))
                 .noneMatch(b -> b.get(0).contains("gone") || b.get(0).contains("relative"));
         assertThat(Files.exists(tmp.resolve("srv/gone"))).isFalse();
+    }
+
+    @Test
+    void withEgressTheRunGetsItsOwnNetworkNamespaceAndTheRelay(@TempDir Path tmp) throws Exception {
+        Path dataDir = Files.createDirectories(tmp.resolve("data"));
+        BwrapSandbox box = new BwrapSandbox("bwrap", dataDir);
+        box.egress(new Sandbox.Egress("http://127.0.0.1:18099", java.util.Set.of(18099, 18100)));
+        Path ws = Files.createDirectories(tmp.resolve("ws"));
+        List<String> args = box.command(List.of("claude"), Map.of("HOME", tmp.toString()), ws, List.of());
+
+        assertThat(args).contains("--unshare-net");
+        assertThat(args).containsSequence(Path.of(System.getProperty("java.home")).resolve("bin/java").toString(),
+                "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx32m", "-XX:-UsePerfData",
+                "-XX:+DisplayVMOutputToStderr", "-cp", BwrapSandbox.INSIDE + "/classes", RunRelay.class.getName(),
+                BwrapSandbox.INSIDE + "/bridge.sock", "18099,18100", "--", "claude");
+        List<List<String>> ro = binds(args, "--ro-bind-try");
+        assertThat(ro).contains(List.of(dataDir.resolve("bwrap").toString(), BwrapSandbox.INSIDE));
+
+        // Without egress (an employee's own computer without containers) the network stays shared.
+        List<String> plain = new BwrapSandbox("bwrap").command(List.of("claude"), Map.of(), ws, List.of());
+        assertThat(plain).doesNotContain("--unshare-net").doesNotContain(RunRelay.class.getName());
     }
 
     @Test

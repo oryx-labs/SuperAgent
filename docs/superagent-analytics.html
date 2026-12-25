@@ -84,7 +84,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 @media(max-width:700px){.page{padding:30px 18px 54px}h1{font-size:26px}h2{font-size:21px}.toc nav{grid-template-columns:1fr}.lead{font-size:16px}.toplink{display:none}}
 @media print{body{background:white;color:#111}.page{padding:0;max-width:none}.toc{display:none}a{color:inherit}a.toplink{display:none}}
 </style></head>
-<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / DASHBOARD &amp; ANALYTICS</div><h1>大盘与分析：钱花在哪，Agent 干了什么</h1><p class="lead">管理后台的统计分析调整为一个大盘加两个分析页。大盘回答“今天怎么样、有没有要我管的事”，用量分析回答“花了多少、谁花的、花在哪”，安全分析回答“Agent 干了什么、怎么干的”。</p><p class="meta">核对日期：2026-12-21 · 代码基线：<code>4c61da0e</code> + 当前工作树 · 文档状态：方案（待实施） · 第一版只对管理员开放</p></header>
+<body><main class="page" id="top"><header><div class="eyebrow">ORYXWORK / DASHBOARD &amp; ANALYTICS</div><h1>大盘与分析：钱花在哪，Agent 干了什么</h1><p class="lead">管理后台的统计分析调整为一个大盘加两个分析页。大盘回答“今天怎么样、有没有要我管的事”，用量分析回答“花了多少、谁花的、花在哪”，安全分析回答“Agent 干了什么、怎么干的”。</p><p class="meta">核对日期：2026-12-21 · 代码基线：<code>4c61da0e</code> + 当前工作树 · 文档状态：已实现（2026-12-24 核对） · 第一版只对管理员开放</p></header>
 
 <div class="verdict">
 <p><strong>结论：</strong></p>
@@ -94,7 +94,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 <li><strong>安全分析</strong>是新页，以 Agent 行为为主线：做了哪些外部操作、被拦了什么、谁替谁确认了什么。现在的审计日志并进来，成为其中一个标签。</li>
 <li><strong>可观测</strong>留在管理侧“分析”分组里，作为第三项，内容不变。</li>
 <li><strong>先有数据，再有分析：</strong>成本这边的数据基本都在，主要是口径和查询要改；安全这边缺的是数据本身，要先在执行路径上把记录补齐、跑一段时间，分析页才有东西可看。分期按这个顺序排（第 6、9 节）。</li>
-<li>安全相关记录默认保留 <strong>180 天</strong>，在系统设置里按公司修改。现在审计日志没有清理，运行日志只留 30 天，两者都改成同一个可配置值。</li>
+<li>安全相关记录默认保留 <strong>180 天</strong>，在系统设置里按公司修改。审计日志、agent_action、公司 MCP 调用和运行日志统一使用这个值，每日清理。</li>
 </ol>
 </div>
 
@@ -119,7 +119,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 </tbody></table></div>
 <p>个人侧的“我的用量”不变，仍是用量页的 <code>scope=me</code>。拆分后它和用量分析共用组件，但只显示自己的数据。</p>
 
-<h2 id="s3">3. 大盘<span class="badge plan">待开发</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
+<h2 id="s3">3. 大盘<span class="badge done">已实现</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
 <p>大盘只回答两个问题：今天花得正不正常，有没有要人看的事。排版上，钱在上半屏，安全在下半屏，一屏看完不用滚动。所有数字和条目都可以点，点进去是用量分析或安全分析里带好筛选条件的视图。</p>
 
 <figure>
@@ -193,7 +193,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 <li><strong>需要你看的事：</strong>从下面几类事件里取今天的，按严重度和时间排序，最多 8 条，每条一句话说清楚是谁、哪个 Agent、做了什么，再给一个“查看”链接：</li>
 </ul>
 <div class="table-wrap"><table><thead><tr><th>类型</th><th>严重度</th><th>触发条件</th><th>数据来源</th></tr></thead><tbody>
-<tr><td>出网 / 沙箱拦截</td><td>高</td><td>任一次 <code>isolation.refuse</code>，或出网代理拒绝</td><td>审计事件（出网拒绝待补，见第 6 节）</td></tr>
+<tr><td>出网 / 沙箱拦截</td><td>高</td><td>任一次 <code>isolation.refuse</code>，或出网代理拒绝</td><td>审计事件与 <code>agent_action</code>（出网拒绝由 Worker 上报）</td></tr>
 <tr><td>花费异常</td><td>高</td><td>某人或某 Agent 今天花费 ≥ 近 30 天日均的 3 倍，且 ≥ $20（两个阈值在系统设置里可改）</td><td><code>token_usage</code></td></tr>
 <tr><td>权限拒绝</td><td>中</td><td>同一 Agent 同一工具一天被拒 ≥ 3 次</td><td><code>permission.deny</code> 审计事件、<code>company_mcp_call.allowed=false</code></td></tr>
 <tr><td>额度</td><td>中</td><td>本月用到 90% 以上的人数</td><td><code>user_quota</code> + <code>token_usage</code></td></tr>
@@ -202,7 +202,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 </tbody></table></div>
 <p>“需要你看的事”只做展示和跳转，不做已读、指派、关闭这类工单流程。已有的“告警与通知”仍负责推送，两者用同一套判定规则，避免大盘上有而通知里没有。</p>
 
-<h2 id="s4">4. 用量分析<span class="badge partial">合并现有两页</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
+<h2 id="s4">4. 用量分析<span class="badge done">已实现（两页已合并）</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
 <p>回答“花了多少、谁花的、花在哪”。顶部一行筛选对所有标签生效：时间段（今天、昨天、近 7 / 30 / 90 天、本月、上月、自定义），以及可选的人、部门、Agent、模型。</p>
 
 <figure>
@@ -255,7 +255,7 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 <li>额度使用率只在时间段包含本月时显示。</li>
 </ul>
 
-<h2 id="s5">5. 安全分析<span class="badge plan">待开发</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
+<h2 id="s5">5. 安全分析<span class="badge done">已实现</span><a class="toplink" href="#top">返回目录 ↑</a></h2>
 <p>回答“Agent 干了什么、怎么干的”。主线是 Agent 的行为，审计日志只是其中一个标签。顶部筛选和用量分析一致：时间段、人、Agent、外部系统。</p>
 
 <figure>
@@ -295,8 +295,8 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 
 <div class="table-wrap"><table><thead><tr><th>标签</th><th>内容</th><th>数据</th></tr></thead><tbody>
 <tr><td>行为总览</td><td>按 Agent 列出：归属人、协作者数、今天的轮次和任务数、外部读写次数、被拦次数、最近活动时间；能按“被拦次数”“外部写次数”排序，快速找到最需要关注的 Agent</td><td>聚合 <code>token_usage</code>、任务、工具调用事件</td></tr>
-<tr><td>外部操作</td><td>Agent 对外部系统的每一次操作：时间、Agent 和替谁、系统、操作（读或写）、对象、结果、来源对话或任务。默认只看写操作</td><td>公司 MCP 调用（已有）；Connector、文档、git、消息发送（待补统一记录）</td></tr>
-<tr><td>拦截与拒绝</td><td>权限拒绝、出网和沙箱拦截、额度拦截、网关限流；按 Agent 和原因聚合，能看到“哪个 Agent 反复撞同一堵墙”</td><td>审计事件（<code>permission.deny</code>、<code>isolation.refuse</code>）、<code>company_mcp_call</code>；出网拒绝和网关限流待补</td></tr>
+<tr><td>外部操作</td><td>Agent 对外部系统的每一次操作：时间、Agent 和替谁、系统、操作（读或写）、对象、结果、来源对话或任务。默认只看写操作</td><td>公司 MCP 调用（已有）；Connector、文档、git、消息发送已统一写入 <code>agent_action</code></td></tr>
+<tr><td>拦截与拒绝</td><td>权限拒绝、出网和沙箱拦截、额度拦截、网关限流；按 Agent 和原因聚合，能看到“哪个 Agent 反复撞同一堵墙”</td><td>审计事件（<code>permission.deny</code>、<code>isolation.refuse</code>）、<code>company_mcp_call</code>；出网拒绝、网关限流与额度拦截已写入 <code>agent_action</code></td></tr>
 <tr><td>确认与接管</td><td>代我确认替人做了哪些决定（类型、理由、是否已撤回）；哪些任务转交本人、为什么；需要所有者确认的协作邀请、Agent 间交活</td><td><code>proxy_confirm_record</code>、任务事件</td></tr>
 <tr><td>审计日志</td><td>现有审计日志页面原样搬入：改设置、改登录配置、登录、权限配置变更</td><td><code>audit_event</code></td></tr>
 </tbody></table></div>
@@ -359,14 +359,14 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 <h3 id="s6-2">6.2 安全：要先补数据</h3>
 <div class="table-wrap"><table><thead><tr><th>数据</th><th>状态</th><th>有什么</th><th>缺什么</th></tr></thead><tbody>
 <tr><td><code>token_usage</code></td><td><span class="badge done">已有</span></td><td>每次模型调用：人、来源、Agent、任务、会话、项目、CLI、模型、各类 token、费用</td><td>按部门聚合要关联组织架构（<code>org_department</code> 和人员归属，已同步）；“昨天同一时刻”比较和异常检测是查询层的事</td></tr>
-<tr><td><code>audit_event</code></td><td><span class="badge done">已有</span></td><td>设置、登录、权限决策（<code>permission.allow</code> / <code>deny</code>，异步写入）、<code>isolation.refuse</code>、自动化、组织同步</td><td>没有清理（<code>AuditService.pruneBefore</code> 没人调用）；没有 <code>agent_id</code> 列，按 Agent 筛选只能靠 <code>target_id</code></td></tr>
-<tr><td><code>company_mcp_call</code></td><td><span class="badge done">已有</span></td><td>公司 MCP 每次调用：工具、人、Agent、是否放行、原因、状态、耗时、参数摘要</td><td>没有清理；没有任务或会话 id，跳不回来源</td></tr>
+<tr><td><code>audit_event</code></td><td><span class="badge done">已有</span></td><td>设置、登录、权限决策（<code>permission.allow</code> / <code>deny</code>，异步写入）、<code>isolation.refuse</code>、自动化、组织同步</td><td>已加 <code>agent_id</code> 列；每日按安全记录保留天数清理</td></tr>
+<tr><td><code>company_mcp_call</code></td><td><span class="badge done">已有</span></td><td>公司 MCP 每次调用：工具、人、Agent、是否放行、原因、状态、耗时、参数摘要</td><td>已按保留期清理；公司 MCP 调用同时写一条 <code>agent_action</code>（带任务 / 会话），可跳回来源</td></tr>
 <tr><td><code>agent_log</code></td><td><span class="badge done">已有</span></td><td>按 Agent：会话、轮次、记忆、SuperAgent 行为、设定变更</td><td>30 天、每个 Agent 5000 条，偏短；<code>summary</code> 是给人看的文字，不适合做统计</td></tr>
 <tr><td><code>proxy_confirm_record</code></td><td><span class="badge done">已有</span></td><td>代我确认：替谁、类型、对象、理由、可否撤回、状态</td><td>—</td></tr>
-<tr><td>工具调用事件</td><td><span class="badge plan">没有</span></td><td><code>McpController</code> 每次工具调用会开一个可观测 Span，但工具类 Span 是<strong>按采样率</strong>写的，队列紧时还会降采样，只适合看性能，不能当记录</td><td>Connector、飞书 / 钉钉文档、消息发送的调用没有逐条、不采样的记录。这是安全分析最需要补的数据</td></tr>
-<tr><td>git 交付</td><td><span class="badge plan">没有</span></td><td>编码插件合并回本地分支、推送并开 PR 时只写任务消息</td><td>合并、推送、开 PR 各记一条（仓库、分支、提交号）</td></tr>
-<tr><td>出网拒绝</td><td><span class="badge plan">没有</span></td><td><code>EgressProxy</code> 跑在 Worker 上，拒绝时只给 CLI 回 403</td><td>经 Worker 协议上报一条消息（带 run token 对应的运行），控制面据此写工具调用事件（系统 = 出网，结果 = 拦截）</td></tr>
-<tr><td>网关限流、额度拦截</td><td><span class="badge plan">没有</span></td><td>网关超限给 CLI 回 429；个人额度用完抛 <code>QuotaExceededException</code>，都不留记录</td><td>按人按分钟合并后写一条事件，避免刷屏</td></tr>
+<tr><td>工具调用事件</td><td><span class="badge done">已补</span></td><td><code>McpController</code> 每次工具调用会开一个可观测 Span，但工具类 Span 是<strong>按采样率</strong>写的，队列紧时还会降采样，只适合看性能，不能当记录</td><td>Connector、飞书 / 钉钉文档、消息发送的调用没有逐条、不采样的记录。这是安全分析最需要补的数据</td></tr>
+<tr><td>git 交付</td><td><span class="badge done">已补</span></td><td>编码插件合并回本地分支、推送并开 PR 时只写任务消息</td><td>合并、推送、开 PR 各记一条（仓库、分支、提交号）</td></tr>
+<tr><td>出网拒绝</td><td><span class="badge done">已补</span></td><td><code>EgressProxy</code> 跑在 Worker 上，拒绝时只给 CLI 回 403</td><td>经 Worker 协议上报一条消息（带 run token 对应的运行），控制面据此写工具调用事件（系统 = 出网，结果 = 拦截）</td></tr>
+<tr><td>网关限流、额度拦截</td><td><span class="badge done">已补</span></td><td>网关超限给 CLI 回 429；个人额度用完抛 <code>QuotaExceededException</code>，都不留记录</td><td>按人按分钟合并后写一条事件，避免刷屏</td></tr>
 </tbody></table></div>
 
 <h3 id="s6-3">6.3 新增：工具调用事件 <code>agent_action</code></h3>
@@ -391,17 +391,17 @@ figure{margin:20px 0 28px}figcaption{font-size:13px;color:var(--muted);margin-to
 <h2 id="s7">7. 接口<a class="toplink" href="#top">返回目录 ↑</a></h2>
 <p>都在 <code>/api/v1/admin/</code> 下，只有管理员可调，按 <code>TenantContext.require()</code> 过滤。时间段统一用 <code>from</code>、<code>to</code>、<code>tz</code> 三个参数。</p>
 <div class="table-wrap"><table><thead><tr><th>接口</th><th>返回</th><th>状态</th></tr></thead><tbody>
-<tr><td><code>GET dashboard</code></td><td>大盘一次取完：四个花费数及对比、30 天日序列、来源和模型构成、人和 Agent 前 5、活动四个数、需要你看的事</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>GET usage/summary</code></td><td>总览：总额、环比、趋势、来源和 token 构成、缓存</td><td><span class="badge partial">由 <code>analytics</code> 改造</span></td></tr>
-<tr><td><code>GET usage/people</code></td><td>按人或部门（<code>group=user|dept</code>），带环比、额度、走势</td><td><span class="badge partial">已有，加字段</span></td></tr>
-<tr><td><code>GET usage/agents</code>、<code>usage/tasks</code></td><td>按 Agent / 项目、按任务排行</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>GET usage/models</code></td><td>按模型和档位</td><td><span class="badge partial">已有，加档位</span></td></tr>
+<tr><td><code>GET dashboard</code></td><td>大盘一次取完：四个花费数及对比、30 天日序列、来源和模型构成、人和 Agent 前 5、活动四个数、需要你看的事</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>GET usage/summary</code></td><td>总览：总额、环比、趋势、来源和 token 构成、缓存</td><td><span class="badge done">已实现（由 <code>analytics</code> 改造）</span></td></tr>
+<tr><td><code>GET usage/people</code></td><td>按人或部门（<code>group=user|dept</code>），带环比、额度、走势</td><td><span class="badge done">已实现（已有，已加字段）</span></td></tr>
+<tr><td><code>GET usage/agents</code>、<code>usage/tasks</code></td><td>按 Agent / 项目、按任务排行</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>GET usage/models</code></td><td>按模型和档位</td><td><span class="badge done">已实现（已有，已加档位）</span></td></tr>
 <tr><td><code>GET usage/detail</code>、<code>usage/export</code></td><td>明细和 CSV</td><td><span class="badge done">已有</span></td></tr>
-<tr><td><code>GET security/agents</code></td><td>行为总览：按 Agent 聚合</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>GET security/actions</code></td><td>外部操作、拦截与拒绝（<code>outcome</code> 过滤），分页</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>GET security/confirmations</code></td><td>代我确认与接管</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>GET security/agents/{id}</code></td><td>Agent 档案：能做什么、近 7 天数、被拦原因、时间线</td><td><span class="badge plan">新增</span></td></tr>
-<tr><td><code>POST security/agents/{id}/suspend</code></td><td>停用 Agent（结束进行中的运行，记审计）</td><td><span class="badge plan">新增</span></td></tr>
+<tr><td><code>GET security/agents</code></td><td>行为总览：按 Agent 聚合</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>GET security/actions</code></td><td>外部操作、拦截与拒绝（<code>outcome</code> 过滤），分页</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>GET security/confirmations</code></td><td>代我确认与接管</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>GET security/agents/{id}</code></td><td>Agent 档案：能做什么、近 7 天数、被拦原因、时间线</td><td><span class="badge done">已实现</span></td></tr>
+<tr><td><code>POST security/agents/{id}/suspend</code></td><td>停用 Agent（结束进行中的运行，记审计）</td><td><span class="badge done">已实现</span></td></tr>
 <tr><td><code>GET audit</code></td><td>审计日志</td><td><span class="badge done">已有</span></td></tr>
 </tbody></table></div>
 <p>代码位置：</p>

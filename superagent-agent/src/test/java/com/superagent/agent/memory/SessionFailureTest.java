@@ -22,13 +22,22 @@ class SessionFailureTest {
 
     private static final class InMemorySessions implements AgentSessionStateStore {
         final Map<String, AgentSessionState> rows = new HashMap<>();
-        @Override public Optional<AgentSessionState> find(String id) { return Optional.ofNullable(rows.get(id)); }
-        @Override public AgentSessionState save(AgentSessionState s) { rows.put(s.agentId(), s); return s; }
-        @Override public void delete(String id) { rows.remove(id); }
+        final Map<String, Instant> deletedAt = new HashMap<>();
+        @Override public Optional<AgentSessionState> find(String id) {
+            return deletedAt.containsKey(id) ? Optional.empty() : Optional.ofNullable(rows.get(id));
+        }
+        @Override public AgentSessionState save(AgentSessionState s) {
+            deletedAt.remove(s.agentId());
+            rows.put(s.agentId(), s);
+            return s;
+        }
+        @Override public void softDelete(String id, String by, String reason, Instant at) {
+            if (rows.containsKey(id)) deletedAt.putIfAbsent(id, at);
+        }
     }
 
     private final InMemorySessions sessions = new InMemorySessions();
-    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, null, null, null, null, null,
+    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, null, null, null, null, null, null,
             List.of(), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
             AgentKind.STANDARD, Instant.now(), Instant.now());

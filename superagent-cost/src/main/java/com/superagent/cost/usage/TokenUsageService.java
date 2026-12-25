@@ -3,13 +3,20 @@ package com.superagent.cost.usage;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.usage.UsageDtos;
 import com.superagent.core.agent.Agent;
+import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.agent.AgentStore;
 import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.gateway.GatewayReportPolicy;
+import com.superagent.core.org.DepartmentMember;
+import com.superagent.core.org.OrgStore;
 import com.superagent.core.usage.TokenUsage;
+import com.superagent.core.usage.UsageAggregateQuery;
+import com.superagent.core.usage.UsageBucket;
 import com.superagent.core.usage.UsageContext;
+import com.superagent.core.usage.UsageGroup;
 import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageRecorder;
+import com.superagent.core.usage.UsageRows;
 import com.superagent.core.usage.UsageStore;
 import com.superagent.core.user.UserStore;
 import com.superagent.cost.ModelPriceService;
@@ -70,6 +77,13 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setProviders(com.superagent.platform.provider.ProviderService providers) {
         this.providers = providers;
+    }
+
+    private com.superagent.core.org.OrgStore org; // null in tests: no departments
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOrg(com.superagent.core.org.OrgStore org) {
+        this.org = org;
     }
 
     private com.superagent.platform.settings.SettingsService settings; // null in tests: amounts stay in USD
@@ -390,6 +404,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         // A historical unpriced alias can be shown using a reference price without changing stored spend or quotas.
         records.replaceAll(this::withReferenceEstimate);
         records.sort(Comparator.comparing(UsageRecord::at));
+        records = byTurn(records);
         Map<String, String> agentNames = agentNames();
         List<UsageDtos.Total> byTask = kids.isEmpty() ? List.of() : group(records, UsageRecord::taskId,
                 id -> id.equals(taskId) ? "" : tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(id));
@@ -399,6 +414,96 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         return new UsageDtos.Task(records.stream().map(r -> row(r, agentNames)).toList(),
                 d.totals(group(records, UsageRecord::model, m -> m)), d.total(total(records)), d.totals(byTask),
                 d.totals(byStep), d.currency(), d.rate());
+    }
+
+    /**
+     * One row per turn: a CLI that reports usage per model call (Qwen over ACP) leaves a row for every request of the
+     * turn, each carrying the turn's running tool count and duration. Rows of one turn share its message id, source and
+     * model; they are added up into one, and the step loses the " · model" suffix a cheaper model's turn is labelled
+     * with (the model is its own column). Rows without a message id stay as they are.
+     */
+    static List<UsageRecord> byTurn(List<UsageRecord> records) {
+        Map<String, List<UsageRecord>> turns = new LinkedHashMap<>();
+        List<Object> order = new ArrayList<>();
+        for (UsageRecord r : records) {
+            if (r.messageId() == null || r.messageId().isBlank()) {
+                order.add(r);
+                continue;
+            }
+            String key = r.messageId() + "\n" + r.source() + "\n" + r.model();
+            List<UsageRecord> turn = turns.get(key);
+            if (turn == null) {
+                turns.put(key, turn = new ArrayList<>());
+                order.add(turn);
+            }
+            turn.add(r);
+        }
+        List<UsageRecord> out = new ArrayList<>();
+        for (Object o : order) {
+            if (o instanceof UsageRecord r) {
+                out.add(withStep(r, baseStep(r.step())));
+            } else {
+                @SuppressWarnings("unchecked")
+                List<UsageRecord> rows = (List<UsageRecord>) o;
+                out.add(rows.size() == 1 ? withStep(rows.get(0), baseStep(rows.get(0).step())) : merge(rows));
+            }
+        }
+        return out;
+    }
+
+    private static String baseStep(String step) {
+        if (step == null) {
+            return null;
+        }
+        int at = step.indexOf(" · ");
+        return at < 0 ? step : step.substring(0, at);
+    }
+
+    private static UsageRecord withStep(UsageRecord r, String step) {
+        return java.util.Objects.equals(step, r.step()) ? r : new UsageRecord(r.id(), r.at(), r.user(), r.source(),
+                r.agentId(), r.taskId(), r.sessionId(), r.cli(), r.model(), r.input(), r.cacheRead(), r.cacheWrite(),
+                r.cacheWrite1h(), r.output(), r.reasoning(), r.contextTokens(), r.costUsd(), r.cliCostUsd(), r.messageId(),
+                r.projectId(), step, r.requests(), r.toolCalls(), r.durationMs(), r.outcome(), r.runId(), r.account(),
+                r.credits());
+    }
+
+    private static UsageRecord merge(List<UsageRecord> rows) {
+        UsageRecord first = rows.get(0);
+        UsageRecord last = rows.get(rows.size() - 1);
+        long in = 0, read = 0, write = 0, write1h = 0, out = 0, reasoning = 0, context = 0, duration = 0;
+        int requests = 0, tools = 0;
+        Double usd = null, cli = null, credits = null;
+        String account = null;
+        for (UsageRecord r : rows) {
+            in += r.input();
+            read += r.cacheRead();
+            write += r.cacheWrite();
+            write1h += r.cacheWrite1h();
+            out += r.output();
+            reasoning += r.reasoning();
+            context = Math.max(context, r.contextTokens());
+            // A row per model call reports no request count of its own: it is one request.
+            requests += r.requests() > 0 ? r.requests() : r.total() > 0 ? 1 : 0;
+            // Tools and time are the turn's running totals on each row (or on its first row only): the largest is the turn's.
+            tools = Math.max(tools, r.toolCalls());
+            duration = Math.max(duration, r.durationMs());
+            usd = add(usd, r.costUsd());
+            cli = add(cli, r.cliCostUsd());
+            credits = add(credits, r.credits());
+            account = account != null ? account : r.account();
+        }
+        return new UsageRecord(first.id(), first.at(), first.user(), first.source(), first.agentId(), first.taskId(),
+                first.sessionId(), first.cli(), first.model(), in, read, write, write1h, out, reasoning, context, usd, cli,
+                first.messageId(), first.projectId(), baseStep(first.step()), requests, tools, duration, last.outcome(),
+                first.runId(), account, credits);
+    }
+
+    /** A sum that stays null while nothing in it is known. */
+    private static Double add(Double sum, Double value) {
+        if (value == null) {
+            return sum;
+        }
+        return sum == null ? value : Double.valueOf(sum + value);
     }
 
     private UsageRecord withReferenceEstimate(UsageRecord r) {
@@ -420,6 +525,10 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
      * {@code user}'s own, or everyone's (null). For checking against a provider's bill.
      */
     public String exportCsv(String user, Instant from, Instant to, ZoneId zone) {
+        return csvBody(loadForReport(activeReportMode(), user, from, to), zone);
+    }
+
+    private String csvBody(List<UsageRecord> source, ZoneId zone) {
         Map<String, String> agentNames = agentNames();
         Map<String, String> people = new java.util.HashMap<>();
         users.listUsers().forEach(u -> people.put(u.id(), u.displayName() == null ? u.username() : u.displayName()));
@@ -428,7 +537,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         StringBuilder csv = new StringBuilder("\uFEFFtime,person,use,agent,task,project,step,cli,model,input,cache_read,"
                 + "cache_write,output,reasoning,total,cost_usd,cli_cost_usd,model_calls,tool_calls,peak_context,duration_s,"
                 + "outcome,message_id,task_id,credits\n");
-        for (UsageRecord r : loadForReport(activeReportMode(), user, from, to)) {
+        for (UsageRecord r : source) {
             String title = r.taskId() == null ? "" : titles.computeIfAbsent(r.taskId(),
                     id -> tasks.findTask(id).map(com.superagent.core.task.Task::title).orElse(""));
             String project = r.projectId() == null ? "" : projectStore == null ? r.projectId()
@@ -591,20 +700,7 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
      * in the store for reconciliation.
      */
     static List<UsageRecord> reportRows(GatewayReportMode mode, List<UsageRecord> rows) {
-        if (mode != GatewayReportMode.GATEWAY_PRIMARY) {
-            return rows.stream().filter(r -> !UsageContext.SOURCE_GATEWAY.equals(r.source())).toList();
-        }
-        java.util.Set<String> settled = new java.util.HashSet<>();
-        for (UsageRecord r : rows) {
-            if (UsageContext.SOURCE_GATEWAY.equals(r.source()) && r.runId() != null && !r.runId().isBlank()) {
-                settled.add(r.runId());
-            }
-        }
-        return rows.stream().filter(r -> {
-            boolean gateway = UsageContext.SOURCE_GATEWAY.equals(r.source());
-            boolean paired = r.runId() != null && settled.contains(r.runId());
-            return gateway ? paired : !paired;
-        }).toList();
+        return UsageRows.reportRows(mode, rows);
     }
 
     private List<UsageRecord> loadForReport(GatewayReportMode mode, String user, Instant from, Instant to) {
@@ -752,4 +848,653 @@ public class TokenUsageService implements UsageRecorder, com.superagent.core.usa
         return new UsageDtos.Total(key, label, in, read, write, out, reasoning, in + read + write + out,
                 priced ? usd : null, partial, records.size(), used, last);
     }
+
+    // --- aggregate readings (the admin dashboard and usage analytics; grouped in SQL) ---
+
+    private UsageAggregateQuery aggQuery(Instant from, Instant to, ZoneId zone, java.util.Set<UsageGroup> groups,
+                                         UsageDtos.Filter filter) {
+        UsageAggregateQuery q = new UsageAggregateQuery(from, to, activeReportMode(), zone, groups, null, null, null,
+                null, null, null);
+        if (filter == null) {
+            return q;
+        }
+        if (filter.dept() != null) {
+            java.util.Set<String> members = usersInDept(filter.dept());
+            if (filter.user() != null) {
+                members = members.contains(filter.user()) ? java.util.Set.of(filter.user()) : java.util.Set.of();
+            }
+            q = q.withUsers(members);
+        } else if (filter.user() != null) {
+            q = q.withUsers(java.util.Set.of(filter.user()));
+        }
+        if (filter.agentId() != null) {
+            q = q.withAgentId(filter.agentId());
+        }
+        if (filter.projectId() != null) {
+            q = q.withProjectId(filter.projectId());
+        }
+        if (filter.taskId() != null) {
+            q = q.withTaskId(filter.taskId());
+        }
+        if (filter.model() != null) {
+            q = q.withModel(filter.model());
+        }
+        if (filter.source() != null) {
+            q = q.withSource(filter.source());
+        }
+        return q;
+    }
+
+    /** The people whose primary department is {@code deptId}. */
+    private java.util.Set<String> usersInDept(String deptId) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (org == null) {
+            return out;
+        }
+        for (DepartmentMember m : org.memberships()) {
+            if (m.primary() && deptId.equals(m.departmentId())) {
+                out.add(m.userId());
+            }
+        }
+        return out;
+    }
+
+    private List<UsageBucket> buckets(UsageAggregateQuery q) {
+        return store.aggregate(q).stream().map(this::pricedBucket).toList();
+    }
+
+    /** The same reference-price estimate {@link #withReferenceEstimate} gives a row, applied to an unpriced bucket. */
+    private UsageBucket pricedBucket(UsageBucket b) {
+        if (b.runs() == 0 || b.priced() > 0 || b.model() == null || b.total() == 0) {
+            return b;
+        }
+        Optional<ModelPriceService.Price> found = prices.price(b.model());
+        if (found.isEmpty() || found.get().source() == null || !found.get().source().startsWith("reference:")) {
+            return b;
+        }
+        Double est = cost(new TokenUsage(b.model(), b.input(), b.cacheRead(), b.cacheWrite(), b.cacheWrite1h(),
+                b.output(), b.reasoning(), null));
+        if (est == null) {
+            return b;
+        }
+        return new UsageBucket(b.day(), b.hour(), b.user(), b.agentId(), b.projectId(), b.taskId(), b.model(),
+                b.source(), b.step(), b.input(), b.cacheRead(), b.cacheWrite(), b.cacheWrite1h(), b.output(),
+                b.reasoning(), b.runs(), b.runs(), est, b.chatReplies(), b.lastAt());
+    }
+
+    /** Adds buckets (one or several models for the same group) up into one total. */
+    static UsageDtos.Total totalOfBuckets(String key, String label, List<UsageBucket> buckets) {
+        long in = 0, read = 0, write = 0, out = 0, reasoning = 0;
+        int runs = 0, priced = 0;
+        double usd = 0;
+        Instant last = null;
+        Map<String, Long> models = new java.util.LinkedHashMap<>();
+        for (UsageBucket b : buckets) {
+            in += b.input();
+            read += b.cacheRead();
+            write += b.cacheWrite();
+            out += b.output();
+            reasoning += b.reasoning();
+            runs += b.runs();
+            priced += b.priced();
+            if (b.costUsd() != null) {
+                usd += b.costUsd();
+            }
+            if (b.model() != null) {
+                models.merge(b.model(), b.total(), Long::sum);
+            }
+            if (b.lastAt() != null && (last == null || b.lastAt().isAfter(last))) {
+                last = b.lastAt();
+            }
+        }
+        List<String> used = models.entrySet().stream().sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .map(Map.Entry::getKey).toList();
+        return new UsageDtos.Total(key, label, in, read, write, out, reasoning, in + read + write + out,
+                priced == 0 ? null : usd, priced < runs, runs, used, last);
+    }
+
+    private static Map<String, List<UsageBucket>> groupedBuckets(List<UsageBucket> buckets,
+                                                                 Function<UsageBucket, String> key) {
+        Map<String, List<UsageBucket>> by = new LinkedHashMap<>();
+        for (UsageBucket b : buckets) {
+            by.computeIfAbsent(key.apply(b), k -> new ArrayList<>()).add(b);
+        }
+        return by;
+    }
+
+    /** Buckets added up by key, the dearest first. */
+    private List<UsageDtos.Total> totalsBy(List<UsageBucket> buckets, Function<UsageBucket, String> key,
+                                           Function<String, String> label) {
+        List<UsageDtos.Total> out = new ArrayList<>();
+        groupedBuckets(buckets, key).forEach((k, list) -> out.add(totalOfBuckets(k, label.apply(k), list)));
+        out.sort(Comparator.comparing((UsageDtos.Total t) -> t.costUsd() == null ? -1 : t.costUsd()).reversed()
+                .thenComparing(Comparator.comparingLong(UsageDtos.Total::total).reversed()));
+        return out;
+    }
+
+    private static final java.time.format.DateTimeFormatter HOUR_KEY =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:00");
+
+    /** What was spent between {@code from} and {@code to} (the report mode's rows, priced), null when none is priced. */
+    public Double spendBetween(Instant from, Instant to) {
+        return totalOfBuckets("total", "total",
+                buckets(UsageAggregateQuery.of(from, to, activeReportMode(), ZoneId.systemDefault()))).costUsd();
+    }
+
+    /** The period's usage by one dimension (day, user, agent, project, task, model, source, step), dearest first. */
+    public List<UsageDtos.Total> breakdown(Instant from, Instant to, ZoneId zone, UsageGroup group) {
+        List<UsageBucket> rows = buckets(UsageAggregateQuery.of(from, to, activeReportMode(), zone, group));
+        Function<UsageBucket, String> key = switch (group) {
+            case DAY -> b -> b.day() == null ? "" : b.day();
+            case HOUR -> b -> b.hour() == null ? "" : b.hour();
+            case USER -> b -> b.user() == null ? "" : b.user();
+            case AGENT -> b -> b.agentId() == null ? "" : b.agentId();
+            case PROJECT -> b -> b.projectId() == null ? "" : b.projectId();
+            case TASK -> b -> b.taskId() == null ? "" : b.taskId();
+            case MODEL -> b -> b.model() == null ? "" : b.model();
+            case SOURCE -> b -> b.source() == null ? "" : b.source();
+            case STEP -> b -> b.step() == null ? "" : b.step();
+        };
+        List<UsageDtos.Total> out = totalsBy(rows, key, k -> k);
+        if (group == UsageGroup.DAY || group == UsageGroup.HOUR) {
+            out = out.stream().sorted(Comparator.comparing(UsageDtos.Total::key)).toList();
+        }
+        return display().totals(out);
+    }
+
+    /** The filtered total of a period (tokens and cost), for one agent's profile and similar cards. */
+    public UsageDtos.Total totalBetween(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        return display().total(totalOfBuckets("total", "total",
+                buckets(aggQuery(from, to, zone, java.util.Set.of(), filter))));
+    }
+
+    /** Chat replies in a period under the same filters as {@link #totalBetween}. */
+    public long chatRepliesBetween(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        return buckets(aggQuery(from, to, zone, java.util.Set.of(), filter)).stream()
+                .mapToLong(UsageBucket::chatReplies).sum();
+    }
+
+    /** The number of chat replies (distinct message ids) run between {@code from} and {@code to}. */
+    public long chatReplies(Instant from, Instant to) {
+        return buckets(UsageAggregateQuery.of(from, to, activeReportMode(), ZoneId.systemDefault())).stream()
+                .mapToLong(UsageBucket::chatReplies).sum();
+    }
+
+    private Map<String, String> userNames() {
+        Map<String, String> names = new java.util.HashMap<>();
+        users.listUsers().forEach(u -> names.put(u.id(),
+                u.displayName() == null || u.displayName().isBlank() ? u.username() : u.displayName()));
+        return names;
+    }
+
+    /** Choices for the usage analytics filters: people (with their primary department), departments, agents, models. */
+    public UsageDtos.FilterOptions filterOptions() {
+        Map<String, String> names = userNames();
+        Map<String, String> primary = primaryDepartments();
+        Map<String, String> deptNames = new LinkedHashMap<>();
+        List<UsageDtos.FilterOption> depts = new ArrayList<>();
+        if (org != null) {
+            org.departments().forEach(d -> {
+                deptNames.put(d.id(), d.name());
+                depts.add(new UsageDtos.FilterOption(d.id(), d.name(), null));
+            });
+        }
+        List<UsageDtos.FilterOption> userOptions = new ArrayList<>();
+        users.listUsers().forEach(u -> userOptions.add(new UsageDtos.FilterOption(u.id(),
+                names.getOrDefault(u.id(), u.id()), deptNames.get(primary.get(u.id())))));
+        List<UsageDtos.FilterOption> agentOptions = new ArrayList<>();
+        agents.list().stream().filter(a -> a.status() != AgentStatus.DELETED)
+                .forEach(a -> agentOptions.add(new UsageDtos.FilterOption(a.id(), a.name(), names.get(a.owner()))));
+        List<String> modelOptions = prices.candidates().stream().map(ModelPriceService.Candidate::id).sorted().toList();
+        return new UsageDtos.FilterOptions(userOptions, depts, agentOptions, modelOptions);
+    }
+
+    private Map<String, String> primaryDepartments() {
+        Map<String, String> out = new java.util.HashMap<>();
+        if (org == null) {
+            return out;
+        }
+        for (DepartmentMember m : org.memberships()) {
+            if (m.primary()) {
+                out.putIfAbsent(m.userId(), m.departmentId());
+            }
+        }
+        return out;
+    }
+
+    private Double cacheSavings(List<UsageBucket> byModel) {
+        double saved = 0;
+        boolean any = false;
+        for (UsageBucket b : byModel) {
+            if (b.model() == null || b.cacheRead() == 0) {
+                continue;
+            }
+            Optional<ModelPriceService.Price> found = prices.price(b.model());
+            if (found.isEmpty()) {
+                continue;
+            }
+            ModelPriceService.Price p = found.get();
+            double read = p.cacheRead() != null ? p.cacheRead() : p.input() * CACHE_READ;
+            saved += b.cacheRead() * Math.max(0, p.input() - read) / 1_000_000;
+            any = true;
+        }
+        return any ? saved : null;
+    }
+
+    /** The usage analytics overview: total, the same-length period before, trend, split by source and model, cache. */
+    public UsageDtos.Overview overview(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        java.time.Duration span = java.time.Duration.between(from, to);
+        if (span.isNegative() || span.isZero()) {
+            span = java.time.Duration.ofDays(1);
+        }
+        List<UsageBucket> all = buckets(aggQuery(from, to, zone, java.util.Set.of(), filter));
+        UsageDtos.Total total = totalOfBuckets("total", "total", all);
+        List<UsageBucket> before = buckets(aggQuery(from.minus(span), from, zone, java.util.Set.of(), filter));
+        List<UsageBucket> bySource = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.SOURCE), filter));
+        List<UsageBucket> byModel = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.MODEL), filter));
+        List<UsageBucket> byDayRows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.DAY), filter));
+        Map<String, List<UsageBucket>> dayBy = groupedBuckets(byDayRows, b -> b.day() == null ? "" : b.day());
+        LocalDate firstDay = LocalDate.ofInstant(from, zone);
+        LocalDate lastDay = LocalDate.ofInstant(to.minusNanos(1), zone);
+        List<UsageDtos.Total> byDay = new ArrayList<>();
+        for (LocalDate d = firstDay; !d.isAfter(lastDay); d = d.plusDays(1)) {
+            String key = d.toString();
+            byDay.add(totalOfBuckets(key, key, dayBy.getOrDefault(key, List.of())));
+        }
+        List<UsageDtos.Total> byHour = null;
+        if (span.compareTo(java.time.Duration.ofHours(48)) <= 0) {
+            List<UsageBucket> hourRows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.HOUR), filter));
+            Map<String, List<UsageBucket>> hourBy = groupedBuckets(hourRows, b -> b.hour() == null ? "" : b.hour());
+            byHour = new ArrayList<>();
+            java.time.ZonedDateTime h = from.atZone(zone).truncatedTo(java.time.temporal.ChronoUnit.HOURS);
+            while (h.toInstant().isBefore(to)) {
+                String key = HOUR_KEY.format(h);
+                byHour.add(totalOfBuckets(key, key, hourBy.getOrDefault(key, List.of())));
+                h = h.plusHours(1);
+            }
+        }
+        long cacheBase = total.input() + total.cacheRead() + total.cacheWrite();
+        double hit = cacheBase == 0 ? 0 : (double) total.cacheRead() / cacheBase;
+        int created = 0, done = 0, failed = 0;
+        for (com.superagent.core.task.Task t : tasks.listTasks()) {
+            if (t.status() == com.superagent.core.task.TaskStatus.DELETED) {
+                continue;
+            }
+            if (t.createdAt() != null && !t.createdAt().isBefore(from) && t.createdAt().isBefore(to)) {
+                created++;
+            }
+            if (t.finishedAt() != null && !t.finishedAt().isBefore(from) && t.finishedAt().isBefore(to)) {
+                if (t.status() == com.superagent.core.task.TaskStatus.DONE) {
+                    done++;
+                } else if (t.status() == com.superagent.core.task.TaskStatus.ERROR) {
+                    failed++;
+                }
+            }
+        }
+        Display d = display();
+        return new UsageDtos.Overview(from, to, d.total(total),
+                d.total(totalOfBuckets("previous", "previous", before)),
+                d.totals(totalsBy(bySource, b -> b.source() == null ? "" : b.source(), k -> k)),
+                d.totals(byDay), d.totals(byHour),
+                d.totals(totalsBy(byModel, b -> b.model() == null ? "" : b.model(), k -> k)),
+                total.input(), total.cacheRead(), total.cacheWrite(), total.output(), total.reasoning(), hit,
+                cacheSavings(byModel), new UsageDtos.TaskCount(created, done, failed), activeReportMode().name(),
+                d.currency(), d.rate());
+    }
+
+    /**
+     * People ({@code group=user}) or departments ({@code group=dept}) ranked by spend in the period, with the period
+     * before, the last seven days' daily spend, this month's quota use and where the money went.
+     */
+    public UsageDtos.AnalyticsPeople peopleAnalytics(Instant from, Instant to, ZoneId zone, String group,
+                                                     UsageDtos.Filter filter) {
+        boolean byDept = "dept".equals(group);
+        java.time.Duration span = java.time.Duration.between(from, to);
+        if (span.isNegative() || span.isZero()) {
+            span = java.time.Duration.ofDays(1);
+        }
+        Map<String, String> names = userNames();
+        Map<String, String> primaryDept = primaryDepartments();
+        Map<String, String> deptNames = new java.util.HashMap<>();
+        List<String> allDeptIds = new ArrayList<>();
+        if (org != null) {
+            org.departments().forEach(dept -> {
+                deptNames.put(dept.id(), dept.name());
+                allDeptIds.add(dept.id());
+            });
+        }
+        Function<String, String> keyOf = userId -> byDept
+                ? primaryDept.getOrDefault(userId, "") : (userId == null ? "" : userId);
+
+        List<UsageBucket> periodRows = buckets(aggQuery(from, to, zone,
+                java.util.Set.of(UsageGroup.USER, UsageGroup.SOURCE), filter));
+        List<UsageBucket> prevRows = buckets(aggQuery(from.minus(span), from, zone,
+                java.util.Set.of(UsageGroup.USER), filter));
+        LocalDate today = LocalDate.ofInstant(to.minusNanos(1), zone);
+        Instant weekFrom = today.minusDays(6).atStartOfDay(zone).toInstant();
+        Instant weekTo = today.plusDays(1).atStartOfDay(zone).toInstant();
+        List<UsageBucket> dailyRows = buckets(aggQuery(weekFrom, weekTo.plusSeconds(1), zone,
+                java.util.Set.of(UsageGroup.USER, UsageGroup.DAY), filter));
+        java.time.YearMonth month = java.time.YearMonth.now(zone);
+        Instant monthStart = month.atDay(1).atStartOfDay(zone).toInstant();
+        Instant monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant();
+        boolean quotaApplies = from.isBefore(monthEnd) && to.isAfter(monthStart);
+        List<UsageBucket> monthRows = quotaApplies
+                ? buckets(aggQuery(monthStart, monthEnd, zone, java.util.Set.of(UsageGroup.USER), filter))
+                : List.of();
+
+        Map<String, List<UsageBucket>> periodByKey = new LinkedHashMap<>();
+        for (UsageBucket b : periodRows) {
+            if (SYSTEM.equals(b.user())) {
+                continue;
+            }
+            periodByKey.computeIfAbsent(keyOf.apply(b.user()), k -> new ArrayList<>()).add(b);
+        }
+        Map<String, Double> prevByKey = new java.util.HashMap<>();
+        for (UsageBucket b : prevRows) {
+            if (SYSTEM.equals(b.user())) {
+                continue;
+            }
+            prevByKey.merge(keyOf.apply(b.user()), sumCost(List.of(b)), Double::sum);
+        }
+        Map<String, Map<String, Double>> dailyByKey = new java.util.HashMap<>();
+        for (UsageBucket b : dailyRows) {
+            if (SYSTEM.equals(b.user()) || b.day() == null) {
+                continue;
+            }
+            dailyByKey.computeIfAbsent(keyOf.apply(b.user()), k -> new java.util.HashMap<>())
+                    .merge(b.day(), sumCost(List.of(b)), Double::sum);
+        }
+        Map<String, Double> monthUsed = new java.util.HashMap<>();
+        for (UsageBucket b : monthRows) {
+            if (SYSTEM.equals(b.user())) {
+                continue;
+            }
+            monthUsed.merge(keyOf.apply(b.user()), sumCost(List.of(b)), Double::sum);
+        }
+        Map<String, Double> ownLimits = userQuotas == null ? Map.of() : userQuotas.ownLimits();
+        double defaultLimit = settings == null ? 0 : settings.userMonthlyQuotaUsd();
+
+        List<UsageDtos.AnalyticsPerson> items = new ArrayList<>();
+        if (byDept) {
+            java.util.Set<String> keys = new java.util.LinkedHashSet<>(periodByKey.keySet());
+            if (org != null) {
+                keys.addAll(allDeptIds);
+                if (periodByKey.containsKey("") || names.keySet().stream().anyMatch(u -> !primaryDept.containsKey(u))) {
+                    keys.add("");
+                }
+            } else {
+                keys.add("");
+            }
+            for (String key : keys) {
+                List<UsageBucket> rows = periodByKey.getOrDefault(key, List.of());
+                String name = key.isEmpty() ? "未分配" : deptNames.getOrDefault(key, key);
+                UsageDtos.AnalyticsPerson row = personRow(key, name, null, rows, prevByKey.get(key),
+                        dailyByKey.get(key), today, null);
+                if (org == null || !key.isEmpty() || !rows.isEmpty() || row.previousUsd() != null
+                        || names.keySet().stream().anyMatch(u -> !primaryDept.containsKey(u))) {
+                    items.add(row);
+                }
+            }
+            if (org != null) {
+                items.removeIf(p -> p.key().equals("") && p.costUsd() == null && p.bySource().isEmpty()
+                        && names.keySet().stream().allMatch(primaryDept::containsKey));
+            }
+        } else {
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String userId : names.keySet()) {
+                seen.add(userId);
+                Double quotaPct = quotaApplies ? quotaPct(monthUsed.get(userId), ownLimits.get(userId), defaultLimit) : null;
+                items.add(personRow(userId, names.get(userId), deptName(primaryDept.get(userId), deptNames),
+                        periodByKey.getOrDefault(userId, List.of()), prevByKey.get(userId),
+                        dailyByKey.get(userId), today, quotaPct));
+            }
+            for (String userId : periodByKey.keySet()) {
+                if (!seen.contains(userId)) {
+                    Double quotaPct = quotaApplies ? quotaPct(monthUsed.get(userId), ownLimits.get(userId), defaultLimit) : null;
+                    items.add(personRow(userId, userId, deptName(primaryDept.get(userId), deptNames),
+                            periodByKey.get(userId), prevByKey.get(userId), dailyByKey.get(userId), today, quotaPct));
+                }
+            }
+            items.sort(Comparator.comparing((UsageDtos.AnalyticsPerson p) -> p.costUsd() == null ? -1 : p.costUsd())
+                    .reversed().thenComparing(p -> p.name() == null ? "" : p.name()));
+        }
+        double costSum = 0;
+        boolean any = false;
+        for (UsageBucket b : periodRows) {
+            if (!SYSTEM.equals(b.user()) && b.costUsd() != null) {
+                costSum += b.costUsd();
+                any = true;
+            }
+        }
+        Display d = display();
+        return new UsageDtos.AnalyticsPeople(items, items.size(), any ? costSum : null, names.size(), quotaApplies,
+                d.currency(), d.rate());
+    }
+
+    private static String deptName(String deptId, Map<String, String> deptNames) {
+        return deptId == null ? null : deptNames.getOrDefault(deptId, deptId);
+    }
+
+    private Double quotaPct(Double used, Double own, double defaultLimit) {
+        Double limit = own != null ? (own < 0 ? null : own) : defaultLimit > 0 ? defaultLimit : null;
+        if (limit == null || limit <= 0) {
+            return null;
+        }
+        return (used == null ? 0 : used) * 100 / limit;
+    }
+
+    private UsageDtos.AnalyticsPerson personRow(String key, String name, String dept, List<UsageBucket> rows,
+                                                Double previousUsd, Map<String, Double> daily, LocalDate today,
+                                                Double quotaPct) {
+        UsageDtos.Total total = totalOfBuckets(key, name, rows);
+        List<UsageDtos.Total> bySource = totalsBy(rows, b -> b.source() == null ? "" : b.source(), k -> k);
+        List<Double> week = new ArrayList<>();
+        for (int i = 6; i >= 0; i--) {
+            String day = today.minusDays(i).toString();
+            week.add(daily == null || daily.get(day) == null ? 0.0 : daily.get(day));
+        }
+        return new UsageDtos.AnalyticsPerson(key, name, dept, total.costUsd(), previousUsd, week, quotaPct,
+                display().totals(bySource), rows.stream().mapToLong(UsageBucket::chatReplies).sum(), total.total());
+    }
+
+    private static double sumCost(List<UsageBucket> buckets) {
+        double sum = 0;
+        for (UsageBucket b : buckets) {
+            if (b.costUsd() != null) {
+                sum += b.costUsd();
+            }
+        }
+        return sum;
+    }
+
+    /** Agents and projects by spend; agents carry their owner and whether they are a SuperAgent. */
+    public UsageDtos.AnalyticsAgents agentsAnalytics(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        Map<String, String> names = userNames();
+        Map<String, Agent> agentMap = new java.util.HashMap<>();
+        for (Agent a : agents.list()) {
+            agentMap.put(a.id(), a);
+        }
+        List<UsageBucket> agentRows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.AGENT), filter));
+        List<UsageDtos.AnalyticsAgent> agentList = new ArrayList<>();
+        groupedBuckets(agentRows, b -> b.agentId() == null ? "" : b.agentId()).forEach((id, rows) -> {
+            UsageDtos.Total t = totalOfBuckets(id, id, rows);
+            Agent a = agentMap.get(id);
+            String kind = id.isEmpty() ? "system" : a != null && a.isSuper() ? "superagent" : "agent";
+            String name = id.isEmpty() ? "系统" : a != null ? a.name() : id;
+            String ownerName = a == null || a.owner() == null ? null : names.getOrDefault(a.owner(), a.owner());
+            long replies = rows.stream().mapToLong(UsageBucket::chatReplies).sum();
+            long rounds = replies > 0 ? replies : t.runs();
+            Double avg = rounds > 0 && t.costUsd() != null ? t.costUsd() / rounds : null;
+            agentList.add(new UsageDtos.AnalyticsAgent(id, name, ownerName, kind, t.costUsd(), t.runs(), replies, avg,
+                    t.total()));
+        });
+        agentList.sort(Comparator.comparing((UsageDtos.AnalyticsAgent a) -> a.costUsd() == null ? -1 : a.costUsd())
+                .reversed().thenComparing(UsageDtos.AnalyticsAgent::name));
+        List<UsageBucket> projectRows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.PROJECT), filter));
+        Map<String, String> projectNames = projectNames(null);
+        List<UsageDtos.AnalyticsAgent> projects = new ArrayList<>();
+        groupedBuckets(projectRows, b -> b.projectId() == null ? "" : b.projectId()).forEach((id, rows) -> {
+            if (id.isEmpty()) {
+                return;
+            }
+            UsageDtos.Total t = totalOfBuckets(id, id, rows);
+            long replies = rows.stream().mapToLong(UsageBucket::chatReplies).sum();
+            long rounds = replies > 0 ? replies : t.runs();
+            Double avg = rounds > 0 && t.costUsd() != null ? t.costUsd() / rounds : null;
+            projects.add(new UsageDtos.AnalyticsAgent(id, projectNames.getOrDefault(id, id), null, "project",
+                    t.costUsd(), t.runs(), replies, avg, t.total()));
+        });
+        projects.sort(Comparator.comparing((UsageDtos.AnalyticsAgent a) -> a.costUsd() == null ? -1 : a.costUsd())
+                .reversed().thenComparing(UsageDtos.AnalyticsAgent::name));
+        double sum = 0;
+        boolean any = false;
+        for (UsageBucket b : agentRows) {
+            if (b.costUsd() != null) {
+                sum += b.costUsd();
+                any = true;
+            }
+        }
+        Display d = display();
+        return new UsageDtos.AnalyticsAgents(agentList, projects, any ? sum : null, d.currency(), d.rate());
+    }
+
+    /** The dearest tasks of the period, most expensive first. */
+    public UsageDtos.AnalyticsTasks tasksAnalytics(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter,
+                                                   int limit) {
+        List<UsageBucket> rows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.TASK), filter));
+        Map<String, List<UsageBucket>> by = groupedBuckets(rows, b -> b.taskId() == null ? "" : b.taskId());
+        by.remove("");
+        List<UsageDtos.Total> ranked = by.entrySet().stream()
+                .map(e -> totalOfBuckets(e.getKey(), e.getKey(), e.getValue()))
+                .sorted(Comparator.comparing((UsageDtos.Total t) -> t.costUsd() == null ? -1 : t.costUsd()).reversed())
+                .toList();
+        Map<String, String> names = userNames();
+        int max = Math.max(1, Math.min(limit, 100));
+        List<UsageDtos.AnalyticsTask> out = new ArrayList<>();
+        for (UsageDtos.Total t : ranked.stream().limit(max).toList()) {
+            com.superagent.core.task.Task task = tasks.findTask(t.key()).orElse(null);
+            String user = task == null ? null : task.createdBy();
+            out.add(new UsageDtos.AnalyticsTask(t.key(), task == null ? t.key() : task.title(),
+                    task == null || task.status() == null ? null : task.status().name(), user,
+                    user == null ? null : names.getOrDefault(user, user), task == null ? null : task.flow(),
+                    t.costUsd(), t.runs(), t.models(), task == null ? null : task.createdAt(),
+                    task == null ? null : task.finishedAt()));
+        }
+        double sum = 0;
+        boolean any = false;
+        for (UsageBucket b : rows) {
+            if (b.costUsd() != null) {
+                sum += b.costUsd();
+                any = true;
+            }
+        }
+        Display d = display();
+        return new UsageDtos.AnalyticsTasks(out, any ? sum : null, d.currency(), d.rate());
+    }
+
+    private Map<String, String> modelTiers() {
+        Map<String, String> tiers = new java.util.HashMap<>();
+        prices.candidates().forEach(c -> {
+            String tier = ModelPriceService.TIERS.get(c.rank());
+            if (tier != null) {
+                tiers.put(c.id(), tier);
+            }
+        });
+        return tiers;
+    }
+
+    /** Models by spend and the same rolled up by tier. */
+    public UsageDtos.AnalyticsModels modelsAnalytics(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        List<UsageBucket> rows = buckets(aggQuery(from, to, zone, java.util.Set.of(UsageGroup.MODEL), filter));
+        Map<String, String> tiers = modelTiers();
+        Map<String, List<UsageBucket>> by = groupedBuckets(rows, b -> b.model() == null ? "" : b.model());
+        double costSum = sumCost(rows);
+        boolean any = rows.stream().anyMatch(b -> b.costUsd() != null);
+        List<UsageDtos.AnalyticsModel> items = new ArrayList<>();
+        by.forEach((model, list) -> {
+            UsageDtos.Total t = totalOfBuckets(model, model, list);
+            String tier = tiers.getOrDefault(model, "other");
+            double share = t.costUsd() == null || costSum <= 0 ? 0 : t.costUsd() / costSum;
+            Double avg = t.runs() > 0 && t.costUsd() != null ? t.costUsd() / t.runs() : null;
+            items.add(new UsageDtos.AnalyticsModel(model, tier, t.costUsd(), t.runs(), share, avg, t.total()));
+        });
+        items.sort(Comparator.comparing((UsageDtos.AnalyticsModel m) -> m.costUsd() == null ? -1 : m.costUsd())
+                .reversed().thenComparing(UsageDtos.AnalyticsModel::model));
+        List<UsageDtos.AnalyticsTier> tierRows = new ArrayList<>();
+        for (String tier : List.of("basic", "standard", "advanced", "other")) {
+            List<UsageBucket> list = rows.stream()
+                    .filter(b -> tier.equals(tiers.getOrDefault(b.model() == null ? "" : b.model(), "other")))
+                    .toList();
+            if (list.isEmpty()) {
+                continue;
+            }
+            UsageDtos.Total t = totalOfBuckets(tier, tier, list);
+            double share = t.costUsd() == null || costSum <= 0 ? 0 : t.costUsd() / costSum;
+            tierRows.add(new UsageDtos.AnalyticsTier(tier, t.costUsd(), t.runs(), share));
+        }
+        Display d = display();
+        return new UsageDtos.AnalyticsModels(items, tierRows, any ? costSum : null, d.currency(), d.rate());
+    }
+
+    /** One page of usage rows (newest first) and the cost of all matching rows. */
+    public UsageDtos.RowPage detail(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter, int page, int size) {
+        List<UsageRecord> rows = filtered(loadForReport(activeReportMode(),
+                filter == null ? null : filter.user(), from, to), filter);
+        rows.sort(Comparator.comparing(UsageRecord::at).reversed());
+        double cost = 0;
+        boolean any = false;
+        for (UsageRecord r : rows) {
+            if (r.costUsd() != null) {
+                cost += r.costUsd();
+                any = true;
+            }
+        }
+        int pageSize = Math.max(1, Math.min(size, 200));
+        int current = Math.max(1, page);
+        Map<String, String> agentNames = agentNames();
+        List<UsageDtos.Row> items = rows.stream().skip((long) (current - 1) * pageSize).limit(pageSize)
+                .map(r -> row(r, agentNames)).toList();
+        Display d = display();
+        return new UsageDtos.RowPage(items, rows.size(), current, pageSize, any ? cost : null, d.currency(), d.rate());
+    }
+
+    private List<UsageRecord> filtered(List<UsageRecord> source, UsageDtos.Filter filter) {
+        List<UsageRecord> rows = new ArrayList<>();
+        java.util.Set<String> deptUsers = filter == null || filter.dept() == null ? null : usersInDept(filter.dept());
+        for (UsageRecord r : source) {
+            if (filter != null) {
+                if (filter.user() != null && !filter.user().equals(r.user())) {
+                    continue;
+                }
+                if (deptUsers != null && !deptUsers.contains(r.user())) {
+                    continue;
+                }
+                if (filter.agentId() != null && !filter.agentId().equals(r.agentId() == null ? "" : r.agentId())) {
+                    continue;
+                }
+                if (filter.projectId() != null && !filter.projectId().equals(r.projectId() == null ? "" : r.projectId())) {
+                    continue;
+                }
+                if (filter.taskId() != null && !filter.taskId().equals(r.taskId() == null ? "" : r.taskId())) {
+                    continue;
+                }
+                if (filter.model() != null && !filter.model().equals(r.model())) {
+                    continue;
+                }
+                if (filter.source() != null && !filter.source().equals(r.source())) {
+                    continue;
+                }
+            }
+            rows.add(r);
+        }
+        return rows;
+    }
+
+    /** Every matching record from {@code from} to {@code to} as CSV. */
+    public String exportCsv(Instant from, Instant to, ZoneId zone, UsageDtos.Filter filter) {
+        return csvBody(filtered(loadForReport(activeReportMode(),
+                filter == null ? null : filter.user(), from, to), filter), zone);
+    }
+
 }

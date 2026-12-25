@@ -14,6 +14,8 @@ import com.superagent.core.requirement.NeedsYou;
 import com.superagent.core.requirement.Requirement;
 import com.superagent.core.requirement.RequirementOrigin;
 import com.superagent.core.requirement.RequirementPriority;
+import com.superagent.core.requirement.RequirementScopeProposal;
+import com.superagent.core.requirement.RequirementScopeProposalStore;
 import com.superagent.core.requirement.RequirementSource;
 import com.superagent.core.requirement.RequirementSourceConfig;
 import com.superagent.core.requirement.RequirementSourceConfigStore;
@@ -27,6 +29,7 @@ import com.superagent.core.task.TaskStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
+import com.superagent.platform.settings.SettingsService;
 import com.superagent.requirement.mapping.MappingException;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -39,6 +42,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -84,7 +89,19 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     private ProjectAccess projects; // null in tests: everyone is a member of everything
     private RequirementAssistant assistant; // null in tests: nothing is filled in or checked by a model
     private RequirementSourceConfigStore configs; // null in tests: everything is built-in
+    private RequirementScopeProposalStore scopeProposals; // null in tests: no scope-change proposals
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: no to-do items
+    private SettingsService settings; // null in tests: default child concurrency limit
+
+    @Autowired(required = false)
+    void setSettings(SettingsService settings) {
+        this.settings = settings;
+    }
+
+    @Autowired(required = false)
+    void setScopeProposals(RequirementScopeProposalStore scopeProposals) {
+        this.scopeProposals = scopeProposals;
+    }
 
     @Autowired(required = false)
     void setConfigs(RequirementSourceConfigStore configs) {
@@ -143,14 +160,55 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         if (!b.source.capabilities().autonomous()) {
             return List.of();
         }
-        return b.source.list(b.binding).requirements().stream()
+        List<Requirement> all;
+        try {
+            all = b.source.list(b.binding).requirements();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        Map<String, List<Requirement>> kids = childrenMap(all);
+        List<Requirement> candidates = all.stream()
+                .filter(r -> !kids.containsKey(r.ref()))
                 .filter(r -> r.approved() && r.status() == RequirementStatus.TODO && r.needsYou() == null)
                 .sorted(Comparator.comparing(Requirement::priority).thenComparingInt(Requirement::sortOrder)
                         .thenComparing(Requirement::key))
                 .toList();
+        int limit = childConcurrencyLimit();
+        Map<String, Integer> active = new HashMap<>();
+        List<Requirement> ready = new ArrayList<>();
+        for (Requirement r : candidates) {
+            if (r.parentRef() == null) {
+                ready.add(r);
+                continue;
+            }
+            String parentRef = Requirement.ref(r.source(), r.parentRef());
+            int doing = active.computeIfAbsent(parentRef, ref -> (int) all.stream()
+                    .filter(x -> x.source().equals(r.source()) && r.parentRef().equals(x.parentRef()))
+                    .filter(x -> x.status() == RequirementStatus.DOING).count());
+            if (doing >= limit) {
+                continue;
+            }
+            active.put(parentRef, doing + 1);
+            ready.add(r);
+        }
+        return ready;
+    }
+
+    private int childConcurrencyLimit() {
+        return settings == null ? SettingsService.DEFAULT_REQUIREMENT_CHILD_CONCURRENCY_LIMIT
+                : settings.requirementChildConcurrencyLimit();
     }
 
     public RequirementDtos.Board board(String projectId, String user) {
+        return board(projectId, user, true, null);
+    }
+
+    /**
+     * {@code topLevelOnly}: leave out child requirements (the default board view); {@code parentRef}: show only
+     * that parent's children instead. A parent with children is shown with its aggregated status, needs-you and
+     * child progress.
+     */
+    public RequirementDtos.Board board(String projectId, String user, boolean topLevelOnly, String parentRef) {
         requireVisible(projectId, user);
         Bound b = bound(projectId, user);
         Map<String, List<String>> taskIds = trail.tasksByRequirement(scopeOf(projectId));
@@ -161,24 +219,94 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         Instant shownSince = Instant.now().minus(DONE_SHOWN);
         boolean unbound = external(projectId) && b.binding.externalProject() == null;
         RequirementSource.Listing listing = read(b, unbound);
-        List<Requirement> shown = new ArrayList<>(listing.requirements());
-        shown.addAll(localProposals(projectId));
-        List<RequirementDtos.Card> cards = new ArrayList<>();
-        int working = 0;
-        for (Requirement r : shown) {
-            Requirement withTags = r.withTags(names(tags.getOrDefault(r.ref(), List.of())));
-            List<Task> its = visibleTasks(projectId, user, taskIds.getOrDefault(r.ref(), List.of()));
-            working += (int) its.stream().filter(RequirementService::running).count();
-            if (r.status() == RequirementStatus.DONE && r.updatedAt().isBefore(shownSince)) {
+        List<Requirement> all = new ArrayList<>(listing.requirements());
+        all.addAll(localProposals(projectId));
+        Map<String, List<Requirement>> kidsByParent = childrenMap(all);
+        Set<String> hiddenParents = new HashSet<>();
+        for (Requirement r : all) {
+            if (r.parentRef() != null) {
                 continue;
             }
-            cards.add(card(withTags, its, projectName, canEdit(r, user, writable, admin)));
+            List<Requirement> kids = kidsByParent.getOrDefault(r.ref(), List.of());
+            Requirement effective = kids.isEmpty() ? r : aggregate(r, kids);
+            if (effective.status() == RequirementStatus.DONE && effective.updatedAt() != null
+                    && effective.updatedAt().isBefore(shownSince)) {
+                hiddenParents.add(r.ref());
+            }
+        }
+        String wantedParent = normalizeParentRef(parentRef);
+        List<RequirementDtos.Card> cards = new ArrayList<>();
+        int working = 0;
+        for (Requirement r : all) {
+            List<Requirement> kids = kidsByParent.getOrDefault(r.ref(), List.of());
+            Requirement effective = kids.isEmpty() ? r : aggregate(r, kids);
+            Requirement withTags = effective.withTags(names(tags.getOrDefault(r.ref(), List.of())));
+            List<Task> its = visibleTasks(projectId, user, taskIds.getOrDefault(r.ref(), List.of()));
+            working += (int) its.stream().filter(RequirementService::running).count();
+            if (effective.parentRef() != null) {
+                if (hiddenParents.contains(Requirement.ref(effective.source(), effective.parentRef()))) {
+                    continue;
+                }
+            } else if (hiddenParents.contains(effective.ref())) {
+                continue;
+            }
+            boolean keep = wantedParent != null ? wantedParent.equals(effective.parentRef())
+                    : !topLevelOnly || effective.parentRef() == null;
+            if (!keep) {
+                continue;
+            }
+            cards.add(card(withTags, its, projectName, canEdit(effective, user, writable, admin), kids));
         }
         cards.sort(BOARD_ORDER);
         String state = sourceState(projectId, unbound);
         String note = listing.note() != null ? listing.note() : defaultNote(state);
         return new RequirementDtos.Board(projectId, b.source.key(), b.source.label(), writable, cards,
                 vocabulary(tags), working, caps(b.source.capabilities()), projectName, state, note, listing.truncated());
+    }
+
+    /** Children keyed by their parent's {@code source:key}. */
+    private static Map<String, List<Requirement>> childrenMap(List<Requirement> all) {
+        Map<String, List<Requirement>> map = new LinkedHashMap<>();
+        for (Requirement r : all) {
+            if (r.parentRef() != null) {
+                map.computeIfAbsent(Requirement.ref(r.source(), r.parentRef()), k -> new ArrayList<>()).add(r);
+            }
+        }
+        return map;
+    }
+
+    /** A parent with children is a container: its status and needs-you come from its children. */
+    private Requirement aggregate(Requirement parent, List<Requirement> kids) {
+        boolean allDone = !kids.isEmpty() && kids.stream().allMatch(k -> k.status() == RequirementStatus.DONE);
+        boolean anyDoing = kids.stream().anyMatch(k -> k.status() == RequirementStatus.DOING);
+        RequirementStatus status = allDone ? RequirementStatus.DONE
+                : anyDoing ? RequirementStatus.DOING : RequirementStatus.TODO;
+        List<Requirement> pending = kids.stream().filter(k -> k.needsYou() != null).toList();
+        NeedsYou needs = pending.isEmpty() ? null : pending.get(0).needsYou();
+        String note = null;
+        if (!pending.isEmpty()) {
+            Requirement first = pending.get(0);
+            String one = first.label() + "「" + first.title() + "」" + needsName(lower(first.needsYou()))
+                    + (first.needsNote() == null || first.needsNote().isBlank() ? "" : "：" + first.needsNote());
+            note = pending.size() == 1 ? one : pending.size() + " 个子需求需要你：" + one + " 等";
+        }
+        Instant updated = kids.stream().map(Requirement::updatedAt).filter(Objects::nonNull)
+                .max(Comparator.naturalOrder()).orElse(parent.updatedAt());
+        return new Requirement(parent.id(), parent.projectId(), parent.source(), parent.key(), parent.title(),
+                parent.description(), parent.pagePrd(), status, needs, note, parent.priority(), parent.approved(),
+                parent.origin(), parent.owner(), parent.createdBy(), parent.externalUrl(), parent.tags(),
+                parent.createdAt(), updated, parent.sortOrder(), parent.parentRef());
+    }
+
+    private static String normalizeParentRef(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String s = raw.strip();
+        if (s.startsWith("#")) {
+            s = s.substring(1).strip();
+        }
+        return s.isEmpty() ? null : s;
     }
 
     /** A board never fails because the far side is down or unconfigured: it says so and shows what it has. */
@@ -236,7 +364,14 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
     public RequirementDtos.Detail detail(String projectId, String key, String user) {
         requireVisible(projectId, user);
         Bound b = bound(projectId, user);
-        Requirement r = localProposal(projectId, key).map(this::withTags).orElseGet(() -> withTags(require(b, key)));
+        Optional<Requirement> proposal = localProposal(projectId, key);
+        Requirement r = proposal.map(this::withTags).orElseGet(() -> withTags(require(b, key)));
+        boolean writable = writable(projectId);
+        boolean admin = projectId == null && admin(user);
+        List<Requirement> siblings = siblingsOf(projectId, r, b);
+        List<Requirement> kids = siblings.stream()
+                .filter(x -> x.source().equals(r.source()) && r.key().equals(x.parentRef())).toList();
+        Requirement effective = kids.isEmpty() ? r : aggregate(r, kids);
         List<Task> its = visibleTasks(projectId, user, trail.tasks(scopeOf(projectId), r.ref()));
         BigDecimal spend = its.stream().map(Task::spend).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
         List<RequirementDtos.TaskRef> taskRefs = its.stream().map(t -> new RequirementDtos.TaskRef(t.id(), t.title(),
@@ -247,9 +382,35 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
                 .map(e -> new RequirementDtos.Event(e.action(), e.detail(), e.reason(), e.taskId(), e.actor(),
                         actorName(e.actor()), e.at())).toList());
         java.util.Collections.reverse(events); // newest first
-        var card = card(r, its, projectName(projectId, user), canEdit(r, user, writable(projectId), projectId == null && admin(user)));
+        var card = card(effective, its, projectName(projectId, user), canEdit(effective, user, writable, admin), kids);
+        Requirement parent = r.parentRef() == null ? null : siblings.stream()
+                .filter(x -> x.source().equals(r.source()) && x.key().equals(r.parentRef())).findFirst().orElse(null);
+        List<RequirementDtos.Child> children = kids.stream().map(k -> {
+            List<Task> kt = visibleTasks(projectId, user, trail.tasks(scopeOf(projectId), k.ref()));
+            int done = (int) kt.stream().filter(t -> t.status() == TaskStatus.DONE).count();
+            return new RequirementDtos.Child(k.key(), k.label(), k.title(), lower(k.status()), lower(k.priority()),
+                    k.needsYou() == null ? null : lower(k.needsYou()), k.needsNote(), kt.size(), done,
+                    canEdit(k, user, writable, admin));
+        }).toList();
+        RequirementDtos.ScopeProposal scopeProposal = scopeProposals == null ? null
+                : scopeProposals.pending(scopeOf(projectId), r.ref())
+                .map(p -> new RequirementDtos.ScopeProposal(p.title(), p.description(), p.reason(), p.createdAt()))
+                .orElse(null);
         return new RequirementDtos.Detail(card, r.description(), r.pagePrd(), r.owner(), personName(r.owner()), r.createdBy(),
-                r.externalUrl(), taskRefs, spend, events, r.createdAt());
+                r.externalUrl(), taskRefs, spend, events, r.createdAt(), scopeProposal,
+                r.parentRef(), parent == null ? null : parent.label(), parent == null ? null : parent.title(), children);
+    }
+
+    /** Every requirement in the same source listing as {@code r}, for parent/child lookups. */
+    private List<Requirement> siblingsOf(String projectId, Requirement r, Bound b) {
+        try {
+            if (RequirementSource.BUILTIN.equals(r.source()) && !RequirementSource.BUILTIN.equals(b.source.key())) {
+                return sources.builtin().list(RequirementSource.SourceBinding.builtin(projectId)).requirements();
+            }
+            return b.source.list(b.binding).requirements();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
     }
 
     /** For agents: one requirement's text, its tasks and its record, readably. */
@@ -279,10 +440,17 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     /** For agents and the lead's prompt: the project's requirements, one line each, open ones first. */
     public String summary(String projectId, String user, String status, String tag) {
-        RequirementDtos.Board b = board(projectId, user);
+        String wantTag = tag == null || tag.isBlank() ? null : tag.strip();
+        RequirementDtos.Board b = board(projectId, user, wantTag == null, null);
+        Set<String> taggedParents = new HashSet<>();
+        if (wantTag != null) {
+            b.cards().stream().filter(c -> c.childCount() > 0 && c.tags().contains(wantTag))
+                    .forEach(c -> taggedParents.add(c.key()));
+        }
         List<RequirementDtos.Card> shown = b.cards().stream()
                 .filter(c -> status == null || c.status().equalsIgnoreCase(status))
-                .filter(c -> tag == null || c.tags().contains(tag.strip())).toList();
+                .filter(c -> wantTag == null || c.tags().contains(wantTag)
+                        || (c.parentRef() != null && taggedParents.contains(c.parentRef()))).toList();
         if (shown.isEmpty()) {
             return "没有符合条件的需求。" + (b.tags().isEmpty() ? "" : "\n标签：" + tagLine(b.tags()));
         }
@@ -353,14 +521,22 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         if (c.pagePrd() != null && !RequirementSource.BUILTIN.equals(target.key())) {
             throw new IllegalArgumentException("页面 PRD 只能存在内置需求上；这个项目的需求来源不支持");
         }
+        Bound targetBound = new Bound(target, binding);
+        String wantedParent = normalizeParentRef(c.parentRef());
+        Requirement parent = wantedParent == null ? null : validateParent(targetBound, projectId, null, c.parentRef());
+        RequirementPriority p = priority(c.priority(), parent == null ? RequirementPriority.NORMAL : parent.priority());
         Requirement r = target.create(binding, new RequirementSource.Draft(title, blankToNull(c.description()),
-                pagePrd(c.pagePrd()), priority(c.priority(), RequirementPriority.NORMAL), origin, approved,
-                owner(projectId, user), user));
+                pagePrd(c.pagePrd()), p, origin, approved, owner(projectId, user), user,
+                parent == null ? null : parent.key()));
         List<RequirementTrailStore.Tag> tags = tagsOf(c.tags(), !actor.startsWith("agent:"));
         if (!tags.isEmpty()) {
             trail.setTags(scopeOf(projectId), r.ref(), tags);
         }
         record(r, "CREATED", title, proposed ? "提议，等人批准" : null, null, actor);
+        if (parent != null) {
+            record(r, "PARENTED", "挂到父需求 " + parent.label() + " " + parent.title(), null, null, actor);
+            record(parent, "SPLIT", "拆出子需求 " + r.label() + " " + r.title(), null, null, actor);
+        }
         if (r.needsYou() != null && events != null) {
             events.publishEvent(new NoticeEvents.RequirementNeedsYou(r.owner(), projectId, r.key(), r.label(), r.title(),
                     lower(r.needsYou()), local ? "提议的需求，等你批准后建到外部系统" : "提议的需求，等你批准"));
@@ -382,6 +558,16 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         boolean person = !actor.startsWith("agent:");
         if (u.pagePrd() != null && !RequirementSource.BUILTIN.equals(target.source.key())) {
             throw new IllegalArgumentException("页面 PRD 只能存在内置需求上；这个需求来自外部需求来源");
+        }
+        boolean unparent = false;
+        Requirement newParent = null;
+        if (u.parentRef() != null) {
+            String wanted = normalizeParentRef(u.parentRef());
+            if (wanted == null) {
+                unparent = true;
+            } else if (!wanted.equals(r.parentRef())) {
+                newParent = validateParent(target, projectId, r, u.parentRef());
+            }
         }
         if (u.title() != null || u.description() != null || u.priority() != null || u.pagePrd() != null) {
             RequirementPriority p = priority(u.priority(), r.priority());
@@ -407,7 +593,56 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             }
             trail.setTags(scopeOf(projectId), r.ref(), next);
         }
+        if (unparent && r.parentRef() != null) {
+            String old = r.parentRef();
+            r = persist(target, r.withParentRef(null));
+            record(r, "UNPARENTED", "从父需求 #" + old + " 移到顶层", null, null, actor);
+        } else if (newParent != null) {
+            String old = r.parentRef();
+            r = persist(target, r.withParentRef(newParent.key()));
+            if (old == null) {
+                record(r, "PARENTED", "挂到父需求 " + newParent.label() + " " + newParent.title(), null, null, actor);
+            } else {
+                record(r, "REPARENTED", "从父需求 #" + old + " 移到 " + newParent.label() + " " + newParent.title(),
+                        null, null, actor);
+            }
+            record(newParent, "SPLIT", "拆出子需求 " + r.label() + " " + r.title(), null, null, actor);
+        }
         return withTags(r);
+    }
+
+    /** A parent must exist in the same source, be top-level itself, and hold no tasks directly. */
+    private Requirement validateParent(Bound target, String projectId, Requirement child, String raw) {
+        String key = normalizeParentRef(raw);
+        if (key == null) {
+            throw new IllegalArgumentException("请选择父需求");
+        }
+        if (child != null && key.equals(child.key())) {
+            throw new IllegalArgumentException("不能把需求设为自己的父需求");
+        }
+        if (child != null && hasChildren(target, child)) {
+            throw new IllegalArgumentException("这条需求下已有子需求，不能把它改成子需求；需求只有两层");
+        }
+        Requirement parent = target.source.get(target.binding, key)
+                .orElseThrow(() -> new IllegalArgumentException("找不到父需求：" + raw));
+        if (parent.parentRef() != null) {
+            throw new IllegalArgumentException("需求只能有两层：所选父需求「" + parent.label() + " " + parent.title()
+                    + "」本身是子需求，不能再作为父需求");
+        }
+        if (!trail.tasks(scopeOf(projectId), parent.ref()).isEmpty()) {
+            throw new IllegalArgumentException("父需求不能直接挂任务：父需求「" + parent.label() + " " + parent.title()
+                    + "」下已有任务，请先把任务移到子需求或解除关联");
+        }
+        return parent;
+    }
+
+    private boolean hasChildren(Bound b, Requirement r) {
+        try {
+            return b.source.list(b.binding).requirements().stream()
+                    .anyMatch(x -> x.source().equals(r.source()) && r.key().equals(x.parentRef()));
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** What a person does on a card: approve / reject / done / not-done / continue / reopen / park / resume. */
@@ -422,6 +657,10 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         }
         Requirement r = require(b, key);
         requirePoolEditor(r, user);
+        boolean parentWithKids = hasChildren(b, r);
+        if (parentWithKids && statusAction(a)) {
+            throw new IllegalArgumentException("父需求的状态由子需求汇总，不能直接修改；请在子需求上操作");
+        }
         Requirement next = switch (a) {
             case "approve" -> {
                 need(r.needsYou() == NeedsYou.APPROVE, "这条需求不在等批准");
@@ -430,6 +669,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             }
             case "reject" -> {
                 need(r.needsYou() == NeedsYou.APPROVE, "只有等批准的需求能拒绝");
+                need(!parentWithKids, "这条需求下还有子需求，请先处理或移走子需求再删除");
                 record(r, "REJECTED", null, blankToNull(note), null, user);
                 b.source.delete(b.binding, r.key());
                 if (events != null) {
@@ -453,10 +693,26 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
                 record(r, "CONTINUE", "继续", blankToNull(note), null, user);
                 yield persist(b, r.withNeeds(null, null));
             }
+            case "accept-scope" -> {
+                need(r.needsYou() == NeedsYou.SCOPE_CHANGE, "这条需求不在等你确认改范围");
+                RequirementScopeProposal p = pendingScopeProposal(projectId, r);
+                scopeProposals.save(p.decided(RequirementScopeProposal.APPROVED, user, blankToNull(note), Instant.now()));
+                record(r, "SCOPE_CHANGED", "同意改范围", p.reason(), null, user);
+                Requirement changed = r.withContent(p.title(), p.description(), r.priority());
+                yield persist(b, changed.withNeeds(null, null).withStatus(RequirementStatus.TODO));
+            }
+            case "reject-scope" -> {
+                need(r.needsYou() == NeedsYou.SCOPE_CHANGE, "这条需求不在等你确认改范围");
+                RequirementScopeProposal p = pendingScopeProposal(projectId, r);
+                scopeProposals.save(p.decided(RequirementScopeProposal.REJECTED, user, blankToNull(note), Instant.now()));
+                record(r, "SCOPE_KEPT", "保持原范围", blankToNull(note), null, user);
+                yield persist(b, r.withNeeds(NeedsYou.STUCK, "保持原范围，可继续或搁置"));
+            }
             case "reopen" -> transition(b, r, RequirementStatus.DOING, "重开", note, user);
             case "park" -> transition(b, r, RequirementStatus.PARKED, "搁置", note, user);
             case "resume" -> transition(b, r, RequirementStatus.TODO, "恢复", note, user);
             case "delete" -> {
+                need(!parentWithKids, "这条需求下还有子需求，请先处理或移走子需求再删除");
                 record(r, "DELETED", null, blankToNull(note), null, user);
                 b.source.delete(b.binding, r.key());
                 if (r.needsYou() != null && events != null) { // clears the notice it was waiting on
@@ -486,7 +742,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             case "approve" -> {
                 try {
                     Requirement created = b.source.create(b.binding, new RequirementSource.Draft(p.title(), p.description(), p.pagePrd(),
-                            p.priority(), RequirementOrigin.EXTERNAL, true, p.owner(), p.createdBy()));
+                            p.priority(), RequirementOrigin.EXTERNAL, true, p.owner(), p.createdBy(), p.parentRef()));
                     trail.repoint(scopeOf(projectId), p.ref(), created.ref());
                     sources.builtin().delete(local, p.key());
                     record(created, "APPROVED", "批准后建到了外部系统", blankToNull(note), null, user);
@@ -528,6 +784,9 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         }
         Requirement r = require(b, key);
         requirePoolEditor(r, user);
+        if (hasChildren(b, r)) {
+            throw new IllegalArgumentException("父需求的状态由子需求汇总，不能直接移动；请在子需求上操作");
+        }
         RequirementStatus to = parseStatus(status);
         if (to == RequirementStatus.DONE && (summary == null || summary.isBlank())) {
             throw new IllegalArgumentException("置为完成要写核对结论：说明里的每一点做到了什么");
@@ -561,6 +820,64 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         Requirement r = localProposal(projectId, key).orElseGet(() -> require(bound(projectId, user), key));
         requirePoolEditor(r, user);
         record(r, "NOTE", blankToNull(action), blankToNull(text), null, actor);
+    }
+
+    // --- scope-change proposals ---
+
+    /**
+     * Drafts a scope change for a stuck requirement: the proposed title and description wait for the owner to accept
+     * ({@code accept-scope}) or keep the current scope ({@code reject-scope}). Built-in requirements only; one
+     * review per requirement.
+     */
+    public Requirement proposeScope(String projectId, String key, String user, String actor, String title,
+                                    String description, String reason) {
+        need(scopeProposals != null, "改范围提议不可用");
+        requireWritable(projectId, user);
+        Bound b = bound(projectId, user);
+        need(RequirementSource.BUILTIN.equals(b.source.key()), "外部来源的需求不能在这里改范围");
+        Requirement r = require(b, key);
+        requirePoolEditor(r, user);
+        need(scopeProposals.latest(scopeOf(projectId), r.ref()).isEmpty(), "这条需求已经评估过改范围");
+        need(r.needsYou() == NeedsYou.STUCK, "只有卡住的需求才提议改范围");
+        String newTitle = title == null || title.isBlank() ? r.title() : clip(title.strip(), 500);
+        String newDescription = description == null ? "" : description.strip();
+        need(!newDescription.isEmpty(), "改范围要给出新的说明");
+        String why = reason == null ? "" : reason.strip();
+        Instant now = Instant.now();
+        String who = actor == null || actor.isBlank() ? "system" : actor;
+        scopeProposals.save(new RequirementScopeProposal(UUID.randomUUID().toString(), scopeOf(projectId), r.ref(),
+                newTitle, clip(newDescription, 16000), why, RequirementScopeProposal.PENDING, who, now, null, null,
+                null));
+        record(r, "SCOPE_PROPOSED", "提议改范围", why.isEmpty() ? null : clip(why, 300), null, who);
+        return withTags(persist(b, r.withNeeds(NeedsYou.SCOPE_CHANGE,
+                "提议改范围：" + clip(why.isEmpty() ? "说明需要调整" : why, 200))));
+    }
+
+    /** A scope review of a stuck requirement that found nothing to change: kept so it isn't reviewed again. */
+    public void noteScopeChecked(String projectId, String key, String actor, String reason) {
+        if (scopeProposals == null) {
+            return;
+        }
+        Bound b = bound(projectId, null);
+        if (!RequirementSource.BUILTIN.equals(b.source.key())) {
+            return;
+        }
+        Requirement r = require(b, key);
+        if (scopeProposals.latest(scopeOf(projectId), r.ref()).isPresent()) {
+            return;
+        }
+        Instant now = Instant.now();
+        String why = reason == null ? "" : reason.strip();
+        String who = actor == null || actor.isBlank() ? "system" : actor;
+        scopeProposals.save(new RequirementScopeProposal(UUID.randomUUID().toString(), scopeOf(projectId), r.ref(),
+                r.title(), r.description(), why, RequirementScopeProposal.SKIPPED, who, now, now, who, null));
+        record(r, "SCOPE_CHECKED", "评估过是否改范围：不用改", why.isEmpty() ? null : clip(why, 300), null, who);
+    }
+
+    private RequirementScopeProposal pendingScopeProposal(String projectId, Requirement r) {
+        need(scopeProposals != null, "改范围提议不可用");
+        return scopeProposals.pending(scopeOf(projectId), r.ref())
+                .orElseThrow(() -> new IllegalArgumentException("没有待确认的改范围提议"));
     }
 
     // --- sources ---
@@ -606,7 +923,11 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
 
     @Override
     public void check(String scopeId, String key) {
-        Requirement r = require(bound(RequirementSource.projectOf(scopeId)), key);
+        Bound b = bound(RequirementSource.projectOf(scopeId));
+        Requirement r = require(b, key);
+        if (hasChildren(b, r)) {
+            throw new IllegalArgumentException(r.label() + " 是父需求，不能直接挂任务；请把任务挂到它的子需求上");
+        }
         if (!r.approved()) {
             throw new IllegalArgumentException(r.label() + " 还没被批准，不能为它建任务");
         }
@@ -887,6 +1208,9 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
      * and whatever it was waiting on is cleared.
      */
     private Requirement moveByPerson(Bound b, Requirement r, RequirementStatus to, String why, String user) {
+        if (hasChildren(b, r)) {
+            throw new IllegalArgumentException("父需求的状态由子需求汇总，不能直接移动；请在子需求上操作");
+        }
         if (r.status() == to) {
             return r;
         }
@@ -907,16 +1231,27 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
         }
     }
 
-    private RequirementDtos.Card card(Requirement r, List<Task> its, String projectName, boolean writable) {
+    private RequirementDtos.Card card(Requirement r, List<Task> its, String projectName, boolean writable,
+                                      List<Requirement> kids) {
         Task live = its.stream().filter(RequirementService::running).findFirst().orElse(null);
         Task waiting = its.stream().filter(t -> t.status() == TaskStatus.NEEDS_CONFIRMATION).findFirst().orElse(null);
         String activity = live != null ? "正在做：" + live.title()
                 : waiting != null ? "任务在等回复：" + waiting.title() : null;
         int done = (int) its.stream().filter(t -> t.status() == TaskStatus.DONE).count();
+        int doneKids = (int) kids.stream().filter(k -> k.status() == RequirementStatus.DONE).count();
+        int needsYouKids = (int) kids.stream().filter(k -> k.needsYou() != null).count();
         return new RequirementDtos.Card(r.key(), r.label(), r.title(), lower(r.status()), lower(r.priority()), r.tags(),
                 r.needsYou() == null ? null : lower(r.needsYou()), r.needsNote(), activity, its.size(), done,
                 lower(r.origin()), r.updatedAt(), r.projectId(), projectName, writable,
-                r.pagePrd() != null && !r.pagePrd().isBlank(), r.sortOrder());
+                r.pagePrd() != null && !r.pagePrd().isBlank(), r.sortOrder(), r.parentRef(), kids.size(), doneKids,
+                needsYouKids);
+    }
+
+    private static boolean statusAction(String action) {
+        return switch (action) {
+            case "done", "not-done", "continue", "accept-scope", "reject-scope", "reopen", "park", "resume" -> true;
+            default -> action.startsWith("to-");
+        };
     }
 
     /** Waiting on a person first, then by priority, then most recently touched. */
@@ -1165,6 +1500,7 @@ public class RequirementService implements RequirementTaskLinks, com.superagent.
             case "approve" -> "待批准";
             case "confirm_done" -> "请你确认做完";
             case "stuck" -> "卡住了";
+            case "scope_change" -> "改范围";
             default -> needs;
         };
     }

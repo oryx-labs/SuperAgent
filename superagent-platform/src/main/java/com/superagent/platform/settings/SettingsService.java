@@ -5,6 +5,7 @@ import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.platform.provider.ProviderService;
 import org.springframework.stereotype.Service;
 
+import java.time.ZoneId;
 import java.util.Map;
 
 /** Reads and writes the platform-wide defaults that apply to every user. */
@@ -20,6 +21,10 @@ public class SettingsService {
     static final String TASK_FIXED_MODELS = "task.fixed-models";
     static final String CHAT_TURN_MAX_TOOL_CALLS = "chat.turn.max-tool-calls";
     static final String CHAT_TURN_MAX_MINUTES = "chat.turn.max-minutes";
+    static final String REQUIREMENT_CHILD_CONCURRENCY_LIMIT = "requirement.child-concurrency-limit";
+    public static final int DEFAULT_REQUIREMENT_CHILD_CONCURRENCY_LIMIT = 2;
+    public static final int MIN_REQUIREMENT_CHILD_CONCURRENCY_LIMIT = 1;
+    public static final int MAX_REQUIREMENT_CHILD_CONCURRENCY_LIMIT = 5;
     /**
      * An agent's chat is for talking things over; work that takes longer belongs in a task. Its other members wait
      * while a reply runs, so a reply is held to this by default.
@@ -38,6 +43,21 @@ public class SettingsService {
     static final String DISPLAY_CURRENCY = "usage.display-currency";
     static final String CNY_RATE = "usage.cny-rate";
     static final String QODER_CREDIT_CNY = "usage.qoder-credit-cny";
+    static final String COMPANY_TIMEZONE = "company.timezone";
+    static final String SECURITY_RETENTION_DAYS = "security.retention-days";
+    static final String SPEND_ANOMALY_FACTOR = "security.spend-anomaly-factor";
+    /** Whether a CLI the model gateway doesn't proxy may hold the company API Key: off unless the company says so. */
+    public static final String ALLOW_CLI_COMPANY_KEY = "model.allow-cli-company-key";
+    static final String SPEND_ANOMALY_MIN_USD = "security.spend-anomaly-min-usd";
+    static final String STEP_BUDGET_USD = "security.step-budget-usd";
+    static final String STEP_BUDGET_MINUTES = "security.step-budget-minutes";
+    static final String STEP_BUDGET_TOOL_CALLS = "security.step-budget-tool-calls";
+    public static final double MAX_STEP_BUDGET_USD = 10_000;
+    public static final int MAX_STEP_BUDGET_MINUTES = 1440;
+    public static final int MAX_STEP_BUDGET_TOOL_CALLS = 100_000;
+    public static final int DEFAULT_SECURITY_RETENTION_DAYS = 180;
+    public static final double DEFAULT_SPEND_ANOMALY_FACTOR = 3;
+    public static final double DEFAULT_SPEND_ANOMALY_MIN_USD = 20;
     public static final String USD = "USD", CNY = "CNY";
     public static final java.math.BigDecimal DEFAULT_CNY_RATE = new java.math.BigDecimal("7.2");
 
@@ -91,7 +111,8 @@ public class SettingsService {
         return key == null ? null : store.all().get(key);
     }
 
-    public SystemSettingsDto get() {        Map<String, String> all = store.all();
+    public SystemSettingsDto get() {
+        Map<String, String> all = store.all();
         return new SystemSettingsDto(trimToNull(all.get(AGENT_DEFAULT_MODEL)), companyName(all),
                 trimToNull(all.get(COMPANY_SHORT_NAME)), trimToNull(all.get(PUBLIC_URL)), list(all, BACKUP_MODELS),
                 "true".equals(all.get(TASK_FIXED_ON)), list(all, TASK_FIXED_MODELS),
@@ -99,7 +120,98 @@ public class SettingsService {
                 !"false".equals(all.get(DOC_STYLE_ON)), trimToNull(all.get(DOC_STYLE_SKILL)),
                 number(all, CHAT_TURN_MAX_TOOL_CALLS, DEFAULT_CHAT_TURN_MAX_TOOL_CALLS), decimal(all, USER_MONTHLY_QUOTA, userMonthlyDefault()),
                 currency(all), cnyRate(all), positive(all.get(QODER_CREDIT_CNY)),
-                number(all, CHAT_TURN_MAX_MINUTES, DEFAULT_CHAT_TURN_MAX_MINUTES));
+                number(all, CHAT_TURN_MAX_MINUTES, DEFAULT_CHAT_TURN_MAX_MINUTES),
+                trimToNull(all.get(COMPANY_TIMEZONE)), securityRetentionDays(all),
+                spendAnomalyFactor(all), spendAnomalyMinUsd(all), childConcurrencyLimit(all),
+                "true".equals(all.get(ALLOW_CLI_COMPANY_KEY)),
+                stepBudgetUsd(all), number(all, STEP_BUDGET_MINUTES, 0), number(all, STEP_BUDGET_TOOL_CALLS, 0));
+    }
+
+    /** The company's time zone for reports, or null when not set (then the viewer's browser time zone is used). */
+    public ZoneId companyZone() {
+        return zone(store.all().get(COMPANY_TIMEZONE));
+    }
+
+    /** The zone days are cut in for reports: the company's when set, else the browser's, else the server's. */
+    public ZoneId reportingZone(String browserTz) {
+        ZoneId set = companyZone();
+        if (set != null) {
+            return set;
+        }
+        ZoneId browser = zone(browserTz);
+        return browser == null ? ZoneId.systemDefault() : browser;
+    }
+
+    private static ZoneId zone(String id) {
+        String v = trimToNull(id);
+        if (v == null) {
+            return null;
+        }
+        try {
+            return ZoneId.of(v);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** How many days security records are kept (30–730; default 180). */
+    public int securityRetentionDays() {
+        return securityRetentionDays(store.all());
+    }
+
+    private static int securityRetentionDays(java.util.Map<String, String> all) {
+        try {
+            String saved = trimToNull(all.get(SECURITY_RETENTION_DAYS));
+            int days = saved == null ? DEFAULT_SECURITY_RETENTION_DAYS : Integer.parseInt(saved);
+            return days >= 30 && days <= 730 ? days : DEFAULT_SECURITY_RETENTION_DAYS;
+        } catch (NumberFormatException e) {
+            return DEFAULT_SECURITY_RETENTION_DAYS;
+        }
+    }
+
+    /** Spend is anomalous at this multiple of the 30-day daily average (default 3). */
+    public double spendAnomalyFactor() {
+        return spendAnomalyFactor(store.all());
+    }
+
+    private static double spendAnomalyFactor(java.util.Map<String, String> all) {
+        double v = decimal(all, SPEND_ANOMALY_FACTOR, DEFAULT_SPEND_ANOMALY_FACTOR);
+        return v >= 1 && v <= 100 ? v : DEFAULT_SPEND_ANOMALY_FACTOR;
+    }
+
+    /** Spend is only flagged anomalous once it reaches this many USD in a day (default 20). */
+    /** Whether a CLI the model gateway doesn't proxy may hold the company API Key directly (default off). */
+    public boolean allowCliCompanyKey() {
+        return "true".equals(store.all().get(ALLOW_CLI_COMPANY_KEY));
+    }
+
+    public double spendAnomalyMinUsd() {
+        return spendAnomalyMinUsd(store.all());
+    }
+
+    private static double spendAnomalyMinUsd(java.util.Map<String, String> all) {
+        double v = decimal(all, SPEND_ANOMALY_MIN_USD, DEFAULT_SPEND_ANOMALY_MIN_USD);
+        return v >= 0 && v <= 100_000 ? v : DEFAULT_SPEND_ANOMALY_MIN_USD;
+    }
+
+    /** One task step stops once it has spent this many USD (0 = no limit). */
+    public double stepBudgetUsd() {
+        return stepBudgetUsd(store.all());
+    }
+
+    private static double stepBudgetUsd(java.util.Map<String, String> all) {
+        double v = decimal(all, STEP_BUDGET_USD, 0);
+        return v >= 0 && v <= MAX_STEP_BUDGET_USD ? v : 0;
+    }
+
+    /** One task step stops after this many minutes (0 = no limit). */
+    public int stepBudgetMinutes() {
+        return number(store.all(), STEP_BUDGET_MINUTES, 0);
+    }
+
+    /** One task step stops after this many tool calls (0 = no limit). */
+    public int stepBudgetToolCalls() {
+        return number(store.all(), STEP_BUDGET_TOOL_CALLS, 0);
     }
 
     /** The currency usage amounts are shown in: USD (the default) or CNY. */
@@ -221,6 +333,45 @@ public class SettingsService {
         String currency = request.displayCurrency() == null ? null : requireCurrency(request.displayCurrency());
         java.math.BigDecimal rate = request.cnyExchangeRate() == null ? null : requireRate(request.cnyExchangeRate());
         String creditPrice = request.qoderCreditPriceCny() == null ? null : requireCreditPrice(request.qoderCreditPriceCny());
+        String timezone = null;
+        if (request.companyTimezone() != null) {
+            String v = trimToNull(request.companyTimezone());
+            if (v != null) {
+                try {
+                    ZoneId.of(v);
+                } catch (RuntimeException e) {
+                    throw new IllegalArgumentException("公司时区不是有效的时区标识：" + request.companyTimezone());
+                }
+            }
+            timezone = v;
+        }
+        Integer retentionDays = request.securityRetentionDays();
+        if (retentionDays != null && (retentionDays < 30 || retentionDays > 730)) {
+            throw new IllegalArgumentException("安全记录保留天数要在 30 到 730 天之间");
+        }
+        Double anomalyFactor = request.spendAnomalyFactor();
+        if (anomalyFactor != null && (anomalyFactor < 1 || anomalyFactor > 100)) {
+            throw new IllegalArgumentException("花费异常倍数要在 1 到 100 之间");
+        }
+        Double anomalyMin = request.spendAnomalyMinUsd();
+        if (anomalyMin != null && (anomalyMin < 0 || anomalyMin > 100_000)) {
+            throw new IllegalArgumentException("花费异常的最低金额要在 0 到 100000 美元之间");
+        }
+        Integer childLimit = request.requirementChildConcurrencyLimit() == null ? null
+                : bounded(request.requirementChildConcurrencyLimit(), MIN_REQUIREMENT_CHILD_CONCURRENCY_LIMIT,
+                        MAX_REQUIREMENT_CHILD_CONCURRENCY_LIMIT, "同父子需求并发上限");
+        Double stepUsd = request.stepBudgetUsd();
+        if (stepUsd != null && (stepUsd < 0 || stepUsd > MAX_STEP_BUDGET_USD)) {
+            throw new IllegalArgumentException("单步费用上限要在 0 到 10000 美元之间（0 表示不限）");
+        }
+        Integer stepMinutes = request.stepBudgetMinutes();
+        if (stepMinutes != null && (stepMinutes < 0 || stepMinutes > MAX_STEP_BUDGET_MINUTES)) {
+            throw new IllegalArgumentException("单步时长上限要在 0 到 1440 分钟之间（0 表示不限）");
+        }
+        Integer stepToolCalls = request.stepBudgetToolCalls();
+        if (stepToolCalls != null && (stepToolCalls < 0 || stepToolCalls > MAX_STEP_BUDGET_TOOL_CALLS)) {
+            throw new IllegalArgumentException("单步工具调用上限要在 0 到 100000 次之间（0 表示不限）");
+        }
 
         store.put(AGENT_DEFAULT_MODEL, model);
         if (request.companyName() != null) {
@@ -250,6 +401,9 @@ public class SettingsService {
         if (turnMinutes != null) {
             store.put(CHAT_TURN_MAX_MINUTES, String.valueOf(turnMinutes));
         }
+        if (childLimit != null) {
+            store.put(REQUIREMENT_CHILD_CONCURRENCY_LIMIT, String.valueOf(childLimit));
+        }
         if (request.docStyleOn() != null) {
             store.put(DOC_STYLE_ON, String.valueOf(request.docStyleOn()));
         }
@@ -268,9 +422,37 @@ public class SettingsService {
         if (request.codebuddyInternetEnvironment() != null) {
             store.put(CODEBUDDY_INTERNET_ENV, requireCodebuddyInternetEnvironment(request.codebuddyInternetEnvironment()));
         }
+        if (request.companyTimezone() != null) {
+            store.put(COMPANY_TIMEZONE, timezone);
+        }
+        if (retentionDays != null) {
+            store.put(SECURITY_RETENTION_DAYS, String.valueOf(retentionDays));
+        }
+        if (anomalyFactor != null) {
+            store.put(SPEND_ANOMALY_FACTOR, String.valueOf(anomalyFactor));
+        }
+        if (anomalyMin != null) {
+            store.put(SPEND_ANOMALY_MIN_USD, String.valueOf(anomalyMin));
+        }
+        if (request.allowCliCompanyKey() != null) {
+            store.put(ALLOW_CLI_COMPANY_KEY, String.valueOf(request.allowCliCompanyKey()));
+        }
+        if (stepUsd != null) {
+            store.put(STEP_BUDGET_USD, String.valueOf(stepUsd));
+        }
+        if (stepMinutes != null) {
+            store.put(STEP_BUDGET_MINUTES, String.valueOf(stepMinutes));
+        }
+        if (stepToolCalls != null) {
+            store.put(STEP_BUDGET_TOOL_CALLS, String.valueOf(stepToolCalls));
+        }
         diff(actor, "company", before, AGENT_DEFAULT_MODEL, COMPANY_NAME, COMPANY_SHORT_NAME, BACKUP_MODELS,
                 TASK_FIXED_MODELS, TASK_FIXED_ON, PUBLIC_URL, USER_MONTHLY_QUOTA, CHAT_TURN_MAX_TOOL_CALLS,
-                CHAT_TURN_MAX_MINUTES, DOC_STYLE_ON, DOC_STYLE_SKILL, DISPLAY_CURRENCY, CNY_RATE, QODER_CREDIT_CNY, CODEBUDDY_INTERNET_ENV);
+                CHAT_TURN_MAX_MINUTES, REQUIREMENT_CHILD_CONCURRENCY_LIMIT, DOC_STYLE_ON, DOC_STYLE_SKILL,
+                DISPLAY_CURRENCY, CNY_RATE, QODER_CREDIT_CNY, CODEBUDDY_INTERNET_ENV, COMPANY_TIMEZONE,
+                ALLOW_CLI_COMPANY_KEY);
+        diff(actor, "security", before, SECURITY_RETENTION_DAYS, SPEND_ANOMALY_FACTOR, SPEND_ANOMALY_MIN_USD,
+                STEP_BUDGET_USD, STEP_BUDGET_MINUTES, STEP_BUDGET_TOOL_CALLS);
         return get();
     }
 
@@ -502,6 +684,17 @@ public class SettingsService {
 
     public int chatTurnMaxMinutes() {
         return number(store.all(), CHAT_TURN_MAX_MINUTES, DEFAULT_CHAT_TURN_MAX_MINUTES);
+    }
+
+    /** How many children of one parent requirement may be in progress at once (1-5, default 2). */
+    public int requirementChildConcurrencyLimit() {
+        return childConcurrencyLimit(store.all());
+    }
+
+    private static int childConcurrencyLimit(Map<String, String> all) {
+        int v = number(all, REQUIREMENT_CHILD_CONCURRENCY_LIMIT, DEFAULT_REQUIREMENT_CHILD_CONCURRENCY_LIMIT);
+        return v < MIN_REQUIREMENT_CHILD_CONCURRENCY_LIMIT || v > MAX_REQUIREMENT_CHILD_CONCURRENCY_LIMIT
+                ? DEFAULT_REQUIREMENT_CHILD_CONCURRENCY_LIMIT : v;
     }
 
     private static double decimal(Map<String, String> all, String key, double fallback) {

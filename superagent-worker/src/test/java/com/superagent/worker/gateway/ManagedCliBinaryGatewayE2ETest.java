@@ -215,7 +215,7 @@ class ManagedCliBinaryGatewayE2ETest {
                                 + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertThat(otherVendor.statusCode()).isEqualTo(403);
-        assertThat(otherVendor.body()).contains("请求模型与运行令牌不一致");
+        assertThat(otherVendor.body()).contains("不在运行令牌允许的集合里");
         assertThat(vendorHits.get()).as("cross-vendor must not reach upstream").isEqualTo(hitsAfterHelper);
 
         keys.revoke(lease.token());

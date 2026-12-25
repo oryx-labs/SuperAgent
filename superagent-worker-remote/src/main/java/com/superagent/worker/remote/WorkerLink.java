@@ -72,6 +72,39 @@ public final class WorkerLink implements Channel.Receiver {
         this.adoption = adoption;
     }
 
+    /** What a Worker reports about its egress proxy refusing a host (protocol 1.22). */
+    public interface EgressReports {
+        /** {@code company}: the run's company when known (from its active run); called off the connection's thread. */
+        void refused(String worker, String company, Message.EgressRefused report);
+    }
+
+    private volatile EgressReports egressReports;
+
+    public void egressReports(EgressReports reports) {
+        this.egressReports = reports;
+    }
+
+    /** The company the run was started for here, while it runs; null when unknown. */
+    public String companyOf(String run) {
+        RemoteProcess p = run == null || run.isBlank() ? null : runs.get(run);
+        return p == null ? null : p.company;
+    }
+
+    private void refused(Message.EgressRefused e) {
+        EgressReports r = egressReports;
+        if (r == null) {
+            return;
+        }
+        String company = companyOf(e.run());
+        Thread.ofVirtual().start(() -> {
+            try {
+                r.refused(worker, company, e);
+            } catch (RuntimeException ex) {
+                log.warn("Worker {}: egress refusal not recorded: {}", worker, ex.toString());
+            }
+        });
+    }
+
     /** What a Worker asks of the control plane on its own: its model gateway's keys and usage (protocol 1.16). */
     public interface Asks {
         /** The answer to {@code ask} from {@code worker}; null when nothing answers it. */
@@ -192,6 +225,7 @@ public final class WorkerLink implements Channel.Receiver {
             case Message.GatewayKeyAsk g -> asked(g);
             case Message.GatewayUsed g -> asked(g);
             case Message.GatewayCallEnd g -> asked(g);
+            case Message.EgressRefused e -> refused(e);
             case Message.WsResult r -> {
                 CompletableFuture<Message.WsResult> f = calls.remove(r.id());
                 if (f != null) {

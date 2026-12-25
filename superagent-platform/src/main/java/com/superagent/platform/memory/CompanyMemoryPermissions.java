@@ -63,7 +63,8 @@ public class CompanyMemoryPermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
-            return true; // the permission module isn't deployed: the callers' own checks decide, as they always did
+            // Missing engine: denied unless the install explicitly says it has no permission module.
+            return !com.superagent.permission.PermissionRequired.required();
         }
         String company = TenantContext.current().orElse(null);
         if (company == null) {

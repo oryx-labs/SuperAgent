@@ -43,6 +43,8 @@ final class K8sSandbox implements Sandbox {
     static final String ENV_NAMESPACE = "SUPERAGENT_K8S_NAMESPACE";
     static final String ENV_NODE = "SUPERAGENT_K8S_NODE";
     static final String DEFAULT_IMAGE = DockerSandbox.IMAGE;
+    /** Default-deny egress for every run pod of this install: the relay's Unix socket is the only way out. */
+    static final String NETWORK_POLICY = "superagent-run-deny-egress";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -110,7 +112,44 @@ final class K8sSandbox implements Sandbox {
         K8sSandbox box = new K8sSandbox(kubectl, dataDir, DockerSandbox.user(), DockerSandbox.client(),
                 env.get(ENV_NAMESPACE), node, rc, env.get(ENV_IMAGE));
         box.removeLeftovers();
+        box.ensureNetworkPolicy();
         return box;
+    }
+
+    /**
+     * Makes sure run pods can't reach the network (docs/superagent-agent-security.html §5.6): a default-deny egress
+     * NetworkPolicy on every pod labelled {@code app.kubernetes.io/managed-by=superagent}. A pod's only way out is
+     * the relay's Unix socket (a hostPath file), which no network policy touches, so no egress port is opened. Refuses
+     * to start when the policy can't be applied: a K8s run without it would have the node's own network.
+     */
+    void ensureNetworkPolicy() {
+        String policy = networkPolicy();
+        if (DockerSandbox.run(kubectl("apply", "-f", "-"), policy, 60) != 0) {
+            throw new IllegalStateException("--sandbox k8s, but the default-deny egress NetworkPolicy " + NETWORK_POLICY
+                    + " couldn't be applied in namespace " + (namespace == null ? "default" : namespace)
+                    + ": the Worker's kubectl user needs to manage networkpolicies");
+        }
+    }
+
+    String networkPolicy() {
+        Map<String, Object> selector = Map.of("matchLabels", Map.of(MANAGED, "superagent"));
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("podSelector", selector);
+        spec.put("policyTypes", List.of("Egress"));
+        spec.put("egress", List.of());
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("name", NETWORK_POLICY);
+        meta.put("labels", Map.of(MANAGED, "superagent"));
+        Map<String, Object> policy = new LinkedHashMap<>();
+        policy.put("apiVersion", "networking.k8s.io/v1");
+        policy.put("kind", "NetworkPolicy");
+        policy.put("metadata", meta);
+        policy.put("spec", spec);
+        try {
+            return JSON.writeValueAsString(policy);
+        } catch (Exception e) {
+            throw new IllegalStateException("couldn't write the NetworkPolicy manifest", e);
+        }
     }
 
     /** The isolation a RuntimeClass gives a run: gVisor, microVM (Kata) or Docker's shared kernel. */

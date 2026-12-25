@@ -89,18 +89,29 @@ public class AuditService implements AuditRecorder {
         record(actor, action, targetType, targetId, targetName, result, detail);
     }
 
+    @Override
+    public void recordOutcome(String actor, String action, String targetType, String targetId, String targetName,
+                              String result, String detail, String agentId) {
+        recordWith(actor, nameOf(actor), action, targetType, targetId, targetName, result, detail, agentId);
+    }
+
     private void recordWith(String actor, String actorName, String action, String targetType, String targetId,
                             String targetName, String result, String detail) {
+        recordWith(actor, actorName, action, targetType, targetId, targetName, result, detail, null);
+    }
+
+    private void recordWith(String actor, String actorName, String action, String targetType, String targetId,
+                            String targetName, String result, String detail, String agentId) {
         AuditContext.Origin origin = AuditContext.current();
         write(new AuditEvent(UUID.randomUUID().toString(), actor, actorName, AuditEvent.USER, action, targetType,
                 targetId, targetName, result, origin == null ? null : origin.ip(),
-                origin == null ? null : origin.userAgent(), detail, Instant.now()));
+                origin == null ? null : origin.userAgent(), detail, Instant.now(), agentId));
     }
 
     private void write(AuditEvent event) {
         try {
             store.append(event);
-            log.info("audit {} by {}: {} {}", event.action(), event.actor(), event.targetType(), event.targetId());
+            log.debug("audit {} by {}: {} {}", event.action(), event.actor(), event.targetType(), event.targetId());
         } catch (RuntimeException e) {
             log.warn("audit write failed ({} by {}, {}): {}", event.action(), event.actor(), event.targetType(), e.toString());
         }

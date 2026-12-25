@@ -155,10 +155,26 @@ public class ModelRunGrants implements ModelRunLeaseService {
         Instant exp = clock.instant().plus(life);
         GatewayUserKeys keys = userKeys == null ? null : userKeys.getIfAvailable();
         String userKeyId = keys == null ? null : keys.ensure(payerUserId).id();
+        String primary = model == null ? "" : model;
         ModelRunGrant grant = new ModelRunGrant(token, companyId, payerUserId, userKeyId, turnId, runId, cli,
-                model == null ? "" : model, attribution == null ? RunAttribution.NONE : attribution, exp, false);
+                primary, attribution == null ? RunAttribution.NONE : attribution, exp, false, allowedModels(cli, primary));
         byToken.put(token, grant);
         return new ModelRunLease(token, gatewayBaseUrlFor(cli), runId, turnId, cli, grant.model());
+    }
+
+    /**
+     * The models a run token allows: its own, plus the small helper of the same family where the CLI makes side calls
+     * (Claude Code uses Haiku under a Sonnet/Opus conversation) (docs/superagent-agent-security.html §5.8).
+     */
+    static java.util.Set<String> allowedModels(String cli, String model) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (model != null && !model.isBlank()) {
+            out.add(model.strip());
+        }
+        if (PROTOCOL_ANTHROPIC.equals(protocolFor(cli))) {
+            out.add("haiku");
+        }
+        return out;
     }
 
     /**
@@ -187,7 +203,8 @@ public class ModelRunGrants implements ModelRunLeaseService {
     static boolean gatewayServed(String cli) {
         return com.superagent.core.provider.ProviderCatalog.find(cli)
                 .map(e -> e.access().protocol())
-                .filter(p -> PROTOCOL_ANTHROPIC.equals(p) || PROTOCOL_OPENAI.equals(p))
+                .filter(p -> PROTOCOL_ANTHROPIC.equals(p) || PROTOCOL_OPENAI.equals(p)
+                        || com.superagent.core.provider.ProviderCatalog.GEMINI.equals(p))
                 .isPresent();
     }
 
@@ -233,6 +250,46 @@ public class ModelRunGrants implements ModelRunLeaseService {
             return;
         }
         byToken.replaceAll((k, g) -> runId.equals(g.runId()) ? g.revoke() : g);
+    }
+
+    /** The security context a run token stands for (docs §5.1): company, payer, credential and attribution. */
+    public com.superagent.core.security.RunContext contextOf(ModelRunGrant g) {
+        if (g == null) {
+            return null;
+        }
+        com.superagent.core.gateway.RunAttribution a = g.attribution();
+        return new com.superagent.core.security.RunContext(g.companyId(), g.payerUserId(),
+                com.superagent.core.security.RunContext.CREDENTIAL_COMPANY, a.agentId(), a.taskId(), a.step(),
+                g.runId(), g.allowedModels());
+    }
+
+    @Override
+    public int revokeByAgent(String agentId) {
+        if (agentId == null) {
+            return 0;
+        }
+        return revokeMatching(g -> g.usable(clock.instant()) && agentId.equals(g.attribution().agentId()));
+    }
+
+    @Override
+    public int revokeByPayer(String companyId, String userId) {
+        if (companyId == null || userId == null) {
+            return 0;
+        }
+        return revokeMatching(g -> g.usable(clock.instant()) && companyId.equals(g.companyId())
+                && userId.equals(g.payerUserId()));
+    }
+
+    private int revokeMatching(java.util.function.Predicate<ModelRunGrant> which) {
+        int[] n = {0};
+        byToken.replaceAll((k, g) -> {
+            if (which.test(g)) {
+                n[0]++;
+                return g.revoke();
+            }
+            return g;
+        });
+        return n[0];
     }
 
     /** Resolves a Bearer (or raw) token; throws if missing / expired / revoked. */

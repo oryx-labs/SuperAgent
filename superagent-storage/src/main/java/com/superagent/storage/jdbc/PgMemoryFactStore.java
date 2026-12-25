@@ -38,17 +38,23 @@ public class PgMemoryFactStore implements MemoryFactStore {
             PgTime.instant(rs, "created_at"),
             PgTime.instant(rs, "updated_at"),
             PgTime.instant(rs, "last_used_at"),
-            rs.getInt("use_count"));
+            rs.getInt("use_count"),
+            MemoryFact.Visibility.valueOf(rs.getString("visibility")),
+            rs.getString("visible_to"),
+            PgTime.instant(rs, "deleted_at"),
+            rs.getString("deleted_by"),
+            rs.getString("delete_reason"));
 
     @Override
     public Optional<MemoryFact> find(String id) {
-        return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND id = ?", mapper,
+        return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND id = ? AND deleted_at IS NULL", mapper,
                 TenantSchema.company(), id).stream().findFirst();
     }
 
     @Override
     public List<MemoryFact> list(MemoryScope scope, String scopeId, boolean activeOnly) {
         String sql = "SELECT * FROM memory_fact WHERE company_id = ? AND scope = ? AND scope_id = ?"
+                + " AND deleted_at IS NULL"
                 + (activeOnly ? " AND status = 'ACTIVE'" : "")
                 + " ORDER BY updated_at DESC, id";
         return jdbc.query(sql, mapper, TenantSchema.company(), scope.name(), scopeId);
@@ -57,35 +63,45 @@ public class PgMemoryFactStore implements MemoryFactStore {
     @Override
     public List<MemoryFact> listAll(MemoryScope scope, int limit) {
         return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND scope = ? AND status = 'ACTIVE'"
-                + " ORDER BY updated_at DESC LIMIT ?", mapper, TenantSchema.company(), scope.name(), limit);
+                + " AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT ?", mapper, TenantSchema.company(),
+                scope.name(), limit);
     }
 
     @Override
     public MemoryFact save(MemoryFact f) {
         jdbc.update("""
                 INSERT INTO memory_fact (company_id, id, scope, scope_id, category, text, status, source_ref,
-                  confidence, pinned, created_by, updated_by, created_at, updated_at, last_used_at, use_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  confidence, pinned, created_by, updated_by, created_at, updated_at, last_used_at, use_count,
+                  visibility, visible_to, deleted_at, deleted_by, delete_reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (company_id, id) DO UPDATE SET scope = EXCLUDED.scope, scope_id = EXCLUDED.scope_id,
                   category = EXCLUDED.category, text = EXCLUDED.text, status = EXCLUDED.status,
                   source_ref = EXCLUDED.source_ref, confidence = EXCLUDED.confidence, pinned = EXCLUDED.pinned,
                   updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
-                  last_used_at = EXCLUDED.last_used_at, use_count = EXCLUDED.use_count
+                  last_used_at = EXCLUDED.last_used_at, use_count = EXCLUDED.use_count,
+                  visibility = EXCLUDED.visibility, visible_to = EXCLUDED.visible_to,
+                  deleted_at = EXCLUDED.deleted_at, deleted_by = EXCLUDED.deleted_by,
+                  delete_reason = EXCLUDED.delete_reason
                 """, TenantSchema.company(), f.id(), f.scope().name(), f.scopeId(), f.category(), f.text(),
                 f.status().name(), nn(f.sourceRef()), f.confidence(), f.pinned(), f.createdBy(), nn(f.updatedBy()),
-                PgTime.ts(f.createdAt()), PgTime.ts(f.updatedAt()), PgTime.ts(f.lastUsedAt()), f.useCount());
+                PgTime.ts(f.createdAt()), PgTime.ts(f.updatedAt()), PgTime.ts(f.lastUsedAt()), f.useCount(),
+                f.visibility().name(), nn(f.visibleTo()),
+                PgTime.ts(f.deletedAt()), f.deletedBy(), f.deleteReason());
         return f;
     }
 
     @Override
-    public void delete(String id) {
-        jdbc.update("DELETE FROM memory_fact WHERE company_id = ? AND id = ?", TenantSchema.company(), id);
+    public void softDelete(String id, String by, String reason, Instant at) {
+        jdbc.update("UPDATE memory_fact SET deleted_at = ?, deleted_by = ?, delete_reason = ?"
+                        + " WHERE company_id = ? AND id = ? AND deleted_at IS NULL",
+                PgTime.ts(at), by, reason, TenantSchema.company(), id);
     }
 
     @Override
     public int countActive(MemoryScope scope, String scopeId) {
         Integer n = jdbc.queryForObject("SELECT count(*) FROM memory_fact WHERE company_id = ? AND scope = ?"
-                + " AND scope_id = ? AND status = 'ACTIVE'", Integer.class, TenantSchema.company(), scope.name(), scopeId);
+                + " AND scope_id = ? AND status = 'ACTIVE' AND deleted_at IS NULL", Integer.class,
+                TenantSchema.company(), scope.name(), scopeId);
         return n == null ? 0 : n;
     }
 
@@ -97,13 +113,14 @@ public class PgMemoryFactStore implements MemoryFactStore {
         }
         // All words first; otherwise any word, the fact matching more words first.
         List<MemoryFact> hits = jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND scope = ?"
-                        + " AND scope_id = ? AND status = 'ACTIVE' AND " + clause(words, "AND") + " ORDER BY updated_at DESC LIMIT ?",
+                        + " AND scope_id = ? AND status = 'ACTIVE' AND deleted_at IS NULL AND " + clause(words, "AND")
+                        + " ORDER BY updated_at DESC LIMIT ?",
                 mapper, params(scope, scopeId, words, null, limit));
         if (!hits.isEmpty() || words.size() == 1) {
             return hits;
         }
         return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND scope = ? AND scope_id = ?"
-                        + " AND status = 'ACTIVE' AND (" + clause(words, "OR") + ")"
+                        + " AND status = 'ACTIVE' AND deleted_at IS NULL AND (" + clause(words, "OR") + ")"
                         + " ORDER BY (" + score(words) + ") DESC, updated_at DESC LIMIT ?",
                 mapper, params(scope, scopeId, words, words, limit));
     }
@@ -111,19 +128,28 @@ public class PgMemoryFactStore implements MemoryFactStore {
     @Override
     public List<MemoryFact> stale(MemoryScope scope, Instant before, int limit) {
         return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND scope = ? AND updated_at < ?"
-                + " ORDER BY updated_at LIMIT ?", mapper, TenantSchema.company(), scope.name(), PgTime.ts(before), limit);
+                + " AND deleted_at IS NULL ORDER BY updated_at LIMIT ?", mapper, TenantSchema.company(), scope.name(),
+                PgTime.ts(before), limit);
     }
 
     @Override
     public List<MemoryFact> inactiveBefore(Instant before, int limit) {
         return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND status <> 'ACTIVE' AND updated_at < ?"
-                + " ORDER BY updated_at LIMIT ?", mapper, TenantSchema.company(), PgTime.ts(before), limit);
+                + " AND deleted_at IS NULL ORDER BY updated_at LIMIT ?", mapper, TenantSchema.company(),
+                PgTime.ts(before), limit);
     }
 
     @Override
     public void used(String id, Instant at) {
-        jdbc.update("UPDATE memory_fact SET use_count = use_count + 1, last_used_at = ? WHERE company_id = ? AND id = ?",
+        jdbc.update("UPDATE memory_fact SET use_count = use_count + 1, last_used_at = ?"
+                + " WHERE company_id = ? AND id = ? AND deleted_at IS NULL",
                 PgTime.ts(at), TenantSchema.company(), id);
+    }
+
+    @Override
+    public List<MemoryFact> listIncludingDeleted(MemoryScope scope, String scopeId) {
+        return jdbc.query("SELECT * FROM memory_fact WHERE company_id = ? AND scope = ? AND scope_id = ?"
+                + " ORDER BY updated_at DESC, id", mapper, TenantSchema.company(), scope.name(), scopeId);
     }
 
     private static String clause(List<String> words, String joiner) {

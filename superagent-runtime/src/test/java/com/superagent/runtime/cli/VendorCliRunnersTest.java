@@ -269,6 +269,60 @@ class VendorCliRunnersTest {
         assertThat(resumed).doesNotContain("--yolo", "--mcp-config");
     }
 
+    private static final String STDIO_MCP = "{\"mcpServers\":{\"github\":{\"type\":\"stdio\",\"command\":\"npx\","
+            + "\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"],"
+            + "\"env\":{\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"}}}}";
+
+    @Test
+    void allCodexFamilyRunnersCarryStdioMcpServers() throws Exception {
+        AgentRunRequest req = new AgentRunRequest("s1", null, "/tmp", "hi", "m", List.of(), false, STDIO_MCP, null,
+                List.of(), null, new RunCredential("c1", "http://127.0.0.1:1", "sk-test", false));
+        List<CodexCliAgentRunner.McpServer> servers = CodexCliAgentRunner.mcpServers(req);
+        assertThat(servers).singleElement().satisfies(s -> {
+            assertThat(s.stdio()).isTrue();
+            assertThat(s.command()).isEqualTo("npx");
+            assertThat(s.env()).containsEntry("GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_secret");
+        });
+
+        assertThat(QwenCliAgentRunner.mcpConfig(servers))
+                .contains("\"command\":\"npx\"", "\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]",
+                        "\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"")
+                .doesNotContain("httpUrl");
+        assertThat(GeminiCliAgentRunner.settingsJson(servers))
+                .contains("\"command\":\"npx\"", "\"trust\":true", "\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"")
+                .doesNotContain("httpUrl");
+        assertThat(KimiCliAgentRunner.mcpJson(servers))
+                .contains("\"command\":\"npx\"", "\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"")
+                .doesNotContain("\"url\"");
+        assertThat(MinimaxCliAgentRunner.mcpJson(servers))
+                .contains("\"type\":\"stdio\"", "\"command\":\"npx\"", "\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"")
+                .doesNotContain("\"url\"");
+
+        String patch = DeepSeekCliAgentRunner.patch(req);
+        assertThat(patch).contains("transport: stdio", "command: \"npx\"", "- \"-y\"", "- \"@modelcontextprotocol/server-github\"",
+                        "!!js process.env.SUPERAGENT_MCP_ENV_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN")
+                .doesNotContain("ghp_secret");
+        assertThat(new DeepSeekCliAgentRunner("dsh", 60).environment(req))
+                .containsEntry("SUPERAGENT_MCP_ENV_GITHUB_GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_secret");
+    }
+
+    @Test
+    void qwenReadOnlyRunsOnlyGetReadingToolsInBothModes() throws Exception {
+        AgentRunRequest readOnly = new AgentRunRequest("s1", null, "/tmp", "hi", "qwen3.8-max",
+                List.of("Read", "Grep", "Glob"), false, null, null, List.of(), null, null);
+        AgentRunRequest writing = new AgentRunRequest("s1", null, "/tmp", "hi", "qwen3.8-max",
+                List.of("Read", "Grep", "Glob", "Edit", "Write", "Bash"), false, null, null, List.of(), null, null);
+        List<String> cmd = new QwenCliAgentRunner("qwen", 60).buildCommand(readOnly, null, new java.util.ArrayList<>());
+        assertThat(cmd).containsSequence("--core-tools", QwenCliAgentRunner.READ_TOOLS)
+                .containsSequence("--exclude-tools", QwenCliAgentRunner.WRITE_OR_RUN_TOOLS)
+                .containsSequence("--approval-mode", "plan");
+        assertThat(QwenCliAgentRunner.READ_TOOLS).contains("read_file", "grep_search").doesNotContain("shell");
+        assertThat(QwenCliAgentRunner.WRITE_OR_RUN_TOOLS).contains("run_shell_command", "edit", "write_file");
+
+        List<String> full = new QwenCliAgentRunner("qwen", 60).buildCommand(writing, null, new java.util.ArrayList<>());
+        assertThat(full).containsSequence("--approval-mode", "yolo").doesNotContain("--core-tools", "--exclude-tools");
+    }
+
     private static AgentRunRequest request(String model) {
         return new AgentRunRequest("s1", null, "/tmp", "hi", model, List.of(), false, MCP, null, List.of(), null,
                 new RunCredential("c1", "http://127.0.0.1:1", "sk-test", false));

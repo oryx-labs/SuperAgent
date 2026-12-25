@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -149,16 +150,13 @@ public class CodexCliAgentRunner implements AgentRunner {
             applyCredential(env, request.credential());
             if (compactChat(request) || request.textOnly()) env.put("SUPERAGENT_CODEX_LEAN", "1");
             if (instructions != null) env.put("SUPERAGENT_CODEX_TEXT_INSTRUCTIONS", instructions.toString());
-            // MCP bearer tokens go through the environment, never argv (visible in ps / logs).
-            for (McpServer server : mcpServers(request)) {
-                if (server.token() != null) {
-                    env.put(server.tokenEnvVar(), server.token());
-                }
-            }
+            // MCP bearer tokens and stdio connector env go through the environment, never argv (visible in ps / logs).
+            applyMcpEnv(env, request);
             com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
                     .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
                     .keepEnv(codexHome.env() == null ? List.of("CODEX_HOME") : List.of()).confined(request.addDirs())
-                    .key(request.runKey()).companyKey(request.credential() != null);
+                    .key(request.runKey()).companyKey(request.credential() != null)
+                    .egressDomain(request.egressDomain());
             for (StagedFile image : images) {
                 spec = spec.stage(image);
             }
@@ -346,9 +344,24 @@ public class CodexCliAgentRunner implements AgentRunner {
             cmd.add("model_providers.superagent.supports_websockets=false");
         }
         for (McpServer server : mcpServers(request)) {
-            // Values are TOML; a JSON-quoted string is a valid TOML basic string.
-            cmd.add("-c");
-            cmd.add("mcp_servers." + server.name() + ".url=" + jsonString(server.url()));
+            // Values are TOML; a JSON-quoted string is a valid TOML basic string, and a JSON array is a valid TOML array.
+            if (server.stdio()) {
+                cmd.add("-c");
+                cmd.add("mcp_servers." + server.name() + ".command=" + jsonString(server.command()));
+                if (!server.args().isEmpty()) {
+                    cmd.add("-c");
+                    cmd.add("mcp_servers." + server.name() + ".args=" + jsonArray(server.args()));
+                }
+                // The values ride in the CLI's environment and are forwarded by env_vars, never argv.
+                List<String> envVars = new ArrayList<>(server.childEnv().keySet());
+                if (!envVars.isEmpty()) {
+                    cmd.add("-c");
+                    cmd.add("mcp_servers." + server.name() + ".env_vars=" + jsonArray(envVars));
+                }
+            } else {
+                cmd.add("-c");
+                cmd.add("mcp_servers." + server.name() + ".url=" + jsonString(server.url()));
+            }
             // exec mode can't prompt, so an unapproved MCP call is simply refused. These servers come from
             // SuperAgent's own run config and are already scoped per turn — the same trust as Claude's allowlist.
             cmd.add("-c");
@@ -386,19 +399,65 @@ public class CodexCliAgentRunner implements AgentRunner {
         return cmd;
     }
 
-    /** An HTTP MCP server from the request's Claude-style {@code mcpConfig} JSON. */
-    record McpServer(String name, String url, String token) {
+    /** An MCP server from the request's Claude-style {@code mcpConfig} JSON: HTTP ({@code url}) or stdio ({@code command}). */
+    record McpServer(String name, String url, String token, String command, List<String> args, Map<String, String> env) {
+        McpServer {
+            args = args == null ? List.of() : List.copyOf(args);
+            env = env == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(env));
+        }
+
+        boolean stdio() {
+            return command != null && !command.isBlank();
+        }
+
         String tokenEnvVar() {
             return "SUPERAGENT_MCP_TOKEN_" + name.toUpperCase(Locale.ROOT).replace('-', '_');
+        }
+
+        /** The connector's env that may be forwarded: never a variable of the run itself. */
+        Map<String, String> childEnv() {
+            Map<String, String> safe = new java.util.LinkedHashMap<>();
+            env.forEach((k, v) -> {
+                if (safeEnvKey(k)) {
+                    safe.put(k, v);
+                }
+            });
+            return safe;
         }
     }
 
     private static final Pattern SERVER_NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final Pattern BLOCKED_ENV_PREFIX = Pattern.compile(
+            "^(?:LD_|DYLD_|NODE_|PYTHON|PERL|RUBY|GCONV_|GIT_|SUPERAGENT_|OPENAI_|CODEX_|ANTHROPIC_|AWS_|GOOGLE_|AZURE_|"
+                    + "KUBERNETES_|SSH_|BASH_|ZDOTDIR|XDG_|LC_|LANG|PSMODULEPATH)", Pattern.CASE_INSENSITIVE);
+    private static final Set<String> RESERVED_ENV_KEYS = Set.of("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM",
+            "TMPDIR", "TMP", "TEMP", "IFS", "ENV", "BASH_ENV", "PROMPT_COMMAND", "CDPATH", "GLOBIGNORE", "PS4",
+            "EDITOR", "VISUAL", "PAGER", "LESSOPEN", "LESSCLOSE", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
+            "APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMDATA", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME",
+            "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+            "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "SSLKEYLOGFILE");
+
+    private static boolean safeEnvKey(String key) {
+        return key != null && key.matches("[A-Za-z_][A-Za-z0-9_]{0,127}")
+                && !BLOCKED_ENV_PREFIX.matcher(key).find()
+                && !RESERVED_ENV_KEYS.contains(key.toUpperCase(Locale.ROOT));
+    }
+
+    /** MCP bearer tokens and stdio connector env reach the CLI through its environment, never argv. */
+    static void applyMcpEnv(Map<String, String> env, AgentRunRequest request) {
+        for (McpServer server : mcpServers(request)) {
+            if (server.token() != null) {
+                env.put(server.tokenEnvVar(), server.token());
+            } else if (server.stdio()) {
+                server.childEnv().forEach(env::putIfAbsent); // never override the run's own variables
+            }
+        }
+    }
 
     /**
      * Codex has no --mcp-config: the same servers are passed as {@code -c mcp_servers.<name>.*}
-     * overrides. Only HTTP servers with a bearer token (how SuperAgent's own MCP authenticates) are
-     * translated; anything unparseable is skipped rather than failing the turn.
+     * overrides. HTTP servers (with a bearer token) and stdio servers (command/args/env) are translated;
+     * anything unparseable is skipped rather than failing the turn.
      */
     static List<McpServer> mcpServers(AgentRunRequest request) {
         if (request.mcpConfig() == null || request.mcpConfig().isBlank()) {
@@ -407,19 +466,49 @@ public class CodexCliAgentRunner implements AgentRunner {
         List<McpServer> out = new ArrayList<>();
         try {
             JsonNode servers = JSON.readTree(request.mcpConfig()).path("mcpServers");
-            servers.fieldNames().forEachRemaining(name -> {
-                JsonNode s = servers.get(name);
-                String url = s.path("url").asText("");
-                if (!SERVER_NAME.matcher(name).matches() || url.isBlank()) {
+            servers.fields().forEachRemaining(entry -> {
+                String name = entry.getKey();
+                if (!SERVER_NAME.matcher(name).matches()) {
                     return;
                 }
-                String auth = s.path("headers").path("Authorization").asText("");
-                out.add(new McpServer(name, url, auth.startsWith("Bearer ") ? auth.substring(7).trim() : null));
+                JsonNode s = entry.getValue();
+                String url = s.path("url").asText("");
+                if (!url.isBlank()) {
+                    String auth = s.path("headers").path("Authorization").asText("");
+                    out.add(new McpServer(name, url, auth.startsWith("Bearer ") ? auth.substring(7).trim() : null,
+                            null, List.of(), Map.of()));
+                    return;
+                }
+                String command = s.path("command").asText("");
+                if (command.isBlank()) {
+                    return;
+                }
+                List<String> args = new ArrayList<>();
+                s.path("args").forEach(a -> {
+                    if (a.isTextual()) {
+                        args.add(a.asText());
+                    }
+                });
+                Map<String, String> env = new java.util.LinkedHashMap<>();
+                s.path("env").fields().forEachRemaining(e -> {
+                    if (e.getValue().isTextual()) {
+                        env.put(e.getKey(), e.getValue().asText());
+                    }
+                });
+                out.add(new McpServer(name, null, null, command, args, env));
             });
         } catch (IOException e) {
             log.warn("session {}: ignoring unreadable MCP config: {}", request.sessionId(), e.getMessage());
         }
         return out;
+    }
+
+    private static String jsonArray(List<String> values) {
+        try {
+            return JSON.writeValueAsString(values);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String jsonString(String value) {
@@ -459,7 +548,8 @@ public class CodexCliAgentRunner implements AgentRunner {
      * Where Codex keeps its state for this run, as the machine that runs it names it ({@code env}: CODEX_HOME, or null
      * to keep whatever that machine has).
      * <ul>
-     *   <li>Another company: its own config ({@code ${cli-config:codex}}), not the operator's logins.</li>
+     *   <li>Another company: its own home for this session ({@code ${cli-session:codex-home/<session>}}), not the
+     *       operator's logins and not a company-wide shared one.</li>
      *   <li>The operator's company with a key to inject: a home of its own ({@code ${cli-home:codex}}). The operator's
      *       ~/.codex accumulates state (approved commands, skill instructions) re-read on every turn, which made a
      *       one-line chat cost tens of thousands of tokens.</li>
@@ -475,7 +565,7 @@ public class CodexCliAgentRunner implements AgentRunner {
             return new Home(null);
         }
         if (!CliHomes.runsAsOperator()) {
-            return new Home(Placeholders.cliConfig("codex"));
+            return new Home(Placeholders.cliSession("codex-home", request.sessionId()));
         }
         return new Home(request.credential() != null ? Placeholders.cliHome("codex") : null);
     }

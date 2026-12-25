@@ -31,7 +31,8 @@ public final class ModelGateway implements AutoCloseable {
 
     /** Larger request bodies are refused before reading on. */
     static final int MAX_BODY_BYTES = 8 * 1024 * 1024;
-    private static final Set<String> PROTOCOLS = Set.of(UpstreamProxy.PROTOCOL_ANTHROPIC, UpstreamProxy.PROTOCOL_OPENAI);
+    private static final Set<String> PROTOCOLS = Set.of(UpstreamProxy.PROTOCOL_ANTHROPIC, UpstreamProxy.PROTOCOL_OPENAI,
+            UpstreamProxy.PROTOCOL_GEMINI);
     private static final String PREFIX = "/model/";
 
     private final HttpServer server;
@@ -104,7 +105,12 @@ public final class ModelGateway implements AutoCloseable {
                 error(x, 413, "request body too large");
                 return;
             }
-            forward(x, token, protocol, slash < 0 ? "" : rest.substring(slash), body);
+            String suffix = slash < 0 ? "" : rest.substring(slash);
+            String query = x.getRequestURI().getRawQuery();
+            if (query != null && !query.isBlank()) {
+                suffix = suffix + "?" + query; // Gemini's streamGenerateContent?alt=sse
+            }
+            forward(x, token, protocol, suffix, body);
         }
     }
 
@@ -182,7 +188,11 @@ public final class ModelGateway implements AutoCloseable {
     /** The run token, where the CLI puts a key: {@code Authorization: Bearer} or {@code x-api-key}. */
     static String token(HttpExchange x) {
         String auth = x.getRequestHeaders().getFirst("Authorization");
-        String v = auth != null && !auth.isBlank() ? auth.strip() : x.getRequestHeaders().getFirst("x-api-key");
+        String v = auth != null && !auth.isBlank() ? auth.strip()
+                : x.getRequestHeaders().getFirst("x-api-key");
+        if (v == null || v.isBlank()) {
+            v = x.getRequestHeaders().getFirst("x-goog-api-key"); // Gemini CLI: the run token where the key goes
+        }
         if (v == null || v.isBlank()) {
             return null;
         }

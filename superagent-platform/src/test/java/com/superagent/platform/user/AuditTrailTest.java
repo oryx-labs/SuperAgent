@@ -54,8 +54,8 @@ class AuditTrailTest {
 
     @Test
     void recordsUserLifecycleChanges() {
-        UserDto bob = service.create(new SaveUserRequest("bob", "Bob", List.of("USER"), true, "Secret#1", null, null, null,
-                "local"), "admin");
+        UserDto bob = service.create(new SaveUserRequest("bob", "Bob", List.of("USER"), true, "Secret#1",
+                "13800001234", null, null, "local"), "admin");
         service.update(bob.id(), new SaveUserRequest(null, null, List.of("ADMIN"), null, null, null, null, null, null),
                 "admin");
         service.update(bob.id(), new SaveUserRequest(null, null, null, false, null, null, null, null, null), "admin");

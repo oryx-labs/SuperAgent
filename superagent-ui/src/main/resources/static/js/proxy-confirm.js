@@ -36,24 +36,8 @@ async function renderProxyConfirmPanel(box, projectId) {
   const title = document.createElement("span");
   title.textContent = L(projectId ? "pc.projectOn" : "pc.on");
   head.append(master, title);
-  box.append(head);
-  if (projectId) {
-    const note = document.createElement("p");
-    note.className = "settings-form__hint";
-    note.textContent = rule.inherited ? L("pc.inherited") : L("pc.own");
-    box.append(note);
-    if (!rule.inherited) {
-      const back = document.createElement("button");
-      back.type = "button";
-      back.className = "link-btn";
-      back.textContent = L("pc.inherit");
-      back.addEventListener("click", async () => {
-        try { await api.proxyRuleInherit(projectId); await renderProxyConfirmPanel(box, projectId); } catch (e) { showToast(e.message, true); }
-      });
-      box.append(back);
-    }
-  }
-  [1, 2, 3].forEach(tier => {
+
+  const tierGroup = tier => {
     const group = document.createElement("div");
     group.className = "proxy-tier proxy-tier--" + tier;
     const h = document.createElement("h4");
@@ -79,9 +63,59 @@ async function renderProxyConfirmPanel(box, projectId) {
       why.textContent = L("pc.tier3Why");
       group.append(why);
     }
-    box.append(group);
-  });
+    return group;
+  };
 
+  const projectNotes = () => {
+    const notes = [];
+    if (!projectId) return notes;
+    const note = document.createElement("p");
+    note.className = "settings-form__hint";
+    note.textContent = rule.inherited ? L("pc.inherited") : L("pc.own");
+    notes.push(note);
+    if (!rule.inherited) {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "link-btn";
+      back.textContent = L("pc.inherit");
+      back.addEventListener("click", async () => {
+        try { await api.proxyRuleInherit(projectId); await renderProxyConfirmPanel(box, projectId); } catch (e) { showToast(e.message, true); }
+      });
+      notes.push(back);
+    }
+    return notes;
+  };
+
+  // The personal settings page: two panels side by side — what SuperAgent may confirm for the user (tiers 1 and 2),
+  // and what always needs the user plus the automation controls.
+  if (box.classList.contains("proxy-confirm--page")) {
+    const sub = document.createElement("p");
+    sub.className = "field-hint pc-page__sub";
+    sub.textContent = L("pc.sub");
+    const left = document.createElement("section");
+    left.className = "settings-card";
+    const leftTitle = document.createElement("h3");
+    leftTitle.className = "settings-card__title";
+    leftTitle.textContent = L("pc.rulesTitle");
+    left.append(leftTitle, head, ...projectNotes(), tierGroup(1), tierGroup(2));
+    const right = document.createElement("section");
+    right.className = "settings-card";
+    const rightTitle = document.createElement("h3");
+    rightTitle.className = "settings-card__title";
+    rightTitle.textContent = L("pc.alwaysTitle");
+    const controls = document.createElement("h4");
+    controls.className = "pc-controls-title";
+    controls.textContent = L("pc.controlsTitle");
+    right.append(rightTitle, tierGroup(3), controls, advancementTools(box));
+    const grid = document.createElement("div");
+    grid.className = "pc-grid";
+    grid.append(left, right);
+    box.append(sub, grid);
+    return;
+  }
+
+  box.append(head, ...projectNotes());
+  [1, 2, 3].forEach(tier => box.append(tierGroup(tier)));
   if (!projectId) {
     box.append(advancementTools(box));
   }

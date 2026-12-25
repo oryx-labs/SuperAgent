@@ -36,7 +36,7 @@ class Ffmpeg {
                         "-f", "segment", "-segment_time", String.valueOf(seconds), "-reset_timestamps", "1",
                         dir + "/part%03d.mp3")).findCli(true).tracked(false).timeout(Duration.ofMinutes(30))
                 // To a file, not a pipe: reading a pipe would block past the timeout.
-                .stderr(LaunchSpec.Output.MERGE).stdoutFile(dir + "/ffmpeg.log"));
+                .stderr(LaunchSpec.Output.MERGE).stdoutFile(dir + "/ffmpeg.log").platform(true));
         p.stdin().close();
         try {
             if (!p.waitFor(Duration.ofMinutes(30))) {

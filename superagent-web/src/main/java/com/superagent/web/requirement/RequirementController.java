@@ -31,9 +31,11 @@ public class RequirementController {
 
     @GetMapping({BASE, ApiPaths.REQUIREMENTS})
     public ApiResponse<RequirementDtos.Board> board(@PathVariable(required = false) String projectId,
-            @RequestParam(name = "project", required = false) String project, Authentication auth) {
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "topLevelOnly", required = false, defaultValue = "true") boolean topLevelOnly,
+            @RequestParam(name = "parentRef", required = false) String parentRef, Authentication auth) {
         projectId = scopeProject(projectId, project);
-        return ApiResponse.ok(requirements.board(projectId, auth.getName()));
+        return ApiResponse.ok(requirements.board(projectId, auth.getName(), topLevelOnly, parentRef));
     }
 
     @PostMapping({BASE, ApiPaths.REQUIREMENTS})

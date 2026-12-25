@@ -109,6 +109,7 @@ class ConnectorServiceTest {
             }
             @Override public void delete(String id, String owner) { credentials.remove(id + "/" + owner); }
             @Override public void deleteAll(String id) { credentials.values().removeIf(c -> c.connectorId().equals(id)); }
+            @Override public void deleteByOwner(String owner) { }
         };
         EventSourceStore sources = new EventSourceStore() {
             @Override public Optional<EventSource> find(String owner, String type) { return Optional.ofNullable(links.get(owner)); }
@@ -286,6 +287,25 @@ class ConnectorServiceTest {
                     assertThat(c.companySecretSet()).isTrue();
                 });
         assertThat(credentials.values()).allSatisfy(c -> assertThat(c.secretCipher()).doesNotContain("svc-token").doesNotContain("ada-crm"));
+    }
+
+    @Test
+    void agentsLearnWhichConnectorsAreConnectedAndWhichNeedAuthorizing() {
+        ConnectorDto jira = service.create(mcp("Jira", "personal_token", "stdio", "npx -y jira-mcp", "JIRA_TOKEN", null), "root");
+
+        ConnectorService.AgentConnectors before = service.agentConnectors("ada");
+        assertThat(before.ready()).doesNotContain("Jira");
+        assertThat(before.unauthorized()).contains(new ConnectorService.AgentConnectors.Missing("Jira", true));
+        assertThat(before.unauthorized()).contains(new ConnectorService.AgentConnectors.Missing("Gitee（码云）", false));
+        assertThat(service.agentPrompt("ada")).contains("还没授权", "Jira", "「连接」页", "暂未开通", "Gitee（码云）", "管理员");
+
+        service.authorize(jira.id(), "ada", "ada-secret", false);
+        ConnectorService.AgentConnectors after = service.agentConnectors("ada");
+        assertThat(after.ready()).contains("Jira");
+        assertThat(after.unauthorized()).extracting(ConnectorService.AgentConnectors.Missing::name).doesNotContain("Jira");
+        assertThat(service.agentPrompt("ada")).contains("已连接", "Jira");
+        assertThat(service.agentPrompt("ada", false)).contains("本轮没有挂这些工具");
+        assertThat(service.agentConnectors("bob").ready()).doesNotContain("Jira");
     }
 
     @Test

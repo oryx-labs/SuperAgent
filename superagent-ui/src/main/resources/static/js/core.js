@@ -108,6 +108,31 @@ function scrollToBottomSoon() {
   requestAnimationFrame(() => requestAnimationFrame(scrollToBottom));
 }
 
+/** The "back to the newest message" arrow: shown while the reader has scrolled up from the bottom. */
+function updateScrollBottomBtn() {
+  const btn = document.getElementById("scrollBottomBtn");
+  if (!btn || !el.messages) return;
+  const box = el.messages;
+  btn.hidden = box.scrollHeight - box.scrollTop - box.clientHeight <= 40;
+}
+
+if (el.messages) {
+  el.messages.addEventListener("scroll", updateScrollBottomBtn, { passive: true });
+  window.addEventListener("resize", updateScrollBottomBtn);
+  if (typeof MutationObserver === "function") {
+    let pending = false;
+    new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; updateScrollBottomBtn(); });
+    }).observe(el.messages, { childList: true, subtree: true, characterData: true });
+  }
+  const scrollBottomBtn = document.getElementById("scrollBottomBtn");
+  if (scrollBottomBtn) {
+    scrollBottomBtn.addEventListener("click", () => { scrollToBottom(); updateScrollBottomBtn(); });
+  }
+}
+
 if (window.marked && window.marked.setOptions) window.marked.setOptions({ gfm: true, breaks: true });
 
 // Render assistant/agent markdown to sanitized HTML. Raw HTML in the source is

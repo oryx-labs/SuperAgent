@@ -22,7 +22,7 @@ class SuperAgentChat implements AgentTurnCustomizer {
     private final WaitingTasks waiting;
 
     SuperAgentChat(SuperAgentService service, McpGrants grants, WaitingTasks waiting,
-                   @Value("${superagent.superagent.team-limit:6}") int teamLimit) {
+                   @Value("${superagent.superagent.team-limit:200}") int teamLimit) {
         this.service = service;
         this.grants = grants;
         this.waiting = waiting;

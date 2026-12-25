@@ -27,6 +27,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -162,6 +163,38 @@ class KnowledgeSearchServiceTest {
     private static KnowledgeBase external(String id, String name, KnowledgeBaseKind kind, boolean enabled) {
         return new KnowledgeBase(id, name, kind, "https://example.test/mcp", null, enabled,
                 KnowledgeAuthMode.OAUTH, "unknown", null, null, NOW, NOW);
+    }
+
+    @Test
+    void rerankReordersTheMergedHitsOnlyWhenTheCompanyTurnsItOn() {
+        Bases bases = new Bases();
+        bases.save(KnowledgeBase.builtin(NOW));
+        Chunks chunks = new Chunks();
+        chunks.rows.add(new KnowledgeChunk("c1", KnowledgeBase.BUILTIN_ID, "file", "f1", 0, "部署手册一", null,
+                "部署步骤一", "ada", null, null, NOW));
+        chunks.rows.add(new KnowledgeChunk("c2", KnowledgeBase.BUILTIN_ID, "file", "f2", 0, "部署手册二", null,
+                "部署步骤二", "ada", null, null, NOW.plusSeconds(1)));
+        KnowledgeReranker reranker = mock(KnowledgeReranker.class);
+        when(reranker.rerank(anyString(), any())).thenAnswer(i -> {
+            List<KnowledgeHit> in = new ArrayList<>(i.getArgument(1));
+            java.util.Collections.reverse(in);
+            return in;
+        });
+        KnowledgeSearchQuery query = new KnowledgeSearchQuery("部署", List.of(), List.of(), "ada", null, null, 8);
+
+        KnowledgeSearchService off = service(bases, chunks);
+        off.setReranker(reranker);
+        off.search(query);
+        verify(reranker, never()).rerank(anyString(), any());
+
+        KnowledgeSearchSettings settings = new KnowledgeSearchSettings(Embeddings.settings());
+        settings.save(new KnowledgeSearchSettings.Settings("off", 8, 300, 10, true));
+        KnowledgeSearchService on = service(bases, chunks);
+        on.setSearchSettings(settings);
+        on.setReranker(reranker);
+        KnowledgeSearchResult result = on.search(query);
+
+        assertThat(result.hits()).extracting(KnowledgeHit::sourceId).containsExactly("f2", "f1");
     }
 
     @Test

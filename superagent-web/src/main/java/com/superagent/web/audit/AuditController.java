@@ -126,7 +126,7 @@ public class AuditController {
 
     private static AuditEventDto dto(AuditEvent e) {
         return new AuditEventDto(e.id(), e.actor(), e.actorName(), e.action(), e.targetType(), e.targetId(),
-                e.targetName(), e.result(), e.ip(), e.detail(), e.createdAt());
+                e.targetName(), e.result(), e.ip(), e.detail(), e.createdAt(), e.agentId());
     }
 
     private static boolean isAdmin(Authentication authentication) {

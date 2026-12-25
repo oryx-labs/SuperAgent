@@ -185,6 +185,27 @@ class TaskDependencyTest {
 
     // --- in-memory stores ---
 
+    @Test
+    void theProjectSuperAgentCanMakeAnUnstartedTaskWaitForAnother() {
+        String a = create("A", null);
+        String b = create("B", null);
+
+        service.waitFor(b, a, "tester");
+        assertThat(admissible()).containsExactly(a);
+        assertThat(service.status(b, "tester").waitingFor()).extracting(TaskRefDto::id).containsExactly(a);
+        service.waitFor(b, a, "tester"); // already waiting for it: no second row
+
+        String d = create("D", null);
+        String e = create("E", null);
+        service.waitFor(e, d, "tester");
+        assertThatThrownBy(() -> service.waitFor(d, e, "tester"))
+                .isInstanceOf(IllegalArgumentException.class); // they would wait for each other
+
+        set(a, TaskStatus.RUNNING, null);
+        assertThatThrownBy(() -> service.waitFor(a, b, "tester"))
+                .isInstanceOf(IllegalArgumentException.class); // already started
+    }
+
     private static final class Tasks implements TaskStore {
         private final Map<String, Task> rows = new LinkedHashMap<>();
         @Override public synchronized List<Task> listTasks() { return new ArrayList<>(rows.values()); }

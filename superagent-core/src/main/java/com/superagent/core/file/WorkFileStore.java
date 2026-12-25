@@ -45,6 +45,28 @@ public interface WorkFileStore {
         return 0;
     }
 
+    /** Deleted files of the company (the trash), most recently deleted first. */
+    default List<WorkFile> listDeleted() {
+        return List.of();
+    }
+
+    /** Every file (live or in the trash) whose content is in {@code storage}; for moving a channel's files. */
+    default List<WorkFile> listByStorage(String storage) {
+        return List.of();
+    }
+
+    /** Removes the file's row and its chat links (its content is removed by the caller). */
+    default void remove(String id) {
+    }
+
+    /** Live and trashed files with their bytes, per storage channel. */
+    default Map<String, StorageUse> storageUse() {
+        return Map.of();
+    }
+
+    record StorageUse(String storage, long liveFiles, long liveBytes, long trashFiles, long trashBytes) {
+    }
+
     /** The modalities a task's attached files need (text, vision…): what the router must not hand to a text-only model. */
     default java.util.Set<String> modalitiesOfTask(String taskId) {
         return java.util.Set.of();

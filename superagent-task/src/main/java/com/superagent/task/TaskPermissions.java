@@ -140,7 +140,8 @@ public class TaskPermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
-            return true; // the permission module isn't deployed: the relation decides, as it always did
+            // Missing engine: denied unless the install explicitly says it has no permission module.
+            return !com.superagent.permission.PermissionRequired.required();
         }
         Subject subject;
         try {

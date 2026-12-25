@@ -43,6 +43,9 @@ Object.assign(api, {
   promoteCompanyInsight: text => fetch("/api/v1/company/memory/insights/promote", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
   }).then(r => r.json()),
+  exportCompanyMemory: () => fetch("/api/v1/company/memory/export").then(kbJson),
+  importCompanyMemory: (mode, file) => kbPost(
+    "/api/v1/company/memory/import?mode=" + encodeURIComponent(mode), file),
 });
 
 const listOf = value => (value || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -193,8 +196,11 @@ const sel = {
   cnyRateField: document.getElementById("sfCnyRateField"),
   qoderCredit: document.getElementById("sfQoderCredit"),
   publicUrl: document.getElementById("sfPublicUrl"),
+  companyTimezone: document.getElementById("sfCompanyTimezone"),
+  allowCliCompanyKey: document.getElementById("sfAllowCliCompanyKey"),
   chatMaxToolCalls: document.getElementById("sfChatMaxToolCalls"),
   chatMaxMinutes: document.getElementById("sfChatMaxMinutes"),
+  reqChildConcurrency: document.getElementById("sfReqChildConcurrency"),
   inboxQuiet: document.getElementById("sfInboxQuiet"),
   inboxDigest: document.getElementById("sfInboxDigest"),
   inboxUpgradeNotify: document.getElementById("sfInboxUpgradeNotify"),
@@ -271,6 +277,7 @@ bindPageTabs("quotaTabs", "data-quota-tab", "data-quota-panel", "quota-settings"
 bindPageTabs("chatTasksTabs", "data-ct-tab", "data-ct-panel", "chat-tasks");
 bindPageTabs("inboxTabs", "data-inbox-tab", "data-inbox-panel", "inbox-settings");
 bindPageTabs("alertsTabs", "data-alert-tab", "data-alert-panel", "alerts");
+bindPageTabs("workerSettingsTabs", "data-wk-tab", "data-wk-panel", "worker-settings");
 function showSettingsTab(tab) { showPageTab("companyTabs", "data-company-tab", "data-company-panel", "settings", tab); }
 function showModelSettingsTab(tab) {
   showPageTab("modelSettingsTabs", "data-model-tab", "data-model-panel", "model-settings", tab);
@@ -293,6 +300,8 @@ async function loadCompanyPage() {
   sel.companyName.value = systemSettings.companyName || "";
   sel.companyShortName.value = systemSettings.companyShortName || "";
   sel.publicUrl.value = systemSettings.publicUrl || "";
+  if (sel.companyTimezone) sel.companyTimezone.value = systemSettings.companyTimezone || "";
+  if (sel.allowCliCompanyKey) sel.allowCliCompanyKey.checked = !!systemSettings.allowCliCompanyKey;
   refreshLogo();
   loadOwnerCard();
   loadCompanyStatus();
@@ -330,6 +339,7 @@ async function loadChatTasksPage() {
   await loadSystemSettings();
   sel.chatMaxToolCalls.value = systemSettings.chatTurnMaxToolCalls ?? 0;
   sel.chatMaxMinutes.value = systemSettings.chatTurnMaxMinutes ?? 10;
+  sel.reqChildConcurrency.value = Math.min(5, Math.max(1, systemSettings.requirementChildConcurrencyLimit ?? 2));
   sel.docStyleOn.checked = systemSettings.docStyleOn !== false;
   fillDocStyleSkills(systemSettings.docStyleSkill || "");
   loadPluginSettings();
@@ -372,6 +382,41 @@ function loadCompanyMemoryPage() {
 }
 function loadAlertsPage() {
   if (typeof nfLoad === "function") nfLoad();
+  loadSecuritySettings();
+}
+async function loadSecuritySettings() {
+  const keep = document.getElementById("sfSecurityRetention");
+  const factor = document.getElementById("sfSecurityAnomalyFactor");
+  const min = document.getElementById("sfSecurityAnomalyMin");
+  const stepUsd = document.getElementById("sfStepBudgetUsd");
+  const stepMinutes = document.getElementById("sfStepBudgetMinutes");
+  const stepTools = document.getElementById("sfStepBudgetToolCalls");
+  const save = document.getElementById("sfSecuritySave");
+  if (!keep || !factor || !min || !save) return;
+  await loadSystemSettings();
+  keep.value = systemSettings.securityRetentionDays ?? "";
+  factor.value = systemSettings.spendAnomalyFactor ?? "";
+  min.value = systemSettings.spendAnomalyMinUsd ?? "";
+  if (stepUsd) stepUsd.value = systemSettings.stepBudgetUsd ?? "";
+  if (stepMinutes) stepMinutes.value = systemSettings.stepBudgetMinutes ?? "";
+  if (stepTools) stepTools.value = systemSettings.stepBudgetToolCalls ?? "";
+  if (save.dataset.bound) return;
+  save.dataset.bound = "1";
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await patchSettings({
+        securityRetentionDays: keep.value === "" ? null : Number(keep.value),
+        spendAnomalyFactor: factor.value === "" ? null : Number(factor.value),
+        spendAnomalyMinUsd: min.value === "" ? null : Number(min.value),
+        stepBudgetUsd: stepUsd && stepUsd.value !== "" ? Number(stepUsd.value) : null,
+        stepBudgetMinutes: stepMinutes && stepMinutes.value !== "" ? Number(stepMinutes.value) : null,
+        stepBudgetToolCalls: stepTools && stepTools.value !== "" ? Number(stepTools.value) : null,
+      });
+      showToast(L("common.saved"));
+    } catch (e) { showToast(e.message, true); }
+    finally { save.disabled = false; }
+  });
 }
 
 /** The default-model dropdown, from the models that pass the check; {@code current} stays selected. */
@@ -638,6 +683,8 @@ sel.form.addEventListener("submit", async e => {
       companyName: sel.companyName.value.trim(),
       companyShortName: sel.companyShortName.value.trim(),
       publicUrl: sel.publicUrl.value.trim(), // "" clears it
+      companyTimezone: sel.companyTimezone ? sel.companyTimezone.value.trim() : null, // "" clears it
+      allowCliCompanyKey: sel.allowCliCompanyKey ? sel.allowCliCompanyKey.checked : null,
     });
     if (currentMe) {
       currentMe.companyName = systemSettings.companyName;
@@ -729,6 +776,7 @@ sel.chatSave.addEventListener("click", async () => {
       chatTurnMaxMinutes: sel.chatMaxMinutes.value === "" ? null : Number(sel.chatMaxMinutes.value),
       docStyleOn: sel.docStyleOn.checked,
       docStyleSkill: sel.docStyleSkill.value,
+      requirementChildConcurrencyLimit: Math.min(5, Math.max(1, Number(sel.reqChildConcurrency.value) || 2)),
     });
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }
@@ -1186,6 +1234,8 @@ const cmemEl = {
   category: document.getElementById("cmemCategory"),
   text: document.getElementById("cmemText"),
   add: document.getElementById("cmemAdd"),
+  exportBtn: document.getElementById("cmemExport"),
+  importBtn: document.getElementById("cmemImport"),
   cancel: document.getElementById("cmemCancel"),
 };
 let cmemState = null;
@@ -1248,6 +1298,8 @@ function cmemRender() {
   cmemEl.meta.textContent = [s.updatedAt ? L("cmem.updated", { time: formatDateTime(s.updatedAt) }) : "",
     facts.length ? L("cmem.count", { n: facts.length }) : ""].filter(Boolean).join(" · ");
   cmemEl.add.hidden = !cmemEl.form.hidden;
+  cmemEl.exportBtn.hidden = !isAdmin || !cmemEl.form.hidden;
+  cmemEl.importBtn.hidden = !isAdmin || !cmemEl.form.hidden;
   cmemEl.view.innerHTML = "";
   if (!facts.length) {
     const p = document.createElement("p");
@@ -1338,3 +1390,16 @@ async function cmemDelete(fact) {
 cmemEl.add.addEventListener("click", () => cmemForm(null));
 cmemEl.cancel.addEventListener("click", () => { cmemEditing = null; cmemEl.form.hidden = true; cmemRender(); });
 cmemEl.form.addEventListener("submit", e => { e.preventDefault(); cmemSave(); });
+cmemEl.exportBtn.addEventListener("click", async () => {
+  let file;
+  try { file = await api.exportCompanyMemory(); } catch (e) { showToast(e.message, true); return; }
+  memDownload("company-memory-" + memDate() + ".json", file);
+  showToast(L("cmem.exportDone", { facts: (file.facts || []).length }), false);
+});
+cmemEl.importBtn.addEventListener("click", () => {
+  memOpenImport(async (mode, data) => {
+    const result = await api.importCompanyMemory(mode, data);
+    memImportDone(result);
+    await cmemLoad();
+  });
+});

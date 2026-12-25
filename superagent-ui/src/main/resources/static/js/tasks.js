@@ -6,7 +6,7 @@
 Object.assign(api, {
   listTasks: (page, status, narrow, size) => fetch("/api/v1/tasks?page=" + page + "&size=" + (size || TASK_PAGE_SIZE)
     + (status ? "&status=" + encodeURIComponent(status) : "")
-    + ["project", "tag", "agent", "source"].map(k => narrow && narrow[k] ? "&" + k + "=" + encodeURIComponent(narrow[k]) : "").join(""))
+    + ["project", "tag", "agent", "source", "q"].map(k => narrow && narrow[k] ? "&" + k + "=" + encodeURIComponent(narrow[k]) : "").join(""))
     .then(r => r.json()),
   taskFacets: () => fetch("/api/v1/tasks/facets").then(kbJson),
   taskRelations: id => fetch("/api/v1/tasks/" + id + "/relations").then(kbJson),
@@ -25,6 +25,7 @@ Object.assign(api, {
   },
   taskState: id => fetch("/api/v1/tasks/" + id + "/state").then(r => r.json()),
   taskAgents: () => fetch("/api/v1/tasks/agents").then(r => r.json()),
+  taskModels: () => fetch("/api/v1/tasks/models").then(r => r.json()),
   taskStatus: id => fetch("/api/v1/tasks/" + id + "/status").then(r => r.json()),
   taskModelChoices: id => fetch("/api/v1/tasks/" + id + "/model-choices").then(r => r.json()),
   taskEvents: (id, afterSeq, afterAt, limit) => fetch("/api/v1/tasks/" + id + "/events?after=" + (afterSeq || 0)
@@ -111,10 +112,7 @@ const tel = {
   subtasksSum: document.getElementById("taskSubtasksSum"),
   rel: document.getElementById("taskDetailRel"),
   tags: document.getElementById("taskTags"),
-  followBtn: document.getElementById("taskFollowBtn"),
   resumeBtn: document.getElementById("taskResumeBtn"),
-  acceptBtn: document.getElementById("taskAcceptBtn"),
-  editBtn: document.getElementById("taskEditBtn"),
   followList: document.getElementById("taskFollowList"),
   followUps: document.getElementById("taskFollowUps"),
 };
@@ -154,13 +152,13 @@ async function loadTasks() {
   if (!agentOptions.length) await loadAgentOptions();
   let list = [];
   let page = null;
-  loadTaskFacets();
   renderWorkSide();
   if (!taskStatus) { await renderTaskSections(); return; }
   statusTabsEl.hidden = true;
   try { const res = await api.listTasks(taskPage, taskStatus, taskNarrow); page = res && res.data; } catch (e) { /* ignore */ }
   list = (page && page.items) || [];
-  tfEl.sum.textContent = page && taskNarrow.tag
+  renderTaskTagFilter();
+  tfEl.sum.textContent = page && (taskNarrow.tag || taskNarrow.q)
     ? L("tasks.filterSum", { n: page.total, spend: "$" + Number(page.spend || 0).toFixed(2) }) : "";
   if (page) taskPage = page.page; // the server clamps a page past the end (e.g. after deletes)
   renderTaskPager(page);
@@ -332,7 +330,8 @@ async function renderTaskSections() {
   if (token !== sectionsToken) return;
   renderStatusTabs(counts);
   const all = counts[0];
-  tfEl.sum.textContent = taskNarrow.tag ? L("tasks.filterSum", { n: (all && all.total) || 0,
+  renderTaskTagFilter();
+  tfEl.sum.textContent = (taskNarrow.tag || taskNarrow.q) ? L("tasks.filterSum", { n: (all && all.total) || 0,
     spend: "$" + Number((all && all.spend) || 0).toFixed(2) }) : "";
   if (page) taskPage = page.page;
   renderTaskPager(page);
@@ -412,65 +411,47 @@ function setRowOpen(id, open) {
   if (btn) btn.setAttribute("aria-expanded", String(open));
 }
 
-// ---------- narrowing the list by topic tag: one chip per tag, "All" first ----------
-const taskNarrow = { project: "", tag: "", agent: "", source: "" };
+// ---------- narrowing the list: title search (server-side) and a tag picked from a task's tags ----------
+const taskNarrow = { project: "", tag: "", agent: "", source: "", q: "" };
 const tfEl = {
   box: document.getElementById("taskFilter"),
-  bar: document.getElementById("taskTagBar"),
+  search: document.getElementById("taskSearch"),
+  tagChip: document.getElementById("taskActiveTag"),
   sum: document.getElementById("taskFilterSum"),
 };
 
-async function loadTaskFacets() {
-  let f = null;
-  try { f = await api.taskFacets(); } catch (e) { f = {}; }
-  const tags = f.tags || [];
-  // Keep a chosen tag even once it has no tasks left, so the filter doesn't silently drop.
-  if (taskNarrow.tag && !tags.some(t => t.key === taskNarrow.tag)) tags.push({ key: taskNarrow.tag, label: taskNarrow.tag, count: 0 });
-  // Always there, with "All" even before any task is tagged: the list keeps its shape.
-  const TOP = 8;
-  const sorted = [...tags].sort((a, b) => b.count - a.count);
-  const shown = sorted.slice(0, TOP);
-  const chosen = sorted.find(t => t.key === taskNarrow.tag);
-  if (chosen && !shown.includes(chosen)) shown.push(chosen); // the tag in use always shows
-  const rest = sorted.filter(t => !shown.includes(t));
-  const chips = [tagBarChip(L("tasks.filterAll"), null, ""), ...shown.map(t => tagBarChip("#" + t.label, t.count, t.key))];
-  if (rest.length) {
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "tag-bar__chip tag-bar__more";
-    more.textContent = (taskTagsOpen ? L("tasks.tagsLess") : L("tasks.tagsMore", { n: rest.length }));
-    more.addEventListener("click", () => { taskTagsOpen = !taskTagsOpen; loadTaskFacets(); });
-    if (taskTagsOpen) chips.push(...rest.map(t => tagBarChip("#" + t.label, t.count, t.key)));
-    chips.push(more);
+function renderTaskTagFilter() {
+  if (!tfEl.tagChip) return;
+  tfEl.tagChip.hidden = !taskNarrow.tag;
+  if (taskNarrow.tag) {
+    tfEl.tagChip.textContent = "#" + taskNarrow.tag + " ×";
+    tfEl.tagChip.title = L("tasks.clearTagFilter");
   }
-  tfEl.bar.replaceChildren(...chips);
 }
-let taskTagsOpen = false;
 
-function tagBarChip(label, count, key) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "tag-bar__chip" + (taskNarrow.tag === key ? " is-active" : "");
-  b.setAttribute("role", "tab");
-  b.setAttribute("aria-selected", String(taskNarrow.tag === key));
-  const name = document.createElement("span");
-  name.textContent = label;
-  b.appendChild(name);
-  if (count != null) {
-    const n = document.createElement("span");
-    n.className = "tag-bar__count";
-    n.textContent = count;
-    b.appendChild(n);
-  }
-  b.addEventListener("click", () => {
-    taskNarrow.tag = taskNarrow.tag === key ? "" : key;
+if (tfEl.tagChip) {
+  tfEl.tagChip.addEventListener("click", () => {
+    taskNarrow.tag = "";
     taskPage = 1;
     loadTasks();
   });
-  return b;
 }
 
-/** Narrows the list to one tag (from a tag chip). */
+let taskSearchTimer = null;
+if (tfEl.search) {
+  tfEl.search.addEventListener("input", () => {
+    clearTimeout(taskSearchTimer);
+    taskSearchTimer = setTimeout(() => {
+      const q = tfEl.search.value.trim();
+      if (q === taskNarrow.q) return;
+      taskNarrow.q = q;
+      taskPage = 1;
+      loadTasks();
+    }, 250);
+  });
+}
+
+/** Narrows the list to one tag (from a task's tag chip). */
 function filterByTag(tag) {
   taskNarrow.tag = tag;
   taskPage = 1;
@@ -802,17 +783,20 @@ function taskRow(t, opts = {}) {
   title.appendChild(taskNumberEl(t));
   if (t.requirement) title.appendChild(taskRequirementEl(t));
   tdTask.appendChild(title);
+  const chips = document.createElement("div");
+  chips.className = "t-chips";
   const wait = waitText(t);
   if (wait) {
     const w = document.createElement("span");
     w.className = "t-chip t-chip--wait" + (t.blocked ? " is-blocked" : "");
     w.textContent = wait;
     w.title = t.blocked ? L("tasks.blockedHint") : L("tasks.waitHint");
-    tdTask.appendChild(w);
-    if (t.blocked) tdTask.appendChild(runNowButton(t, "t-chip t-chip--run"));
+    chips.appendChild(w);
+    if (t.blocked) chips.appendChild(runNowButton(t, "t-chip t-chip--run"));
   }
   const gate = gateChip(t);
-  if (gate) tdTask.appendChild(gate);
+  if (gate) chips.appendChild(gate);
+  if (chips.childElementCount) tdTask.appendChild(chips);
 
   const tdKind = document.createElement("td");
   const kindPill = document.createElement("span");
@@ -1145,21 +1129,36 @@ async function loadModelChoices(t) {
     box.appendChild(p);
     return;
   }
-  list.forEach(c => box.appendChild(modelChoiceCard(c)));
+  // The same choice made again for the same job (the spec written another time, another fix round) reads as one card.
+  const merged = new Map();
+  list.forEach(c => {
+    const key = [c.purpose, c.by, c.difficulty, c.tier, c.model, c.cli, c.judge, c.reasoning, c.rulesVersion].join("\u0000");
+    const seen = merged.get(key);
+    if (seen) { seen.choice = c; seen.count++; }
+    else merged.set(key, { choice: c, count: 1 });
+  });
+  [...merged.values()].forEach(x => box.appendChild(modelChoiceCard(x.choice, x.count)));
 }
 
-function modelChoiceCard(c) {
+function modelChoiceCard(c, times) {
   const card = document.createElement("section");
   card.className = "model-choice is-" + c.by;
   const head = document.createElement("div");
   head.className = "model-choice__head";
+  const title = document.createElement("span");
+  title.className = "model-choice__title";
+  const role = document.createElement("span");
+  role.className = "model-choice__role";
+  const pk = "tasks.choicePurpose." + (c.purpose || "task");
+  role.textContent = L(pk) === pk ? (c.purpose || "") : L(pk);
   const by = document.createElement("span");
   by.className = "model-choice__by";
   by.textContent = CHOICE_BY.includes(c.by) ? L("tasks.choiceBy." + c.by) : c.by;
+  title.append(role, by);
   const when = document.createElement("span");
   when.className = "model-choice__when";
-  when.textContent = formatDateTime(c.createdAt);
-  head.append(by, when);
+  when.textContent = formatDateTime(c.createdAt) + (times > 1 ? " · " + L("tasks.choiceTimes", { n: times }) : "");
+  head.append(title, when);
   const facts = document.createElement("dl");
   facts.className = "model-choice__facts";
   const row = (k, v) => { if (!v) return; const dt = document.createElement("dt"); dt.textContent = k;
@@ -1710,13 +1709,11 @@ function updateStatusUi(t) {
   // agent is running in it); say so instead of "running".
   const waiting = t.status === "pending" && !!t.sessionId;
   tel.steerInput.placeholder = waiting ? L("tasks.steerWaiting") : busy ? L("tasks.steerBusy") : L("tasks.steer");
-  tel.stopBtn.disabled = !canStopStatus(t.status);
-  // Carrying on: once it has come to something, and not for a subtask (its complex task carries on instead).
-  // A failed or stopped task goes on as itself; "carry on" starts new work from a finished one.
+  // Only a task on its way can be stopped; one that has settled keeps Export and Delete.
+  tel.stopBtn.hidden = !canStopStatus(t.status);
+  tel.stopBtn.disabled = false;
+  // A failed or stopped task goes on as itself (Continue).
   tel.resumeBtn.hidden = !!t.parentId || !["error", "stopped"].includes(t.status);
-  tel.acceptBtn.hidden = !!t.parentId || t.status !== "done";
-  tel.editBtn.hidden = !!t.parentId || t.status !== "done";
-  tel.followBtn.hidden = !!t.parentId || t.status !== "done";
   renderConfirmBar(t);
 }
 
@@ -2046,25 +2043,6 @@ function autoGrowSteer() {
   syncConfirmBar();
 }
 
-tel.acceptBtn.addEventListener("click", () => sendTaskFeedback(true));
-tel.editBtn.addEventListener("click", () => {
-  sendTaskFeedback(false);
-  tel.steerInput.focus();
-});
-
-async function sendTaskFeedback(accepted) {
-  if (!task.id) return;
-  try {
-    const res = await api.taskFeedback(task.id, accepted);
-    if (res && res.error) throw new Error(res.error.message || res.error);
-    showToast(L(accepted ? "tasks.feedbackAccept" : "tasks.feedbackEdit"));
-    tel.acceptBtn.hidden = true;
-    tel.editBtn.hidden = true;
-    if (!accepted) tel.steerInput.placeholder = L("tasks.editHint");
-  } catch (e) {
-    showToast(L("tasks.feedbackFailed", { reason: e.message }), true);
-  }
-}
 
 tel.back.addEventListener("click", async () => {
   const prev = taskBack.pop();
@@ -2289,61 +2267,6 @@ function editTaskTags(t) {
   input.focus();
 }
 
-// ---------- carrying on: a new task that starts from this one's conclusion ----------
-const tflEl = {
-  modal: document.getElementById("taskFollowModal"),
-  form: document.getElementById("taskFollowForm"),
-  hint: document.getElementById("taskFollowHint"),
-  name: document.getElementById("taskFollowName"),
-  brief: document.getElementById("taskFollowBrief"),
-  complex: document.getElementById("taskFollowComplex"),
-  runOnWrap: document.getElementById("taskFollowRunOnWrap"),
-  runOn: document.getElementById("taskFollowRunOn"),
-  error: document.getElementById("taskFollowError"),
-  submit: document.getElementById("taskFollowSubmit"),
-};
-
-tel.followBtn.addEventListener("click", () => {
-  const t = task.current;
-  if (!t) return;
-  tflEl.hint.textContent = L("tasks.followUpHintFor", { name: t.title });
-  tflEl.name.value = L("tasks.followUpDefaultName", { name: t.title });
-  tflEl.brief.value = "";
-  // Offered when a plugin brings a kind that splits its work (complex tasks), named as it names it.
-  const split = pluginKinds.find(p => p.splits);
-  tflEl.complex.checked = false;
-  tflEl.complex.closest("label").hidden = !split;
-  if (split) tflEl.complex.closest("label").querySelector("span").textContent = L("tasks.followUpSplit", { name: split.label });
-  tflEl.error.hidden = true;
-  // Where it runs: offered once the company lets employees connect their own computers.
-  tflEl.runOn.value = "";
-  tflEl.runOnWrap.hidden = true;
-  fetch("/api/v1/my-computers").then(kbJson).then(d => { tflEl.runOnWrap.hidden = !(d && d.allowed); }).catch(() => {});
-  tflEl.modal.hidden = false;
-  tflEl.brief.focus();
-});
-
-tflEl.form.addEventListener("submit", async e => {
-  e.preventDefault();
-  const from = task.current;
-  if (!from) return;
-  tflEl.submit.disabled = true;
-  tflEl.error.hidden = true;
-  try {
-    const created = await api.createTask({ title: tflEl.name.value.trim(), brief: tflEl.brief.value.trim(),
-      kind: tflEl.complex.checked ? (pluginKinds.find(p => p.splits) || {}).kind || "general" : "general", continuesFrom: from.id,
-      runOn: tflEl.runOn.value || null });
-    tflEl.modal.hidden = true;
-    openTask(created.id);
-  } catch (err) {
-    tflEl.error.textContent = err.message;
-    tflEl.error.hidden = false;
-  } finally {
-    tflEl.submit.disabled = false;
-  }
-});
-tflEl.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => { tflEl.modal.hidden = true; }));
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !tflEl.modal.hidden) tflEl.modal.hidden = true; });
 
 tel.stream.addEventListener("click", e => {
   const head = e.target.closest(".ev--step");

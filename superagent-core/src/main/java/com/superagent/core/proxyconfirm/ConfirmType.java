@@ -42,4 +42,25 @@ public enum ConfirmType {
     public boolean allowed() {
         return tier < 3;
     }
+
+    /** What the user sees in a to-do item or chat notice: plain words, never the enum name. */
+    public String label() {
+        return switch (this) {
+            case TASK_PARAMS -> "任务参数";
+            case CODING_SPEC -> "编码规格";
+            case WRITING_OUTLINE -> "写作提纲";
+            case TASK_ANSWER -> "任务里的问题";
+            case TASK_RETRY -> "换模型重试";
+            case MERGE_LOCAL -> "合并到本地";
+            case CONTINUATION -> "接着做";
+            case SUBTASK_SPLIT -> "拆成子任务";
+            case OPEN_PR -> "开 PR";
+            case COLLABORATOR -> "邀请或移除协作者";
+            case DELETE -> "删除";
+            case OVER_BUDGET -> "超出预算";
+            case CREDENTIALS -> "密钥和授权";
+            case COMPANY_MCP_WRITE -> "写入公司 MCP 系统";
+            case COMPANY_MCP_DESTRUCTIVE -> "公司 MCP 系统的删除操作";
+        };
+    }
 }

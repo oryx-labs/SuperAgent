@@ -102,6 +102,9 @@ public class SuperAgentService {
     private static final Logger log = LoggerFactory.getLogger(SuperAgentService.class);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT);
     private static final int REPORT_CHARS = 1500;
+    private static final int REPORT_EVENTS = 30;
+    private static final int REPORT_EVENT_CHARS = 300;
+    private static final int REPORT_TOTAL_CHARS = 6000;
 
     /** Tool names as the CLI sees them; a background round may call these and nothing else. */
     static final List<String> BACKGROUND_TOOLS = Stream.concat(
@@ -124,6 +127,15 @@ public class SuperAgentService {
             "assign_human_task", "reply_task");
     static final List<String> EXTERNAL_ROUND_TOOLS = BACKGROUND_TOOLS.stream()
             .filter(t -> !ACTING_TOOLS.contains(t.substring("mcp__superagent__".length()))).toList();
+
+    /** The tools of a background round: its own, plus connectors unless the round works received messages. */
+    static List<String> backgroundTools(boolean external, List<com.superagent.core.connector.McpServerSpec> connected) {
+        List<String> tools = new ArrayList<>(external ? EXTERNAL_ROUND_TOOLS : BACKGROUND_TOOLS);
+        if (!external) {
+            tools.addAll(com.superagent.platform.connector.ConnectorService.toolPatterns(connected));
+        }
+        return tools;
+    }
 
     /** The author of what the background posts into the chat, so the page can mark it and the chat can see it. */
     public static final String BACKGROUND_AUTHOR = "superagent:background";
@@ -193,6 +205,7 @@ public class SuperAgentService {
 
     private CredentialService credentials; // null in tests: runs use the server's environment
     private com.superagent.platform.provider.ManagedRunFactory managedRuns;
+    private com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy; // null in tests: no refusal
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -228,8 +241,20 @@ public class SuperAgentService {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCliKeyPolicy(com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy) {
+        this.cliKeyPolicy = cliKeyPolicy;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setManagedRuns(com.superagent.platform.provider.ManagedRunFactory managedRuns) {
         this.managedRuns = managedRuns;
+    }
+
+    private com.superagent.platform.connector.ConnectorService connectors; // null in tests: no company connectors
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setConnectors(com.superagent.platform.connector.ConnectorService connectors) {
+        this.connectors = connectors;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -266,7 +291,7 @@ public class SuperAgentService {
                              List<AgentRunner> agentRunners,
                              @Value("${superagent.superagent.quiet-seconds:10}") long quietSeconds,
                              @Value("${superagent.superagent.max-wait-seconds:60}") long maxWaitSeconds,
-                             @Value("${superagent.superagent.team-limit:6}") int teamLimit,
+                             @Value("${superagent.superagent.team-limit:200}") int teamLimit,
                              @Value("${superagent.superagent.timezone:Asia/Shanghai}") String timezone) {
         this.agents = agents;
         this.events = events;
@@ -486,11 +511,22 @@ public class SuperAgentService {
                         com.superagent.core.gateway.RunAttribution.of(sa.id(), null, session.id(), null, null));
                 runCredential = managed.credential();
             }
+            if (cliKeyPolicy != null) {
+                cliKeyPolicy.check(cli, runCredential);
+            }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
+            // Received messages are third-party text: that round gets no connector tools, only the note that they exist.
+            List<com.superagent.core.connector.McpServerSpec> connected =
+                    connectors == null || external ? List.of() : connectors.mcpServersFor(owner);
+            List<String> roundTools = backgroundTools(external, connected);
+            String connectorPrompt = connectors == null ? null : connectors.agentPrompt(owner, !external);
+            String systemPrompt = connectorPrompt == null ? SuperAgentPrompts.background(teamLimit)
+                    : SuperAgentPrompts.background(teamLimit) + "\n\n" + connectorPrompt;
             AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(),
-                    roundPrompt(owner, batch), model, external ? EXTERNAL_ROUND_TOOLS : BACKGROUND_TOOLS, false,
-                    grant == null ? null : grants.mcpConfig(grant), SuperAgentPrompts.background(teamLimit), List.of(),
-                    context, runCredential);
+                    roundPrompt(owner, batch), model, roundTools, false,
+                    grants == null ? null : grants.withConnectorProxies(grant == null ? null : grants.mcpConfig(grant),
+                            grant, connectors == null || external ? List.of() : connectors.proxyTargets(owner)), systemPrompt,
+                    List.of(), context, runCredential);
             com.superagent.core.usage.UsageContext used = new com.superagent.core.usage.UsageContext(owner,
                     com.superagent.core.usage.UsageContext.SOURCE_BACKGROUND, sa.id(), null, session.id(), type.cliName(),
                     null, null, managedRunId);
@@ -964,13 +1000,68 @@ public class SuperAgentService {
         return taskService.status(taskId, owner);
     }
 
+    /** A read-only look at another agent's task: who ran it, what it concluded, its task memory and recent steps. */
+    String taskReport(String owner, String taskId) {
+        com.superagent.api.task.TaskDto t = taskService.status(taskId, owner);
+        StringBuilder sb = new StringBuilder();
+        sb.append("任务：").append(t.title()).append("（").append(t.id()).append("）\n");
+        sb.append("状态：").append(t.status()).append("，进度 ").append(t.progress()).append("%");
+        if (t.agentName() != null) {
+            sb.append("，执行 Agent：").append(t.agentName());
+        }
+        if (t.repo() != null) {
+            sb.append("，仓库 ").append(t.repo());
+        }
+        if (t.error() != null) {
+            sb.append("，错误：").append(t.error());
+        }
+        sb.append('\n');
+        String conclusion = taskService.conclusion(taskId, owner);
+        sb.append("\n## 结论\n")
+                .append(conclusion == null || conclusion.isBlank() ? "（暂无结论）" : clip(conclusion)).append('\n');
+        List<com.superagent.api.task.TaskMemoryDto> facts = taskService.activeMemory(taskId, owner);
+        sb.append("\n## 任务工作记忆\n");
+        if (facts.isEmpty()) {
+            sb.append("（无）\n");
+        } else {
+            for (com.superagent.api.task.TaskMemoryDto f : facts) {
+                sb.append("- [").append(f.category()).append("] ").append(oneLine(f.text(), REPORT_EVENT_CHARS))
+                        .append('\n');
+            }
+        }
+        List<com.superagent.api.task.TaskEventDto> events =
+                taskService.eventsBefore(taskId, owner, Long.MAX_VALUE, REPORT_EVENTS);
+        sb.append("\n## 最近执行过程（最近 ").append(REPORT_EVENTS).append(" 条事件）\n");
+        if (events.isEmpty()) {
+            sb.append("（无）\n");
+        } else {
+            for (com.superagent.api.task.TaskEventDto e : events) {
+                sb.append("#").append(e.seq()).append(" ").append(e.type());
+                if (e.payload() != null && !e.payload().isBlank()) {
+                    sb.append(" ").append(oneLine(e.payload(), REPORT_EVENT_CHARS));
+                }
+                sb.append('\n');
+            }
+        }
+        String out = sb.toString().stripTrailing();
+        return out.length() <= REPORT_TOTAL_CHARS ? out
+                : out.substring(0, REPORT_TOTAL_CHARS) + "\n（内容较长已截断，完整内容见任务详情）";
+    }
+
+    private static String oneLine(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String one = s.replaceAll("\\s+", " ").strip();
+        return one.length() <= max ? one : one.substring(0, max) + "…";
+    }
+
     private String dispatch(String owner, Agent m, String title, String brief, String messageId, String kind,
                             List<String> after, String workType, CodeSpec asked) {
         if (title == null || title.isBlank() || brief == null || brief.isBlank()) {
             throw new IllegalArgumentException("A task needs a title and a brief");
         }
         CodeSpec code = CodeSpec.forMember(projects, owner, m == null ? null : m.id(), kind, taskService::codes, asked);
-        String model = settings.agentDefaultModel(); // a stand-in: the task's model is chosen for it before it runs
         // The member's character and memory ride along with the task itself (TaskDoers), not in the brief.
         String fullBrief = (m == null ? "" : "你是 Agent「" + m.name() + "」，由 SuperAgent 分派本任务。\n\n")
                 + "## 任务\n" + brief.strip()
@@ -980,7 +1071,7 @@ public class SuperAgentService {
         String memberSession = m == null ? null : chatService.currentSessionId(m.id());
         String noteId = memberSession == null ? null : UUID.randomUUID().toString();
         String taskId = taskService.create(new CreateTaskRequest(title.strip(), fullBrief, "web_chat", code.repo(), code.branch(), null,
-                model, providers.cliFor(model).orElse(null), kind, null, null, code.delivery(), after, workType, null, null, null,
+                null, null, kind, null, null, code.delivery(), after, workType, null, null, null,
                 code.runOn()), owner, m == null ? null : m.id(),
                 memberSession, noteId).id();
         if (noteId != null) {

@@ -80,7 +80,7 @@ class ModelRunGrantsTest {
         assertThat(grants.serves("DEEPSEEK")).isTrue();
         assertThat(grants.serves("claude")).isTrue();
         assertThat(grants.serves("kimi")).isTrue();
-        assertThat(grants.serves("gemini")).isFalse();
+        assertThat(grants.serves("gemini")).isTrue(); // native Gemini protocol, proxied since 1.24
         assertThat(grants.serves("codebuddy")).isFalse();
         assertThat(grants.serves(null)).isFalse();
     }

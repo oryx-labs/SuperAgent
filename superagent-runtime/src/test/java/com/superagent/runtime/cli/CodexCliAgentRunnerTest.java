@@ -233,6 +233,44 @@ class CodexCliAgentRunnerTest {
     }
 
     @Test
+    void passesStdioMcpServersAsConfigOverridesWithEnvThroughTheProcessEnvironment() {
+        CodexCliAgentRunner runner = new CodexCliAgentRunner("codex", 600);
+        String mcp = "{\"mcpServers\":{\"github\":{\"type\":\"stdio\",\"command\":\"npx\","
+                + "\"args\":[\"-y\",\"server-github\"],\"env\":{\"GITHUB_PERSONAL_ACCESS_TOKEN\":\"ghp_secret\"}}}}";
+        AgentRunRequest req = new AgentRunRequest("s1", null, "/w", "hi", null, List.of(), false, mcp, null);
+
+        List<String> cmd = runner.buildCommand(req, null);
+        assertThat(cmd).containsSubsequence("-c", "mcp_servers.github.command=\"npx\"",
+                "-c", "mcp_servers.github.args=[\"-y\",\"server-github\"]",
+                "-c", "mcp_servers.github.env_vars=[\"GITHUB_PERSONAL_ACCESS_TOKEN\"]",
+                "-c", "mcp_servers.github.default_tools_approval_mode=\"approve\"");
+        assertThat(String.join(" ", cmd)).doesNotContain("ghp_secret");
+        assertThat(CodexCliAgentRunner.mcpServers(req)).singleElement().satisfies(s -> {
+            assertThat(s.stdio()).isTrue();
+            assertThat(s.command()).isEqualTo("npx");
+            assertThat(s.args()).containsExactly("-y", "server-github");
+            assertThat(s.env()).containsEntry("GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_secret");
+        });
+        java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+        CodexCliAgentRunner.applyMcpEnv(env, req);
+        assertThat(env).containsEntry("GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_secret");
+
+        // Loader/hook/interpreter variables and the run's own variables are never forwarded.
+        String unsafe = "{\"mcpServers\":{\"x\":{\"command\":\"npx\",\"env\":{"
+                + "\"OPENAI_API_KEY\":\"leak\",\"SUPERAGENT_MCP_TOKEN_X\":\"leak\",\"LD_PRELOAD\":\"/tmp/x.so\","
+                + "\"BASH_ENV\":\"/tmp/x\",\"GCONV_PATH\":\"/tmp\",\"NODE_OPTIONS\":\"--require x\",\"X_TOKEN\":\"v\"}}}}";
+        AgentRunRequest dangerous = new AgentRunRequest("s2", null, "/w", "hi", null, List.of(), false, unsafe, null);
+        assertThat(runner.buildCommand(dangerous, null))
+                .containsSubsequence("-c", "mcp_servers.x.env_vars=[\"X_TOKEN\"]");
+        java.util.Map<String, String> safeEnv = new java.util.LinkedHashMap<>();
+        safeEnv.put("X_TOKEN", "from-run");
+        CodexCliAgentRunner.applyMcpEnv(safeEnv, dangerous);
+        assertThat(safeEnv).containsEntry("X_TOKEN", "from-run")
+                .doesNotContainKeys("OPENAI_API_KEY", "SUPERAGENT_MCP_TOKEN_X", "LD_PRELOAD", "BASH_ENV",
+                        "GCONV_PATH", "NODE_OPTIONS");
+    }
+
+    @Test
     void aPoolCredentialPointsTheRunAtItsEndpointWithTheKeyOutOfArgv() {
         CodexCliAgentRunner runner = new CodexCliAgentRunner("codex", 600);
         AgentRunRequest req = new AgentRunRequest("s1", null, "/w", "hi", null, List.of(), false, null, null)

@@ -34,7 +34,14 @@ public interface WorkerGateway {
     void used(String worker, String token, String model, long input, long output, long cacheRead, long cacheWrite);
 
     /** One key for one call: {@code id} names it (to ask past it), {@code baseUrl} the vendor's address. */
-    record Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer) {
+    record Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer,
+               /** The models this run may call; null or empty: {@code model} only. */
+               java.util.Set<String> allowedModels) {
+
+        public Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer) {
+            this(id, cli, protocol, model, baseUrl, apiKey, bearer, null);
+        }
+
         @Override
         public String toString() { // never print the key
             return "Key[" + id + " " + cli + " " + baseUrl + "]";

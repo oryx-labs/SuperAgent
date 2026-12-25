@@ -80,6 +80,51 @@ class CodingPromptsTest {
     }
 
     @Test
+    void aSpecRetryCarriesTheTaskAndTheDraftItIsFixing() {
+        CodingPrompts.Spec partial = CodingPrompts.parseSpec("""
+                ## 目标
+                加一个字段。
+                ## 验收标准
+                1. 字段在
+                ## 验证命令
+                """);
+        String retry = CodingPrompts.specRetry("加字段", "字段加到 A 里", "需求原文", partial);
+        assertThat(retry).contains("## 任务", "加字段", "字段加到 A 里", "需求原文", "上一次的输出", "加一个字段。",
+                "## 验证命令");
+    }
+
+    @Test
+    void aSpecWithoutAGoalIsNotUsable() {
+        assertThat(CodingPrompts.parseSpec("""
+                ## 验收标准
+                1. 字段在
+                ## 验证命令
+                ```
+                mvn -q test
+                ```
+                """).usable()).isFalse();
+    }
+
+    @Test
+    void aRetryIsLayeredOntoTheFirstDraftInsteadOfReplacingItsSections() {
+        String merged = CodingPrompts.mergeSpec("""
+                ## 目标
+                加一个字段。
+
+                ## 验收标准
+                1. 字段在
+                """, """
+                ## 验证命令
+                ```
+                mvn -q test
+                ```
+                """);
+        CodingPrompts.Spec spec = CodingPrompts.parseSpec(merged);
+        assertThat(spec.usable()).isTrue();
+        assertThat(merged).contains("## 目标", "加一个字段", "## 验收标准", "## 验证命令", "mvn -q test");
+    }
+
+    @Test
     void aBareApprovalIsNoRevision() {
         assertThat(CodingPrompts.contentful("确认")).isFalse();
         assertThat(CodingPrompts.contentful("继续")).isFalse();
@@ -143,6 +188,18 @@ class CodingPromptsTest {
                 """;
         assertThat(CodingPrompts.parseSpec(spec).commands()).containsExactly(
                 "mvn -q test", "mvn -q -pl superagent-plugins/coding test", "mvn -q verify");
+    }
+
+    @Test
+    void theSpecPromptCarriesWhatTheTaskIsAndItsRequirement() {
+        CodingState s = state();
+        String prompt = CodingPrompts.spec("McpClient 支持 tools/call", "给 McpClient 加 callTool",
+                "让平台能调用 MCP 工具\n\n在 McpClient 上加 callTool。", s, null);
+        assertThat(prompt).contains("## 任务", "McpClient 支持 tools/call", "给 McpClient 加 callTool",
+                "## 需求（需求空间里的原文）", "让平台能调用 MCP 工具", "直接按上面的格式把整份规格写在回复里",
+                "不要调用 AskUserQuestion", "读多少看改动大小").doesNotContain("spec_submit", "15 次");
+        assertThat(CodingPrompts.spec("t", "b", s, "只改名字"))
+                .contains("用户看了上一版规格后的意见", "只改名字").doesNotContain("## 需求");
     }
 
     @Test

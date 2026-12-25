@@ -86,7 +86,7 @@ class PersonalMachineTest {
     }
 
     private static Message.ProcSpec sh(Path dir) {
-        return new Message.ProcSpec(List.of("sh", "-c", "true"), dir.toString(), null, null, null, false, false, false,
-                null, null, null, null, null, null, null);
+        return new Message.ProcSpec(List.of("sh", "-c", "true"), dir.toString(), null, null, null, false, true, false,
+                null, null, null, null, null, null, null, null, null, null, null, null, Boolean.TRUE);
     }
 }

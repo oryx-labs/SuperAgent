@@ -63,6 +63,15 @@ public class PgCompanyMcpCallStore implements CompanyMcpCallStore {
         return jdbc.query(sql.toString(), mapper, args.toArray());
     }
 
+    @Override
+    public int deleteBefore(java.time.Instant cutoff) {
+        if (cutoff == null) {
+            return 0;
+        }
+        return jdbc.update("DELETE FROM company_mcp_call WHERE company_id = ? AND created_at < ?",
+                TenantSchema.company(), PgTime.ts(cutoff));
+    }
+
     private static String clip(String v, int max) {
         if (v == null) {
             return null;

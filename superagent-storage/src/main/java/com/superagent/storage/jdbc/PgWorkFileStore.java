@@ -21,8 +21,8 @@ import java.util.Optional;
 public class PgWorkFileStore implements WorkFileStore {
 
     private static final String COLUMNS = "(company_id, id, name, kind, mime_type, size, storage, location, owner, agent_id, "
-            + "task_id, origin, deleted, created_at, updated_at, tags, tag_state)";
-    private static final String VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "task_id, origin, deleted, created_at, updated_at, tags, tag_state, deleted_at)";
+    private static final String VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate jdbc;
 
@@ -36,7 +36,7 @@ public class PgWorkFileStore implements WorkFileStore {
             emptyToNull(rs.getString("location")), rs.getString("owner"), emptyToNull(rs.getString("agent_id")),
             emptyToNull(rs.getString("task_id")), rs.getString("origin"), rs.getBoolean("deleted"),
             PgTime.instant(rs, "created_at"), PgTime.instant(rs, "updated_at"), splitTags(rs.getString("tags")),
-            nz(rs.getString("tag_state")));
+            nz(rs.getString("tag_state")), PgTime.instant(rs, "deleted_at"));
 
     @Override
     public void save(WorkFile f) {
@@ -45,10 +45,11 @@ public class PgWorkFileStore implements WorkFileStore {
                         + " storage = EXCLUDED.storage, location = EXCLUDED.location, owner = EXCLUDED.owner,"
                         + " agent_id = EXCLUDED.agent_id, task_id = EXCLUDED.task_id, origin = EXCLUDED.origin,"
                         + " deleted = EXCLUDED.deleted, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at,"
-                        + " tags = EXCLUDED.tags, tag_state = EXCLUDED.tag_state",
+                        + " tags = EXCLUDED.tags, tag_state = EXCLUDED.tag_state, deleted_at = EXCLUDED.deleted_at",
                 TenantSchema.company(), f.id(), f.name(), f.kind().name().toLowerCase(), nz(f.mimeType()), f.size(), f.storage(),
                 nz(f.location()), f.owner(), nz(f.agentId()), nz(f.taskId()), f.origin(), f.deleted(),
-                PgTime.ts(f.createdAt()), PgTime.ts(f.updatedAt()), String.join("\n", f.tags()), f.tagState());
+                PgTime.ts(f.createdAt()), PgTime.ts(f.updatedAt()), String.join("\n", f.tags()), f.tagState(),
+                PgTime.ts(f.deletedAt()));
     }
 
     @Override
@@ -64,6 +65,42 @@ public class PgWorkFileStore implements WorkFileStore {
         Long n = jdbc.queryForObject("SELECT COALESCE(SUM(size), 0) FROM work_file WHERE company_id = ? AND NOT deleted "
                 + "AND storage <> ?", Long.class, TenantSchema.company(), WorkFile.LINK);
         return n == null ? 0 : n;
+    }
+
+    @Override
+    public List<WorkFile> listDeleted() {
+        return jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND deleted "
+                + "ORDER BY deleted_at DESC NULLS LAST, updated_at DESC", mapper, TenantSchema.company());
+    }
+
+    @Override
+    public List<WorkFile> listByStorage(String storage) {
+        return jdbc.query("SELECT * FROM work_file WHERE company_id = ? AND storage = ? ORDER BY created_at",
+                mapper, TenantSchema.company(), storage);
+    }
+
+    @Override
+    public void remove(String id) {
+        jdbc.update("DELETE FROM work_file WHERE company_id = ? AND id = ?", TenantSchema.company(), id);
+        jdbc.update("DELETE FROM work_file_ref WHERE company_id = ? AND file_id = ?", TenantSchema.company(), id);
+        jdbc.update("DELETE FROM file_placement WHERE company_id = ? AND file_id = ?", TenantSchema.company(), id);
+    }
+
+    @Override
+    public Map<String, StorageUse> storageUse() {
+        Map<String, StorageUse> out = new LinkedHashMap<>();
+        jdbc.query("SELECT storage,"
+                        + " COUNT(*) FILTER (WHERE NOT deleted) AS live_files,"
+                        + " COALESCE(SUM(size) FILTER (WHERE NOT deleted AND storage <> '" + WorkFile.LINK + "'), 0) AS live_bytes,"
+                        + " COUNT(*) FILTER (WHERE deleted) AS trash_files,"
+                        + " COALESCE(SUM(size) FILTER (WHERE deleted AND storage <> '" + WorkFile.LINK + "'), 0) AS trash_bytes"
+                        + " FROM work_file WHERE company_id = ? GROUP BY storage",
+                rs -> {
+                    String storage = rs.getString("storage");
+                    out.put(storage, new StorageUse(storage, rs.getLong("live_files"), rs.getLong("live_bytes"),
+                            rs.getLong("trash_files"), rs.getLong("trash_bytes")));
+                }, TenantSchema.company());
+        return out;
     }
 
     @Override

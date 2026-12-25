@@ -66,6 +66,30 @@ class LocalWorkerTest {
         }
     }
 
+    /** A cloud conversation on a single-machine install keeps its workspace on this machine's Worker, turn after turn. */
+    @Test
+    void aCloudConversationFitsThisMachinesWorker(@TempDir Path tmp) throws Exception {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            embeddedOnline(registry, tmp.resolve("ws"));
+            WorkspacePlacement placement = new WorkspacePlacement(store, registry);
+            placement.setPersonal(personal);
+
+            TenantContext.call("acme", () -> {
+                String ws = placement.place("chats", "c1", "claude", "ada");
+                assertThat(com.superagent.core.workspace.WorkspaceRef.of(ws).worker()).isEqualTo(WorkerService.EMBEDDED);
+                assertThat(placement.fits(ws, "cloud", "ada")).isTrue();
+                assertThat(placement.usable(ws)).isTrue();
+                return null;
+            });
+
+            personal.setLocalAllowed(false);
+            TenantContext.run("acme", () -> {
+                String ws = new com.superagent.core.workspace.WorkspaceRef(WorkerService.EMBEDDED, tmp.resolve("ws").toString()).text();
+                assertThat(placement.fits(ws, "cloud", "ada")).as("this machine no longer takes work").isFalse();
+            });
+        }
+    }
+
     @Test
     void turnedOffOnlyOtherMachinesTakeWork(@TempDir Path tmp) throws Exception {
         personal.setLocalAllowed(false);

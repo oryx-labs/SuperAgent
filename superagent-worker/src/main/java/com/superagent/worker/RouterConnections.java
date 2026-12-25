@@ -3,6 +3,7 @@ package com.superagent.worker;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.worker.gateway.AskedKeys;
+import com.superagent.worker.protocol.Message;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -158,6 +159,19 @@ final class RouterConnections implements AutoCloseable {
             }
         });
         return out;
+    }
+
+    /** Tells every connected router; one that isn't connected is skipped. */
+    void tell(Message m) {
+        for (Link l : links) {
+            if (l.session.get() != null) {
+                try {
+                    l.router.send(m);
+                } catch (RuntimeException e) {
+                    log.debug("not told {}: {}", l.server, e.getMessage());
+                }
+            }
+        }
     }
 
     /** Processes running for any router. */

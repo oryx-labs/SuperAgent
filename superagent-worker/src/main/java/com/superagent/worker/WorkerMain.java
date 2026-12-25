@@ -125,7 +125,12 @@ public final class WorkerMain {
         com.superagent.worker.gateway.AskedKeys keys = new com.superagent.worker.gateway.AskedKeys(
                 () -> all.get() == null ? List.of() : all.get().routers());
         com.superagent.worker.gateway.ModelGateway gateway = personal ? null : com.superagent.worker.gateway.ModelGateway.start(keys);
-        egress(personal, o.server(), filesMcp, gateway);
+        egress(personal, o.server(), filesMcp, gateway, m -> {
+            RouterConnections r = all.get();
+            if (r != null) {
+                r.tell(m);
+            }
+        });
         // An employee's own computer has the one session; its allowed directories are re-read while it runs.
         java.util.concurrent.atomic.AtomicReference<WorkerSession> made = new java.util.concurrent.atomic.AtomicReference<>();
         RouterConnections routers = new RouterConnections(credential, (to, toHttp, current) ->
@@ -193,7 +198,9 @@ public final class WorkerMain {
      * do its runs go through the proxy, which lets them anywhere.
      */
     private static void egress(boolean personal, String controlUrl, FilesMcp filesMcp,
-                               com.superagent.worker.gateway.ModelGateway gateway) throws java.io.IOException {
+                               com.superagent.worker.gateway.ModelGateway gateway,
+                               java.util.function.Consumer<com.superagent.worker.protocol.Message> tell)
+            throws java.io.IOException {
         // A container has no network of its own, so a Worker that can run Docker-level sandboxes needs the way out;
         // an employee's own computer keeps its own network unless it runs runs in containers.
         boolean container = RunSandbox.supported().stream()
@@ -203,7 +210,9 @@ public final class WorkerMain {
         }
         com.superagent.worker.egress.EgressPolicy policy = personal ? com.superagent.worker.egress.EgressPolicy.of("*", null)
                 : com.superagent.worker.egress.EgressPolicy.of(System.getenv("SUPERAGENT_EGRESS_ALLOW"), controlUrl);
-        com.superagent.worker.egress.EgressProxy proxy = com.superagent.worker.egress.EgressProxy.start(policy);
+        com.superagent.runtime.sandbox.RunSandbox.egressOpen(policy.open());
+        com.superagent.worker.egress.EgressProxy proxy = com.superagent.worker.egress.EgressProxy.start(policy,
+                (run, host) -> tell.accept(new com.superagent.worker.protocol.Message.EgressRefused(run, host)));
         java.util.Set<Integer> ports = new java.util.HashSet<>(List.of(proxy.port(), filesMcp.port()));
         if (gateway != null) {
             ports.add(java.net.URI.create(gateway.address()).getPort());
@@ -211,6 +220,24 @@ public final class WorkerMain {
         com.superagent.runtime.sandbox.Sandbox.Egress e = new com.superagent.runtime.sandbox.Sandbox.Egress(proxy.address(), ports);
         for (com.superagent.runtime.sandbox.Sandbox sandbox : RunSandbox.all()) {
             sandbox.egress(e);
+        }
+        // Per security domain: each domain gets its own proxy (its own policy) and its own bridge socket.
+        java.util.Map<String, com.superagent.worker.egress.EgressPolicy> domainPolicies =
+                com.superagent.worker.egress.EgressDomains.parse(System.getenv("SUPERAGENT_EGRESS_DOMAINS"), controlUrl,
+                        personal);
+        if (!domainPolicies.isEmpty()) {
+            com.superagent.worker.egress.EgressDomains domains = com.superagent.worker.egress.EgressDomains.start(
+                    domainPolicies, (run, host) -> tell.accept(
+                            new com.superagent.worker.protocol.Message.EgressRefused(run, host)));
+            for (java.util.Map.Entry<String, com.superagent.worker.egress.EgressProxy> dp : domains.proxies().entrySet()) {
+                java.util.Set<Integer> domainPorts = new java.util.HashSet<>(ports);
+                domainPorts.add(dp.getValue().port());
+                com.superagent.runtime.sandbox.Sandbox.Egress de =
+                        new com.superagent.runtime.sandbox.Sandbox.Egress(dp.getValue().address(), domainPorts);
+                for (com.superagent.runtime.sandbox.Sandbox sandbox : RunSandbox.all()) {
+                    sandbox.domainEgress(dp.getKey(), de);
+                }
+            }
         }
     }
 

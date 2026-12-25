@@ -230,6 +230,85 @@ class McpClientTest {
     }
 
     @Test
+    void sameOriginRedirectsAreFollowedAndOtherOriginsAreRefusedWithoutTheCredentials() throws IOException {
+        ObjectMapper json = new ObjectMapper();
+        List<String> seen = new ArrayList<>();
+        HttpServer other = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        other.createContext("/", ex -> {
+            seen.add("other:" + ex.getRequestHeaders().getFirst("Authorization"));
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+        });
+        other.start();
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext("/moved", ex -> {
+            JsonNode m = json.readTree(ex.getRequestBody());
+            seen.add("moved:" + ex.getRequestHeaders().getFirst("Authorization"));
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            byte[] bytes = ("{\"jsonrpc\":\"2.0\",\"id\":" + m.path("id").asInt(-1)
+                    + ",\"result\":{\"tools\":[]}}").getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, bytes.length);
+            ex.getResponseBody().write(bytes);
+            ex.close();
+        });
+        http.createContext("/mcp", ex -> {
+            JsonNode m = json.readTree(ex.getRequestBody());
+            seen.add("mcp:" + ex.getRequestHeaders().getFirst("Authorization"));
+            if ("initialize".equals(m.path("method").asText())) {
+                ex.getResponseHeaders().add("Location", "/moved");
+                ex.sendResponseHeaders(307, -1);
+                ex.close();
+                return;
+            }
+            ex.sendResponseHeaders(202, -1);
+            ex.close();
+        });
+        http.createContext("/elsewhere", ex -> {
+            ex.getResponseHeaders().add("Location", "http://127.0.0.1:" + other.getAddress().getPort() + "/mcp");
+            ex.sendResponseHeaders(307, -1);
+            ex.close();
+        });
+        http.start();
+        try {
+            String base = "http://127.0.0.1:" + http.getAddress().getPort();
+            List<JsonNode> tools = client.listTools(new McpServerSpec("x", ConnectorTransport.HTTP, base + "/mcp",
+                    Map.of("Authorization", "Bearer good"), null, List.of(), Map.of()), Duration.ofSeconds(10));
+            assertThat(tools).isEmpty();
+            assertThat(seen).contains("mcp:Bearer good", "moved:Bearer good");
+
+            seen.clear();
+            assertThatThrownBy(() -> client.listTools(new McpServerSpec("x", ConnectorTransport.HTTP,
+                    base + "/elsewhere", Map.of("Authorization", "Bearer good"), null, List.of(), Map.of()),
+                    Duration.ofSeconds(10))).hasMessageContaining("不允许的地址");
+            assertThat(seen).as("the other origin is never contacted").noneMatch(s -> s.startsWith("other:"));
+        } finally {
+            http.stop(0);
+            other.stop(0);
+        }
+    }
+
+    @Test
+    void anSseEndpointFromAnotherOriginIsRefused() throws IOException {
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext("/sse", ex -> {
+            ex.getResponseHeaders().add("Content-Type", "text/event-stream");
+            ex.sendResponseHeaders(200, 0);
+            OutputStream out = ex.getResponseBody();
+            out.write("event: endpoint\ndata: http://127.0.0.1:1/elsewhere\n\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            ex.close();
+        });
+        http.start();
+        try {
+            String url = "http://127.0.0.1:" + http.getAddress().getPort() + "/sse";
+            assertThatThrownBy(() -> client.listTools(new McpServerSpec("x", ConnectorTransport.SSE, url, Map.of(),
+                    null, List.of(), Map.of()), Duration.ofSeconds(10))).hasMessageContaining("不同源");
+        } finally {
+            http.stop(0);
+        }
+    }
+
+    @Test
     void callsHttpAndHandlesResultsAndErrors() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

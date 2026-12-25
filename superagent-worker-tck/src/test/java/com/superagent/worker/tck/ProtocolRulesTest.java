@@ -59,8 +59,8 @@ class ProtocolRulesTest {
     }
 
     private static Message.ProcSpec sh(String script, Path dir, Long timeoutMillis) {
-        return new Message.ProcSpec(List.of("sh", "-c", script), dir.toString(), null, null, null, false, false, false,
-                null, null, null, null, timeoutMillis, null, null);
+        return new Message.ProcSpec(List.of("sh", "-c", script), dir.toString(), null, null, null, false, true, false,
+                null, null, null, null, timeoutMillis, null, null, null, null, null, null, null, Boolean.TRUE);
     }
 
     @Test
@@ -89,11 +89,27 @@ class ProtocolRulesTest {
     }
 
     @Test
+    void aRunThatIsNotThePlatformsOwnIsRefusedUnlessItIsConfinedInADirectory(@TempDir Path dir) throws Exception {
+        try (Plane plane = new Plane()) {
+            Message.ProcSpec open = new Message.ProcSpec(List.of("sh", "-c", "true"), dir.toString(), null, null, null,
+                    false, false, false, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            plane.out.send(new Message.ProcStart("r3", open));
+            assertThat(plane.next(Message.ProcRejected.class).error().message()).contains("must be confined");
+
+            Message.ProcSpec inheriting = new Message.ProcSpec(List.of("sh", "-c", "true"), dir.toString(), null, null,
+                    null, true, false, true, List.of(), null, null, null, null, null, null, null, null, null, null, null,
+                    null);
+            plane.out.send(new Message.ProcStart("r4", inheriting));
+            assertThat(plane.next(Message.ProcRejected.class).error().message()).contains("inherit the Worker's environment");
+        }
+    }
+
+    @Test
     void aLinkLostForGoodEndsTheRunOnTheWorkerAfterItsGraceAndLeavesItsOutcomeUnknownHere(@TempDir Path dir) throws Exception {
         OverTheProtocol wire = new OverTheProtocol();
         wire.worker.grace(Duration.ofMillis(300)); // what the control plane says when it registers it
         LaunchedProcess p = new RemoteProcessLauncher(wire.link)
-                .launch(LaunchSpec.of(List.of("sh", "-c", "echo $$; sleep 30"), dir));
+                .launch(LaunchSpec.of(List.of("sh", "-c", "echo $$; sleep 30"), dir).findCli(true).platform(true));
         long shell = Long.parseLong(new BufferedReader(new InputStreamReader(p.stdout(), StandardCharsets.UTF_8)).readLine().strip());
         wire.close();
         assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();

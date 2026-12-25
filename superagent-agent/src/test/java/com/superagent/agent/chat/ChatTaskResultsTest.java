@@ -93,6 +93,20 @@ class ChatTaskResultsTest {
     }
 
     @Test
+    void aTaskThatStopsOnTheSameQuestionAgainAfterAnAnswerIsToldInTheChat() {
+        when(taskAgents.origin("t3")).thenReturn(Optional.of(new TaskOrigin("t3", "dev", "s", "m")));
+        when(agents.find("dev")).thenReturn(Optional.of(agent("dev", AgentKind.STANDARD)));
+        when(chats.listSessionsByAgent("dev")).thenReturn(List.of(session("s", 1)));
+
+        results.onTaskStatus(new NoticeEvents.TaskStatusChanged("t3", "ada", "加登录", "web_chat", "needs_confirmation",
+                null, null, "还是没成功，情况和上次一样：\n本地有未提交的改动", true));
+
+        ArgumentCaptor<ChatMessage> posted = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chats).appendMessage(posted.capture());
+        assertThat(posted.getValue().content()).contains("加登录", "没有继续", "还是没成功", "本地有未提交的改动");
+    }
+
+    @Test
     void aFailureThatWillBeRetriedIsNotReportedButTheFinalOneIs() {
         when(taskAgents.origin("t4")).thenReturn(Optional.of(new TaskOrigin("t4", "dev", "s", "m1")));
         when(agents.find("dev")).thenReturn(Optional.of(agent("dev", AgentKind.STANDARD)));

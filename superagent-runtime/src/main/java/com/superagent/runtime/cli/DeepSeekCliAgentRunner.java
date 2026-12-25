@@ -24,7 +24,6 @@ import java.util.Map;
 public class DeepSeekCliAgentRunner extends JsonLineCliRunner {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String MCP_TOKEN_ENV = "SUPERAGENT_MCP_TOKEN";
 
     public DeepSeekCliAgentRunner(@Value("${superagent.agent.deepseek.command:dsh}") String command,
                                   @Value("${superagent.agent.deepseek.timeout-seconds:600}") long timeoutSeconds) {
@@ -68,11 +67,30 @@ public class DeepSeekCliAgentRunner extends JsonLineCliRunner {
         }
         for (CodexCliAgentRunner.McpServer server : servers) {
             yaml.append("    - id: mcp-").append(server.name()).append("\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n")
-                    .append("        serverName: ").append(server.name()).append('\n')
-                    .append("        transport: streamable-http\n        url: ").append(JSON.writeValueAsString(server.url())).append('\n');
-            if (server.token() != null) {
-                yaml.append("        headers:\n          Authorization: !!js '`Bearer ${process.env.").append(MCP_TOKEN_ENV)
-                        .append("}`'\n");
+                    .append("        serverName: ").append(server.name()).append('\n');
+            if (server.stdio()) {
+                yaml.append("        transport: stdio\n")
+                        .append("        command: ").append(JSON.writeValueAsString(server.command())).append('\n');
+                if (!server.args().isEmpty()) {
+                    yaml.append("        args:\n");
+                    for (String arg : server.args()) {
+                        yaml.append("          - ").append(JSON.writeValueAsString(arg)).append('\n');
+                    }
+                }
+                if (!server.env().isEmpty()) {
+                    yaml.append("        env:\n");
+                    for (var entry : server.env().entrySet()) {
+                        yaml.append("          ").append(JSON.writeValueAsString(entry.getKey()))
+                                .append(": !!js process.env.").append(envVar(server.name(), entry.getKey())).append('\n');
+                    }
+                }
+            } else {
+                yaml.append("        transport: streamable-http\n        url: ")
+                        .append(JSON.writeValueAsString(server.url())).append('\n');
+                if (server.token() != null) {
+                    yaml.append("        headers:\n          Authorization: !!js '`Bearer ${process.env.")
+                            .append(server.tokenEnvVar()).append("}`'\n");
+                }
             }
         }
         return yaml.isEmpty() ? null : yaml.toString();
@@ -85,9 +103,21 @@ public class DeepSeekCliAgentRunner extends JsonLineCliRunner {
         if (request.credential().baseUrl() != null) {
             env.put("DEEPSEEK_BASE_URL", request.credential().baseUrl());
         }
-        CodexCliAgentRunner.mcpServers(request).stream().filter(s -> s.token() != null).findFirst()
-                .ifPresent(s -> env.put(MCP_TOKEN_ENV, s.token()));
+        for (CodexCliAgentRunner.McpServer server : CodexCliAgentRunner.mcpServers(request)) {
+            if (server.token() != null) {
+                env.put(server.tokenEnvVar(), server.token());
+            }
+            if (server.stdio()) {
+                server.env().forEach((key, value) -> env.put(envVar(server.name(), key), value));
+            }
+        }
         return env;
+    }
+
+    /** A run-environment variable for one stdio server's env value (never a reserved name). */
+    static String envVar(String server, String key) {
+        return ("SUPERAGENT_MCP_ENV_" + server + "_" + key).toUpperCase(java.util.Locale.ROOT)
+                .replaceAll("[^A-Z0-9]", "_");
     }
 
     @Override

@@ -19,7 +19,17 @@ public record AuditEvent(
         String ip,
         String userAgent,
         String detail,
-        Instant createdAt) {
+        Instant createdAt,
+        /** The agent the action belongs to (a permission decision it asked for), or null. */
+        String agentId) {
+
+    /** The shape before events named an agent. */
+    public AuditEvent(String id, String actor, String actorName, String actorType, String action, String targetType,
+                      String targetId, String targetName, String result, String ip, String userAgent, String detail,
+                      Instant createdAt) {
+        this(id, actor, actorName, actorType, action, targetType, targetId, targetName, result, ip, userAgent, detail,
+                createdAt, null);
+    }
 
     public static final String USER = "user";
     public static final String SUCCESS = "success";

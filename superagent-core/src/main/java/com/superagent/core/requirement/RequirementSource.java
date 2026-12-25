@@ -73,9 +73,14 @@ public interface RequirementSource {
     record Capabilities(boolean create, boolean edit, boolean approval, boolean autonomous) {
     }
 
-    /** A new requirement: what a person or agent wrote, and how it came. */
+    /** A new requirement: what a person or agent wrote, and how it came. {@code parentRef}: parent key, or null. */
     record Draft(String title, String description, String pagePrd, RequirementPriority priority, RequirementOrigin origin,
-                 boolean approved, String owner, String createdBy) {
+                 boolean approved, String owner, String createdBy, String parentRef) {
+
+        public Draft(String title, String description, String pagePrd, RequirementPriority priority,
+                     RequirementOrigin origin, boolean approved, String owner, String createdBy) {
+            this(title, description, pagePrd, priority, origin, approved, owner, createdBy, null);
+        }
     }
 
     /**

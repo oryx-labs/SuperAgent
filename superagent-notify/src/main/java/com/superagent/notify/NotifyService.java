@@ -464,6 +464,15 @@ public class NotifyService implements NotificationPublisher {
     public List<DetectorDto> detectors() {
         seedDetector("worker_offline", true, "{\"minutes\":5}", 60);
         seedDetector("task_backlog", true, "{\"count\":20,\"minutes\":10}", 60);
+        // Security rules (docs/superagent-agent-security.html §6.1): thresholds are read by SecurityDetectors.
+        seedDetector("security_egress", true, "{}", 60);
+        seedDetector("security_isolation", true, "{}", 60);
+        seedDetector("security_permission", true, "{\"denyCount\":3}", 60);
+        seedDetector("security_spend", true, "{}", 60);
+        seedDetector("security_shared_write", true, "{}", 60);
+        seedDetector("security_write_spike", true, "{\"factor\":5}", 60);
+        seedDetector("security_first_write", true, "{}", 60);
+        seedDetector("security_off_hours", true, "{\"writes\":10,\"start\":22,\"end\":7}", 60);
         return store.detectors().stream().map(NotifyService::toDto).toList();
     }
 

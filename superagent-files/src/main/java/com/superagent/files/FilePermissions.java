@@ -84,9 +84,9 @@ public class FilePermissions {
                 FilePermissions::defaultPolicy, null);
     }
 
-    /** The user's closest relation to the file, or null. */
+    /** The user's closest relation to the file, or null. Callers that only want live files filter deleted ones out. */
     String relation(String user, WorkFile f) {
-        if (user == null || f == null || f.deleted()) {
+        if (user == null || f == null) {
             return null;
         }
         if (user.equals(f.owner())) {
@@ -117,7 +117,8 @@ public class FilePermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
-            return true; // the permission module isn't deployed: the relation decides, as it always did
+            // Missing engine: denied unless the install explicitly says it has no permission module.
+            return !com.superagent.permission.PermissionRequired.required();
         }
         Subject subject;
         try {

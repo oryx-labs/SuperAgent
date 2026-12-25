@@ -136,6 +136,41 @@ class NoticeServiceTest {
     }
 
     @Test
+    void aProxyReferItemNamesTheTaskAndClearsWhenTheTaskMovesOn() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.status()).thenReturn(TaskStatus.NEEDS_CONFIRMATION);
+        Mockito.when(t1.title()).thenReturn("开发需求 #2: 短信服务商扩展");
+        // saved by an earlier version in the old wording: listed plainly, with the task title and the kind in words
+        store.save(new Notice("n1", "ada", "proxyconfirm:refer:task:t1", Notice.Kind.CONFIRM, Notice.State.OPEN,
+                "SuperAgent 没有代你确认：TASK_PARAMS", "参数表里还有 1 项待你确认（❓）", "SuperAgent", "task", "t1",
+                Instant.now(), Instant.now()));
+
+        assertThat(service.list("ada")).singleElement().satisfies(n -> {
+            assertThat(n.title()).isEqualTo("「开发需求 #2: 短信服务商扩展」等你确认：任务参数");
+            assertThat(n.body()).contains("SuperAgent 没有代你确认，原因：参数表里还有 1 项待你确认（❓）");
+        });
+
+        service.onTask(new NoticeEvents.TaskStatusChanged("t1", "ada", "开发需求 #2: 短信服务商扩展", "web_chat",
+                "running", null, null));
+        assertThat(service.list("ada")).as("the user confirmed: the item is gone").isEmpty();
+    }
+
+    @Test
+    void aConfirmedItemNamesTheTaskInPlainWords() {
+        Task t1 = Mockito.mock(Task.class);
+        Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));
+        Mockito.when(t1.title()).thenReturn("写周报");
+        service.onProxyConfirmed(new NoticeEvents.ProxyConfirmed("r1", "ada", "CODING_SPEC", "task", "t1",
+                "规格齐全", false, false));
+
+        assertThat(service.list("ada")).singleElement().satisfies(n -> {
+            assertThat(n.title()).isEqualTo("SuperAgent 已代你确认：任务「写周报」的编码规格");
+            assertThat(n.body()).contains("理由：规格齐全");
+        });
+    }
+
+    @Test
     void aTaskHandedToSomeoneWaitsOnThemAndTheirAnswerGoesBackToWhoeverAsked() {
         Task t1 = Mockito.mock(Task.class);
         Mockito.when(tasks.findTask("t1")).thenReturn(Optional.of(t1));

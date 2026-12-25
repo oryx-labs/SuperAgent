@@ -158,7 +158,7 @@ class LiveCrossRouterTest {
     private final ChatService chat;
 
     LiveCrossRouterTest() {
-        memory = new AgentMemoryService(null, store, null, null, null, null, null, null, List.of(),
+        memory = new AgentMemoryService(null, store, null, null, null, null, null, null, null, List.of(),
                 10, 2, 30, 3, "Asia/Shanghai", 10, 60000, runLog) {
             @Override public boolean modelChanged(String agentId, String model) { return false; }
             @Override public String read(Agent a) { return ""; }

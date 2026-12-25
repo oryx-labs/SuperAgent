@@ -11,6 +11,7 @@ import com.superagent.api.agent.UpdateAgentRequest;
 import com.superagent.api.chat.ChatSegmentDto;
 import com.superagent.api.chat.CreateSessionRequest;
 import com.superagent.api.chat.SessionDto;
+import com.superagent.api.memory.MemoryExportDto;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentCharacters;
 import com.superagent.core.agent.AgentKind;
@@ -18,6 +19,7 @@ import com.superagent.core.agent.AgentMember;
 import com.superagent.core.agent.AgentMemberStore;
 import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.agent.AgentStore;
+import com.superagent.core.memory.MemoryPortability;
 import com.superagent.core.notice.NoticeEvents;
 import com.superagent.core.tenant.CompanyStarted;
 import com.superagent.core.user.User;
@@ -233,6 +235,25 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
                 .toList();
     }
 
+    /**
+     * Agents the user may work with: their own plus those shared with them (directly or through a project), leaving
+     * out the SuperAgent itself, deleted or suspended agents, and any the user can't use. Read-only: no session or
+     * SuperAgent is created.
+     */
+    public List<Agent> visibleTo(String user) {
+        if (user == null || user.isBlank()) {
+            return List.of();
+        }
+        java.util.Map<String, Agent> byId = new java.util.LinkedHashMap<>();
+        owned(user).forEach(a -> byId.put(a.id(), a));
+        sharedWith(user).forEach(a -> byId.putIfAbsent(a.id(), a));
+        return byId.values().stream()
+                .filter(a -> !a.isSuper())
+                .filter(a -> a.status() == AgentStatus.ACTIVE)
+                .filter(a -> access.permits(user, a, AgentPermissions.USE))
+                .toList();
+    }
+
     /** The user's SuperAgent, created (with its session) the first time it's needed. */
     public Agent ensureSuperAgent(String owner) {
         synchronized (superLock) {
@@ -284,6 +305,9 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         Agent agent = store.find(id)
                 .filter(a -> a.status() != AgentStatus.DELETED && Objects.equals(a.owner(), owner))
                 .orElseThrow(() -> new AgentNotFoundException(id));
+        if (agent.status() == AgentStatus.SUSPENDED) {
+            throw new AgentForbiddenException("此 Agent 已被管理员停用");
+        }
         if (!access.permits(owner, agent, AgentPermissions.MANAGE)) {
             throw new AgentForbiddenException("公司的权限设置不允许你管理这个 Agent");
         }
@@ -369,7 +393,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
             throw new IllegalArgumentException("这是项目的主 Agent，跟着项目走，不能单独删除");
         }
         store.update(agent.deleted());
-        memory.forget(agent); // the agent's memory goes with it; its chat history is kept like the agent row
+        memory.forget(agent, owner); // the agent's memory is marked deleted with it; its chat history is kept too
     }
 
     /** Its sessions, newest first; callers check access first. */
@@ -448,14 +472,24 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
                 .map(f -> new AgentMemoryDto.Fact(f.id(), f.category(), f.text(), f.sourceRef(), f.confidence(),
                         f.pinned(), f.createdBy(), f.createdAt(), f.updatedAt(), f.useCount(), f.lastUsedAt()))
                 .toList();
+        List<AgentMemoryDto.Digest> digests = memory.digests(agent).stream()
+                .map(d -> new AgentMemoryDto.Digest(d.id(), d.fromAt(), d.toAt(), d.fromMessageId(), d.toMessageId(),
+                        d.messageCount(), d.digestText(), d.status().name(), d.createdAt()))
+                .toList();
         return new AgentMemoryDto(memory.read(agent), memory.updatedAt(agent), Objects.equals(agent.owner(), user),
-                memory.distilling(agent.id()), facts);
+                memory.distilling(agent.id()), facts, digests);
     }
 
     /** The agent writes a fact of its own memory in a run {@code user} set off (who must be able to see it). */
     public com.superagent.core.memory.MemoryFact writeOwnMemory(Agent agent, String user, String category,
                                                                 String text, String sourceRef) {
         return memory.addByAgent(agent, user, category, text, sourceRef);
+    }
+
+    /** A fact only {@code user} may see (content read with their own credential; never in the shared summary). */
+    public com.superagent.core.memory.MemoryFact writePrivateMemory(Agent agent, String user, String category,
+                                                                    String text, String sourceRef) {
+        return memory.addPrivateByAgent(agent, user, category, text, sourceRef);
     }
 
     /** The agent writes a fact about the running task, for whoever set the run off. */
@@ -487,6 +521,23 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     public List<com.superagent.core.knowledge.KnowledgeHit> searchMemory(Agent agent, String user, String query,
                                                                          int limit) {
         return memory.search(agent, user, query, limit);
+    }
+
+    /** The SuperAgent's read-only memory search across every agent the user can see, each hit labelled by its agent. */
+    public List<com.superagent.core.knowledge.KnowledgeHit> searchMemoryAcrossAgents(
+            Agent superAgent, String user, String query, int limit) {
+        return memory.searchAcrossAgents(superAgent, user, query, limit);
+    }
+
+    /** Only the owner may export the agent's memory. */
+    public MemoryExportDto exportMemory(String id, String user) {
+        return MemoryExportDto.from(memory.exportMemory(require(id, user)));
+    }
+
+    /** Only the owner may import into the agent's memory. */
+    public MemoryExportDto.ImportResult importMemory(String id, String user, String mode, MemoryExportDto file) {
+        MemoryPortability.File raw = file == null ? null : file.toFile();
+        return MemoryExportDto.from(memory.importMemory(require(id, user), user, mode, raw));
     }
 
     /** Folds the conversation not in memory yet into it now, in the background. */
@@ -536,6 +587,9 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     public Agent requireViewer(String id, String user) {
         Agent agent = store.find(id).filter(a -> a.status() != AgentStatus.DELETED)
                 .orElseThrow(() -> new AgentNotFoundException(id));
+        if (agent.status() == AgentStatus.SUSPENDED) {
+            throw new AgentForbiddenException("此 Agent 已被管理员停用");
+        }
         if (access.relation(user, id) == null) {
             throw new AgentNotFoundException(id); // someone else's private agent reads as "not found"
         }

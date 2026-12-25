@@ -23,7 +23,8 @@ import java.util.regex.Pattern;
  * Index of the built-in knowledge base. With the pg_bigm extension the 2-gram GIN indexes on title and text serve the
  * ILIKE matching, so Chinese and English are searched alike and by substring; without it (an extension the deployment
  * has not installed) the same ILIKE runs unindexed, which is correct but slower. Every word must occur; when no chunk
- * has them all, chunks having some of them are ranked by how many they have.
+ * has them all, chunks having some of them are ranked by how many they have. A word found in the title or a section
+ * heading counts for more than one found only in the body.
  */
 public class PgKnowledgeChunkStore implements KnowledgeChunkStore {
 
@@ -207,17 +208,15 @@ public class PgKnowledgeChunkStore implements KnowledgeChunkStore {
         List<Object> args = new ArrayList<>(List.of(TenantSchema.company()));
         if (every) {
             for (String w : words) {
-                sql.append("AND (title ILIKE ? ESCAPE '!' OR text ILIKE ? ESCAPE '!') ");
-                args.add(likePattern(w));
-                args.add(likePattern(w));
+                sql.append("AND (title ILIKE ? ESCAPE '!' OR locator ILIKE ? ESCAPE '!' OR text ILIKE ? ESCAPE '!') ");
+                addWord(args, w);
             }
         } else {
             sql.append("AND (");
             for (int i = 0; i < words.size(); i++) {
                 sql.append(i == 0 ? "" : " OR ")
-                        .append("title ILIKE ? ESCAPE '!' OR text ILIKE ? ESCAPE '!'");
-                args.add(likePattern(words.get(i)));
-                args.add(likePattern(words.get(i)));
+                        .append("(title ILIKE ? ESCAPE '!' OR locator ILIKE ? ESCAPE '!' OR text ILIKE ? ESCAPE '!')");
+                addWord(args, words.get(i));
             }
             sql.append(") ");
         }
@@ -227,22 +226,38 @@ public class PgKnowledgeChunkStore implements KnowledgeChunkStore {
                 + " OR (source_type = 'file' AND source_id = ANY (?))"
                 + " OR (owner IS NULL AND agent_id IS NULL AND project_id IS NULL)) ");
         args.addAll(Arrays.asList(owner, agentId, projectId, ids(fileIds)));
-        if (!every) {
-            // How many of the words a chunk carries, most first.
-            sql.append("ORDER BY (");
-            for (int i = 0; i < words.size(); i++) {
-                sql.append(i == 0 ? "" : " + ")
-                        .append("(CASE WHEN title ILIKE ? ESCAPE '!' OR text ILIKE ? ESCAPE '!' THEN 1 ELSE 0 END)");
-                args.add(likePattern(words.get(i)));
-                args.add(likePattern(words.get(i)));
-            }
-            sql.append(") DESC, source_updated_at DESC ");
-        } else {
-            sql.append("ORDER BY source_updated_at DESC ");
+        // A hit in the title or a section heading weighs more than one in the body; matches of more words beat fewer,
+        // and among equals the newer source goes first.
+        sql.append("ORDER BY ").append(weightScore(words.size())).append(" DESC, source_updated_at DESC ");
+        for (String w : words) {
+            addWord(args, w);
         }
         sql.append("LIMIT ?");
         args.add(limit);
         return jdbc.query(sql.toString(), mapper, args.toArray());
+    }
+
+    /** How much a hit in the title or a section heading outweighs one in the body. */
+    static final int TITLE_WEIGHT = 2;
+    static final int TEXT_WEIGHT = 1;
+
+    private static void addWord(List<Object> args, String word) {
+        String pattern = likePattern(word);
+        args.add(pattern);
+        args.add(pattern);
+        args.add(pattern);
+    }
+
+    /** One SQL sum: per word, {@link #TITLE_WEIGHT} when the title or section heading has it, else {@link #TEXT_WEIGHT} in the body. */
+    private static String weightScore(int words) {
+        StringBuilder score = new StringBuilder("(");
+        for (int i = 0; i < words; i++) {
+            score.append(i == 0 ? "" : " + ")
+                    .append("(CASE WHEN title ILIKE ? ESCAPE '!' OR locator ILIKE ? ESCAPE '!' THEN ")
+                    .append(TITLE_WEIGHT).append(" ELSE 0 END")
+                    .append(" + CASE WHEN text ILIKE ? ESCAPE '!' THEN ").append(TEXT_WEIGHT).append(" ELSE 0 END)");
+        }
+        return score.append(')').toString();
     }
 
     @Override

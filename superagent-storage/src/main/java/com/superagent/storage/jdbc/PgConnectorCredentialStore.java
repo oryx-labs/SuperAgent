@@ -60,6 +60,12 @@ public class PgConnectorCredentialStore implements ConnectorCredentialStore {
     }
 
     @Override
+    public void deleteByOwner(String owner) {
+        jdbc.update("DELETE FROM connector_credential WHERE company_id = ? AND owner = ?",
+                TenantSchema.company(), owner);
+    }
+
+    @Override
     public void deleteAll(String connectorId) {
         jdbc.update("DELETE FROM connector_credential WHERE company_id = ? AND connector_id = ?",
                 TenantSchema.company(), connectorId);

@@ -26,4 +26,10 @@ public class RequirementStorageConfiguration {
     RequirementSourceConfigStore pgRequirementSourceConfigStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new PgRequirementSourceConfigStore(jdbc);
     }
+
+    @Bean
+    com.superagent.core.requirement.RequirementScopeProposalStore pgRequirementScopeProposalStore(
+            @Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgRequirementScopeProposalStore(jdbc);
+    }
 }

@@ -24,16 +24,19 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The project SuperAgent's planning action (first slice): an approved, to-do requirement of a project that isn't
- * waiting on anything is turned into a task for the project's lead agent, linked to the requirement. Planning stays
- * the owner's unless their rule lets SuperAgent do it ("代我确认" → task parameters); otherwise the owner gets one
- * nudge a day to start it themselves. Bounded: one task per project per scan, a few per pass, at most every minute.
+ * The project SuperAgent's planning action: an approved, to-do requirement of a project that isn't waiting on
+ * anything is turned into tasks for the project's lead agent, linked to the requirement. When a split planner is
+ * available the requirement may become a plan of up to three tasks with dependencies ("after"); a simple or
+ * unplannable one stays a single task. Planning stays the owner's unless their rule lets SuperAgent do it ("代我确认"
+ * → task parameters); otherwise the owner gets one nudge a day to start it themselves. Bounded: one requirement per
+ * project per scan, a few tasks per pass, at most every minute.
  */
 @Component
 public class RequirementPlanner {
@@ -51,6 +54,12 @@ public class RequirementPlanner {
     private final AdvancementStore runs;
     private final NoticeStore notices;
     private final Map<String, Instant> lastScan = new ConcurrentHashMap<>();
+    private TaskSplitPlanner splitter; // null in tests: every requirement becomes one task
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSplitter(TaskSplitPlanner splitter) {
+        this.splitter = splitter;
+    }
 
     public RequirementPlanner(ProjectStore projects, ProjectService projectService, RequirementService requirements,
                               TaskService tasks, ProxyConfirmService rules, AdvancementStore runs, NoticeStore notices) {
@@ -79,45 +88,78 @@ public class RequirementPlanner {
             if (p.archived() || p.owner() == null || p.owner().isBlank()) {
                 continue;
             }
-            if (plan(p, now)) {
-                created++;
-            }
+            created += plan(p, now, MAX_PER_PASS - created);
         }
     }
 
-    /** Plans the project's first ready requirement; whether a task was created. */
-    private boolean plan(Project p, Instant now) {
+    /** Plans the project's first ready requirement; how many tasks were created. */
+    private int plan(Project p, Instant now, int budget) {
         List<Requirement> ready;
         try {
             ready = requirements.readyToPlan(p.id());
         } catch (RuntimeException e) {
             log.warn("reading requirements of project {} failed: {}", p.id(), e.getMessage());
-            return false;
+            return 0;
         }
         if (ready.isEmpty()) {
-            return false;
+            return 0;
         }
         String lead = projectService.leadOf(p.id());
         if (lead == null) {
-            return false; // a project without its lead agent has nobody to hand it to
+            return 0; // a project without its lead agent has nobody to hand it to
         }
         Requirement r = ready.get(0);
         ProxyConfirmGate.Decision decision = rules.decide(p.owner(), p.id(), ConfirmType.TASK_PARAMS,
                 "requirement", r.ref(), Map.of("openParams", 0));
         if (!decision.confirmed()) {
             nudge(p, r, now);
-            return false;
+            return 0;
+        }
+        List<TaskSplitPlanner.PlannedTask> planned = splitPlan(r);
+        if (planned.isEmpty()) {
+            planned = List.of(new TaskSplitPlanner.PlannedTask(r.title(), brief(r), List.of()));
+        } else if (planned.size() > budget) {
+            return 0; // the whole plan goes in one pass; wait for the next one rather than split it across passes
         }
         try {
-            TaskDto task = tasks.create(new CreateTaskRequest(r.title(), brief(r), "TASK_FORM", null, null, null,
-                    null, null, null, null, null, null, null, null, r.key(), null, p.id(), null), p.owner(), lead);
+            List<String> created = new ArrayList<>();
+            for (TaskSplitPlanner.PlannedTask spec : planned) {
+                List<String> after = spec.dependsOn().stream().filter(d -> d >= 0 && d < created.size())
+                        .map(created::get).distinct().toList();
+                TaskDto task = tasks.create(new CreateTaskRequest(spec.title(), spec.brief(), "TASK_FORM", null, null,
+                        null, null, null, null, null, null, null, after, null, r.key(), null, p.id(), null),
+                        p.owner(), lead);
+                created.add(task.id());
+            }
+            if (created.isEmpty()) {
+                return 0;
+            }
+            boolean single = created.size() == 1;
             runs.log(new AdvancementRun(UUID.randomUUID().toString(), WorkItemType.REQUIREMENT, p.id() + "|" + r.key(),
-                    p.owner(), null, AdvanceAction.SPLIT, "为需求 " + r.label() + "「" + r.title() + "」建了任务",
-                    task.id(), now));
-            return true;
+                    p.owner(), null, AdvanceAction.SPLIT,
+                    single ? "为需求 " + r.label() + "「" + r.title() + "」建了任务"
+                            : "把需求 " + r.label() + "「" + r.title() + "」拆成 " + created.size() + " 个任务并排好依赖",
+                    single ? created.get(0) : String.join(",", created), now));
+            return created.size();
         } catch (RuntimeException e) {
             log.warn("planning requirement {} of project {} failed: {}", r.key(), p.id(), e.getMessage());
-            return false;
+            return 0;
+        }
+    }
+
+    /** The planner's tasks for the requirement, or none when there is no planner or its plan is unusable. */
+    private List<TaskSplitPlanner.PlannedTask> splitPlan(Requirement r) {
+        if (splitter == null) {
+            return List.of();
+        }
+        try {
+            List<TaskSplitPlanner.PlannedTask> plan = splitter.plan(r);
+            return plan == null ? List.of() : plan.stream()
+                    .filter(t -> t != null && t.title() != null && !t.title().isBlank())
+                    .limit(TaskSplitPlanner.MAX_TASKS).toList();
+        } catch (RuntimeException e) {
+            log.warn("planning the split of requirement {} failed: {}", r.key(), e.getMessage());
+            return List.of();
         }
     }
 

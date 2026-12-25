@@ -84,7 +84,16 @@ public record WorkspaceRef(String worker, String root) {
 
     /** One conversation's state directory for a CLI there (Kimi's logs): looked at and read only. */
     public static WorkspaceRef cliSession(String worker, String company, String name, String session) {
-        return new WorkspaceRef(worker, CLI_SESSION + name(company) + ":" + name(name) + "/" + name(session));
+        return cliSession(worker, company, null, name, session);
+    }
+
+    /**
+     * One conversation's state directory of {@code employee}'s ({@code null}: the company's own, not under
+     * {@code people/}) for a CLI there. The employee is named, never searched for.
+     */
+    public static WorkspaceRef cliSession(String worker, String company, String employee, String name, String session) {
+        String who = employee == null ? "" : name(employee) + "/";
+        return new WorkspaceRef(worker, CLI_SESSION + name(company) + ":" + who + name(name) + "/" + name(session));
     }
 
     /** The company's own directory of that name for a CLI there (Codex's home of its own): read only. */

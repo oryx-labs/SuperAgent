@@ -51,6 +51,20 @@ class KnowledgeChunkStoreTest {
     }
 
     @Test
+    void titleAndSectionHeadingMatchesRankAboveBodyOnlyMatches() {
+        Instant now = Instant.parse("2026-12-03T10:00:00Z");
+        store.replaceSource("builtin", "file", "f-t", List.of(new KnowledgeChunk("t", "builtin", "file", "f-t", 0,
+                "部署手册", null, "先备份，再升级。", "ada", null, null, now.plusSeconds(200))));
+        store.replaceSource("builtin", "file", "f-h", List.of(new KnowledgeChunk("h", "builtin", "file", "f-h", 0,
+                "手册", "章节：部署", "先备份。", "ada", null, null, now.plusSeconds(100))));
+        store.replaceSource("builtin", "file", "f-b", List.of(new KnowledgeChunk("b", "builtin", "file", "f-b", 0,
+                "杂记", null, "部署时先备份。", "ada", null, null, now.plusSeconds(300))));
+
+        assertThat(store.search("部署", "ada", null, null, 10)).extracting(KnowledgeChunk::id)
+                .containsExactly("t", "h", "b");
+    }
+
+    @Test
     void theQueryIsReadAsWords() {
         assertThat(PgKnowledgeChunkStore.words(" Deploy  \"部署\" (备份)* ")).containsExactly("deploy", "部署", "备份");
         assertThat(PgKnowledgeChunkStore.likePattern("50%_a!")).isEqualTo("%50!%!_a!!%");

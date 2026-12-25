@@ -106,6 +106,11 @@ public class JdbcStorageConfiguration {
         }
 
         @Bean
+        com.superagent.core.security.ProtectedOperationStore pgProtectedOperationStore(JdbcTemplate pgJdbcTemplate) {
+            return new PgProtectedOperationStore(pgJdbcTemplate);
+        }
+
+        @Bean
         UserStore pgUserStore(JdbcTemplate pgJdbcTemplate) {
             return new PgUserStore(pgJdbcTemplate);
         }

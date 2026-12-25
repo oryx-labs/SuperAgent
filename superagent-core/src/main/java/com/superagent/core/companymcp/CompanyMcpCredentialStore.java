@@ -16,4 +16,7 @@ public interface CompanyMcpCredentialStore {
     void delete(String systemId, String owner);
 
     void deleteAll(String systemId);
+
+    /** Removes every credential {@code owner} holds on any system (a departure or a disabled account). */
+    void deleteByOwner(String owner);
 }

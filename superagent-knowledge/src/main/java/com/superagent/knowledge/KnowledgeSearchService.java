@@ -42,6 +42,12 @@ public class KnowledgeSearchService implements KnowledgeSearch {
     private ProjectAccess projects; // optional: resolves an Agent's project for the project narrowing
     private KnowledgeRetrievalStats retrieval; // optional: keeps how often a search found anything
     private KnowledgeSearchSettings settings; // optional: caps hits and snippet length; defaults when absent
+    private KnowledgeReranker reranker; // optional: reorders the merged hits when the company turns rerank on
+
+    @Autowired(required = false)
+    void setReranker(KnowledgeReranker reranker) {
+        this.reranker = reranker;
+    }
 
     @Autowired(required = false)
     void setRetrievalStats(KnowledgeRetrievalStats retrieval) {
@@ -150,13 +156,23 @@ public class KnowledgeSearchService implements KnowledgeSearch {
         List<KnowledgeHit> merged = bySource.values().stream()
                 .map(KnowledgeSearchService::fold)
                 .sorted(Comparator.comparingDouble(KnowledgeHit::score).reversed())
+                .toList();
+        List<KnowledgeHit> ordered = merged;
+        if (limits.rerank() && reranker != null && merged.size() > 1) {
+            int pool = Math.min(merged.size(), Math.max(query.limit() * 3, query.limit()));
+            List<KnowledgeHit> top = reranker.rerank(query.query(), new ArrayList<>(merged.subList(0, pool)));
+            List<KnowledgeHit> next = new ArrayList<>(top);
+            next.addAll(merged.subList(pool, merged.size()));
+            ordered = next;
+        }
+        List<KnowledgeHit> finalHits = ordered.stream()
                 .limit(query.limit())
                 .map(h -> truncate(h, limits.snippetChars()))
                 .toList();
         if (retrieval != null) {
-            retrieval.record(merged.size());
+            retrieval.record(finalHits.size());
         }
-        return new KnowledgeSearchResult(merged, queried, unavailable);
+        return new KnowledgeSearchResult(finalHits, queried, unavailable);
     }
 
     /** Snippets kept per source: the best one, plus one more from the same source. */

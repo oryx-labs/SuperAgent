@@ -87,10 +87,10 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
 <body>
 <div class="page">
   <header>
-    <div class="eyebrow">技术方案 · v0.3</div>
+    <div class="eyebrow">技术方案 · v0.5</div>
     <h1>OryxWork Agent 记忆</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.4 · 2026-12-16 定并实现：Agent、项目、任务记忆<b>统一成一套模型</b>（<code>memory_fact</code> + <code>memory_summary</code> + <code>memory_event</code>，按作用域区分），旧的 <code>agent_memory</code>、<code>project_memory</code> 已删除、不做数据迁移。P0（统一模型 + Agent 记忆切换）和 P1 的<b>项目记忆、任务记忆与晋升</b>已完成：事实按条加改删、整理产出 ADD/UPDATE/DELETE/NONE、摘要从事实生成、事实按条进内置知识库（pg_bigm + pgvector）、<code>memory_search</code> 只查这个 Agent 自己的记忆和公司记忆、任务结束时耐久事实晋升到 Agent 记忆。来源权限（文件、任务、外部知识库授权）也已接入。P2 做了三件事：<b>相关事实自动注入</b>（配置开启，默认关，按当前消息检索 top-K、摘要已有的跳过、10 条 / 1500 字预算）、<b>使用统计</b>（每次检索和注入记 <code>use_count</code> / <code>last_used_at</code>，抽屉可见）、<b>保留期清理</b>（被替代/删除的事实 90 天、模型写的从未用过的事实 180 天后清除，人写的永不清）。<b>公司级记忆</b>也已实现：管理员在系统设置的「公司记忆」里维护事实（只有管理员能写），摘要进每个 Agent 的新会话、事实可被 <code>memory_search</code> 检索（最多占一半条数），不做模型整理、不进知识索引。<b>跨 Agent / 项目的洞察</b>也做了：几个 Agent 或项目各自写下同一条事实（忽略空格和标点）且公司还没采纳时，管理员的「公司记忆」页会列出来，一键采纳为公司记忆。P2 清单至此全部完成</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.5 · 2026-12-23 增补：<b>L1 提炼分段</b>（<code>memory_digest</code>）与<b>记忆导出/导入</b>。2026-12-16 定并实现：Agent、项目、任务记忆<b>统一成一套模型</b>（<code>memory_fact</code> + <code>memory_summary</code> + <code>memory_event</code>，按作用域区分），旧的 <code>agent_memory</code>、<code>project_memory</code> 已删除、不做数据迁移。P0（统一模型 + Agent 记忆切换）和 P1 的<b>项目记忆、任务记忆与晋升</b>已完成：事实按条加改删、整理产出 ADD/UPDATE/DELETE/NONE、摘要从事实生成、事实按条进内置知识库（pg_bigm + pgvector）、<code>memory_search</code> 只查这个 Agent 自己的记忆和公司记忆、任务结束时耐久事实晋升到 Agent 记忆。来源权限（文件、任务、外部知识库授权）也已接入。P2 做了三件事：<b>相关事实自动注入</b>（配置开启，默认关，按当前消息检索 top-K、摘要已有的跳过、10 条 / 1500 字预算）、<b>使用统计</b>（每次检索和注入记 <code>use_count</code> / <code>last_used_at</code>，抽屉可见）、<b>保留期清理</b>（被替代/删除的事实 90 天、模型写的从未用过的事实 180 天后清除，人写的永不清）。<b>公司级记忆</b>也已实现：管理员在系统设置的「公司记忆」里维护事实（只有管理员能写），摘要进每个 Agent 的新会话、事实可被 <code>memory_search</code> 检索（最多占一半条数），不做模型整理、不进知识索引。<b>跨 Agent / 项目的洞察</b>也做了：几个 Agent 或项目各自写下同一条事实（忽略空格和标点）且公司还没采纳时，管理员的「公司记忆」页会列出来，一键采纳为公司记忆。P2 清单至此全部完成。<b>v0.5</b> 新增 L1 提炼分段层：一次整理超过 40000 字时分批滚动提炼，每批留一条 <code>memory_digest</code>（消息区间、条数、分段摘要、是否已产出事实），游标只推进到本批末尾；活跃事实达到 2000 条时整理 prompt 明确要求先合并/删除，仍产出的 ADD 转存为待合并分段（<code>PENDING_MERGE</code>），不静默丢弃。Agent 记忆与公司记忆都支持带版本号的 JSON 导出/导入（合并按内容去重且人写优先，覆盖先清空目标），导入后重建摘要与知识索引，跨公司导入归属目标公司。</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
       <div><dt>范围</dt><dd>Agent / Task / Project / Company 的记忆：事实、摘要、写入、整理、检索、注入、权限、生命周期</dd></div>
       <div><dt>边界</dt><dd>不做知识库的接入、外部检索与索引（见另篇《知识库与检索》）；不做通用知识图谱；公司记忆只做管理员维护的共同约定，不做自动整理和跨 Agent/项目的洞察</dd></div>
@@ -172,12 +172,15 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
   <section id="s3">
     <h2><span class="num">3</span>总体模型</h2>
     <pre class="code"><code>L0 原始对话（消息表，已有）
-        │  整理：游标取新对话
+        │  整理：游标取新对话，分批滚动
         ▼
-L1 事实 memory_fact（一条一行，可增改删）
+L1 提炼分段 memory_digest（每批一条：区间、条数、分段摘要、状态）
+        │  产出
+        ▼
+L2 事实 memory_fact（一条一行，可增改删）
         │  生成
         ▼
-L2 摘要 memory_summary（≤3000 字，新会话注入）
+L3 摘要 memory_summary（≤3000 字，新会话注入）
 
 检索：当前情境 → KnowledgeSearch（内置库 / agent_fact）→ 相关事实 → 注入
 来源：文件/知识库、对话、任务、需求、项目 brief、用户修改</code></pre>
@@ -185,8 +188,9 @@ L2 摘要 memory_summary（≤3000 字，新会话注入）
       <thead><tr><th>层</th><th>是什么</th><th>存在哪</th><th>怎么用</th></tr></thead>
       <tbody>
         <tr><td>L0 原始对话</td><td>每条消息原文</td><td>消息表（已有）</td><td>整理输入；<code>chat_history_search/read</code>；不作为记忆注入</td></tr>
-        <tr><td>L1 事实</td><td>一条一行的偏好、事实、约定、坑、任务上下文</td><td><code>memory_fact</code></td><td>按条增改删；按内容检索；摘要的原料</td></tr>
-        <tr><td>L2 摘要</td><td>从有效事实生成的 Markdown，≤3000 字</td><td><code>memory_summary</code></td><td>新会话注入；可读、可改（人写部分）</td></tr>
+        <tr><td>L1 提炼分段</td><td>每批对话的提炼记录：消息区间、条数、分段摘要、是否已产出事实</td><td><code>memory_digest</code></td><td>只读留痕；「提炼记录」页签；导出/导入</td></tr>
+        <tr><td>L2 事实</td><td>一条一行的偏好、事实、约定、坑、任务上下文</td><td><code>memory_fact</code></td><td>按条增改删；按内容检索；摘要的原料</td></tr>
+        <tr><td>L3 摘要</td><td>从有效事实生成的 Markdown，≤3000 字</td><td><code>memory_summary</code></td><td>新会话注入；可读、可改（人写部分）</td></tr>
       </tbody>
     </table></div>
     <div class="note">摘要不是正本。事实变了，摘要重新生成；摘要写坏了，可以从事实重建。</div>
@@ -238,7 +242,7 @@ L2 摘要 memory_summary（≤3000 字，新会话注入）
       <thead><tr><th>路径</th><th>触发</th><th>做什么</th></tr></thead>
       <tbody>
         <tr><td>显式写入</td><td>Agent 调 <code>memory_write</code></td><td>新增一条事实；带类别、作用域、来源、置信度</td></tr>
-        <tr><td>对话整理</td><td><code>AgentMemoryLoop</code> 游标有新对话；或「立即整理」</td><td>取新对话 → 检索相关事实 → 模型输出 ADD/UPDATE/DELETE/NONE → 应用 → 重生成摘要</td></tr>
+        <tr><td>对话整理</td><td><code>AgentMemoryLoop</code> 游标有新对话；或「立即整理」</td><td>取新对话 → 按 40000 字分批滚动 → 每批写一条 <code>memory_digest</code>、检索相关事实 → 模型输出 ADD/UPDATE/DELETE/NONE → 应用 → 重生成摘要；活跃事实满 2000 条时 prompt 要求先合并/删除，ADD 转存为待合并分段</td></tr>
         <tr><td>用户修改</td><td>记忆抽屉里加/改/删</td><td>人写的事实直接生效；模型不能覆盖</td></tr>
         <tr><td>任务收尾</td><td>任务完成/失败/取消</td><td>提炼任务事实；高置信度耐久事实晋升到 Agent/项目；其余作为建议</td></tr>
         <tr><td>项目推动</td><td>项目 Agent 或管理员</td><td>项目记忆新增/修改；项目成员可见</td></tr>
@@ -248,9 +252,11 @@ L2 摘要 memory_summary（≤3000 字，新会话注入）
     <h3>整理循环（借鉴 mem0）</h3>
     <ol class="tight">
       <li>按游标 <code>summarized_until</code> 取新对话；没有新对话就跳过。</li>
-      <li>用新对话检索这个作用域现有的相关事实（前 20 条）。</li>
+      <li>未提炼对话超过 40000 字时分成多批，逐批滚动处理；每批写一条 <code>memory_digest</code>，游标只推进到本批末尾。</li>
+      <li>用本批对话检索这个作用域现有的相关事实（前 20 条）。</li>
       <li>模型对每条候选输出：<code>ADD</code> 新增、<code>UPDATE id</code> 改写、<code>DELETE id</code> 不再成立、<code>NONE</code> 什么都不做。</li>
       <li>应用操作；人写的事实不能改/删，只能新增并标「可能冲突」。</li>
+      <li>活跃事实达到 2000 条时，prompt 明确告知已满并要求先合并/删除；本批仍产出的 ADD 不直接丢弃，转存为 <code>PENDING_MERGE</code> 分段（摘要里保留原文），在运行日志与「提炼记录」可见。</li>
       <li>事实有变化时，从全部有效事实重新生成摘要。</li>
     </ol>
     <div class="note">模型只用便宜够用的档位，记在系统用量上；整理有游标和节流，不会每次对话都跑。</div>
@@ -321,7 +327,7 @@ L2 摘要 memory_summary（≤3000 字，新会话注入）
 
   <section id="s11">
     <h2><span class="num">11</span>数据模型</h2>
-    <div class="prose"><p>所有表带 <code>company_id</code>，查询走 <code>TenantContext.require()</code>，表放在 <code>db/migration/company</code> 的 <code>V4__memory.sql</code> 里，各自声明 RLS 策略（V2 的循环在那之后才没有它们）。Agent、项目、任务的记忆都在这三张表里，按 <code>scope</code> 区分；旧的 <code>agent_memory</code>、<code>project_memory</code> 直接替换（见下表）。会话级的簿记（当前会话的模型、连续失败次数、整理到哪条消息）不属于记忆，单独放在 <code>agent_session_state</code>，随 Agent 删除。</p></div>
+    <div class="prose"><p>所有表带 <code>company_id</code>，查询走 <code>TenantContext.require()</code>，表放在 <code>db/migration/company</code> 的 <code>V4__memory.sql</code> 里，各自声明 RLS 策略（V2 的循环在那之后才没有它们）。Agent、项目、任务的记忆都在 <code>memory_fact</code> / <code>memory_summary</code> / <code>memory_event</code> 三张表里，按 <code>scope</code> 区分；提炼留痕在 <code>memory_digest</code>（<code>V34__memory_digest.sql</code>）；旧的 <code>agent_memory</code>、<code>project_memory</code> 直接替换（见下表）。会话级的簿记（当前会话的模型、连续失败次数、整理到哪条消息）不属于记忆，单独放在 <code>agent_session_state</code>，随 Agent 删除。</p></div>
     <pre class="code"><code>-- L1 facts: one row per fact, for any scope
 CREATE TABLE memory_fact (
   company_id   VARCHAR(64) NOT NULL,
@@ -372,6 +378,24 @@ CREATE TABLE memory_event (
 );
 CREATE INDEX idx_event_scope ON memory_event (company_id, scope, scope_id, created_at);
 
+-- L1 distillation records: one row per consolidated batch of conversation
+CREATE TABLE memory_digest (
+  company_id       VARCHAR(64)  NOT NULL,
+  id               VARCHAR(64)  NOT NULL,
+  scope            VARCHAR(16)  NOT NULL,   -- AGENT / COMPANY
+  scope_id         VARCHAR(64)  NOT NULL,
+  from_at          TIMESTAMPTZ(3) NOT NULL,
+  to_at            TIMESTAMPTZ(3) NOT NULL,
+  from_message_id  VARCHAR(64),
+  to_message_id    VARCHAR(64),
+  message_count    INT          NOT NULL,
+  digest_text      TEXT         NOT NULL,
+  status           VARCHAR(16)  NOT NULL,   -- PRODUCED / PENDING_MERGE
+  created_at       TIMESTAMPTZ(3) NOT NULL,
+  PRIMARY KEY (company_id, id)
+);
+CREATE INDEX idx_digest_scope ON memory_digest (company_id, scope, scope_id, to_at);
+
 -- Session bookkeeping, not memory: the current session's model, failures, and how far it was distilled
 CREATE TABLE agent_session_state (
   company_id       VARCHAR(64)   NOT NULL,
@@ -409,10 +433,12 @@ CREATE TABLE agent_session_state (
         <tr><td><code>GET/POST/PATCH/DELETE /api/v1/projects/{id}/memory</code></td><td>项目记忆（路径与页面沿用现有，底层换成 <code>scope=PROJECT</code> 的事实）</td></tr>
         <tr><td><code>GET /api/v1/company/memory</code>、<code>POST/PATCH/DELETE .../company/memory/facts</code></td><td>公司记忆：所有成员读摘要和事实；写只有管理员（系统设置「公司记忆」页）</td></tr>
         <tr><td><code>GET .../company/memory/insights</code>、<code>POST .../company/memory/insights/promote</code></td><td>跨 Agent / 项目的洞察：管理员看，一键采纳为公司记忆</td></tr>
+        <tr><td><code>GET /api/v1/agents/{id}/memory/export</code>、<code>POST /api/v1/agents/{id}/memory/import?mode=merge|replace</code></td><td>Agent 记忆导出/导入（仅所有者）；版本化 JSON，含 <code>version</code>、<code>source</code>、<code>digests</code>、<code>facts</code>、<code>summary</code>；导入返回新增/更新/跳过条数与无法解析的 <code>source_ref</code></td></tr>
+        <tr><td><code>GET /api/v1/company/memory/export</code>、<code>POST /api/v1/company/memory/import?mode=merge|replace</code></td><td>公司记忆导出/导入（仅管理员）；跨公司导入归属目标公司，源公司不变</td></tr>
       </tbody>
     </table></div>
     <div class="prose">
-      <p><b>记忆抽屉</b>：按类别列事实；每条显示来源、置信度、更新时间、是否人写；所有者可改/删，协作者只读；「可能冲突」单独标出；「立即整理」可手动触发。</p>
+      <p><b>记忆抽屉</b>：按类别列事实；每条显示来源、置信度、更新时间、是否人写；所有者可改/删，协作者只读；「可能冲突」单独标出；「立即整理」可手动触发。页签含「提炼记录」（按时间倒序只读列出 L1 分段，空态提示「还没有提炼记录」）；所有者可「导出记忆」（下载 <code>agent-&lt;name&gt;-memory-&lt;日期&gt;.json</code>）与「导入记忆」（先确认来源、条目数、合并/覆盖，执行后刷新并提示新增/更新/跳过）。公司记忆页有同样的导出/导入按钮，仅管理员可见。</p>
     </div>
   </section>
 
@@ -445,6 +471,7 @@ CREATE TABLE agent_session_state (
       <li><b>来源权限</b>：事实的 <code>source_ref</code> 指向用户看不到的文件/任务时，不返回这条事实（<code>core</code> 的 <code>MemorySourceAccess</code>，由 orchestrator 的 <code>MemorySourceChecks</code> 实现：<code>task:</code> 走任务可见性、<code>file:</code> 走文件可见性；没有来源的事实——人写的、来自读者已经能进入的会话——照常返回；未知或格式不对的来源一律不返回（失败即拒绝，不默认放行））。检索和记忆抽屉都按读者过滤，摘要、整理和晋升仍看全部事实。</li>
       <li><b>外部来源</b>：<code>source_ref</code> 指向外部知识库（<code>kb:&lt;id&gt;</code>）时，只有本人已授权该库且授权仍有效（未过期、未撤销）才返回这条事实；未授权按「来源看不到」处理，整条事实不返回。内置库本来就按 Agent / 项目收窄，始终可读。</li>
       <li><b>不跨公司</b>：不做跨公司记忆、排行或共享；公司级记忆以后单独设计。</li>
+      <li><b>导出 / 导入</b>：Agent 记忆只有所有者能导出/导入，协作者和其他成员不能；公司记忆只有管理员能导出/导入。跨公司导入写目标 <code>company_id</code>，源公司数据不变；版本不符或结构非法的文件返回 400 并说明原因，不产生部分写入。</li>
       <li><b>审计</b>：事实增改删、晋升、检索写 <code>memory_event</code> 和运行日志；导出写审计。</li>
     </ul>
   </section>
@@ -457,7 +484,7 @@ CREATE TABLE agent_session_state (
         <tr><td>整理调用</td><td>每次整理一次便宜模型调用；有游标和节流；记系统用量；「立即整理」限频。</td></tr>
         <tr><td>检索</td><td>一次关键词/向量查询；事实量小，成本低；自动注入 P2 再评估。</td></tr>
         <tr><td>存储</td><td>事实和事件很小；摘要每作用域一份；任务事实 30 天后清理；被替代/删除的事实保留 90 天（<code>inactive-retention-days</code>），模型写的、从未用过的事实保留 180 天（<code>unused-retention-days</code>）后清理，清理后摘要随之重生成，人写的事实不清。</td></tr>
-        <tr><td>限额</td><td>每 Agent 事实数（建议 2000）、每条 ≤500 字；摘要 ≤3000 字；任务事实 ≤200 条。</td></tr>
+        <tr><td>限额</td><td>每 Agent 活跃事实 2000 条（满后先合并/删除，ADD 转待合并分段，不再静默丢弃）、每条 ≤500 字；摘要 ≤3000 字；任务事实 ≤200 条；单批整理 ≤40000 字，超出分批滚动。</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -468,6 +495,7 @@ CREATE TABLE agent_session_state (
       <li><span class="ph">P0</span><div><b>已完成 · 统一模型 + Agent 记忆切换</b><span>三张表进 PG 公司脚本；统一的记忆存储与服务；显式写入、对话整理产出 ADD / UPDATE / DELETE / NONE、事实列表、摘要从事实生成；事实按条进内置知识库；Agent 记忆切到新模型，删除 <code>agent_memory</code> 与旧工具。</span></div></li>
       <li><span class="ph">P1</span><div><b>已完成 · 项目、任务与来源权限</b><span>项目记忆切到 <code>scope=PROJECT</code>，删除 <code>project_memory</code>（接口与页面不变）；任务记忆、任务收尾晋升；来源权限与外部授权过滤。</span></div></li>
       <li><span class="ph">P2</span><div><b>已完成 · 更聪明</b><span>相关事实自动注入 top-K（默认关）、使用统计、保留期与低价值事实清理、公司级记忆（管理员维护、摘要进每个新会话）、跨 Agent / 项目的洞察（各自记下同一条事实时提示采纳）。</span></div></li>
+      <li><span class="ph">P3</span><div><b>已完成 · 分层与迁移</b><span>L1 提炼分段 <code>memory_digest</code> 与分批滚动提炼；2000 条满时待合并分段；Agent / 公司记忆版本化 JSON 导出/导入（合并去重、人写优先，覆盖先清空目标），导入后重建摘要与知识索引。</span></div></li>
     </ol>
     <h3>验收</h3>
     <ul class="tight">
@@ -477,6 +505,8 @@ CREATE TABLE agent_session_state (
       <li>任务记忆不串任务；任务结束高置信度耐久事实晋升，其余作为建议。</li>
       <li>来源无权限的事实不返回；租户隔离和权限用例通过。</li>
       <li>清空/遗忘/保留期生效；整理调用有成本记录和限频。</li>
+      <li>&gt;40000 字未提炼对话分多批提炼完，每批一条 <code>memory_digest</code>，游标覆盖到最后一条消息；满 2000 条时 ADD 转待合并分段不丢。</li>
+      <li>导出/导入：版本化 JSON 含 version/digests/facts/summary；导入先确认，合并去重且人写优先，覆盖先清空；导入后摘要与检索生效，无法解析的 <code>source_ref</code> 保留并在结果中标记；非法文件 400 且无部分写入。</li>
     </ul>
   </section>
 

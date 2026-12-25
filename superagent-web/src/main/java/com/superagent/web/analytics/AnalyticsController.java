@@ -3,7 +3,7 @@ package com.superagent.web.analytics;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.analytics.AnalyticsDto;
-import com.superagent.platform.analytics.AnalyticsService;
+import com.superagent.cost.analytics.AnalyticsService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;

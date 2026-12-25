@@ -31,7 +31,7 @@ class DockerSandboxTest {
                 "TMPDIR", "/var/tmp");
 
         List<String> args = box.command("superagent-run-1", List.of("/usr/bin/claude", "-p", "hi"), env, ws,
-                List.of(tmp.resolve("gone").toString()), null);
+                List.of(tmp.resolve("gone").toString()), null, data.resolve("sandbox"));
 
         assertThat(args).containsSequence("/usr/bin/docker", "run", "--rm", "-i", "--init", "--name", "superagent-run-1");
         assertThat(args).containsSequence("--label", DockerSandbox.OWNER + "=" + data).containsSequence("--network", "none").containsSequence("--user", "1000:1000")
@@ -52,7 +52,7 @@ class DockerSandboxTest {
         Files.createDirectories(data.resolve("sandbox"));
         String jdk = System.getProperty("java.home");
         List<String> relayed = box.command("superagent-run-2", List.of("/usr/bin/claude"), env, ws, List.of(),
-                new Sandbox.Egress("http://127.0.0.1:7001", java.util.Set.of(7001, 7003, 7002)));
+                new Sandbox.Egress("http://127.0.0.1:7001", java.util.Set.of(7001, 7003, 7002)), data.resolve("sandbox"));
         assertThat(relayed).containsSequence("-v", data.resolve("sandbox") + ":" + DockerSandbox.INSIDE + ":ro")
                 .containsSequence("-v", jdk + ":" + jdk + ":ro").containsSequence("--network", "none");
         assertThat(relayed.subList(relayed.indexOf(DockerSandbox.IMAGE) + 1, relayed.size())).startsWith(jdk + "/bin/java")
@@ -68,20 +68,20 @@ class DockerSandboxTest {
         DockerSandbox box = new DockerSandbox("/usr/bin/docker", data, "1000:1000", Map.of(), "gvisor", "runsc");
 
         List<String> args = box.command("superagent-run-g", List.of("/usr/bin/claude", "-p", "hi"), Map.of(), ws,
-                List.of(), null);
+                List.of(), null, data.resolve("sandbox"));
 
         assertThat(box.isolation()).isEqualTo("gvisor");
         assertThat(args).containsSequence("--runtime", "runsc").containsSequence("--network", "none")
                 .containsSequence("/usr/bin/docker", "run", "--rm", "-i", "--init", "--name", "superagent-run-g");
         // Docker's own default (runC) has no runtime flag.
         List<String> plain = new DockerSandbox("/usr/bin/docker", data, "1000:1000", Map.of())
-                .command("superagent-run-d", List.of("/usr/bin/claude"), Map.of(), ws, List.of(), null);
+                .command("superagent-run-d", List.of("/usr/bin/claude"), Map.of(), ws, List.of(), null, data.resolve("sandbox"));
         assertThat(plain).doesNotContain("--runtime");
 
         // microVM: the same container run by Kata (a microVM per run).
         DockerSandbox vm = new DockerSandbox("/usr/bin/docker", data, "1000:1000", Map.of(), "microvm", "kata");
         assertThat(vm.isolation()).isEqualTo("microvm");
-        assertThat(vm.command("superagent-run-m", List.of("/usr/bin/claude"), Map.of(), ws, List.of(), null))
+        assertThat(vm.command("superagent-run-m", List.of("/usr/bin/claude"), Map.of(), ws, List.of(), null, data.resolve("sandbox")))
                 .containsSequence("--runtime", "kata").containsSequence("--network", "none");
     }
 

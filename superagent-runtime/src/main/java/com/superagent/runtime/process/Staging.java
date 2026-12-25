@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -28,6 +30,7 @@ final class Staging implements AutoCloseable {
     private final Path workdir;
     private final Path home; // null: the company's own CLI state; set: a persistent sandbox's home volume
     private final List<Path> placed = new ArrayList<>();
+    private final Set<Path> dirs = new LinkedHashSet<>();
     private Path runDir;
 
     Staging(Path workdir) {
@@ -61,6 +64,19 @@ final class Staging implements AutoCloseable {
     }
 
     private Path place(Matcher m) throws IOException {
+        Path placedDir = placeIn(m);
+        if (placedDir != null) {
+            dirs.add(placedDir.toAbsolutePath().normalize());
+        }
+        return placedDir;
+    }
+
+    /** The directories this run resolved: its own session state, its run directory. The sandbox mounts only these. */
+    Set<Path> dirs() {
+        return dirs;
+    }
+
+    private Path placeIn(Matcher m) throws IOException {
         if (m.group(1).equals("run")) {
             return runDir();
         }
@@ -88,11 +104,12 @@ final class Staging implements AutoCloseable {
     private Path runDir() throws IOException {
         if (runDir == null) {
             Path base = home != null ? home.resolve(".tmp")
-                    : TenantContext.current().isPresent() ? CliHomes.companyDir("tmp")
+                    : TenantContext.current().isPresent() ? CliHomes.runsDir()
                     : Path.of(System.getProperty("java.io.tmpdir"));
             Files.createDirectories(base);
             runDir = Files.createTempDirectory(base, "run-");
             privateTo(runDir, "rwx------");
+            dirs.add(runDir.toAbsolutePath().normalize());
         }
         return runDir;
     }

@@ -206,6 +206,43 @@ class KnowledgeEmbeddingServiceTest {
     }
 
     @Test
+    void aBatchTheEndpointRefusesIsSplitUntilItGoesThrough() throws Exception {
+        java.util.List<Integer> sizes = new java.util.concurrent.CopyOnWriteArrayList<>();
+        server.createContext("/split/embeddings", exchange -> {
+            com.fasterxml.jackson.databind.JsonNode body = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(exchange.getRequestBody().readAllBytes());
+            com.fasterxml.jackson.databind.JsonNode input = body.path("input");
+            sizes.add(input.size());
+            if (input.size() > 2) {
+                byte[] err = "{\"error\":\"too large\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(413, err.length);
+                exchange.getResponseBody().write(err);
+                exchange.close();
+                return;
+            }
+            StringBuilder data = new StringBuilder();
+            for (int i = 0; i < input.size(); i++) {
+                data.append(i == 0 ? "" : ",").append("{\"embedding\":[").append(input.get(i).asText().replace("p", "")).append("]}");
+            }
+            byte[] out = ("{\"data\":[" + data + "],\"usage\":{\"prompt_tokens\":" + input.size() + "}}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        KnowledgeEmbeddingEndpoint own = new KnowledgeEmbeddingEndpoint(settings, Embeddings.cipher());
+        service.setEndpoint(own);
+        own.save("http://127.0.0.1:" + server.getAddress().getPort() + "/split", "bge-m3", null);
+
+        KnowledgeEmbeddingService.EmbeddingResult result = service.embedAll(
+                java.util.List.of("p1", "p2", "p3", "p4", "p5"));
+
+        assertThat(sizes).containsExactly(5, 2, 3, 1, 2); // first refused, then halves until they fit
+        assertThat(result.vectors()).extracting(v -> v[0]).containsExactly(1f, 2f, 3f, 4f, 5f);
+        assertThat(result.tokens()).isEqualTo(5);
+    }
+
+    @Test
     void theModelThatComesWithTheProgramServesOnlyWhenNothingElseCan() {
         java.util.List<String> asked = new java.util.ArrayList<>();
         KnowledgeBuiltinEmbedding builtin = new KnowledgeBuiltinEmbedding(true, "unused", 1) {

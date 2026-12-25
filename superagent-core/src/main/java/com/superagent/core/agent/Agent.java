@@ -53,6 +53,10 @@ public record Agent(
         return kind == AgentKind.SUPER;
     }
 
+    public Agent withStatus(AgentStatus newStatus) {
+        return new Agent(id, name, avatar, character, persona, model, newStatus, owner, kind, createdAt, updatedAt, tier);
+    }
+
     public Agent withName(String newName) {
         return new Agent(id, newName, avatar, character, persona, model, status, owner, kind,
                 createdAt, Instant.now(), tier);

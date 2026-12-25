@@ -32,6 +32,18 @@ let usLast = null; // the summary on screen
 const US_SOURCES = ["task", "chat", "superagent", "superagent_background", "model_choice", "memory", "file_tags",
   "task_tags", "session_handoff", "transcribe", "requirement", "gateway", "knowledge", "knowledge_query"];
 
+// Chart colours: categorical hues in a fixed, CVD-checked order (adjacent pairs on white); blue is the one-series
+// default. A source keeps its colour across pages and filters — identity, never rank.
+const CHART_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const CHART_SOURCE_COLORS = {
+  task: CHART_COLORS[0], chat: CHART_COLORS[1], superagent: CHART_COLORS[2], memory: CHART_COLORS[3],
+  superagent_background: CHART_COLORS[4], model_choice: CHART_COLORS[5], requirement: CHART_COLORS[6],
+  gateway: CHART_COLORS[7],
+};
+function chartSourceColor(key) {
+  return CHART_SOURCE_COLORS[key] || "var(--chart-other)";
+}
+
 const usNum = n => Number(n || 0).toLocaleString();
 /** Tokens in tables, in 万 (w): 1,074,193,564 → 107,419w; under 10,000 as they are. */
 function usW(n) {
@@ -560,9 +572,15 @@ async function loadTaskUsage(taskId) {
   }
   const t = u.total;
   const sum = document.createElement("p");
-  sum.className = "task-usage__sum";
-  // The line says the two numbers that matter; the token split is the hover tip.
-  sum.textContent = L("us.taskSumShort", { total: usNum(t.total), cost: usCost(t) });
+  sum.className = "task-usage__total";
+  // Tokens and spend, each its own colour; the token split is the hover tip.
+  const tokens = document.createElement("span");
+  tokens.className = "task-usage__tokens";
+  tokens.textContent = L("us.taskTokens", { total: usW(t.total) });
+  const spend = document.createElement("span");
+  spend.className = "task-usage__spend";
+  spend.textContent = L("us.taskSpend", { cost: usCost(t) });
+  sum.append(tokens, spend);
   sum.title = L("us.taskSum", { total: usNum(t.total), input: usNum(t.input), read: usNum(t.cacheRead),
     write: usNum(t.cacheWrite), output: usNum(t.output), cost: usCost(t) });
   const info = document.createElement("span");
@@ -651,7 +669,13 @@ function usReplyLine(t) {
     w.textContent = why.join(" ");
     line.appendChild(w);
   }
-  line.title = [(t.models || []).join(", "), ...parts.lines].filter(Boolean).join("\n");
+  const more = [(t.models || []).join(", "), ...parts.lines].filter(Boolean);
+  if (more.length) {
+    const sub = document.createElement("div");
+    sub.className = "us-line__more";
+    sub.textContent = more.join("\n");
+    line.appendChild(sub);
+  }
   return line;
 }
 
@@ -679,7 +703,8 @@ async function attachReplyUsage(agentId) {
   list.forEach(t => {
     const msg = el.messages.querySelector('.msg[data-mid="' + CSS.escape(t.messageId) + '"]');
     if (!msg || msg.querySelector(".us-line")) return;
-    msg.appendChild(usReplyLine(t));
+    // Behind the tip beside the reply's time, not a line of its own under the reply.
+    replyMetaBubble(msg).appendChild(usReplyLine(t));
   });
   if (pinned) scrollToBottomSoon();
 }

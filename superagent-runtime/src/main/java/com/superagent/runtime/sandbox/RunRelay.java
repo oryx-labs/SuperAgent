@@ -53,11 +53,35 @@ public final class RunRelay {
 
     /** Listens on the container's loopback at each port in {@code ports}, carrying it over {@code socket} to the Worker. */
     public static void listen(String socket, String ports) throws IOException {
+        loopbackUp();
         UnixDomainSocketAddress bridge = UnixDomainSocketAddress.of(socket);
         for (String p : ports.split(",")) {
             if (!p.isBlank()) {
                 ServerSocket listening = new ServerSocket(Integer.parseInt(p.strip()), 128, InetAddress.getLoopbackAddress());
                 Thread.ofVirtual().start(() -> accept(listening, bridge));
+            }
+        }
+    }
+
+    /**
+     * A fresh network namespace (bubblewrap's {@code --unshare-net}) starts with its loopback down: bring it up before
+     * listening. In a container it is up already and this does nothing.
+     */
+    static void loopbackUp() {
+        for (List<String> cmd : List.of(List.of("ip", "link", "set", "lo", "up"),
+                List.of("/sbin/ip", "link", "set", "lo", "up"), List.of("/usr/sbin/ip", "link", "set", "lo", "up"),
+                List.of("ifconfig", "lo", "up"))) {
+            try {
+                Process p = new ProcessBuilder(cmd).redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                if (p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0) {
+                    return;
+                }
+            } catch (IOException e) {
+                // try the next way
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
             }
         }
     }

@@ -139,7 +139,8 @@ function paintAvatar(box, username, label, version) {
 
 // ---- account settings ----
 const acel = {
-  modal: document.getElementById("accountModal"),
+  pane: document.querySelector('[data-pane="account"]'),
+  tabs: document.getElementById("acTabs"),
   avatar: document.getElementById("acAvatar"),
   input: document.getElementById("acAvatarInput"),
   remove: document.getElementById("acAvatarRemove"),
@@ -172,12 +173,11 @@ const acel = {
   mfaDisableConfirm: document.getElementById("acMfaDisableConfirm"),
 };
 
-/** {@code forced}: a password someone else set, to be replaced before anything else (no way to close it). */
-function openAccount(forced, tab) {
+/** Fills the personal settings page from the signed-in user; run each time the page opens. */
+function fillAccountPage(forced) {
   const me = currentMe;
-  document.getElementById("acTabs").hidden = !!forced; // a forced password change comes first
-  showAccountTab(forced ? "account" : tab || "account");
-  acel.modal.classList.toggle("is-forced", !!forced);
+  if (!me || !acel.pane) return;
+  acel.tabs.hidden = !!forced; // a forced password change comes first
   document.getElementById("acForced").hidden = !forced;
   renderAccountAvatar();
   acel.fields.hidden = !me.canChangePassword;
@@ -186,10 +186,32 @@ function openAccount(forced, tab) {
   [acel.current, acel.next, acel.confirm].forEach(i => { i.value = ""; });
   acel.error.hidden = true;
   acel.tokenError.hidden = true;
-  acel.modal.hidden = false;
   loadAccountTokens();
   loadAccountSessions();
   loadMfa();
+}
+
+/** Entering the page from the view router; a refresh may name a tab (#account/security). */
+function loadAccountPage(tab) {
+  const forced = acel.pane.classList.contains("is-forced");
+  fillAccountPage(forced);
+  showAccountTab(forced ? "account" : (tab || "account"));
+}
+
+/**
+ * Opens personal settings: a page of its own. {@code forced}: a password someone else set, to be replaced before
+ * anything else (only that form shows; the page is visible even before the app boots).
+ */
+function openAccount(forced, tab) {
+  acel.pane.classList.toggle("is-forced", !!forced);
+  if (forced) {
+    fillAccountPage(true);
+    showAccountTab("account");
+    setView("account");
+    return;
+  }
+  setView("account");
+  if (tab) showAccountTab(tab);
 }
 
 async function loadAccountSessions() {
@@ -339,13 +361,13 @@ function squareAvatar(file) {
 }
 
 function showAccountTab(tab) {
-  document.querySelectorAll("#acTabs .account-tab").forEach(b => b.classList.toggle("is-active", b.dataset.acTab === tab));
-  document.querySelectorAll("#accountModal [data-ac-panel]").forEach(p => { p.hidden = p.dataset.acPanel !== tab; });
+  if (!acel.tabs) return;
+  showPageTab("acTabs", "data-ac-tab", "data-ac-panel", "account", tab);
   if (tab === "proxy") renderProxyConfirmPanel(document.getElementById("acProxyBody"), "");
 }
-document.getElementById("acTabs").addEventListener("click", e => {
-  const b = e.target.closest(".account-tab");
-  if (b) showAccountTab(b.dataset.acTab);
+acel.tabs.addEventListener("click", e => {
+  const b = e.target.closest("[data-ac-tab]");
+  if (b && !acel.pane.classList.contains("is-forced")) showAccountTab(b.dataset.acTab);
 });
 
 // My usage and My computer sit in the avatar menu: following a link closes the menu like any other item.
@@ -357,11 +379,8 @@ document.getElementById("acTabs").addEventListener("click", e => {
 document.getElementById("accountBtn").addEventListener("click", () => {
   document.getElementById("userMenu").classList.remove("is-open");
   document.activeElement.blur(); // the menu stays open while it holds focus
-  openAccount();
+  setView("account");
 });
-acel.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", () => {
-  if (!acel.modal.classList.contains("is-forced")) acel.modal.hidden = true;
-}));
 acel.input.addEventListener("change", async () => {
   const file = acel.input.files && acel.input.files[0];
   acel.input.value = "";
@@ -387,7 +406,7 @@ acel.form.addEventListener("submit", async e => {
   const res = await api.changePassword(acel.current.value, acel.next.value).catch(() => null);
   if (!res || res.code !== "ok") return fail((res && res.message) || L("account.passwordFailed"));
   [acel.current, acel.next, acel.confirm].forEach(i => { i.value = ""; });
-  if (acel.modal.classList.contains("is-forced")) { window.location.reload(); return; } // now the app opens
+  if (acel.pane.classList.contains("is-forced")) { window.location.reload(); return; } // now the app opens
   showToast(L("account.passwordSaved"), false);
 });
 
@@ -408,10 +427,8 @@ const uel = {
   modal: document.getElementById("userModal"),
   form: document.getElementById("userForm"),
   title: document.getElementById("userModalTitle"),
-  kind: document.getElementById("ufKind"),
   username: document.getElementById("ufUsername"),
   displayName: document.getElementById("ufDisplayName"),
-  displayLabel: document.getElementById("ufDisplayLabel"),
   phone: document.getElementById("ufPhone"),
   email: document.getElementById("ufEmail"),
   password: document.getElementById("ufPassword"),
@@ -428,7 +445,6 @@ const uel = {
 let allUsers = [];
 let userIdentities = [];
 let editingUser = null;      // null = adding
-let userKind = "local";      // what's being added: local (username + password) or phone
 
 Object.assign(api, {
   handoverPreview: body => fetch("/api/v1/admin/handover/preview", {
@@ -577,30 +593,37 @@ async function deleteUser(u) {
 
 // ---- add / edit ----
 
-function setUserKind(kind) {
-  userKind = kind;
-  uel.kind.querySelectorAll(".seg__btn").forEach(b => b.classList.toggle("is-active", b.dataset.kind === kind));
-  // Editing shows every field, the phone included: an admin may give a local user a number too.
-  uel.form.querySelectorAll("[data-for]").forEach(f => { f.hidden = !editingUser && f.dataset.for !== kind; });
-  uel.displayLabel.textContent = L(kind === "phone" ? "users.fName" : "users.fDisplay");
-  uel.displayName.placeholder = kind === "phone" ? "" : L("common.optional");
-  uel.hint.textContent = editingUser ? L("users.phoneEditHint") : kind === "phone" ? L("users.phoneHint") : "";
-  uel.hint.hidden = !editingUser && kind !== "phone";
+// The admin hands a new user a generated password; the user replaces it at the first sign-in.
+function generatePassword() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const all = letters + digits;
+  const rnd = n => {
+    const a = new Uint32Array(1);
+    crypto.getRandomValues(a);
+    return a[0] % n;
+  };
+  const chars = [letters[rnd(letters.length)], digits[rnd(digits.length)]];
+  while (chars.length < 12) chars.push(all[rnd(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = rnd(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
 }
-uel.kind.querySelectorAll(".seg__btn").forEach(b => b.addEventListener("click", () => { if (!editingUser) setUserKind(b.dataset.kind); }));
 
 function openUserModal(u) {
   editingUser = u;
   uel.title.textContent = L(u ? "users.modalEdit" : "users.modalAdd");
-  uel.kind.hidden = !!u; // how someone signs in is chosen when they're added
-  setUserKind(u && u.source === "PHONE" ? "phone" : "local");
   uel.username.value = u ? u.username : "";
   uel.username.disabled = !!u;
   uel.displayName.value = u && u.displayName ? u.displayName : "";
   uel.phone.value = u && u.phone ? u.phone : "";
   uel.email.value = u && u.email ? u.email : "";
   uel.phone.disabled = false; // an admin may correct or add the number here
-  uel.password.value = "";
+  uel.password.type = u ? "password" : "text";
+  uel.password.readOnly = !u;
+  uel.password.value = u ? "" : generatePassword();
   uel.passwordLabel.textContent = L(u ? "users.fNewPassword" : "users.fPassword");
   uel.password.placeholder = u ? L("users.fNewPasswordPh") : "";
   uel.role.value = u && (u.roles || []).includes("ADMIN") ? "ADMIN" : "USER";
@@ -610,8 +633,10 @@ function openUserModal(u) {
   uel.identityExternalId.value = "";
   renderIdentities();
   if (u) loadIdentities(u.id);
+  uel.hint.textContent = L(u ? "users.phoneEditHint" : "users.addHint");
+  uel.hint.hidden = false;
   uel.modal.hidden = false;
-  (u ? uel.displayName : userKind === "phone" ? uel.displayName : uel.username).focus();
+  (u ? uel.displayName : uel.username).focus();
 }
 function closeUserModal() { uel.modal.hidden = true; }
 uel.addBtn.addEventListener("click", () => openUserModal(null));
@@ -626,19 +651,14 @@ uel.form.addEventListener("submit", async e => {
     body = { displayName: uel.displayName.value.trim(), roles: [uel.role.value], phone,
       email: uel.email.value.trim() };
     if (uel.password.value) body.password = uel.password.value;
-  } else if (userKind === "phone") {
-    const phone = uel.phone.value.replace(/[\s-]/g, "");
-    const name = uel.displayName.value.trim();
-    if (!/^\+?\d{6,15}$/.test(phone)) { showToast(L("users.phoneInvalid"), true); return; }
-    if (!name) { showToast(L("users.nameRequired"), true); return; }
-    body = { username: phone, displayName: name, phone, email: uel.email.value.trim(), source: "phone",
-      roles: [uel.role.value] };
   } else {
     const username = uel.username.value.trim();
+    const phone = uel.phone.value.replace(/[\s\-()（）]/g, "");
     if (!username) { showToast(L("users.usernameRequired"), true); return; }
+    if (!/^\+?\d{6,15}$/.test(phone)) { showToast(L("users.phoneInvalid"), true); return; }
     if (!uel.password.value) { showToast(L("users.passwordRequired"), true); return; }
-    body = { username, displayName: uel.displayName.value.trim(), password: uel.password.value,
-      email: uel.email.value.trim(), source: "local", roles: [uel.role.value] };
+    body = { username, displayName: uel.displayName.value.trim(), phone, password: uel.password.value,
+      email: uel.email.value.trim(), roles: [uel.role.value] };
   }
   uel.submit.disabled = true;
   try {

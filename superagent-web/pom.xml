@@ -88,6 +88,10 @@
       <artifactId>superagent-company-mcp</artifactId>
     </dependency>
     <dependency>
+      <groupId>com.superagent</groupId>
+      <artifactId>superagent-insight</artifactId>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
     </dependency>

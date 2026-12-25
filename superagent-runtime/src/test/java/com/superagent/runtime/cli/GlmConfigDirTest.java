@@ -28,6 +28,6 @@ class GlmConfigDirTest {
     @Test
     void theOperatorsCompanyGetsADirectoryOfItsOwnAndAnotherCompanyItsOwnConfig() throws Exception {
         assertThat(configDir(Company.DEFAULT_ID)).isEqualTo(Placeholders.cliHome("glm"));
-        assertThat(configDir("acme-" + java.util.UUID.randomUUID())).isEqualTo(Placeholders.cliConfig("glm"));
+        assertThat(configDir("acme-" + java.util.UUID.randomUUID())).isEqualTo(Placeholders.cliSession("glm-home", "s"));
     }
 }

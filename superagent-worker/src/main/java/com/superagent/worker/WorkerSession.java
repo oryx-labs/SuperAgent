@@ -108,6 +108,32 @@ public final class WorkerSession implements Channel.Receiver {
         spec.writable().forEach(w -> checkWithin(java.nio.file.Path.of(w), "writable"));
     }
 
+    /**
+     * What the Worker itself requires of a run, whatever the control plane asked (M7): only the platform's own
+     * processes may run unconfined or inherit the Worker's environment. An agent run, a build check or a Connector
+     * STDIO server is always confined in a directory and gets an allowlisted environment.
+     */
+    private static void admit(LaunchSpec spec) {
+        if (spec.platform()) {
+            // The platform's own probe/tool only: a CLI this Worker resolves itself (findCli) and nothing mounted
+            // writable. A run marked platform that doesn't have that shape is refused.
+            if (!spec.findCli() || !spec.writable().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "a platform run must be a CLI on this Worker's path with no writable directories");
+            }
+            return;
+        }
+        if (spec.inheritEnv()) {
+            throw new IllegalArgumentException("a run may not inherit the Worker's environment");
+        }
+        if (!spec.confined()) {
+            throw new IllegalArgumentException("a run must be confined");
+        }
+        if (spec.workdir() == null) {
+            throw new IllegalArgumentException("a confined run needs a working directory");
+        }
+    }
+
     /** The persistent sandbox drivers this Worker can run (docker / gvisor / microvm); absent: none. */
     public void sandboxes(java.util.function.Supplier<List<com.superagent.core.sandbox.SandboxDriver>> drivers) {
         this.sandboxes = drivers;
@@ -273,6 +299,7 @@ public final class WorkerSession implements Channel.Receiver {
         try {
             spec = spec(s.spec());
             checkWithin(spec);
+            admit(spec);
         } catch (RuntimeException e) {
             send(new Message.ProcRejected(s.run(), errorOf(e)));
             return;
@@ -291,7 +318,11 @@ public final class WorkerSession implements Channel.Receiver {
             if (cap != null) {
                 cap.check(workspaces, spec.workdir());
             }
-            var process = launcher.launch(spec);
+            com.superagent.core.process.LaunchedProcess process;
+            try (com.superagent.runtime.sandbox.Sandbox.RunScope ignored =
+                         com.superagent.runtime.sandbox.Sandbox.withRun(s.run())) {
+                process = launcher.launch(spec);
+            }
             slowStart(s.run(), spec, received, prepared, System.nanoTime());
             RunningProcess p = new RunningProcess(s.run(), process, msg -> {
                 send(msg);
@@ -454,7 +485,7 @@ public final class WorkerSession implements Channel.Receiver {
         return new LaunchSpec(s.argv().stream().map(a -> a.replace(p, address)).toList(), s.workdir(), env, s.keepEnv(),
                 s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(), s.writable(), s.stdout(), s.stdoutFile(), s.stderr(),
                 s.tracked(), s.timeout(), s.company(), files, s.worker(), s.collect(), s.key(), s.companyKey(),
-                s.isolation(), s.sandbox(), s.sandboxHome(), s.sandboxMaxRuns());
+                s.isolation(), s.sandbox(), s.sandboxHome(), s.sandboxMaxRuns(), s.platform(), s.egressDomain());
     }
 
     private static int indexOf(byte[] in, byte[] what) {
@@ -497,6 +528,12 @@ public final class WorkerSession implements Channel.Receiver {
         }
         if (p.sandboxMaxRuns() != null) {
             spec = spec.sandboxMaxRuns(p.sandboxMaxRuns());
+        }
+        if (p.platform() != null && p.platform()) {
+            spec = spec.platform(true);
+        }
+        if (p.egressDomain() != null && !p.egressDomain().isBlank()) {
+            spec = spec.egressDomain(p.egressDomain());
         }
         return p.confined() ? spec.confined(p.writable()) : spec;
     }

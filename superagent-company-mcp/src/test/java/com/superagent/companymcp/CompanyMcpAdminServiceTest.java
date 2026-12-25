@@ -250,4 +250,11 @@ class CompanyMcpAdminServiceTest {
         assertThatThrownBy(() -> admin.exportConfig("xml"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("yaml");
     }
+
+    @Test
+    void anHttpSystemSavesWithoutSettingAllowPrivate() {
+        var saved = admin.saveSystem(null, new CompanyMcpDtos.SystemInput("本地系统", null, null,
+                "http://localhost:18081", "NONE", null, null, true), "root");
+        assertThat(saved.baseUrl()).isEqualTo("http://localhost:18081");
+    }
 }

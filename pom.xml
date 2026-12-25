@@ -21,9 +21,8 @@
 
   <licenses>
     <license>
-      <name>Apache License 2.0 with Commons Clause v1.0</name>
+      <name>Apache License 2.0</name>
       <url>https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE</url>
-      <comments>Free for individuals and for companies' internal use; selling it (resale, paid hosting, selling modified versions) is not permitted.</comments>
     </license>
   </licenses>
 
@@ -61,6 +60,7 @@
     <module>superagent-orchestrator</module>
     <module>superagent-event</module>
     <module>superagent-handover</module>
+    <module>superagent-insight</module>
     <module>superagent-web</module>
     <module>superagent-ui</module>
     <module>superagent-plugins/coding</module>
@@ -277,10 +277,25 @@
         <artifactId>superagent-handover</artifactId>
         <version>${project.version}</version>
       </dependency>
+    <dependency>
+        <groupId>com.superagent</groupId>
+        <artifactId>superagent-insight</artifactId>
+        <version>${project.version}</version>
+      </dependency>
       <dependency>
         <groupId>com.superagent</groupId>
         <artifactId>superagent-server</artifactId>
         <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.dromara.sms4j</groupId>
+        <artifactId>sms4j-core</artifactId>
+        <version>3.3.7</version>
+      </dependency>
+      <dependency>
+        <groupId>com.twilio.sdk</groupId>
+        <artifactId>twilio</artifactId>
+        <version>10.9.2</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
@@ -304,6 +319,12 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
+          <systemPropertyVariables>
+            <!-- Unit tests build services directly, without Spring and without the permission module: the
+                 single-machine shape, where the callers' own relation checks decide. The default (required) is
+                 covered by PermissionRequiredTest. -->
+            <superagent.permission.required>false</superagent.permission.required>
+          </systemPropertyVariables>
           <properties>
             <configurationParameters>
               junit.jupiter.execution.parallel.enabled = true

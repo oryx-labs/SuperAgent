@@ -2,6 +2,7 @@ package com.superagent.core.verification;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Keys and defaults for a company's sign-in configuration, stored in {@link com.superagent.core.settings.SystemSettingStore}.
@@ -93,6 +94,16 @@ public final class LoginSettings {
         return limit;
     }
 
+    public static String checkSmsProvider(String provider, Set<String> validIds) {
+        String v = provider == null || provider.isBlank() ? DEFAULT_SMS_PROVIDER : provider.strip().toLowerCase();
+        if (!validIds.contains(v)) {
+            throw new IllegalArgumentException("不支持的短信服务商：" + provider);
+        }
+        return v;
+    }
+
+    /** @deprecated Use {@link #checkSmsProvider(String, Set)} with the registry's provider IDs. */
+    @Deprecated
     public static String checkSmsProvider(String provider) {
         String v = provider == null || provider.isBlank() ? DEFAULT_SMS_PROVIDER : provider.strip().toLowerCase();
         if (!DEFAULT_SMS_PROVIDER.equals(v)) {

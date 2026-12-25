@@ -85,6 +85,12 @@ public class CompanyMcpInvoker {
     private CompanyMcpSystemTestStore tests; // null in tests
     private CompanyMcpOAuthService oauth; // null when OAuth isn't wired (tests that don't use it)
     private SecretCipher cipher; // null in tests without credentials
+    private com.superagent.core.security.AgentActionRecorder actions; // null in tests: no security analytics
+
+    @Autowired(required = false)
+    void setActions(com.superagent.core.security.AgentActionRecorder actions) {
+        this.actions = actions;
+    }
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -190,20 +196,22 @@ public class CompanyMcpInvoker {
         CompanyMcpSystem system = systems.find(op.systemId()).orElse(null);
         if (system == null || !system.enabled() || !op.enabled()) {
             record(grant, system, op, false, "工具未启用", CompanyMcpCall.STATUS_DENIED, null, 0, arguments, null);
-            throw new McpToolException("工具目前没有启用：" + name);
+            throw new com.superagent.runtime.mcp.McpToolDeniedException("工具目前没有启用：" + name);
         }
         Decision decision = decide(grant, system, op);
         if (!decision.allowed()) {
             record(grant, system, op, false, decision.reason(), CompanyMcpCall.STATUS_DENIED, null, 0, arguments, null);
-            throw new McpToolException("没有权限调用 " + name + "：" + decision.reason());
+            throw new com.superagent.runtime.mcp.McpToolDeniedException("没有权限调用 " + name + "：" + decision.reason());
         }
         String confirmedBy = null;
-        if (!CompanyMcpOperation.RISK_READ.equals(op.risk())) {
+        boolean needsConfirm = !CompanyMcpOperation.RISK_READ.equals(op.risk())
+                || decision.obligations().stream().anyMatch(o -> Obligation.REQUIRE_CONFIRM.equals(o.type()));
+        if (needsConfirm) {
             CompanyMcpConfirmations.Outcome outcome = confirmations.require(grant, system, op, arguments);
             if (!outcome.confirmed()) {
                 record(grant, system, op, true, outcome.reason(), CompanyMcpCall.STATUS_DENIED, null, 0, arguments,
                         null);
-                throw new McpToolException(outcome.reason());
+                throw new com.superagent.runtime.mcp.McpToolDeniedException(outcome.reason());
             }
             confirmedBy = outcome.confirmedBy();
         }
@@ -540,9 +548,6 @@ public class CompanyMcpInvoker {
         } catch (EgressDeniedException e) {
             throw new ToolFailure(null, "不允许访问这个地址：" + e.getMessage());
         }
-        if (!allowPrivate && !"https".equalsIgnoreCase(uri.getScheme())) {
-            throw new ToolFailure(null, "必须使用 https（或在配置里设置 allowPrivate）");
-        }
         checkHostWhitelist(cfg, uri.getHost());
         checkRateLimit(system, op, cfg, userId);
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(timeout));
@@ -850,19 +855,52 @@ public class CompanyMcpInvoker {
 
     private void record(McpGrants.Grant grant, CompanyMcpSystem sys, CompanyMcpOperation op, boolean allowed,
                         String reason, String status, Integer httpStatus, long ms, JsonNode args, String confirmedBy) {
-        record(grant.owner(), grant.agentId(), grant.kind().name().toLowerCase(Locale.ROOT), sys, op, allowed, reason,
-                status, httpStatus, ms, args, confirmedBy);
+        record(grant.owner(), grant.agentId(), grant.kind().name().toLowerCase(Locale.ROOT), grant.sessionId(),
+                grant.taskId(), sys, op, allowed, reason, status, httpStatus, ms, args, confirmedBy);
     }
 
     private void record(String userId, String agentId, String runKind, CompanyMcpSystem sys, CompanyMcpOperation op,
                         boolean allowed, String reason, String status, Integer httpStatus, long ms, JsonNode args,
                         String confirmedBy) {
+        record(userId, agentId, runKind, null, null, sys, op, allowed, reason, status, httpStatus, ms, args, confirmedBy);
+    }
+
+    private void record(String userId, String agentId, String runKind, String sessionId, String taskId,
+                        CompanyMcpSystem sys, CompanyMcpOperation op, boolean allowed, String reason, String status,
+                        Integer httpStatus, long ms, JsonNode args, String confirmedBy) {
+        Instant now = Instant.now();
         try {
             calls.append(new CompanyMcpCall(UUID.randomUUID().toString(), sys == null ? null : sys.id(),
                     op == null ? null : op.id(), op == null ? "?" : op.key(), userId, agentId,
-                    runKind, allowed, reason, status, httpStatus, ms, digest(args), Instant.now(), confirmedBy));
+                    runKind, allowed, reason, status, httpStatus, ms, digest(args), now, confirmedBy));
         } catch (RuntimeException e) {
             log.warn("company mcp call log write failed: {}", e.toString());
+        }
+        if (actions == null || "debug".equals(runKind) || "test".equals(runKind)) {
+            return;
+        }
+        try {
+            String access = op != null && CompanyMcpOperation.RISK_READ.equals(op.risk())
+                    ? com.superagent.core.security.AgentAction.READ : com.superagent.core.security.AgentAction.WRITE;
+            String outcome = !allowed ? com.superagent.core.security.AgentAction.DENIED
+                    : CompanyMcpCall.STATUS_OK.equals(status)
+                        ? (confirmedBy != null ? com.superagent.core.security.AgentAction.CONFIRMED
+                            : com.superagent.core.security.AgentAction.OK)
+                        : com.superagent.core.security.AgentAction.FAILED;
+            String target = sys == null && op == null ? null
+                    : ((sys == null ? "" : sys.name() + " · ") + (op == null ? "?" : op.name()));
+            if (target != null && target.length() > 255) {
+                target = target.substring(0, 255);
+            }
+            String why = reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason;
+            actions.record(new com.superagent.core.security.AgentAction(UUID.randomUUID().toString(), now, userId,
+                    agentId, runKind, sessionId, taskId, null, "company_mcp", op == null ? null : op.key(), access,
+                    target, outcome, CompanyMcpCall.STATUS_OK.equals(status) && allowed && confirmedBy == null ? null : why,
+                    sys != null && CompanyMcpSystem.personal(sys.authMethod())
+                            ? com.superagent.core.security.AgentAction.PERSONAL
+                            : com.superagent.core.security.AgentAction.SHARED));
+        } catch (RuntimeException e) {
+            log.debug("agent action not recorded for company mcp {}: {}", op == null ? "?" : op.key(), e.toString());
         }
     }
 

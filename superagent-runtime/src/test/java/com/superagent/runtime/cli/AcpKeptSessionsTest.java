@@ -111,6 +111,58 @@ class AcpKeptSessionsTest {
         assertThat(pool.run(request(dir, "s1", null, "hi"), events -> { }, new Cancellation())).isFalse();
     }
 
+    @Test
+    void qwenUsageInMessageMetaIsReportedForEachModelCall(@TempDir Path dir) throws Exception {
+        Path fake = dir.resolve("qwen");
+        Files.writeString(fake, """
+                #!/usr/bin/env node
+                const readline = require('readline');
+                const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+                function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+                rl.on('line', (line) => {
+                  if (!line.trim()) return;
+                  let msg; try { msg = JSON.parse(line); } catch { return; }
+                  if (msg.method === 'initialize') {
+                    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+                  } else if (msg.method === 'session/new') {
+                    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-qwen-1' } });
+                  } else if (msg.method === 'session/prompt') {
+                    send({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+                      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a' },
+                      _meta: { usage: { inputTokens: 100, outputTokens: 8, totalTokens: 108, cachedReadTokens: 40 } } } } });
+                    send({ jsonrpc: '2.0', method: 'session/update', params: { update: {
+                      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'b' },
+                      _meta: { usage: { inputTokens: 50, outputTokens: 2, totalTokens: 52, cachedReadTokens: 10 } } } } });
+                    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+                  }
+                });
+                """);
+        fake.toFile().setExecutable(true);
+        QwenCliAgentRunner runner = new QwenCliAgentRunner(fake.toString(), 20);
+        AcpKeptSessions pool = new AcpKeptSessions(new QwenAcpProfile(runner), null, Duration.ofMinutes(1), 4);
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunRequest req = new AgentRunRequest("sq", null, dir.toString(), "hi", "qwen3.8-max", List.of(), false, null, null)
+                .withCredential(new RunCredential("c1", "https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-test", false));
+        assertThat(pool.run(req, events::add, new Cancellation())).isTrue();
+        pool.closeAll();
+
+        List<AgentEvent> tokens = events.stream().filter(e -> e.type() == AgentEventType.TOKENS).toList();
+        assertThat(tokens).hasSize(2);
+        assertThat(Tokens.parse(tokens.get(0).payload())).singleElement()
+                .satisfies(u -> {
+                    assertThat(u.model()).isEqualTo("qwen3.8-max");
+                    assertThat(u.input()).isEqualTo(60);
+                    assertThat(u.cacheRead()).isEqualTo(40);
+                    assertThat(u.output()).isEqualTo(8);
+                });
+        assertThat(Tokens.parse(tokens.get(1).payload())).singleElement()
+                .satisfies(u -> {
+                    assertThat(u.input()).isEqualTo(40);
+                    assertThat(u.cacheRead()).isEqualTo(10);
+                    assertThat(u.output()).isEqualTo(2);
+                });
+    }
+
     private static AgentRunRequest request(Path dir, String session, String agentSession, String prompt) {
         return new AgentRunRequest(session, agentSession, dir.toString(), prompt, "kimi-k3", List.of(), false, null, "You are terse.")
                 .withCredential(new RunCredential("c1", "https://api.moonshot.cn/v1", "sk-test", false));

@@ -40,8 +40,7 @@ const lcel = {
   smsProvider: document.getElementById("lcSmsProvider"),
   signName: document.getElementById("lcSignName"),
   templateCode: document.getElementById("lcTemplateCode"),
-  accessKeyId: document.getElementById("lcAccessKeyId"),
-  accessKeySecret: document.getElementById("lcAccessKeySecret"),
+  credFields: document.getElementById("lcCredFields"),
   credHint: document.getElementById("lcCredHint"),
   codeTtl: document.getElementById("lcCodeTtl"),
   resendInterval: document.getElementById("lcResendInterval"),
@@ -51,22 +50,94 @@ const lcel = {
   status: document.getElementById("lcStatus"),
 };
 
+// Schema from the last loaded GET response (smsFields keyed by provider id).
+let _providerFields = {};
+let _credentialsSet = false;
+let _loadedProvider = "";
+
+function renderCredFields(fields) {
+  if (!lcel.credFields) return;
+  lcel.credFields.replaceChildren();
+  if (!fields || fields.length === 0) return;
+  fields.forEach(f => {
+    const label = document.createElement("label");
+    label.className = "field";
+    const span = document.createElement("span");
+    span.textContent = f.label;
+    const input = document.createElement("input");
+    input.type = f.secret ? "password" : "text";
+    input.id = "lcCred_" + f.id;
+    input.name = f.id;
+    input.maxLength = 256;
+    input.placeholder = f.placeholder || L("lc.accessKeyPh");
+    if (f.secret) input.autocomplete = "new-password";
+    label.appendChild(span);
+    label.appendChild(input);
+    lcel.credFields.appendChild(label);
+    if (f.required) {
+      const err = document.createElement("span");
+      err.id = "lcCredErr_" + f.id;
+      err.className = "field-error";
+      err.style.cssText = "color:var(--danger,#c0392b);font-size:11px;display:block;margin-top:2px;min-height:14px";
+      lcel.credFields.appendChild(err);
+    }
+  });
+  applyI18n(lcel.credFields);
+}
+
+function populateProviderDropdown(options, currentProvider) {
+  if (!lcel.smsProvider || !options) return;
+  lcel.smsProvider.replaceChildren();
+  options.forEach(opt => {
+    const el = document.createElement("option");
+    el.value = opt.id;
+    el.textContent = opt.label;
+    lcel.smsProvider.appendChild(el);
+  });
+  lcel.smsProvider.value = currentProvider || (options.length ? options[0].id : "");
+}
+
 function renderLoginConfig(data) {
   if (!data || !lcel.form) return;
   lcel.passwordEnabled.checked = data.passwordEnabled !== false;
   lcel.phoneEnabled.checked = data.phoneEnabled === true;
   lcel.forceSso.checked = data.ssoForced === true;
   lcel.forceMfa.checked = data.mfaForced === true;
-  lcel.smsProvider.value = data.smsProvider || "aliyun";
   lcel.signName.value = data.signName || "";
   lcel.templateCode.value = data.loginTemplateCode || "";
-  lcel.accessKeyId.value = "";
-  lcel.accessKeySecret.value = "";
   lcel.credHint.textContent = L(data.smsCredentialsSet ? "lc.credSet" : "lc.credNotSet");
+  _credentialsSet = data.smsCredentialsSet === true;
+  _loadedProvider = data.smsProvider || "aliyun";
   lcel.codeTtl.value = data.codeTtlMinutes ?? 5;
   lcel.resendInterval.value = data.resendIntervalSeconds ?? 60;
   lcel.dailyLimit.value = data.dailyLimit ?? 10;
 
+  // Build provider dropdown from server schema (smsProviderOptions) if present.
+  if (data.smsProviderOptions && data.smsProviderOptions.length) {
+    populateProviderDropdown(data.smsProviderOptions, data.smsProvider || "aliyun");
+  } else if (!lcel.smsProvider.options.length) {
+    // Fallback: single aliyun option when server returns no schema.
+    const opt = document.createElement("option");
+    opt.value = "aliyun";
+    opt.textContent = L("lc.providerAliyun");
+    lcel.smsProvider.appendChild(opt);
+  }
+
+  // Index fields by provider for switching.
+  _providerFields = {};
+  if (data.smsProviderOptions) {
+    data.smsProviderOptions.forEach(opt => {
+      _providerFields[opt.id] = opt.fields || [];
+    });
+  } else {
+    // Legacy: aliyun only
+    _providerFields["aliyun"] = [
+      { id: "accessKeyId", label: L("lc.accessKeyId"), placeholder: L("lc.accessKeyPh"), secret: false, required: true },
+      { id: "accessKeySecret", label: L("lc.accessKeySecret"), placeholder: L("lc.accessKeyPh"), secret: true, required: true },
+    ];
+  }
+
+  renderCredFields(_providerFields[lcel.smsProvider.value] || []);
 }
 
 async function loadLoginConfig() {
@@ -82,6 +153,13 @@ async function loadLoginConfig() {
   }
 }
 
+// Re-render credential fields when the provider changes.
+if (lcel.smsProvider) {
+  lcel.smsProvider.addEventListener("change", () => {
+    renderCredFields(_providerFields[lcel.smsProvider.value] || []);
+  });
+}
+
 if (lcel.form) {
   lcel.form.addEventListener("submit", async e => {
     e.preventDefault();
@@ -91,6 +169,24 @@ if (lcel.form) {
       lcel.error.textContent = L("lc.errBothOff");
       lcel.error.hidden = false;
       return;
+    }
+    // Validate required credential fields (when no credentials stored yet, or provider has changed).
+    const providerSwitched = lcel.smsProvider.value !== _loadedProvider;
+    if (!_credentialsSet || providerSwitched) {
+      const selectedFields = _providerFields[lcel.smsProvider.value] || [];
+      let missingRequired = false;
+      selectedFields.forEach(f => {
+        const errEl = document.getElementById("lcCredErr_" + f.id);
+        if (!f.required) return;
+        const input = document.getElementById("lcCred_" + f.id);
+        if (input && input.value.trim() === "") {
+          if (errEl) errEl.textContent = L("lc.errRequiredCred");
+          missingRequired = true;
+        } else {
+          if (errEl) errEl.textContent = "";
+        }
+      });
+      if (missingRequired) return;
     }
     lcel.saveBtn.disabled = true;
     try {
@@ -106,8 +202,14 @@ if (lcel.form) {
         resendIntervalSeconds: Number(lcel.resendInterval.value),
         dailyLimit: Number(lcel.dailyLimit.value),
       };
-      if (lcel.accessKeyId.value.trim()) body.accessKeyId = lcel.accessKeyId.value.trim();
-      if (lcel.accessKeySecret.value.trim()) body.accessKeySecret = lcel.accessKeySecret.value.trim();
+      // Collect credential fields (non-blank only).
+      const smsCredentials = {};
+      if (lcel.credFields) {
+        lcel.credFields.querySelectorAll("input").forEach(input => {
+          if (input.value.trim()) smsCredentials[input.name] = input.value.trim();
+        });
+      }
+      if (Object.keys(smsCredentials).length) body.smsCredentials = smsCredentials;
       const res = await api.updateLoginSettings(body);
       renderLoginConfig(res && res.data);
       lcel.status.textContent = L("settings.saved");

@@ -84,7 +84,7 @@ public class ProviderProbe {
         argv.add(cli.command());
         argv.addAll(args);
         com.superagent.core.process.LaunchSpec s = com.superagent.core.process.LaunchSpec
-                .of(argv, Path.of(com.superagent.core.process.Placeholders.RUN)).inheritEnv(true).tracked(false);
+                .of(argv, Path.of(com.superagent.core.process.Placeholders.RUN)).inheritEnv(true).platform(true).tracked(false);
         return cli.local() ? s.env(java.util.Map.of("PATH", String.join(File.pathSeparator, searchPath())))
                 : s.findCli(true).on(cli.machine());
     }
@@ -201,7 +201,7 @@ public class ProviderProbe {
         cmd.add(binary.toString());
         cmd.addAll(versionArgs);
         try {
-            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(cmd, null).inheritEnv(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE));
+            com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec.of(cmd, null).inheritEnv(true).platform(true).tracked(false).stderr(com.superagent.core.process.LaunchSpec.Output.MERGE));
             if (!p.waitFor(java.time.Duration.ofSeconds(8))) {
                 p.kill();
                 return Optional.empty();

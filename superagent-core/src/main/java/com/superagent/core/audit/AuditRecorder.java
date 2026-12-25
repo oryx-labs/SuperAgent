@@ -24,4 +24,10 @@ public interface AuditRecorder {
                                String result, String detail) {
         record(actor, action, targetType, targetId, targetName, detail);
     }
+
+    /** As {@link #recordOutcome}, also naming the agent the action belongs to (null: none). */
+    default void recordOutcome(String actor, String action, String targetType, String targetId, String targetName,
+                               String result, String detail, String agentId) {
+        recordOutcome(actor, action, targetType, targetId, targetName, result, detail);
+    }
 }

@@ -46,7 +46,7 @@ public class AgentMemoryMcpTools implements McpToolProvider {
 
     @Override
     public Set<McpGrants.Kind> kinds() {
-        return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
+        return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK, McpGrants.Kind.SUPER);
     }
 
     /** Only a run that is some agent's: a task set off by no agent has no memory to write, so isn't offered the tools. */
@@ -69,10 +69,13 @@ public class AgentMemoryMcpTools implements McpToolProvider {
                 props(req("category", "string", "类别，如「项目理解」「用户偏好」「工作约定」「踩过的坑」"),
                         req("text", "string", "要记下的一条事实，一句话"),
                         opt("scope", "string", "agent（默认，自己的长期记忆）或 task（这次任务的工作记忆）"),
-                        opt("scope_id", "string", "作用域 id：task 时可省略，默认就是这次任务")), "category", "text");
+                        opt("scope_id", "string", "作用域 id：task 时可省略，默认就是这次任务"),
+                        opt("visibility", "string", "shared（默认，大家可见）或 private（只有发起这次执行的成员看得到，"
+                                + "不进共享摘要；用成员自己的凭据读到的内容要标 private）")), "category", "text");
         ObjectNode forget = tool(FORGET, "删掉你自己长期记忆里一条已经不再成立的事实（先用 memory_search 找到它的 id）。",
                 props(req("fact_id", "string", "要删掉的事实 id")), "fact_id");
-        ObjectNode search = tool(SEARCH, "按内容找你自己的长期记忆和公司记忆里相关的事实（每条带类别、来源和更新时间）。"
+        ObjectNode search = tool(SEARCH, "按内容找记忆里相关的事实（每条带类别、来源和更新时间）。普通 Agent 查自己的长期记忆和公司记忆；"
+                        + "SuperAgent 只读查自己和用户可见的各个 Agent 的长期记忆，每条标明来自哪个 Agent。"
                         + "新会话已经带上了摘要；记忆较长、或要确认以前记过什么时再用。不查文件和外部知识库（那些用 knowledge_search）。",
                 props(req("query", "string", "要找什么"),
                         opt("limit", "integer", "最多返回几条，默认 8")), "query");
@@ -112,8 +115,17 @@ public class AgentMemoryMcpTools implements McpToolProvider {
             if (scopeId != null && !scopeId.isBlank() && !scopeId.strip().equals(agent.id())) {
                 throw new McpToolException("只能写你自己这个 Agent 的记忆");
             }
-            var fact = agents.writeOwnMemory(agent, user, require(args, "category"), require(args, "text"), source);
-            return McpToolResult.ok("已记进记忆「" + fact.category() + "」（id " + fact.id() + "）。");
+            String visibility = strOrNull(args, "visibility");
+            boolean isPrivate = visibility != null && "private".equalsIgnoreCase(visibility.strip());
+            if (visibility != null && !visibility.isBlank() && !isPrivate
+                    && !"shared".equalsIgnoreCase(visibility.strip())) {
+                throw new McpToolException("visibility 只能是 shared 或 private");
+            }
+            var fact = isPrivate
+                    ? agents.writePrivateMemory(agent, user, require(args, "category"), require(args, "text"), source)
+                    : agents.writeOwnMemory(agent, user, require(args, "category"), require(args, "text"), source);
+            return McpToolResult.ok("已记进" + (isPrivate ? "你的私有记忆" : "记忆") + "「" + fact.category()
+                    + "」（id " + fact.id() + "）。");
         } catch (IllegalArgumentException | IllegalStateException | NotFoundException | ForbiddenException e) {
             throw new McpToolException(e.getMessage());
         }
@@ -130,17 +142,25 @@ public class AgentMemoryMcpTools implements McpToolProvider {
         }
     }
 
-    /** Only the agent's own memory facts: no external base, no authorisation, no narrowing. */
+    /** Only the agent's own memory facts (the SuperAgent's: every agent the user can see, read-only), no external base. */
     private McpToolResult search(McpGrants.Grant grant, JsonNode args) {
         String user = requireOwner(grant, "查记忆");
         Agent agent = agent(grant, user, "查记忆");
-        List<KnowledgeHit> hits = agents.searchMemory(agent, user, require(args, "query"), args.path("limit").asInt(8));
+        String query = require(args, "query");
+        int limit = args.path("limit").asInt(8);
+        boolean crossAgent = agent.isSuper();
+        List<KnowledgeHit> hits = crossAgent ? agents.searchMemoryAcrossAgents(agent, user, query, limit)
+                : agents.searchMemory(agent, user, query, limit);
         if (hits.isEmpty()) {
             return McpToolResult.ok("记忆里没有相关的条目。");
         }
         StringBuilder out = new StringBuilder();
         for (KnowledgeHit h : hits) {
-            out.append("- [").append(h.locator() == null ? "其他" : h.locator()).append("] ").append(h.snippet());
+            out.append("- ");
+            if (crossAgent) {
+                out.append(h.title() == null ? "其他" : h.title()).append(" ");
+            }
+            out.append("[").append(h.locator() == null ? "其他" : h.locator()).append("] ").append(h.snippet());
             if (h.updatedAt() != null) {
                 out.append("（").append(h.updatedAt().toString(), 0, 10).append("）");
             }

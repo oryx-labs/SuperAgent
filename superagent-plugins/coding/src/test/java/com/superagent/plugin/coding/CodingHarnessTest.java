@@ -75,6 +75,8 @@ class CodingHarnessTest {
         int idleFixes; // verify fix turns that change nothing
         int misplacedFixes; // verify fix turns that put the file somewhere else: a failure that differs from the last
         final String file;
+        /** Other files the first develop turn writes, path → content. */
+        final Map<String, String> developFiles = new java.util.HashMap<>();
         String spec; // the spec it answers with (a test may replace it)
         TaskStatus status;
         String output;
@@ -158,6 +160,50 @@ class CodingHarnessTest {
                     ? new Turn(t.text(), t.cost(), false, false, denyDevelop, developContext) : t;
         }
 
+        @Override
+        public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
+                           String label, int maxTools, Cancellation c) {
+            calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
+            workBudgets.computeIfAbsent(label, k -> new ArrayList<>()).add(maxTools);
+            Turn t = answer(task, label);
+            if (CodingHarness.DEVELOP.equals(label) && (denyDevelop || developContext > 0)) {
+                return new Turn(t.text(), t.cost(), false, false, denyDevelop, developContext);
+            }
+            if (CodingHarness.VERIFY.equals(label) && denyFix) {
+                denyFix = false; // one turn only
+                return new Turn(t.text(), t.cost(), false, false, true);
+            }
+            if (CodingHarness.RESOLVE.equals(label) && denyResolve) {
+                denyResolve = false;
+                return new Turn(t.text(), t.cost(), false, false, true);
+            }
+            return t;
+        }
+
+        final java.util.Map<String, List<Integer>> workBudgets = new java.util.HashMap<>();
+        boolean denyFix; // the next verify fix turn reports a write permission denial
+        boolean denyResolve; // the next resolve turn reports a write permission denial
+
+        @Override
+        public Turn readOnlyOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
+                               String label, Cancellation c) {
+            return readOnlyOn(task, model, prompt, conversation, first, label, 0, c);
+        }
+
+        @Override
+        public Turn readOnlyOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
+                               String label, int maxTools, Cancellation c) {
+            calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
+            readOnlyBudgets.computeIfAbsent(label, k -> new ArrayList<>()).add(maxTools);
+            boolean cut = specBudgetHit;
+            specBudgetHit = false; // one turn only: the conclude turn answers normally
+            Turn t = answer(task, label);
+            return cut ? new Turn(t.text(), t.cost(), false, true) : t;
+        }
+
+        final java.util.Map<String, List<Integer>> readOnlyBudgets = new java.util.HashMap<>();
+        boolean specBudgetHit; // the next spec turn reports it ran to its tool-call valve
+
         /** The cheaper model the first fix round runs on; null: the task's own. */
         HarnessHost.Model fixer;
 
@@ -202,7 +248,18 @@ class CodingHarnessTest {
                         }
                         developTurns++;
                         if (developTurns == 1) {
-                            Files.writeString(dir.resolve(file), "hello\n"); // wrong at first: the check must catch it
+                            Path target = dir.resolve(file);
+                            if (target.getParent() != null) {
+                                Files.createDirectories(target.getParent());
+                            }
+                            Files.writeString(target, "hello\n"); // wrong at first: the check must catch it
+                            for (Map.Entry<String, String> e : developFiles.entrySet()) {
+                                Path other = dir.resolve(e.getKey());
+                                if (other.getParent() != null) {
+                                    Files.createDirectories(other.getParent());
+                                }
+                                Files.writeString(other, e.getValue());
+                            }
                             if (submits) {
                                 handedIn.put(CodingSubmitMcpTools.DELIVERY_NOTE, "- " + file + " — 新建");
                                 return new Turn("交付说明已交。", BigDecimal.ZERO, false);
@@ -324,7 +381,7 @@ class CodingHarnessTest {
     }
 
     @Test
-    void aDevelopTurnThatWasDeniedWritingStopsAtOnceAndAnUnwritableWorkspaceNeverStartsOne() throws Exception {
+    void aDevelopTurnThatWasDeniedWritingStopsForThePersonAndAnUnwritableWorkspaceNeverStartsOne() throws Exception {
         CodingHarness harness = new CodingHarness(60);
         Path repo = repo();
         Task task = task("t-0301-aaaa", repo, "加 d.txt");
@@ -333,9 +390,15 @@ class CodingHarnessTest {
         CodingState s = harness.start(task, (String) null);
         harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
-        assertThat(host.status).isEqualTo(TaskStatus.ERROR);
-        assertThat(host.error).contains("权限拒绝");
-        assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(1); // no conclude turn, no commit of nothing
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.DEVELOP);
+        assertThat(host.asks).last().asString().contains("权限拒绝", "回复「继续」");
+        assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(1); // no conclude turn
+
+        // Once writes work again, replying carries on in the same conversation and the task finishes.
+        host.denyDevelop = false;
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
 
         // The probe fails before any model call: the workspace directory is gone.
         Host other = new Host("e.txt");
@@ -392,6 +455,11 @@ class CodingHarnessTest {
         CodingState s = harness.start(task, (String) null);
         harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
         assertThat(host.calls(CodingHarness.SPEC)).hasSize(2); // one go + one format retry
+        // The retry continues the same conversation instead of starting empty and losing the draft.
+        assertThat(host.calls(CodingHarness.SPEC).get(1).conversation())
+                .isEqualTo(host.calls(CodingHarness.SPEC).get(0).conversation());
+        assertThat(host.calls(CodingHarness.SPEC).get(1).first()).isFalse();
+        assertThat(host.calls(CodingHarness.SPEC).get(1).prompt()).contains("## 任务", "## 目标", "加 v.txt");
         assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
 
         // A bare "go ahead" adds nothing: it is not passed on as a revision, and one more entry is allowed.
@@ -450,6 +518,70 @@ class CodingHarnessTest {
     }
 
     @Test
+    void aFixRoundHasAToolBudgetAndAPermissionDenialStopsForThePerson() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0305-aaaa", repo, "加 d.txt");
+        Host host = new Host("d.txt");
+        host.denyFix = true; // the fix turn reports a write denial (a host ends such a turn early)
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(1);
+        assertThat(host.workBudgets.get(CodingHarness.VERIFY)).containsExactly(CodingHarness.FIX_TOOLS);
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.VERIFY);
+        assertThat(host.asks).last().asString().contains("权限被拒绝", "回复「继续」");
+
+        // Once permissions are back, replying re-checks the tree instead of handing the old failure to a model again.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(1);
+    }
+
+    @Test
+    void aFailureInAModuleTheChangeCantAffectIsReportedInsteadOfHandedToAFixer() throws Exception {
+        Path repo = repo();
+        module(repo, "core");
+        module(repo, "runtime", "core");
+        module(repo, "orchestrator", "runtime");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "modules");
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0307-aaaa", repo, "改 orchestrator 的 A.java");
+        Host host = new Host("orchestrator/src/main/java/A.java");
+        host.spec = """
+                ## 目标
+                改 A.java。
+
+                ## 不做
+                无
+
+                ## 验收标准
+                1. 验证命令通过
+
+                ## 验证命令
+                ```
+                echo "[ERROR] Failed to execute goal maven-surefire-plugin:3.5.3:test (default-test) on project runtime: There are test failures." >&2; exit 1
+                ```
+                """;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        // The failure is runtime's, which doesn't depend on orchestrator: the platform asks instead of fixing.
+        assertThat(host.calls(CodingHarness.VERIFY)).isEmpty();
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.VERIFY);
+        assertThat(host.asks).last().asString().contains("碰不到的模块", "runtime", "继续");
+
+        // The person said to go on: now a fix round runs.
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(1);
+    }
+
+    @Test
     void theSpecAndDeliveryNoteHandedInWithTheToolsAreWhatThePlatformKeeps() throws Exception {
         Path repo = repo();
         CodingHarness harness = new CodingHarness(60);
@@ -464,7 +596,8 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
         assertThat(s.handoff).startsWith("- w.txt — 新建");
         assertThat(harness.taskTools()).containsExactly("mcp__superagent__spec_submit", "mcp__superagent__delivery_submit");
-        assertThat(host.calls(CodingHarness.SPEC).get(0).prompt()).contains("spec_submit");
+        // The spec turn is read-only and has no MCP tools, so its prompt must not tell the model to call spec_submit.
+        assertThat(host.calls(CodingHarness.SPEC).get(0).prompt()).doesNotContain("spec_submit");
     }
 
     @Test
@@ -483,6 +616,29 @@ class CodingHarnessTest {
         assertThat(spec.conversation()).isNotEqualTo(s.conversation); // in a conversation of its own
         assertThat(host.calls(CodingHarness.DEVELOP).get(0).model()).isNull(); // the work stays on the task's own model
         assertThat(s.criteria).hasSize(2); // the spec it wrote is used as before
+    }
+
+    @Test
+    void aSpecTurnHasOnlyARunawayValveAndThenWritesFromWhatItRead() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0308-aaaa", repo, "加 u.txt");
+        Host host = new Host("u.txt");
+        host.planner = new HarnessHost.Model("qwen3.8-max", "qwen");
+        host.specBudgetHit = true;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        // No short fixed limit: the valve only stops a runaway, and then the same conversation writes the spec.
+        assertThat(host.readOnlyBudgets.get(CodingHarness.SPEC))
+                .containsExactly(CodingHarness.SPEC_RUNAWAY_TOOLS, CodingHarness.CONCLUDE_TOOLS);
+        List<Call> calls = host.calls(CodingHarness.SPEC);
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(1).conversation()).isEqualTo(calls.get(0).conversation());
+        assertThat(calls.get(1).first()).isFalse();
+        assertThat(calls.get(1).prompt()).contains("不要再调用工具");
+        assertThat(s.spec).contains("## 目标");
+        assertThat(host.status).isNotEqualTo(TaskStatus.ERROR);
     }
 
     @Test
@@ -637,6 +793,28 @@ class CodingHarnessTest {
         assertThat(git(repo, "log", "--format=%s")).isEqualTo("feat(repo): 加 b.txt\nfeat(repo): 加 a.txt\ninit");
         assertThat(repo.resolve("a.txt")).exists();
         assertThat(repo.resolve("b.txt")).exists();
+    }
+
+    /** A restart while delivering, where git cannot be run (e.g. no sandbox driver): said to the user, not thrown. */
+    @Test
+    void aRestartCheckThatCannotRunGitTellsTheUserInsteadOfCrashing() throws Exception {
+        CodingHarness harness = new CodingHarness(60);
+        Path notARepo = Files.createDirectories(tmp.resolve("not-a-repo"));
+        Task task = task("t-0991-aaaa", notARepo, "加 z.txt");
+        Host host = new Host("z.txt");
+        CodingState s = harness.start(task, (String) null);
+        s.steps.forEach(st -> st.status = HarnessState.Status.DONE);
+        HarnessState.Step deliver = new HarnessState.Step(CodingHarness.DELIVER, "交付");
+        deliver.status = HarnessState.Status.RUNNING;
+        s.steps.add(deliver);
+        s.mode = "local";
+        s.repoRoot = notARepo.toRealPath().toString();
+        s.branch = "agent/t-0991-aaaa";
+        s.delivery = "merge";
+
+        harness.afterRestart(task, s, host);
+
+        assertThat(host.told).anySatisfy(t -> assertThat(t).contains("重启后检查合并现场失败"));
     }
 
     /** Where no machine holds a local repository (the shared Workers): refused up front, and a task begun on one ends. */
@@ -996,6 +1174,49 @@ class CodingHarnessTest {
         assertThat(git(repo, "status", "--porcelain")).isEmpty();
         // The platform's folder that a skill install wiped came back with the merge, not as part of the task's change.
         assertThat(Files.readString(repo.resolve(".superagent/skills/a/SKILL.md"))).isEqualTo("tracked skill\n");
+    }
+
+    @Test
+    void aConflictIsFirstResolvedOnTheCheaperFixerModelWithAToolBudget() throws Exception {
+        Path repo = sharedRepo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0306-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        host.fixer = new HarnessHost.Model("kimi-k3", "kimi");
+        CodingState s = conflicted(harness, task, host, repo);
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        List<Call> resolves = host.calls(CodingHarness.RESOLVE);
+        assertThat(resolves).hasSize(1);
+        assertThat(resolves.get(0).model()).isEqualTo("kimi-k3");
+        assertThat(host.workBudgets.get(CodingHarness.RESOLVE)).containsExactly(CodingHarness.RESOLVE_TOOLS);
+        assertThat(s.conflicts).singleElement().satisfies(r -> assertThat(r.model()).isEqualTo("kimi-k3"));
+    }
+
+    @Test
+    void filesTheTaskChangedStayListedWhenTheNewBaseBringsTheSameChange() throws Exception {
+        Path repo = sharedRepo();
+        Files.writeString(repo.resolve("other.txt"), "base\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "add other");
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0204-aaaa", repo, "改 shared.txt 和 other.txt");
+        Host host = new Host("shared.txt");
+        host.developFiles.put("other.txt", "task\n"); // main gets this same change while the task runs
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        Files.writeString(repo.resolve("shared.txt"), "main\n");
+        Files.writeString(repo.resolve("other.txt"), "task\n");
+        git(repo, "commit", "-q", "-am", "main 改了 shared 和 other");
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(s.baseSha).isEqualTo(git(repo, "rev-parse", "main^")); // the base moved to what main had before the merge
+        // other.txt matches the new base now, so the diff against the base no longer shows it; the task did change it.
+        assertThat(s.files).extracting(CodingState.ChangedFile::path).containsExactlyInAnyOrder("shared.txt", "other.txt");
+        assertThat(CodingViews.view(s).get("files").toString()).contains("shared.txt", "other.txt");
+        assertThat(s.patches).containsKeys("shared.txt", "other.txt");
+        assertThat(CodingViews.diff(s, "other.txt")).contains("+task");
     }
 
     @Test
@@ -1359,6 +1580,20 @@ class CodingHarnessTest {
     }
 
     @Test
+    void theSpecStepAlsoReadsTheLinkedRequirement() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0216-aaaa", repo, "加 v.txt");
+        Host host = new Host("v.txt");
+        host.requirement = "让平台能调用 MCP 工具\n\n在 McpClient 上加 callTool。";
+        CodingState s = harness.start(task, new TaskParams(repo.toString(), null, null, null));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+
+        assertThat(host.calls(CodingHarness.SPEC).get(0).prompt())
+                .contains("## 需求（需求空间里的原文）", "让平台能调用 MCP 工具", "在 McpClient 上加 callTool");
+    }
+
+    @Test
     void theRequirementItselfIsReadWhereItLivesNotJustTheCopiedBrief() throws Exception {
         Path repo = repo();
         CodingHarness harness = new CodingHarness(60);
@@ -1639,6 +1874,15 @@ class CodingHarnessTest {
         Instant now = Instant.now();
         return new Task(id, title, "按说明做", TaskSource.WEB_CHAT, repo, null, "coding", TaskStatus.RUNNING, 0,
                 BigDecimal.ZERO, null, AgentType.CLAUDE, null, "tester", null, now, now, null, now, null);
+    }
+
+    private static void module(Path repo, String id, String... deps) throws Exception {
+        StringBuilder xml = new StringBuilder("<project><artifactId>" + id + "</artifactId><dependencies>");
+        for (String d : deps) {
+            xml.append("<dependency><groupId>g</groupId><artifactId>").append(d).append("</artifactId></dependency>");
+        }
+        Files.createDirectories(repo.resolve(id));
+        Files.writeString(repo.resolve(id).resolve("pom.xml"), xml.append("</dependencies></project>"));
     }
 
     private static String git(Path dir, String... args) throws Exception {

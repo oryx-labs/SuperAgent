@@ -74,7 +74,7 @@ final class ModelApi {
             return anthropicAt(base, token, model, prompt, timeout);
         }
         if ("gemini".equals(providerKey)) {
-            throw new IOException("gemini is not served by the gateway");
+            return geminiAt(base, token, model, prompt, timeout);
         }
         ProviderCatalog.Entry entry = ProviderCatalog.find(providerKey).orElseThrow();
         if (ProviderCatalog.ANTHROPIC.equals(entry.access().protocol())) {
@@ -181,6 +181,17 @@ final class ModelApi {
                 u.path("output_tokens_details").path("reasoning_tokens").asLong(0), null));
     }
 
+    private Answer geminiAt(String gatewayBase, String token, String model, String prompt, Duration timeout)
+            throws IOException, InterruptedException {
+        String id = model.startsWith("models/") ? model.substring("models/".length()) : model;
+        ObjectNode body = mapper.createObjectNode();
+        body.putArray("contents").addObject().putArray("parts").addObject().put("text", prompt);
+        JsonNode root = send(gatewayBase, post(gatewayBase + "/v1beta/models/"
+                + java.net.URLEncoder.encode(id, StandardCharsets.UTF_8) + ":generateContent", body, timeout)
+                .header("x-goog-api-key", token));
+        return geminiAnswer(model, root);
+    }
+
     private Answer gemini(RunCredential credential, String model, String prompt, Duration timeout) throws IOException, InterruptedException {
         String base = credential.baseUrl() == null || credential.baseUrl().isBlank() ? ProviderInferenceProbe.GEMINI_API
                 : credential.baseUrl().strip().replaceAll("/+$", "");
@@ -189,6 +200,10 @@ final class ModelApi {
         body.putArray("contents").addObject().putArray("parts").addObject().put("text", prompt);
         JsonNode root = send(base, post(base + "/v1beta/models/" + java.net.URLEncoder.encode(id, StandardCharsets.UTF_8)
                 + ":generateContent", body, timeout).header("x-goog-api-key", credential.apiKey()));
+        return geminiAnswer(model, root);
+    }
+
+    private static Answer geminiAnswer(String model, JsonNode root) {
         StringBuilder text = new StringBuilder();
         root.path("candidates").path(0).path("content").path("parts").forEach(p -> {
             if (!p.path("thought").asBoolean(false)) {

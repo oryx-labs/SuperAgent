@@ -113,9 +113,12 @@ public class AgentPermissions {
         }
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
-        // No engine: the permission module isn't deployed, and the relation (checked above) decides as it always did.
-        if (agent.isSuper() || engine == null || resolver == null) {
-            return true;
+        if (agent.isSuper()) {
+            return true; // a person's SuperAgent isn't subject to rules
+        }
+        if (engine == null || resolver == null) {
+            // Missing engine: denied unless the install explicitly says it has no permission module.
+            return !com.superagent.permission.PermissionRequired.required();
         }
         Subject subject;
         try {

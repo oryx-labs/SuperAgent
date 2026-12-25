@@ -1,12 +1,17 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.gateway.GatewayReportMode;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.core.usage.UsageAggregateQuery;
+import com.superagent.core.usage.UsageBucket;
+import com.superagent.core.usage.UsageGroup;
 import com.superagent.core.usage.UsageRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -103,6 +108,54 @@ class UsageStoreTest {
                 a.requests(), a.toolCalls(), a.durationMs(), a.outcome()));
         assertThat(store.forMessages(java.util.List.of("m1")).get(0).cacheRead()).isEqualTo(100);
         TenantContext.run(InCompany.OTHER, () -> assertThat(store.forMessages(java.util.List.of("m1"))).isEmpty());
+    }
+
+    @Test
+    void addsUsageUpByGroupAndDedupesGatewayRowsInSql() {
+        JdbcTemplate jdbc = PgTestDb.fresh("usage-agg");
+        jdbc.execute("ALTER TABLE token_usage DROP CONSTRAINT token_usage_pkey"); // duplicates as ClickHouse replays them
+        JdbcUsageStore store = new JdbcUsageStore(jdbc, null);
+        // 2026-12-20 23:30 UTC is already the 21st in Shanghai.
+        Instant t = Instant.parse("2026-12-20T23:30:00Z");
+        store.save(new UsageRecord("a1", t, "ada", "chat", "ag1", null, "s1", "claude", "opus", 100, 0, 0, 0, 10, 0, 100,
+                0.5, null, "m1", null, null, 0, 0, 0, null, "run-1"));
+        store.save(new UsageRecord("g1", t.plusSeconds(1), "ada", "gateway", "ag1", null, "s1", "claude", "opus", 100, 0,
+                0, 0, 10, 0, 100, 0.25, null, "m1", null, null, 0, 0, 0, null, "run-1"));
+        store.save(new UsageRecord("a2", t.plusSeconds(2), "bob", "task", "ag2", "t1", "s2", "claude", "haiku", 50, 0, 0,
+                0, 5, 0, 50, 0.1, null, null, "p1", "develop", 0, 0, 0, null, "run-2"));
+        store.save(new UsageRecord("a2", t.plusSeconds(9), "bob", "task", "ag2", "t1", "s2", "claude", "haiku", 50, 0, 0,
+                0, 7, 0, 57, 0.1, null, null, "p1", "develop", 0, 0, 0, null, "run-2"));
+
+        java.time.ZoneId zone = java.time.ZoneId.of("Asia/Shanghai");
+        // LEGACY: the gateway row is left out; duplicate ids keep the latest row (output 7).
+        List<UsageBucket> byUser = store.aggregate(new UsageAggregateQuery(t.minusSeconds(60), t.plusSeconds(60),
+                GatewayReportMode.LEGACY, zone, java.util.Set.of(UsageGroup.USER, UsageGroup.DAY),
+                null, null, null, null, null, null));
+        assertThat(byUser).hasSize(2);
+        assertThat(byUser).anySatisfy(b -> {
+            assertThat(b.user()).isEqualTo("ada");
+            assertThat(b.day()).isEqualTo("2026-12-21");
+            assertThat(b.output()).isEqualTo(10);
+            assertThat(b.costUsd()).isEqualTo(0.5);
+            assertThat(b.chatReplies()).isEqualTo(1);
+            assertThat(b.model()).isEqualTo("opus");
+        });
+        assertThat(byUser).anySatisfy(b -> {
+            assertThat(b.user()).isEqualTo("bob");
+            assertThat(b.output()).isEqualTo(7);
+            assertThat(b.runs()).isEqualTo(1);
+        });
+        // GATEWAY_PRIMARY: run-1 is read from its gateway row only; run-2 keeps the CLI row.
+        List<UsageBucket> primary = store.aggregate(new UsageAggregateQuery(t.minusSeconds(60), t.plusSeconds(60),
+                GatewayReportMode.GATEWAY_PRIMARY, zone, java.util.Set.of(), null, null, null, null, null, null));
+        assertThat(primary).extracting(UsageBucket::costUsd).containsExactlyInAnyOrder(0.25, 0.1);
+        assertThat(primary.stream().mapToLong(UsageBucket::output).sum()).isEqualTo(17);
+        // Filters: empty agentId means "no agent"; a named model narrows it.
+        List<UsageBucket> filtered = store.aggregate(new UsageAggregateQuery(t.minusSeconds(60), t.plusSeconds(60),
+                GatewayReportMode.LEGACY, zone, java.util.Set.of(), null, "ag2", null, null, "haiku", null));
+        assertThat(filtered).singleElement().satisfies(b -> assertThat(b.total()).isEqualTo(57));
+        assertThat(store.aggregate(new UsageAggregateQuery(t.minusSeconds(60), t.plusSeconds(60),
+                GatewayReportMode.LEGACY, zone, java.util.Set.of(), null, "", null, null, null, null))).isEmpty();
     }
 
     @Test

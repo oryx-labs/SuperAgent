@@ -112,6 +112,9 @@ public class SkillPermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
+            if (com.superagent.permission.PermissionRequired.required()) {
+                return false;
+            }
             String relation = relation(user, s);
             return relation != null && defaultPolicy(null, action, null, relation, Map.of()) == DefaultPolicy.Outcome.ALLOW;
         }
@@ -132,6 +135,9 @@ public class SkillPermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
+            if (com.superagent.permission.PermissionRequired.required()) {
+                return false;
+            }
             String relation = isAdmin(user) ? ADMIN : MEMBER;
             return defaultPolicy(null, action, null, relation, Map.of()) == DefaultPolicy.Outcome.ALLOW;
         }

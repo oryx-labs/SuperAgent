@@ -62,6 +62,13 @@ public class CodingHarness implements TaskHarness {
     // A conflict review reads the conflicted parts and both sides before it can judge: as much room as a full review.
     // 36: a 15-file change needed a second reviewer session when the first ran out at 24 (a whole extra model session).
     static final int REVIEW_TOOLS = 36, SMALL_REVIEW_TOOLS = 8, RESOLVE_REVIEW_TOOLS = 20, CONCLUDE_TOOLS = 3;
+    /** Tool-call budget of a fix round and of a conflict-resolution turn: past it the platform ends the turn. */
+    static final int FIX_TOOLS = 40, RESOLVE_TOOLS = 40;
+    /**
+     * Only a runaway stop for the spec: how much it reads depends on the change (6 to 66 calls seen), and cutting a
+     * cheap model's reading short only moves it into the developer's dearer turn. Past it, it writes from what it read.
+     */
+    static final int SPEC_RUNAWAY_TOOLS = 80;
     /**
      * The only hard stop a develop turn has: a runaway (a loop, a stuck command, a model going round in circles).
      * Past it the turn ends and the model is asked to write what it has. A working turn stays far below it: the
@@ -272,7 +279,11 @@ public class CodingHarness implements TaskHarness {
         if (step == null || !step.key.equals(DELIVER) || unreachable(host, task, state) != null) {
             return; // only a delivery touches the user's repository
         }
-        new MergeRecovery(new Git(env())).repair(state).forEach(problem -> host.tell(task, problem));
+        try {
+            new MergeRecovery(new Git(env())).repair(state).forEach(problem -> host.tell(task, problem));
+        } catch (RuntimeException e) {
+            host.tell(task, "重启后检查合并现场失败：" + com.superagent.plugin.api.Failures.describe(e));
+        }
     }
 
     @Override
@@ -314,15 +325,20 @@ public class CodingHarness implements TaskHarness {
                     default -> throw new IllegalStateException("Unknown step " + step.key);
                 }
             } catch (IllegalArgumentException e) {
-                run.waitFor(step, e.getMessage()); // something the user can fix (a path, a branch, a token)
+                // Something the user can fix (a path, a branch, a token); a message-less one still says what it was.
+                run.waitFor(step, e.getMessage() == null || e.getMessage().isBlank()
+                        ? com.superagent.plugin.api.Failures.describe(e) : e.getMessage());
             } catch (RuntimeException | IOException e) {
                 log.warn("task {}: coding step {} failed", run.task().id(), step.key, e);
+                String reason = com.superagent.plugin.api.Failures.describe(e);
+                run.note(step.name + "这一步出错：" + reason + "\n" + com.superagent.plugin.api.Failures.detail(e));
                 if (com.superagent.plugin.api.ApiErrors.isClientError(e.getMessage())) {
                     // The API refuses this conversation, so resuming it (or a dearer model) fails the same way.
                     if (!step.key.equals(s.rerunStep)) {
                         s.rerunStep = step.key;
                         s.conversation = UUID.randomUUID().toString();
                         s.conversationStarted = false;
+                        s.specConversation = null;
                         run.note(step.name + "这一步被 API 拒绝（400），在新会话里重跑一次：" + e.getMessage());
                         run.save();
                         continue;
@@ -331,7 +347,7 @@ public class CodingHarness implements TaskHarness {
                             + "\n\n重试不会改变结果。可以在设置里换一个模型，或检查任务说明后回复「继续」再试");
                     continue;
                 }
-                run.fail(step, step.name + "这一步出错：" + e.getMessage(), !platformFailure(e));
+                run.fail(step, step.name + "这一步出错：" + reason, !platformFailure(e));
             }
         }
     }
@@ -501,7 +517,7 @@ public class CodingHarness implements TaskHarness {
         // A bare "go ahead" is no revision: passing it on only pollutes the next try.
         String before = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE);
         HarnessHost.Turn turn = specTurn(run, plan,
-                CodingPrompts.spec(run.task().title(), effectiveBrief(run), s, content ? answer : null));
+                CodingPrompts.spec(run.task().title(), effectiveBrief(run), requirement(run), s, content ? answer : null));
         if (turn.cancelled()) {
             run.stopped(step);
             return;
@@ -509,17 +525,19 @@ public class CodingHarness implements TaskHarness {
         CodingPrompts.Spec spec = CodingPrompts.parseSpec(handedIn(run, CodingSubmitMcpTools.SPEC_NOTE, before, turn.text()));
         if (!spec.usable()) {
             before = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE);
-            turn = specTurn(run, plan, CodingPrompts.specRetry(spec));
+            turn = specTurn(run, plan,
+                    CodingPrompts.specRetry(run.task().title(), effectiveBrief(run), requirement(run), spec));
             if (turn.cancelled()) {
                 run.stopped(step);
                 return;
             }
             String retry = handedIn(run, CodingSubmitMcpTools.SPEC_NOTE, before, turn.text());
-            // The retry gives only what was missing, or the whole spec again: whichever reads as a whole spec.
+            // The retry adds only what was missing (or rewrites the whole spec): lay its sections over the first draft.
             CodingPrompts.Spec first = spec;
-            spec = java.util.stream.Stream.of(retry, first.text() + "\n\n" + retry)
-                    .map(CodingPrompts::parseSpec).filter(CodingPrompts.Spec::usable).findFirst()
-                    .orElseGet(() -> CodingPrompts.parseSpec(retry));
+            spec = CodingPrompts.parseSpec(CodingPrompts.mergeSpec(first.text(), retry));
+            if (!spec.usable()) {
+                spec = CodingPrompts.parseSpec(retry);
+            }
         }
         if (!spec.usable()) {
             s.specEntries++; // this entry came back without a checkable spec; past the cap the person is asked instead
@@ -548,11 +566,14 @@ public class CodingHarness implements TaskHarness {
         run.waitFor(step, specSummary(s), com.superagent.core.advancement.WaitKind.CONFIRM_PLAN, null);
     }
 
-    /** A cheaper, independent model reads the task's PRD (its brief) and the spec; anything but a clear "ALIGNED" counts as unsure. */
+    /** A cheaper, independent model reads the task's PRD (its brief and linked requirement) and the spec; anything but a clear "ALIGNED" counts as unsure. */
     private static boolean specMatchesPrd(HarnessRun run) {
         try {
-            HarnessHost.Turn t = run.reviewTurn(reviewer(run), "对照下面的 PRD（任务说明）和规格，判断规格的验收标准是否覆盖 PRD 的全部要求、没有与 PRD 矛盾或自己添加的范围。"
-                    + "只回答一行：VERDICT: ALIGNED（完全对得上），或 VERDICT: UNSURE（有缺口、矛盾或拿不准）。\n\n## PRD\n" + run.task().brief()
+            String prd = java.util.stream.Stream.of(effectiveBrief(run), requirement(run))
+                    .filter(x -> x != null && !x.isBlank()).map(String::strip)
+                    .collect(java.util.stream.Collectors.joining("\n\n"));
+            HarnessHost.Turn t = run.reviewTurn(reviewer(run), "对照下面的 PRD（任务说明与需求原文）和规格，判断规格的验收标准是否覆盖 PRD 的全部要求、没有与 PRD 矛盾或自己添加的范围。"
+                    + "只回答一行：VERDICT: ALIGNED（完全对得上），或 VERDICT: UNSURE（有缺口、矛盾或拿不准）。\n\n## PRD\n" + prd
                     + "\n\n## 规格\n" + st(run).spec, UUID.randomUUID().toString(), "规格核对");
             return !t.cancelled() && t.text() != null && t.text().contains("VERDICT: ALIGNED") && !t.text().contains("UNSURE");
         } catch (RuntimeException e) {
@@ -588,8 +609,12 @@ public class CodingHarness implements TaskHarness {
                     DEVELOP);
             s.developContext = turn.contextTokens();
             if (turn.permissionDenied() && !turn.cancelled()) {
-                throw new IllegalStateException("开发时工具报告权限拒绝（工作区或命令不允许写入），已中止，不再继续跑。"
-                        + "请检查执行机器和工作区权限后重试");
+                // Waiting on the person, not ERROR: an ERROR is retried automatically and would run the same
+                // denied turn again and again while the machine is still refusing writes.
+                run.waitFor(step, "开发时工具报告权限拒绝（工作区或命令不允许写入），这一轮没有完成。"
+                        + "请检查执行机器、CLI 沙箱和目录权限，恢复后回复「继续」。",
+                        com.superagent.core.advancement.WaitKind.BLOCKED, null);
+                return;
             }
             if (turn.hitBudget()) {
                 // Stop the exploration and make it write: a second, short turn in the same conversation.
@@ -678,6 +703,7 @@ public class CodingHarness implements TaskHarness {
         List<String> clean = VerifyCommands.reactorTests(CodingPrompts.commands(s.verifyCommands), Path.of(s.dir));
         clean = VerifyCommands.withModuleTests(clean, s.files.stream().map(CodingState.ChangedFile::path).toList(),
                 Path.of(s.dir));
+        clean = VerifyCommands.merge(clean, Path.of(s.dir)).commands();
         if (!clean.equals(s.verifyCommands)) {
             run.note("验证命令已整理，并使用工作区里的依赖：" + String.join("；", clean));
             s.verifyCommands = clean;
@@ -691,6 +717,7 @@ public class CodingHarness implements TaskHarness {
         String hint = answer != null && !CodingPrompts.approves(answer) ? answer : null;
         if (answer != null) {
             s.fixBudget = FIX_ROUNDS; // the user asked for more rounds
+            s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
         CodingState.Round previousFailure = answer != null && "CHECK_EXHAUSTED".equals(s.waitKind)
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
@@ -709,6 +736,7 @@ public class CodingHarness implements TaskHarness {
             CodingState.Round round = firstRecheck ? pending : check(run, s, ws);
             pending = null;
             if (round.passed()) {
+                s.fixUnrelated = false;
                 if (completeStep) run.done(step, "第 " + round.round() + " 轮全部通过");
                 return true;
             }
@@ -730,6 +758,20 @@ public class CodingHarness implements TaskHarness {
                         com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
                 return false;
             }
+            if (!s.fixUnrelated) {
+                List<String> unrelated = VerifyCommands.unrelatedModules(
+                        round.checks().stream().filter(c -> c.exitCode() != 0).map(CodingState.Check::logTail).toList(),
+                        s.files.stream().map(CodingState.ChangedFile::path).toList(), Path.of(s.dir));
+                if (!unrelated.isEmpty()) {
+                    // A failing test in a module the change can't reach is a repository problem, not this task's:
+                    // handing it to the fixer only burns rounds (and edits tests outside the task).
+                    run.waitFor(step, "验证没有通过，但失败的是这次改动碰不到的模块测试（" + String.join("、", unrelated)
+                            + "），像是仓库里本来就有的失败，没有自动去修。\n\n" + failingDetail(round)
+                            + "\n👉 下一步：回复「继续」自动修复，或者先处理这个测试",
+                            com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
+                    return false;
+                }
+            }
             if (s.fixBudget <= 0) {
                 run.waitFor(step, "验证连续 " + FIX_ROUNDS + " 轮没有通过（最后失败的是 " + failing(round)
                         + "）。可以补充提示，或者停止任务。\n\n👉 下一步：回复「继续」再修 " + FIX_ROUNDS + " 轮",
@@ -747,6 +789,13 @@ public class CodingHarness implements TaskHarness {
             ws.commitAll(s, "修复验证失败（第 " + round.round() + " 轮）");
             ws.recordChanges(s);
             replaceLast(s, new CodingState.Round(round.round(), round.at(), false, round.checks(), firstLine(turn.text())));
+            if (turn.permissionDenied()) {
+                run.save();
+                run.waitFor(step, "CLI 修改任务工作区时权限被拒绝（工作区不允许写入），这一轮修复没有完成。"
+                        + "请检查执行机器、CLI 沙箱和目录权限，恢复后回复「继续」。",
+                        com.superagent.core.advancement.WaitKind.BLOCKED, null);
+                return false;
+            }
             run.save();
         }
     }
@@ -765,19 +814,22 @@ public class CodingHarness implements TaskHarness {
                 + CodingPrompts.fix(s, round) + (hint == null ? "" : "\n\n用户的提示：" + hint);
         // The first go is on the cheaper fixer model: a failing command points at the file and line. When that didn't
         // fix it, the same conversation continues on the task's own model rather than a third cheaper round.
-        HarnessHost.Model model = first ? fixerModel(run) : null;
-        HarnessHost.Turn t = run.workOn(model, prompt, s.fixConversation, first, VERIFY);
+        HarnessHost.Model model = first ? fixerModel(run, "验证失败的修复") : null;
+        HarnessHost.Turn t = run.workOn(model, prompt, s.fixConversation, first, VERIFY, FIX_TOOLS);
+        if (t.hitBudget()) {
+            run.note("修复用到了工具调用上限（" + FIX_TOOLS + " 次），先停下来重新验证");
+        }
         s.fixConversationStarted = true;
         run.save();
         return t;
     }
 
     /** The cheaper model the first fix round runs on; null: the task's own (no cheaper one can run, older hosts, tests). */
-    private static HarnessHost.Model fixerModel(HarnessRun run) {
+    private static HarnessHost.Model fixerModel(HarnessRun run, String what) {
         try {
             HarnessHost.Model m = run.host().fixerModel(run.task());
             if (m != null) {
-                run.note("验证失败的修复先用便宜模型：" + m.model() + "（修不好下一轮换回任务自己的模型）");
+                run.note(what + "先用便宜模型：" + m.model() + "（修不好下一轮换回任务自己的模型）");
             }
             return m;
         } catch (RuntimeException e) {
@@ -1110,7 +1162,20 @@ public class CodingHarness implements TaskHarness {
             }
             if (decided != MergeState.MERGED) {
                 // A reply here is not that person's yes; saying so again is news, so it is asked again.
+                s.mergeAskSha = ws.head(s); // the commit the person is asked to approve (M3)
+                s.mergeAskTarget = s.deliveryBranch();
                 run.waitFor(step, mergeAsk(s) + (answer == null ? "" : "\n\n你刚才的回复不算确认：要由评审人确认后才能交付。"),
+                        com.superagent.core.advancement.WaitKind.MERGE_APPROVAL, null);
+                return;
+            }
+            String now = ws.head(s);
+            if (s.mergeAskSha != null && !s.mergeAskSha.equals(now)
+                    && (s.mergeAskTarget == null || s.mergeAskTarget.equals(s.deliveryBranch()))) {
+                // Approved earlier, but the work changed since (another commit or a rebase): back to waiting (M3).
+                s.mergeAskSha = now;
+                run.host().mergeApprovalReset(run.task(), now);
+                run.waitFor(step, "批准之后内容又变了（提交 " + CodingPrompts.shortSha(now)
+                        + "），需要重新确认后才能合并。\n\n" + mergeAsk(s),
                         com.superagent.core.advancement.WaitKind.MERGE_APPROVAL, null);
                 return;
             }
@@ -1168,6 +1233,12 @@ public class CodingHarness implements TaskHarness {
         run.begin(step);
         String message = commitMessage(run.task(), s);
         if (s.delivery.equals("merge") && s.mode.equals("local")) {
+            String op = run.host().protectedBegin(run.task(), step.name, "merge:" + s.repo + ":" + s.deliveryBranch(),
+                    "git.merge", s.repo + " → " + s.deliveryBranch(), null, ws.head(s));
+            if (op != null && !run.host().protectedClaim(op)) {
+                run.waitFor(step, "这次合并已经执行过或结果未知，需要先核对之前的操作，不再重复合并。");
+                return;
+            }
             Workspace.Merge m;
             int recheckRepairs = 0;
             while (true) {
@@ -1182,6 +1253,9 @@ public class CodingHarness implements TaskHarness {
                 });
                 if (!m.recheckFailed()) break;
                 if (++recheckRepairs > RESOLVE_TIMES || failedCheck.get() == null) {
+                    run.host().protectedFinish(op, "FAILED", "合并前验证多次失败");
+                    run.host().action(run.task(), "git", "merge", "write", s.repo + " → " + s.deliveryBranch(),
+                            "failed", "合并前验证多次失败");
                     run.waitFor(step, "合并前验证多次失败，暂不合并。请检查后回复「继续」。",
                             com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
                     return;
@@ -1192,22 +1266,33 @@ public class CodingHarness implements TaskHarness {
                 // Release the merge lock while fixing; mergeLocal rechecks the target tip and verified tree again.
             }
             if (!m.conflicts().isEmpty()) {
+                run.host().protectedFinish(op, "FAILED", "conflicts: " + String.join(", ", m.conflicts()));
                 if (s.resolveTimes >= RESOLVE_TIMES) {
+                    run.host().action(run.task(), "git", "merge", "write", s.repo + " → " + s.deliveryBranch(),
+                            "failed", "合并前反复冲突");
                     run.waitFor(step, s.deliveryBranch() + " 一直有新提交：冲突已经解决了 " + s.resolveTimes + " 次，每次合并前又和新的提交冲突（"
                             + String.join("、", m.conflicts()) + "）。等 " + s.deliveryBranch() + " 稳定一些再合并。"
                             + "\n\n👉 下一步：回复「继续」再解决一次");
                     return;
                 }
+                run.host().action(run.task(), "git", "merge", "write", s.repo + " → " + s.deliveryBranch(),
+                        "failed", "冲突：" + String.join("、", m.conflicts()));
                 s.resolveTimes++;
                 toResolve(run, step, m.conflicts());
                 return;
             }
             if (m.problem() != null) {
+                run.host().protectedFinish(op, "FAILED", m.problem());
+                run.host().action(run.task(), "git", "merge", "write", s.repo + " → " + s.deliveryBranch(),
+                        "failed", m.problem());
                 run.waitFor(step, m.problem());
                 return;
             }
             long resolved = s.conflicts.stream().filter(CodingState.ConflictRound::passed).count();
             s.deliveryResult = m.commit();
+            run.host().protectedFinish(op, "SUCCEEDED", m.commit());
+            run.host().action(run.task(), "git", "merge", "write",
+                    s.repo + " → " + s.deliveryBranch() + " · " + CodingPrompts.shortSha(m.commit()), "ok", null);
             s.deliveryNote = "已合并进 " + s.deliveryBranch() + "（提交 " + CodingPrompts.shortSha(m.commit()) + "）"
                     + (m.rebased() ? "，合并前变基到了最新提交并重新验证" : "")
                     + (resolved > 0 && s.conflictHint != null ? "，合并前按你的指示解决了冲突"
@@ -1218,7 +1303,17 @@ public class CodingHarness implements TaskHarness {
         } else {
             Map<String, String> auth = remoteAuth(run.host(), run.task().createdBy(), s);
             ws.commitAll(s, message);
+            String pushOp = run.host().protectedBegin(run.task(), step.name, "push:" + s.repo + ":" + s.branch,
+                    "git.push", s.repo + " · " + s.branch, null, ws.head(s));
+            if (pushOp != null && !run.host().protectedClaim(pushOp)) {
+                run.waitFor(step, "这次推送已经执行过或结果未知，需要先核对之前的操作，不再重复推送。");
+                return;
+            }
             String problem = ws.push(s, auth);
+            run.host().protectedFinish(pushOp, problem == null ? "SUCCEEDED" : "FAILED",
+                    problem == null ? s.branch : problem);
+            run.host().action(run.task(), "git", "push", "write", s.repo + " · " + s.branch,
+                    problem == null ? "ok" : "failed", problem);
             if (problem != null) {
                 throw new IllegalArgumentException(problem + "。确认你有这个仓库的推送权限后回复「继续」");
             }
@@ -1226,8 +1321,26 @@ public class CodingHarness implements TaskHarness {
             if (a.token() == null) {
                 s.deliveryNote = "分支 " + s.branch + " 已推送；这个平台还不能自动开 PR，请在网页上从这个分支创建";
             } else {
-                String url = pullRequests.open(a.connector(), s.repo, a.token(), s.branch, s.deliveryBranch(), run.task().title(),
-                        prBody(run.task(), s));
+                String url;
+                String prOp = run.host().protectedBegin(run.task(), step.name,
+                        "pr:" + s.repo + ":" + s.branch + ":" + s.deliveryBranch(), "git.pr",
+                        s.repo + " · " + s.branch + " → " + s.deliveryBranch(), null, ws.head(s));
+                if (prOp != null && !run.host().protectedClaim(prOp)) {
+                    run.waitFor(step, "这次开 PR 已经执行过或结果未知，需要先核对之前的操作，不再重复创建。");
+                    return;
+                }
+                try {
+                    url = pullRequests.open(a.connector(), s.repo, a.token(), s.branch, s.deliveryBranch(), run.task().title(),
+                            prBody(run.task(), s));
+                } catch (RuntimeException e) {
+                    run.host().protectedFinish(prOp, "FAILED", e.getMessage());
+                    run.host().action(run.task(), "git", "pr", "write",
+                            s.repo + " · " + s.branch + " → " + s.deliveryBranch(), "failed", e.getMessage());
+                    throw e;
+                }
+                run.host().protectedFinish(prOp, "SUCCEEDED", url);
+                run.host().action(run.task(), "git", "pr", "write",
+                        s.repo + " · " + s.branch + " → " + s.deliveryBranch(), "ok", null);
                 s.deliveryResult = url;
                 s.deliveryNote = "已推送分支 " + s.branch + " 并开了 " + (a.connector().equals(PullRequests.GITHUB) ? "PR" : "MR");
             }
@@ -1339,7 +1452,10 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** What a developer's go at the conflicts left: its summary, and the commit it was on (null: a fix after the rebase). */
-    private record Attempt(String summary, String commit) {
+    private record Attempt(String summary, String commit, String model) {
+        Attempt(String summary, String commit) {
+            this(summary, commit, null);
+        }
     }
 
     /**
@@ -1407,14 +1523,19 @@ public class CodingHarness implements TaskHarness {
                     prompt += "\n任务：" + title + "\n规格：" + Git.tail(s.spec == null ? "" : s.spec, 6000)
                             + "\n相关文件：" + String.join("、", files);
                 }
-                HarnessHost.Turn turn = run.workOn(null, prompt, resolveConversation, !resolveStarted, RESOLVE);
+                HarnessHost.Model model = !resolveStarted ? fixerModel(run, "解决冲突") : null;
+                HarnessHost.Turn turn = run.workOn(model, prompt, resolveConversation, !resolveStarted, RESOLVE, RESOLVE_TOOLS);
                 resolveStarted = true;
+                if (turn.hitBudget()) {
+                    run.note("解决冲突用到了工具调用上限（" + RESOLVE_TOOLS + " 次），先停下来检查");
+                }
                 if (turn.cancelled()) {
                     run.stopped(step); // a rebase under way is picked up where it stopped
                     return;
                 }
                 denied = turn.permissionDenied();
-                attempt = new Attempt(firstLine(turn.text()), c == null ? null : c.commit());
+                attempt = new Attempt(firstLine(turn.text()), c == null ? null : c.commit(),
+                        model != null ? model.model() : run.task().model());
                 if (CodingPrompts.intentClash(turn.text())) {
                     ws.rollbackRebase(s);
                     String why = "两边的改动意图互相矛盾，需要你决定";
@@ -1594,7 +1715,7 @@ public class CodingHarness implements TaskHarness {
         CodingState s = st(run);
         s.conflicts = new ArrayList<>(s.conflicts);
         s.conflicts.add(new CodingState.ConflictRound(s.conflicts.size() + 1, Instant.now(),
-                a.summary() == null ? null : run.task().model(), a.commit(), List.copyOf(files), a.summary(),
+                a.summary() == null ? null : a.model() != null ? a.model() : run.task().model(), a.commit(), List.copyOf(files), a.summary(),
                 List.copyOf(checks), verdict, passed, reason));
         run.note((passed ? "✓ " : "✕ ") + "解决冲突第 " + s.conflicts.size() + " 轮" + (passed ? "通过" : "没通过：" + firstLine(reason)));
         run.save();
@@ -1704,6 +1825,8 @@ public class CodingHarness implements TaskHarness {
             return;
         }
         String problem = ws.push(s, remoteAuth(run.host(), run.task().createdBy(), s));
+        run.host().action(run.task(), "git", "push", "write", s.repo + " · " + s.branch,
+                problem == null ? "ok" : "failed", problem);
         if (problem != null) {
             run.note("这一块的改动没推到远程（交付时会再推）：" + problem);
         }
@@ -1753,7 +1876,21 @@ public class CodingHarness implements TaskHarness {
     }
 
     private HarnessHost.Turn specTurn(HarnessRun run, HarnessHost.Model plan, String prompt) {
-        return plan == null ? turn(run, prompt, SPEC) : run.turnOn(plan, prompt, UUID.randomUUID().toString(), SPEC);
+        if (plan == null) {
+            return turn(run, prompt, SPEC);
+        }
+        CodingState s = st(run);
+        boolean first = s.specConversation == null;
+        if (first) {
+            s.specConversation = UUID.randomUUID().toString();
+        }
+        run.save();
+        HarnessHost.Turn turn = run.readOnlyOn(plan, prompt, s.specConversation, first, SPEC, SPEC_RUNAWAY_TOOLS);
+        if (turn.hitBudget() && !turn.cancelled()) {
+            run.note("规格调研跑到了安全阀（" + SPEC_RUNAWAY_TOOLS + " 次工具调用），先停下来按已读到的写规格");
+            turn = run.readOnlyOn(plan, CodingPrompts.specConclude(), s.specConversation, false, SPEC, CONCLUDE_TOOLS);
+        }
+        return turn;
     }
 
     private static String effectiveBrief(HarnessRun run) {
@@ -1917,6 +2054,14 @@ public class CodingHarness implements TaskHarness {
 
     private static String failing(CodingState.Round r) {
         return String.join("、", r.checks().stream().filter(c -> c.exitCode() != 0).map(CodingState.Check::command).toList());
+    }
+
+    private static String failingDetail(CodingState.Round r) {
+        StringBuilder sb = new StringBuilder();
+        r.checks().stream().filter(c -> c.exitCode() != 0).forEach(c -> sb.append("命令：").append(c.command())
+                .append(" → 退出码 ").append(c.exitCode()).append("\n输出末尾：\n")
+                .append(Git.tail(c.logTail(), 1500)).append("\n"));
+        return sb.toString();
     }
 
     private static String commitMessage(Task task, CodingState s) {

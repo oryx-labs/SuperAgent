@@ -162,7 +162,8 @@ public class GrokAcpAgentRunner implements AgentRunner, com.superagent.core.proc
         log.info("session {} running: grok agent stdio (cwd={})", request.sessionId(), request.workspaceDir());
         return com.superagent.runtime.process.Processes.launcher().launch(com.superagent.core.process.LaunchSpec
                 .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null).env(env)
-                .confined(request.addDirs()).companyKey(request.credential() != null));
+                .confined(request.addDirs()).companyKey(request.credential() != null)
+                .egressDomain(request.egressDomain()));
     }
 
     /**

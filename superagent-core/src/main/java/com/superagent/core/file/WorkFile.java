@@ -33,11 +33,21 @@ public record WorkFile(
         /** Topic tags for finding files again; who set them is {@code tagState}. */
         List<String> tags,
         /** "" = not tagged yet (the tagger picks it up), agent, auto (the tagger), user (a person's tags win). */
-        String tagState) {
+        String tagState,
+        /** When it was put in the trash; null while it is not deleted. */
+        Instant deletedAt) {
 
     public WorkFile {
         tags = tags == null ? List.of() : List.copyOf(tags);
         tagState = tagState == null ? TAGS_PENDING : tagState;
+    }
+
+    /** The shape before the trash's deletion time, so older callers and tests keep compiling. */
+    public WorkFile(String id, String name, WorkFileKind kind, String mimeType, long size, String storage,
+                    String location, String owner, String agentId, String taskId, String origin, boolean deleted,
+                    Instant createdAt, Instant updatedAt, List<String> tags, String tagState) {
+        this(id, name, kind, mimeType, size, storage, location, owner, agentId, taskId, origin, deleted, createdAt,
+                updatedAt, tags, tagState, null);
     }
 
     public static final String TAGS_PENDING = "";
@@ -67,7 +77,7 @@ public record WorkFile(
 
     public WorkFile withTags(List<String> newTags, String newState) {
         return new WorkFile(id, name, kind, mimeType, size, storage, location, owner, agentId, taskId, origin,
-                deleted, createdAt, updatedAt, cleanTags(newTags), newState);
+                deleted, createdAt, updatedAt, cleanTags(newTags), newState, deletedAt);
     }
 
     public static final String INTERNAL = "internal";
@@ -82,22 +92,33 @@ public record WorkFile(
 
     public WorkFile withContent(String newName, WorkFileKind newKind, String newMime, long newSize) {
         return new WorkFile(id, newName, newKind, newMime, newSize, storage, location, owner, agentId, taskId, origin,
-                deleted, createdAt, Instant.now(), tags, tagState);
+                deleted, createdAt, Instant.now(), tags, tagState, deletedAt);
     }
 
     /** The same file, its content now kept in another store. */
     public WorkFile withStorage(String newStorage) {
         return new WorkFile(id, name, kind, mimeType, size, newStorage, location, owner, agentId, taskId, origin,
-                deleted, createdAt, Instant.now(), tags, tagState);
+                deleted, createdAt, Instant.now(), tags, tagState, deletedAt);
     }
 
+    /** Moves the file to the trash; its content stays until the retention period ends or it is purged. */
     public WorkFile markDeleted() {
+        return markDeleted(Instant.now());
+    }
+
+    public WorkFile markDeleted(Instant at) {
         return new WorkFile(id, name, kind, mimeType, size, storage, location, owner, agentId, taskId, origin,
-                true, createdAt, Instant.now(), tags, tagState);
+                true, createdAt, Instant.now(), tags, tagState, at == null ? Instant.now() : at);
+    }
+
+    /** Takes the file out of the trash. */
+    public WorkFile restored() {
+        return new WorkFile(id, name, kind, mimeType, size, storage, location, owner, agentId, taskId, origin,
+                false, createdAt, Instant.now(), tags, tagState, null);
     }
 
     public WorkFile withOwner(String newOwner) {
         return new WorkFile(id, name, kind, mimeType, size, storage, location, newOwner, agentId, taskId, origin,
-                deleted, createdAt, Instant.now(), tags, tagState);
+                deleted, createdAt, Instant.now(), tags, tagState, deletedAt);
     }
 }

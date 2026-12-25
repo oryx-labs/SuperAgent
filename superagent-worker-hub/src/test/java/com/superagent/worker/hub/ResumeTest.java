@@ -57,7 +57,7 @@ class ResumeTest {
         WorkerService.Caller owner = service.authenticate(c.credential()).orElseThrow();
         Loopback.Pair connection = connect(owner, registry, service, machine);
         LaunchedProcess p = TenantContext.callChecked("acme", () -> new Routing(registry).launcher()
-                .launch(LaunchSpec.in(new WorkspaceRef(c.worker().id(), dir.toString()), List.of("sh", "-c", script)).tracked(false)));
+                .launch(LaunchSpec.in(new WorkspaceRef(c.worker().id(), dir.toString()), List.of("sh", "-c", script)).tracked(false).findCli(true).platform(true)));
         return new Started(owner, service, connection, p, new BufferedReader(new InputStreamReader(p.stdout(), StandardCharsets.UTF_8)));
     }
 

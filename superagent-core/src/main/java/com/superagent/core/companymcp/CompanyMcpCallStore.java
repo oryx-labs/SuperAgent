@@ -9,4 +9,9 @@ public interface CompanyMcpCallStore {
 
     /** Newest first, narrowed by any non-null filter. */
     List<CompanyMcpCall> list(String systemId, String tool, String userId, String status, int limit);
+
+    /** Drops calls older than {@code cutoff}; returns how many went (retention). */
+    default int deleteBefore(java.time.Instant cutoff) {
+        return 0;
+    }
 }

@@ -34,7 +34,31 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
                          List<String> writable, Output stdout, String stdoutFile, Output stderr, boolean tracked,
                          Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
                          String key, boolean companyKey, String isolation, String sandbox, String sandboxHome,
-                         Integer sandboxMaxRuns) {
+                         Integer sandboxMaxRuns, boolean platform, String egressDomain) {
+
+    /** The shape before the security-domain egress, so older callers and tests keep compiling. */
+    public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
+                      List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                      List<String> writable, Output stdout, String stdoutFile, Output stderr, boolean tracked,
+                      Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
+                      String key, boolean companyKey, String isolation, String sandbox, String sandboxHome,
+                      Integer sandboxMaxRuns, boolean platform) {
+        this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
+                tracked, timeout, company, files, worker, collect, key, companyKey, isolation, sandbox, sandboxHome,
+                sandboxMaxRuns, platform, null);
+    }
+
+    /** The shape before the platform flag, so older callers and tests keep compiling. */
+    public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
+                      List<String> unsetEnv, boolean inheritEnv, boolean findCli, boolean confined,
+                      List<String> writable, Output stdout, String stdoutFile, Output stderr, boolean tracked,
+                      Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
+                      String key, boolean companyKey, String isolation, String sandbox, String sandboxHome,
+                      Integer sandboxMaxRuns) {
+        this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
+                tracked, timeout, company, files, worker, collect, key, companyKey, isolation, sandbox, sandboxHome,
+                sandboxMaxRuns, false);
+    }
 
     /** The shape before persistent sandboxes, so older callers and tests keep compiling. */
     public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
@@ -43,7 +67,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
                       Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
                       String key, boolean companyKey, String isolation) {
         this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
-                tracked, timeout, company, files, worker, collect, key, companyKey, isolation, null, null, null);
+                tracked, timeout, company, files, worker, collect, key, companyKey, isolation, null, null, null, false);
     }
 
     /** The shape before the expected isolation level, so older callers and tests keep compiling. */
@@ -53,7 +77,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
                       Duration timeout, String company, List<StagedFile> files, String worker, List<Collect> collect,
                       String key, boolean companyKey) {
         this(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout, stdoutFile, stderr,
-                tracked, timeout, company, files, worker, collect, key, companyKey, null, null, null, null);
+                tracked, timeout, company, files, worker, collect, key, companyKey, null, null, null, null, false);
     }
 
     public LaunchSpec(List<String> argv, Path workdir, Map<String, String> env, List<String> keepEnv,
@@ -90,6 +114,7 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
         isolation = isolation == null || isolation.isBlank() ? null : isolation.strip();
         sandbox = sandbox == null || sandbox.isBlank() ? null : sandbox.strip();
         sandboxHome = sandboxHome == null || sandboxHome.isBlank() ? null : sandboxHome.strip();
+        egressDomain = egressDomain == null || egressDomain.isBlank() ? null : egressDomain.strip();
         if (stdout == Output.MERGE) {
             throw new IllegalArgumentException("only error output can be merged");
         }
@@ -125,6 +150,8 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
         String key, isolation, sandbox, sandboxHome;
         Integer sandboxMaxRuns;
         boolean companyKey;
+        boolean platform;
+        String egressDomain;
 
         Edit(LaunchSpec s) {
             argv = s.argv; workdir = s.workdir; env = s.env; keepEnv = s.keepEnv; unsetEnv = s.unsetEnv;
@@ -132,13 +159,13 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
             stdout = s.stdout; stdoutFile = s.stdoutFile; stderr = s.stderr; tracked = s.tracked; timeout = s.timeout;
             company = s.company; files = s.files; worker = s.worker; collect = s.collect; key = s.key;
             companyKey = s.companyKey; isolation = s.isolation; sandbox = s.sandbox; sandboxHome = s.sandboxHome;
-            sandboxMaxRuns = s.sandboxMaxRuns;
+            sandboxMaxRuns = s.sandboxMaxRuns; platform = s.platform; egressDomain = s.egressDomain;
         }
 
         LaunchSpec build() {
             return new LaunchSpec(argv, workdir, env, keepEnv, unsetEnv, inheritEnv, findCli, confined, writable, stdout,
                     stdoutFile, stderr, tracked, timeout, company, files, worker, collect, key, companyKey, isolation,
-                    sandbox, sandboxHome, sandboxMaxRuns);
+                    sandbox, sandboxHome, sandboxMaxRuns, platform, egressDomain);
         }
     }
 
@@ -249,6 +276,22 @@ public record LaunchSpec(List<String> argv, Path workdir, Map<String, String> en
     /** How many runs may execute in the persistent sandbox at once (null: no limit). */
     public LaunchSpec sandboxMaxRuns(Integer max) {
         return change(e -> e.sandboxMaxRuns = max);
+    }
+
+    /**
+     * The platform's own process (a probe, an install): may run unconfined and inherit the Worker's environment. An
+     * agent's run never is one: the Worker refuses an unconfined or env-inheriting run that isn't marked (v1.23).
+     */
+    public LaunchSpec platform(boolean on) {
+        return change(e -> e.platform = on);
+    }
+
+    /**
+     * The security domain this run belongs to (company + delegate + authorization scope): the sandbox gives it that
+     * domain's own egress socket and policy. Null: the Worker's default egress.
+     */
+    public LaunchSpec egressDomain(String domain) {
+        return change(e -> e.egressDomain = domain);
     }
 
     /** Also writes {@code file} before it starts (removed when it ends). */

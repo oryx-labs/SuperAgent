@@ -21,7 +21,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SmsSenderTest {
 
-    private static final SmsConfig CONFIG = new SmsConfig("AK-ID-123", "SECRET-xyz", "签名", "SMS_1");
+    private static final SmsConfig CONFIG = new SmsConfig("aliyun", "签名", "SMS_1",
+            Map.of("accessKeyId", "AK-ID-123", "accessKeySecret", "SECRET-xyz"), Map.of());
 
     private static AliyunSmsSender sender(AliyunSmsSender.Transport t) {
         return new AliyunSmsSender(CONFIG, "http://fake/", t);
@@ -62,6 +63,7 @@ class SmsSenderTest {
             public ConnectorCredential save(ConnectorCredential x) { rows.put(x.connectorId() + x.owner(), x); return x; }
             public void delete(String c, String o) { }
             public void deleteAll(String c) { }
+            @Override public void deleteByOwner(String owner) { }
         };
         String[] used = new String[1];
         SmsService service = new SmsService(store, new SecretCipher(null, dir.resolve("key").toString()),

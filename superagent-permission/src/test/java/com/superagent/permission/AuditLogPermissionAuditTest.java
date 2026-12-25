@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
-/** Decisions are written asynchronously into the audit trail, with what happened, why, how fast and the context. */
+/** Refused decisions are written asynchronously into the audit trail, with what happened, why, how fast and the context; allows are not recorded. */
 class AuditLogPermissionAuditTest {
 
     @AfterEach
@@ -28,22 +28,22 @@ class AuditLogPermissionAuditTest {
     }
 
     private record Written(String tenant, String actor, String action, String targetType, String targetId,
-                           String result, String detail) {
+                           String result, String detail, String agentId) {
     }
 
     @Test
-    void writesAllowAndDenyDecisionsWithTheirFacts() throws Exception {
+    void writesDenyDecisionsAndSkipsAllows() throws Exception {
         List<Written> written = new CopyOnWriteArrayList<>();
         AuditRecorder recorder = mock(AuditRecorder.class);
         doAnswer(inv -> {
             written.add(new Written(TenantContext.current().orElse(null), inv.getArgument(0),
                     inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(5),
-                    inv.getArgument(6)));
+                    inv.getArgument(6), inv.getArgument(7)));
             return null;
         }).when(recorder).recordOutcome(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any());
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
         AuditLogPermissionAudit audit = new AuditLogPermissionAudit(recorder);
         audit.start();
@@ -56,23 +56,21 @@ class AuditLogPermissionAuditTest {
             audit.record("acme", request, Decision.deny(Decision.SOURCE_EXTERNAL, "无权限", null).withCached(true), 7);
 
             long deadline = System.currentTimeMillis() + 2000;
-            while (written.size() < 2 && System.currentTimeMillis() < deadline) {
+            while (written.isEmpty() && System.currentTimeMillis() < deadline) {
                 Thread.sleep(20);
             }
-            assertThat(written).hasSize(2);
-            Written allow = written.get(0);
-            assertThat(allow.tenant()).isEqualTo("acme");
-            assertThat(allow.actor()).isEqualTo("u1");
-            assertThat(allow.action()).isEqualTo("permission.allow");
-            assertThat(allow.targetType()).isEqualTo("company_mcp.tool");
-            assertThat(allow.targetId()).isEqualTo("ticketing_get");
-            assertThat(allow.result()).isEqualTo(AuditEvent.SUCCESS);
-            assertThat(allow.detail()).contains("result=allow", "source=builtin", "rule=r1", "cached=false",
-                    "ms=3", "action=invoke", "agent=a1", "context={runKind=chat}", "reason=被规则 r1 允许");
-            Written deny = written.get(1);
+            Thread.sleep(100);
+            assertThat(written).hasSize(1);
+            Written deny = written.get(0);
+            assertThat(deny.tenant()).isEqualTo("acme");
+            assertThat(deny.actor()).isEqualTo("u1");
             assertThat(deny.action()).isEqualTo("permission.deny");
+            assertThat(deny.targetType()).isEqualTo("company_mcp.tool");
+            assertThat(deny.targetId()).isEqualTo("ticketing_get");
             assertThat(deny.result()).isEqualTo(AuditEvent.FAILURE);
-            assertThat(deny.detail()).contains("result=deny", "source=external", "cached=true", "reason=无权限");
+            assertThat(deny.detail()).contains("result=deny", "source=external", "cached=true", "action=invoke",
+                    "agent=a1", "context={runKind=chat}", "ms=7", "reason=无权限");
+            assertThat(deny.agentId()).isEqualTo("a1");
         } finally {
             audit.stop();
         }

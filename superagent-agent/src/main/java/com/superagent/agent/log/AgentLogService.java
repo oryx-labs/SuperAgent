@@ -45,6 +45,12 @@ public class AgentLogService {
 
     private final AgentLogStore store;
     private final Duration retention;
+    private com.superagent.platform.settings.SettingsService settings; // null in tests: the configured default
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(com.superagent.platform.settings.SettingsService settings) {
+        this.settings = settings;
+    }
     private final int maxPerAgent;
     private final ScheduledExecutorService pruner = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "agent-log-prune");
@@ -127,7 +133,8 @@ public class AgentLogService {
 
     private void prune() {
         try {
-            store.prune(Instant.now().minus(retention), maxPerAgent);
+            long days = settings == null ? retention.toDays() : settings.securityRetentionDays();
+            store.prune(Instant.now().minus(Duration.ofDays(days)), maxPerAgent);
         } catch (RuntimeException e) {
             log.warn("run log pruning failed (will retry): {}", e.getMessage());
         }

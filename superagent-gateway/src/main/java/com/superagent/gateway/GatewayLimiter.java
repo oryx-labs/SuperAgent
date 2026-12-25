@@ -37,6 +37,13 @@ public class GatewayLimiter {
     private final Map<String, Window> windows = new HashMap<>(); // "c:<company>" / "u:<company>:<user>"
     private final Map<String, Slot> inFlight = new HashMap<>(); // callId → slot
     private GatewayLimitStore store; // null: in memory (tests)
+    private com.superagent.core.security.AgentActionRecorder actions; // null in tests: nothing recorded
+    private final Map<String, Long> refusedAt = new HashMap<>();
+
+    @Autowired(required = false)
+    void setActions(com.superagent.core.security.AgentActionRecorder actions) {
+        this.actions = actions;
+    }
 
     @Autowired(required = false)
     void setStore(GatewayLimitStore store) {
@@ -60,6 +67,40 @@ public class GatewayLimiter {
      * id) still counts the request, but has no concurrency slot to take or give back.
      */
     public void acquire(String companyId, String userId, String callId) {
+        try {
+            acquireSlot(companyId, userId, callId);
+        } catch (WorkerGateway.RateLimited e) {
+            recordRefusal(userId, e.getMessage());
+            throw e;
+        }
+    }
+
+    /** One agent_action row per person per minute when the gateway rate limit refuses a call (merged to avoid noise). */
+    private void recordRefusal(String userId, String reason) {
+        if (actions == null) {
+            return;
+        }
+        long minute = clock.millis() / 60_000;
+        String key = String.valueOf(userId);
+        synchronized (refusedAt) {
+            Long before = refusedAt.get(key);
+            if (before != null && before == minute) {
+                return;
+            }
+            refusedAt.put(key, minute);
+        }
+        try {
+            String why = reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason;
+            actions.record(new com.superagent.core.security.AgentAction(java.util.UUID.randomUUID().toString(),
+                    clock.instant(), userId, null, null, null, null, null, "gateway", "rate_limit",
+                    com.superagent.core.security.AgentAction.WRITE, null,
+                    com.superagent.core.security.AgentAction.BLOCKED, why, null));
+        } catch (RuntimeException e) {
+            // recording must never replace the refusal
+        }
+    }
+
+    private void acquireSlot(String companyId, String userId, String callId) {
         GatewayLimits l = limits.get();
         if (l == null) {
             return;

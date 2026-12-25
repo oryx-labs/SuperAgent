@@ -24,6 +24,10 @@ class TaskModelChoiceStoreTest {
 
         assertThat(store.list("t1")).extracting(TaskModelChoice::model).containsExactly("haiku", "opus");
         assertThat(store.list("t1").get(0).difficulty()).isEqualTo("easy");
+        assertThat(store.list("t1").get(0).purpose()).isNull();
+        store.save(new TaskModelChoice("t1", 3, TaskModelChoice.BY_DEFAULT, null, "standard", "qwen", "qwen", null,
+                null, "spec", Instant.now()).withPurpose(TaskModelChoice.FOR_SPEC));
+        assertThat(store.list("t1").get(2).purpose()).isEqualTo(TaskModelChoice.FOR_SPEC);
         assertThat(store.list("t9")).isEmpty();
     }
 

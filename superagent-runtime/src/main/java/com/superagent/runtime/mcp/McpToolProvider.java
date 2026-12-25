@@ -37,6 +37,29 @@ public interface McpToolProvider {
     }
 
     /**
+     * The outside system these tools act on (feishu_doc, dingtalk_doc, link…), or null when they only touch
+     * SuperAgent's own data. A provider with a system has its calls recorded in {@code agent_action}.
+     */
+    default String system() {
+        return null;
+    }
+
+    /** Whether a tool reads or writes the outside system: {@code read} or {@code write} (default write). */
+    default String access(String tool) {
+        return com.superagent.core.security.AgentAction.WRITE;
+    }
+
+    /** A readable description of what the tool acts on (document title/id, URL…), never its content; may be null. */
+    default String target(String tool, JsonNode args) {
+        return null;
+    }
+
+    /** Which credential the call uses: personal (the employee's own authorization), shared, or null. */
+    default String credential() {
+        return null;
+    }
+
+    /**
      * Whether this run is offered the tools at all, beyond {@link #kinds()}: every tool listed rides along with each
      * of the run's model requests, so tools that could only refuse here (a company with no Feishu set up, a chat
      * outside any project) are better left out. Asked in the run's company.

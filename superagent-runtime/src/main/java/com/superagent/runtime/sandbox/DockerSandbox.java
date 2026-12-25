@@ -87,6 +87,11 @@ final class DockerSandbox implements Sandbox {
     private final String runtime; // the container runtime flag value; null: Docker's default (runc)
     private volatile Egress egress;
     private PortBridge bridge;
+    private final Map<String, DomainRelay> domains = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** One security domain's own relay: its egress, its bridge directory and socket. */
+    private record DomainRelay(Egress egress, Path dir, PortBridge bridge) {
+    }
     private final WarmPool warm;
     private final java.util.concurrent.ExecutorService warmer;
     private final DockerPersistentSandboxes persistent;
@@ -206,6 +211,49 @@ final class DockerSandbox implements Sandbox {
         }
     }
 
+    /**
+     * A security domain's own way out: its own bridge directory and socket, holding only its ports, so a container of
+     * this domain gets a socket of its own and can reach neither another domain's proxy nor its files.
+     */
+    @Override
+    public synchronized void domainEgress(String domain, Egress egress) {
+        try {
+            Path d = dir.resolve("domain-" + domainDir(domain));
+            Path classes = d.resolve("classes");
+            for (Class<?> c : List.of(RunRelay.class, RunEntry.class, RunSpec.class)) {
+                copyClass(c, classes);
+            }
+            DomainRelay old = domains.remove(domain);
+            if (old != null) {
+                old.bridge().close();
+            }
+            PortBridge b = PortBridge.start(d.resolve("bridge.sock"), egress.ports());
+            domains.put(domain, new DomainRelay(egress, d, b));
+        } catch (IOException e) {
+            throw new IllegalStateException("--sandbox docker, but the egress of security domain " + domain
+                    + " couldn't open in " + dir + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** A short stable directory name for a domain (its own characters may not suit a path). */
+    static String domainDir(String domain) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(domain.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return Integer.toHexString(domain.hashCode());
+        }
+    }
+
+    private DomainRelay relay(String domain) {
+        return domain == null ? null : domains.get(domain);
+    }
+
     /** One of our classes beside the others, as a file containers run on their own JVM (single class, no nested). */
     static void copyClass(Class<?> c, Path classesDir) throws IOException {
         Path classFile = classesDir.resolve(c.getName().replace('.', '/') + ".class");
@@ -220,7 +268,9 @@ final class DockerSandbox implements Sandbox {
 
     @Override
     public Runnable confine(ProcessBuilder pb, Path workdir, List<String> writable) {
-        Egress e = egress;
+        DomainRelay domain = relay(Sandbox.domain());
+        Egress e = domain != null ? domain.egress() : egress;
+        Path d = domain != null ? domain.dir() : dir;
         if (e != null) {
             Sandbox.proxyEnv(pb.environment(), e);
         }
@@ -228,16 +278,16 @@ final class DockerSandbox implements Sandbox {
         Map<String, String> env = new LinkedHashMap<>(pb.environment());
         env.put("TMPDIR", "/tmp"); // as cold runs get it (--tmpfs /tmp); the warm entry sets it this way too
         if (e != null && warm.max() > 0) {
-            Runnable fromWarm = warmRun(pb, cmd, env, workdir, writable);
+            Runnable fromWarm = warmRun(pb, cmd, env, workdir, writable, e, d);
             if (fromWarm != null) {
                 return fromWarm;
             }
         }
         String name = "superagent-run-" + UUID.randomUUID();
-        pb.command(command(name, cmd, env, workdir, writable, e));
+        pb.command(command(name, cmd, env, workdir, writable, e, d));
         pb.environment().putAll(client);
         if (e != null && warm.max() > 0) {
-            offerWarm(cmd, env, workdir, writable);
+            offerWarm(cmd, env, workdir, writable, e, d);
         }
         return () -> run(List.of(docker, "rm", "-f", name), null, 30);
     }
@@ -248,9 +298,9 @@ final class DockerSandbox implements Sandbox {
      * ready (the run starts cold).
      */
     private Runnable warmRun(ProcessBuilder pb, List<String> cmd, Map<String, String> env, Path workdir,
-                             List<String> writable) {
-        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable);
-        String key = poolKey(mounts, workdir);
+                             List<String> writable, Egress e, Path d) {
+        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable, e, d);
+        String key = poolKey(mounts, workdir, e);
         removeExpiredWarm();
         WarmPool.Entry entry = warm.take(key);
         while (entry != null && !"created".equals(output(List.of(docker, "container", "inspect", "--format",
@@ -271,7 +321,7 @@ final class DockerSandbox implements Sandbox {
         pb.command(List.of(docker, "start", "-a", "-i", entry.name()));
         pb.environment().clear();
         pb.environment().putAll(client);
-        offerWarm(cmd, env, workdir, writable); // one ready for the next run of this shape
+        offerWarm(cmd, env, workdir, writable, e, d); // one ready for the next run of this shape
         WarmPool.Entry taken = entry;
         return () -> {
             run(List.of(docker, "rm", "-f", taken.name()), null, 30);
@@ -280,13 +330,13 @@ final class DockerSandbox implements Sandbox {
     }
 
     /** Makes one container ahead for runs shaped like this one (same mounts, workdir, runtime). */
-    private void offerWarm(List<String> cmd, Map<String, String> env, Path workdir, List<String> writable) {
-        Egress e = egress;
+    private void offerWarm(List<String> cmd, Map<String, String> env, Path workdir, List<String> writable,
+                           Egress e, Path d) {
         if (e == null || warm.max() <= 0) {
             return;
         }
-        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable);
-        String key = poolKey(mounts, workdir);
+        List<RunView.Mount> mounts = mountsFor(cmd, env, workdir, writable, e, d);
+        String key = poolKey(mounts, workdir, e);
         removeExpiredWarm();
         if (warm.size() >= warm.max()) {
             return;
@@ -339,20 +389,19 @@ final class DockerSandbox implements Sandbox {
 
     /** The mounts a run's container gets: the run's view plus the Worker's sandbox directory and JVM when relayed. */
     private List<RunView.Mount> mountsFor(List<String> cmd, Map<String, String> env, Path workdir,
-                                          List<String> writable) {
+                                          List<String> writable, Egress e, Path d) {
         RunView view = RunView.of(cmd, env, workdir, writable);
         List<RunView.Mount> extra = new ArrayList<>();
         Path java = Path.of(System.getProperty("java.home"));
-        if (egress != null) {
-            extra.add(new RunView.Mount(dir, Path.of(INSIDE), false));
+        if (e != null) {
+            extra.add(new RunView.Mount(d, Path.of(INSIDE), false));
             extra.add(new RunView.Mount(java, java, false));
         }
         return mounts(view, extra);
     }
 
     /** What a warm container keeps: the same mounts, working directory, runtime and relay ports. */
-    private String poolKey(List<RunView.Mount> mounts, Path workdir) {
-        Egress e = egress;
+    private String poolKey(List<RunView.Mount> mounts, Path workdir, Egress e) {
         StringBuilder sb = new StringBuilder(isolation).append('\n').append(runtime).append('\n').append(workdir);
         if (e != null) {
             sb.append('\n').append(String.join(",", e.ports().stream().sorted().map(String::valueOf).toList()));
@@ -407,12 +456,12 @@ final class DockerSandbox implements Sandbox {
     }
 
     List<String> command(String name, List<String> cmd, Map<String, String> env, Path workdir, List<String> writable,
-                         Egress egress) {
+                         Egress egress, Path relayDir) {
         RunView view = RunView.of(cmd, env, workdir, writable);
         List<RunView.Mount> extra = new ArrayList<>();
         Path java = Path.of(System.getProperty("java.home"));
         if (egress != null) {
-            extra.add(new RunView.Mount(dir, Path.of(INSIDE), false));
+            extra.add(new RunView.Mount(relayDir, Path.of(INSIDE), false));
             extra.add(new RunView.Mount(java, java, false));
         }
         List<String> args = new ArrayList<>(List.of(docker, "run", "--rm", "-i", "--init", "--name", name,

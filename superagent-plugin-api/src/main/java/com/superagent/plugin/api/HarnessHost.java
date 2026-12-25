@@ -25,6 +25,24 @@ public interface HarnessHost {
         return com.superagent.core.proxyconfirm.ProxyConfirmGate.Decision.refer(null);
     }
 
+    /**
+     * Records a protected external operation before it runs (docs/superagent-agent-security.html §5.4) and returns
+     * its id; null when the host keeps no such record. Throws when it can't be recorded: the operation must not run.
+     */
+    default String protectedBegin(Task task, String step, String key, String tool, String target, String params,
+                                  String contentVersion) {
+        return null;
+    }
+
+    /** Claims the recorded operation for execution: false when another attempt already ran or owns it. */
+    default boolean protectedClaim(String id) {
+        return true;
+    }
+
+    /** Finishes a protected operation: {@code outcome} is SUCCEEDED, FAILED or UNKNOWN. */
+    default void protectedFinish(String id, String outcome, String result) {
+    }
+
     default com.superagent.core.writing.StyleLexicon styleLexicon() {
         return null;
     }
@@ -67,6 +85,14 @@ public interface HarnessHost {
     default void settle(Task task, TaskStatus status, int progress, String output, String error, boolean repeated,
                         boolean escalate) {
         settle(task, status, progress, output, error, repeated);
+    }
+
+    /**
+     * An action on an outside system the platform performs for this task (git merge, push, opening a PR), for the
+     * security log. {@code outcome}: ok / failed; hosts without a security log ignore it.
+     */
+    default void action(Task task, String system, String tool, String access, String target, String outcome,
+                        String reason) {
     }
 
     /** The owner's token for a connector they authorized (GitHub, GitLab), if any. */
@@ -182,6 +208,22 @@ public interface HarnessHost {
         return turn(task, prompt, conversation, first, label, cancellation);
     }
 
+    /**
+     * A read-only turn on {@code model} in {@code conversation}, starting it when {@code first}: like {@link #turnOn},
+     * it may read only (no file, MCP or connector tools), but a later try can continue the same conversation.
+     * A host that does not implement it fails closed rather than risking a write-capable turn.
+     */
+    default Turn readOnlyOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                            Cancellation cancellation) {
+        throw new UnsupportedOperationException("readOnlyOn is not supported by " + getClass().getName());
+    }
+
+    /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget); see {@link Turn#hitBudget()}. */
+    default Turn readOnlyOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
+                            int maxTools, Cancellation cancellation) {
+        return readOnlyOn(task, model, prompt, conversation, first, label, cancellation);
+    }
+
     /** As above, ended by the platform after {@code maxTools} tool calls (0: no budget); see {@link Turn#hitBudget()}. */
     default Turn turnOn(Task task, Model model, String prompt, String conversation, boolean first, String label,
                         int maxTools, Cancellation cancellation) {
@@ -261,6 +303,13 @@ public interface HarnessHost {
      */
     default String mergeRole(Task task, String repo) {
         return null;
+    }
+
+    /**
+     * The task's work changed after the person approved its merge: the approval no longer stands, so the delivery
+     * waits for a fresh yes on the new commit (M3).
+     */
+    default void mergeApprovalReset(Task task, String sha) {
     }
 
     /** What the platform spent on the task outside an agent turn (a transcription), added to its cost. */

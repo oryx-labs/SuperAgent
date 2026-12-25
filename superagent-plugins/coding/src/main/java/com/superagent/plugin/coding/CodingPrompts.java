@@ -15,16 +15,25 @@ final class CodingPrompts {
     }
 
     static String spec(String title, String brief, CodingState s, String revision) {
-        String base = """
-                你在一个编码任务里，当前是【规格】这一步：先读懂代码，再写出这个任务的规格。这一步只读不改，不要编辑任何文件。
+        return spec(title, brief, null, s, revision);
+    }
+
+    /** {@code requirement}: the linked requirement's title and description as the requirement space holds it now. */
+    static String spec(String title, String brief, String requirement, CodingState s, String revision) {
+        String base = taskSection(title, brief, requirement) + """
+                你在一个编码任务里，当前是【规格】这一步：先读懂相关代码，再写出这个任务的规格。这一步只读不改，不要编辑任何文件。
 
                 你的工作目录是这个任务专用的 git 工作区（分支 %s，基于 %s 的 %s）。先看仓库根目录的 CLAUDE.md、AGENTS.md、README 等说明，找到相关代码。
 
-                任务：%s
-                说明：
-                %s
+                需求说明通常已经写清楚了范围，调研只为确认代码落点，不要从头通读整个仓库：
+                - 先用一次 grep -rn 定位直接相关的文件，只读这些文件的相关行，不要逐个文件 ReadFile / cat；
+                - 多条查询合并到一条 Bash 命令，用 `&&` 或 `;` 串起来；
+                - 读多少看改动大小：改动点在需求里已经写明的，确认一下文件和行就写；跨多个模块的，只读能定下改哪些文件、改什么的那部分代码。确认了落点就停，不为写规格去理解实现细节，那是开发这一步的事；
+                - 实现思路只列预计会改的关键文件，每个一句话。
 
-                规格是给人确认、给审查对照用的，写得短而准：整份控制在一屏内（800 字以内），不复述任务说明，不写背景和分析过程。                按下面的格式回复（用这几个二级标题，不要加别的标题）：
+                这一步不会把问题转给用户：不要调用 AskUserQuestion，也不要向用户提问。有不确定的地方，按现有代码选最保守的做法，并在规格里写明假设；用户会在确认时修改。
+
+                规格是给人确认、给审查对照用的，写得短而准：整份控制在一屏内（800 字以内），不复述任务说明，不写背景和分析过程。按下面的格式回复（用这几个二级标题，不要加别的标题）：
 
                 ## 目标
                 两三句话：做完后什么变了。
@@ -33,37 +42,56 @@ final class CodingPrompts {
                 只在容易误解范围时写一两条；没有就写「无」。
 
                 ## 验收标准
-                1. 3 到 8 条，只写用户会关心的结果（功能行为、页面表现、数据结果），每条一句话，说清怎么判断做到了。                不要把实现细节、代码结构、每个函数和每个测试拆成标准。                合并、推送、开 PR 是审查通过后平台做的交付，不写成标准（任务说明里的「合并到 main」也不写）：                开发不碰这些，审查时也还没发生。
+                1. 3 到 8 条，只写用户会关心的结果（功能行为、页面表现、数据结果），每条一句话，说清怎么判断做到了。不要把实现细节、代码结构、每个函数和每个测试拆成标准。合并、推送、开 PR 是审查通过后平台做的交付，不写成标准（任务说明里的「合并到 main」也不写）：开发不碰这些，审查时也还没发生。
                 2. ……
 
                 ## 验证命令
                 ```
                 每行一条在仓库根目录执行、退出码为 0 才算通过的命令，例如 mvn -o -q test、npm test、node --check path/to/file.js
                 ```
-                验证命令优先用仓库说明（CLAUDE.md / AGENTS.md）里写的构建和测试命令；没写就按项目类型选（Maven、npm、go test……）。                只跑能证明这次改动的最小范围：先建依赖再跑改动模块的相关测试，例如
-                `mvn -q -pl superagent-x -am test -Dtest=A,B -Dsurefire.failIfNoSpecifiedTests=false`，始终使用当前工作区的依赖，不依赖本机 Maven 缓存中的旧模块；                不要整套全量跑。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
+                验证命令优先用仓库说明（CLAUDE.md / AGENTS.md）里写的构建和测试命令；没写就按项目类型选（Maven、npm、go test……）。只跑能证明这次改动的最小范围：先建依赖再跑改动模块的相关测试，例如
+                `mvn -q -pl superagent-x -am test -Dtest=A,B -Dsurefire.failIfNoSpecifiedTests=false`，始终使用当前工作区的依赖，不依赖本机 Maven 缓存中的旧模块；不要整套全量跑。只写这台机器上能跑的命令，不要写需要网络部署或人工操作的命令。
 
                 ## 实现思路
                 要改的文件，每个一行：`文件 — 改什么`（一句话）。
 
-                写好后调用 spec_submit 把整份规格交给平台（平台只认交上来的，不读工作区文件），回复里一句话说明已交即可；                没有这个工具时，就把整份规格直接写在回复里。
-                """.formatted(s.branch, s.baseBranch, shortSha(s.baseSha), title, brief == null ? "" : brief);
+                写好后直接按上面的格式把整份规格写在回复里（平台从回复中读取，不读工作区文件）。
+                """.formatted(s.branch, s.baseBranch, shortSha(s.baseSha));
         return revision == null ? base
                 : base + "\n\n用户看了上一版规格后的意见（按它修改，整份重新输出）：\n" + revision;
     }
 
+    /** After the spec's reading ran to its runaway stop: no more reading, the spec from what was read. */
+    static String specConclude() {
+        return "调研到这里停下，不要再调用工具。按上面的格式（目标、不做、验收标准、验证命令、实现思路）把整份规格直接写在回复里；"
+                + "还没确认的地方按现有代码选最保守的做法，并写明假设。";
+    }
+
     /**
-     * The retry after an unusable spec asks only for what was missing, not for the whole spec again: a rewrite
-     * repeats the first go's reading and output, and usually the same mistake with it.
+     * The retry after an unusable spec: it names the task and shows what was written so far, so the model does not
+     * need a previous conversation to know what it is fixing. Only the missing sections are asked for.
      */
     static String specRetry(Spec previous) {
+        return specRetry(null, null, null, previous);
+    }
+
+    static String specRetry(String title, String brief, String requirement, Spec previous) {
+        String written = previous == null || previous.text() == null ? "" : previous.text().strip();
+        boolean goal = section(written, "目标").isBlank();
         boolean criteria = previous == null || previous.criteria().isEmpty();
         boolean commands = previous == null || previous.commands().isEmpty();
-        String missing = criteria && commands ? "「## 验收标准」和「## 验证命令」"
-                : criteria ? "「## 验收标准」" : "「## 验证命令」";
-        return "上一版还缺可检查的" + missing + "。只输出缺的这几节，不要重复目标、不做和实现思路：\n\n"
+        List<String> missing = new ArrayList<>();
+        if (goal) missing.add("「## 目标」");
+        if (criteria) missing.add("「## 验收标准」");
+        if (commands) missing.add("「## 验证命令」");
+        if (missing.isEmpty()) missing.add("「## 验收标准」");
+        String listed = missing.size() == 1 ? missing.get(0) : String.join("、", missing);
+        return taskSection(title, brief, requirement) + "\n\n上一版规格还缺可检查的" + listed
+                + "。只输出缺的这几节（每节都要有真实内容，不要写待定），不要重复其他部分，也不要重新调研整个仓库：\n\n"
+                + (goal ? "## 目标\n两三句话：做完后什么变了。\n\n" : "")
                 + (criteria ? "## 验收标准\n1. ……（1–3 条，能逐条核对）\n\n" : "")
-                + (commands ? "## 验证命令\n```\n每行一条能直接执行的命令，不放解释、说明和提交号\n```\n" : "");
+                + (commands ? "## 验证命令\n```\n每行一条能直接执行的命令，不放解释、说明和提交号\n```\n" : "")
+                + (written.isEmpty() ? "" : "\n上一次的输出：\n" + written + "\n");
     }
 
     /**
@@ -499,7 +527,11 @@ final class CodingPrompts {
 
     record Spec(String text, List<String> criteria, List<String> commands) {
         boolean usable() {
-            return !criteria.isEmpty() && !commands.isEmpty()
+            // A small change writes its plan under 「改动点」; a spec writes 「目标」.
+            String goal = section(text, "目标");
+            if (goal.isBlank()) goal = section(text, "改动点");
+            return !goal.isBlank() && goal.lines().map(String::strip).noneMatch(Spec::placeholder)
+                    && !criteria.isEmpty() && !commands.isEmpty()
                     && criteria.stream().noneMatch(Spec::placeholder) && commands.stream().noneMatch(Spec::placeholder);
         }
 
@@ -535,6 +567,36 @@ final class CodingPrompts {
         }
         commands.removeIf(String::isEmpty);
         return new Spec(t, criteria, commands);
+    }
+
+    /**
+     * The first draft with the retry's sections laid over it: a retry that only adds the missing sections does not
+     * lose the goal or the plan the first draft had, and a retry that rewrites a section replaces it.
+     */
+    static String mergeSpec(String first, String retry) {
+        String a = first == null ? "" : first.strip();
+        String b = retry == null ? "" : retry.strip();
+        if (a.isEmpty()) return b;
+        if (b.isEmpty()) return a;
+        String out = a;
+        Matcher m = Pattern.compile("(?ms)^#{1,3}\\s*([^\\n]+)\\s*\\n?(.*?)(?=^#{1,3}\\s*|\\z)").matcher(b);
+        boolean any = false;
+        while (m.find()) {
+            any = true;
+            String heading = m.group(1).strip();
+            String body = m.group(2).strip();
+            if (body.isEmpty()) continue;
+            String block = "## " + heading + "\n" + body;
+            Matcher old = Pattern.compile("(?ms)^#{1,3}\\s*" + Pattern.quote(heading)
+                    + "\\s*\\n?(.*?)(?=^#{1,3}\\s*|\\z)").matcher(out);
+            if (old.find()) {
+                String tail = out.substring(old.end()).strip();
+                out = out.substring(0, old.start()) + block + (tail.isEmpty() ? "" : "\n\n" + tail);
+            } else {
+                out = out + "\n\n" + block;
+            }
+        }
+        return (any ? out : (a + "\n\n" + b)).strip();
     }
 
     /**

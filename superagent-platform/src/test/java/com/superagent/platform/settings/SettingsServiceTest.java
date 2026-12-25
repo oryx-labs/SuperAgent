@@ -195,6 +195,30 @@ class SettingsServiceTest {
         assertThat(service.get().qoderCreditPriceCny()).isNull();
     }
 
+    @Test
+    void stepBudgetsDefaultToNoLimitAndRejectNegativeOrHugeValues() {
+        assertThat(service.stepBudgetUsd()).isZero();
+        assertThat(service.stepBudgetMinutes()).isZero();
+        assertThat(service.stepBudgetToolCalls()).isZero();
+        service.update("admin", stepBudget(2.5, 30, 200));
+        assertThat(service.stepBudgetUsd()).isEqualTo(2.5);
+        assertThat(service.stepBudgetMinutes()).isEqualTo(30);
+        assertThat(service.stepBudgetToolCalls()).isEqualTo(200);
+        service.update("admin", new SystemSettingsDto("claude-opus-5-5", null, null)); // left out: kept
+        assertThat(service.stepBudgetUsd()).isEqualTo(2.5);
+        service.update("admin", stepBudget(0.0, 0, 0)); // 0 = no limit, kept as such
+        assertThat(service.stepBudgetUsd()).isZero();
+        assertThat(service.get().stepBudgetMinutes()).isZero();
+        assertThatThrownBy(() -> service.update("admin", stepBudget(-1.0, null, null))).hasMessageContaining("单步费用");
+        assertThatThrownBy(() -> service.update("admin", stepBudget(null, 2000, null))).hasMessageContaining("单步时长");
+        assertThatThrownBy(() -> service.update("admin", stepBudget(null, null, -1))).hasMessageContaining("工具调用");
+    }
+
+    private static SystemSettingsDto stepBudget(Double usd, Integer minutes, Integer toolCalls) {
+        return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, usd, minutes, toolCalls);
+    }
+
     private static SystemSettingsDto creditPrice(java.math.BigDecimal cny) {
         return new SystemSettingsDto(null, null, null, null, null, null, null, null, null, null, null, null, null, null, cny);
     }

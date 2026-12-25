@@ -16,9 +16,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** What a spec asks for is what the started process gets: its environment, its outputs, and its end. */
 @DisabledOnOs(OS.WINDOWS)
+@org.junit.jupiter.api.parallel.Isolated // swaps the process-wide sandbox driver
 class LocalProcessLauncherTest {
 
     private final LocalProcessLauncher launcher = new LocalProcessLauncher(null);
@@ -109,5 +111,45 @@ class LocalProcessLauncherTest {
         }
         assertThat(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false)).isFalse();
         assertThat(p.alive()).isFalse();
+    }
+
+    @Test
+    void aConfinedRunIsRefusedWhenNoSandboxDriverIsAvailable(@TempDir Path dir) {
+        // With the driver off, a confined run must not fall back to running with the Worker's own access.
+        var before = com.superagent.runtime.sandbox.RunSandbox.install(com.superagent.runtime.sandbox.RunSandbox.OFF);
+        try {
+            LaunchSpec spec = LaunchSpec.of(List.of("sh", "-c", "echo hi"), dir).confined(List.of());
+            assertThatThrownBy(() -> launcher.launch(spec.tracked(false)))
+                    .isInstanceOf(IOException.class).hasMessageContaining("no sandbox driver");
+        } finally {
+            com.superagent.runtime.sandbox.RunSandbox.install(before);
+        }
+    }
+
+    @Test
+    void anExplicitlyConfiguredOffWorkerRunsConfinedRunsWithoutASandbox(@TempDir Path dir) throws Exception {
+        // `--sandbox off` is the operator's explicit choice (local development): its runs go unconfined.
+        var before = com.superagent.runtime.sandbox.RunSandbox.install(com.superagent.runtime.sandbox.RunSandbox.OFF);
+        try {
+            com.superagent.runtime.sandbox.RunSandbox.start("off", dir);
+            LaunchSpec spec = LaunchSpec.of(List.of("sh", "-c", "echo hi"), dir).confined(List.of());
+            assertThat(run(spec, launcher).strip()).isEqualTo("hi");
+        } finally {
+            com.superagent.runtime.sandbox.RunSandbox.install(before);
+        }
+    }
+
+    @Test
+    void anExplicitlyOffWorkerStillRefusesARunThatAsksForAnIsolationLevel(@TempDir Path dir) {
+        // Never a silent downgrade: a run asking for bwrap/docker on an off Worker is refused, not run unconfined.
+        var before = com.superagent.runtime.sandbox.RunSandbox.install(com.superagent.runtime.sandbox.RunSandbox.OFF);
+        try {
+            com.superagent.runtime.sandbox.RunSandbox.start("off", dir);
+            LaunchSpec spec = LaunchSpec.of(List.of("sh", "-c", "echo hi"), dir).confined(List.of()).isolation("docker");
+            assertThatThrownBy(() -> launcher.launch(spec.tracked(false)))
+                    .isInstanceOf(IOException.class).hasMessageContaining("cannot run a run with isolation docker");
+        } finally {
+            com.superagent.runtime.sandbox.RunSandbox.install(before);
+        }
     }
 }

@@ -25,27 +25,41 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** Company memory: curated facts, the summary every agent reads, and the audit of who changed what. */
 class CompanyMemoryServiceTest {
 
-    /** The three memory stores in maps, scoped by company like the real ones. */
+    /** The three memory stores in maps, scoped by company like the real ones. Dropped rows stay marked. */
     private static final class InMemory implements MemoryFactStore, MemorySummaryStore, MemoryEventStore {
+        record Mark(String by, String reason, Instant at) {}
         final Map<String, MemoryFact> facts = new LinkedHashMap<>();
         final Map<String, MemorySummary> summaries = new HashMap<>();
+        final Map<String, Mark> summaryMarks = new HashMap<>();
         final List<MemoryEvent> events = new ArrayList<>();
 
-        @Override public Optional<MemoryFact> find(String id) { return Optional.ofNullable(facts.get(id)); }
+        @Override public Optional<MemoryFact> find(String id) {
+            return Optional.ofNullable(facts.get(id)).filter(f -> !f.deleted());
+        }
         @Override public List<MemoryFact> list(MemoryScope scope, String scopeId, boolean activeOnly) {
             return facts.values().stream()
-                    .filter(f -> f.scope() == scope && f.scopeId().equals(scopeId))
+                    .filter(f -> !f.deleted() && f.scope() == scope && f.scopeId().equals(scopeId))
                     .filter(f -> !activeOnly || f.status() == MemoryFact.Status.ACTIVE)
                     .sorted(Comparator.comparing(MemoryFact::updatedAt).reversed()).toList();
         }
         @Override public List<MemoryFact> listAll(MemoryScope scope, int limit) {
-            return facts.values().stream().filter(f -> f.scope() == scope && f.status() == MemoryFact.Status.ACTIVE)
+            return facts.values().stream()
+                    .filter(f -> !f.deleted() && f.scope() == scope && f.status() == MemoryFact.Status.ACTIVE)
                     .limit(limit).toList();
         }
         @Override public MemoryFact save(MemoryFact f) { facts.put(f.id(), f); return f; }
-        @Override public void delete(String id) { facts.remove(id); }
+        @Override public void softDelete(String id, String by, String reason, Instant at) {
+            MemoryFact f = facts.get(id);
+            if (f != null && !f.deleted()) facts.put(id, f.withDeleted(by, reason, at));
+        }
+        @Override public List<MemoryFact> listIncludingDeleted(MemoryScope scope, String scopeId) {
+            return facts.values().stream()
+                    .filter(f -> f.scope() == scope && f.scopeId().equals(scopeId))
+                    .sorted(Comparator.comparing(MemoryFact::updatedAt).reversed()).toList();
+        }
         @Override public int countActive(MemoryScope scope, String scopeId) {
-            return (int) facts.values().stream().filter(f -> f.scope() == scope && f.scopeId().equals(scopeId))
+            return (int) facts.values().stream()
+                    .filter(f -> !f.deleted() && f.scope() == scope && f.scopeId().equals(scopeId))
                     .filter(f -> f.status() == MemoryFact.Status.ACTIVE).count();
         }
         @Override public List<MemoryFact> search(MemoryScope scope, String scopeId, String query, int limit) {
@@ -56,10 +70,19 @@ class CompanyMemoryServiceTest {
         @Override public void used(String id, Instant at) { }
 
         @Override public Optional<MemorySummary> find(MemoryScope scope, String scopeId) {
-            return Optional.ofNullable(summaries.get(scope + ":" + scopeId));
+            String key = scope + ":" + scopeId;
+            return summaryMarks.containsKey(key) ? Optional.empty() : Optional.ofNullable(summaries.get(key));
         }
-        @Override public MemorySummary save(MemorySummary s) { summaries.put(s.scope() + ":" + s.scopeId(), s); return s; }
-        @Override public void delete(MemoryScope scope, String scopeId) { summaries.remove(scope + ":" + scopeId); }
+        @Override public MemorySummary save(MemorySummary s) {
+            String key = s.scope() + ":" + s.scopeId();
+            summaryMarks.remove(key);
+            summaries.put(key, s);
+            return s;
+        }
+        @Override public void softDelete(MemoryScope scope, String scopeId, String by, String reason, Instant at) {
+            String key = scope + ":" + scopeId;
+            if (summaries.containsKey(key)) summaryMarks.putIfAbsent(key, new Mark(by, reason, at));
+        }
 
         @Override public void append(MemoryEvent e) { events.add(e); }
         @Override public List<MemoryEvent> recent(MemoryScope scope, String scopeId, int limit) {
@@ -95,8 +118,17 @@ class CompanyMemoryServiceTest {
             memory.delete("admin2", first.id());
             assertThat(memory.facts()).extracting(MemoryFact::text).containsExactly("GMV 指成交总额");
             assertThat(memory.summary()).doesNotContain("报价");
+            assertThat(store.facts.get(first.id())).satisfies(f -> {
+                assertThat(f.status()).isEqualTo(MemoryFact.Status.DELETED);
+                assertThat(f.deletedAt()).isNotNull();
+                assertThat(f.deletedBy()).isEqualTo("admin2");
+                assertThat(f.deleteReason()).contains("user deleted");
+            });
+            assertThat(store.listIncludingDeleted(MemoryScope.COMPANY, "acme")).hasSize(2);
             memory.delete("admin2", memory.facts().get(0).id());
             assertThat(memory.summary()).isNull(); // nothing left to tell agents
+            assertThat(store.facts.values()).allSatisfy(f -> assertThat(f.deletedAt()).isNotNull());
+            assertThat(store.summaryMarks).containsKey("COMPANY:acme"); // the summary row stays marked deleted
         });
     }
 
@@ -115,6 +147,126 @@ class CompanyMemoryServiceTest {
     }
 
     @Test
+    void memoryExportsAsAVersionedFileAndImportsByMergeOrReplace() {
+        TenantContext.run("acme", () -> {
+            memory.add("admin", "工作约定", "对外报价保留两位小数");
+            memory.add("admin", "术语", "GMV 指成交总额");
+            com.superagent.core.memory.MemoryPortability.File file = memory.exportMemory("admin");
+
+            assertThat(file.version()).isEqualTo(com.superagent.core.memory.MemoryPortability.VERSION);
+            assertThat(file.source()).isEqualTo(new com.superagent.core.memory.MemoryPortability.Source("acme",
+                    "COMPANY", "acme", null));
+            assertThat(file.digests()).isEmpty();
+            assertThat(file.facts()).extracting(com.superagent.core.memory.MemoryPortability.Fact::text)
+                    .containsExactlyInAnyOrder("对外报价保留两位小数", "GMV 指成交总额");
+            assertThat(file.summary()).startsWith("# 公司记忆").contains("GMV 指成交总额");
+
+            // Merge: duplicates are skipped, new facts are added; importing twice changes nothing.
+            var first = memory.importMemory("admin", "merge", file);
+            assertThat(first.added()).isZero();
+            assertThat(first.skipped()).isEqualTo(2);
+            var kept = file.facts().stream().filter(f -> f.text().equals("对外报价保留两位小数")).findFirst().orElseThrow();
+            var withNew = new com.superagent.core.memory.MemoryPortability.File(1, Instant.now(), file.source(),
+                    List.of(), List.of(
+                            kept,
+                            new com.superagent.core.memory.MemoryPortability.Fact("new", "术语", "ARR 指年经常性收入",
+                                    null, 0.9, true, "alice", null, null, null, null, 0)),
+                    null, List.of());
+            var merged = memory.importMemory("admin", "merge", withNew);
+            assertThat(merged.added()).isEqualTo(1);
+            assertThat(merged.updated()).isZero();
+            assertThat(merged.skipped()).isEqualTo(1);
+            assertThat(memory.facts()).extracting(MemoryFact::text)
+                    .containsExactlyInAnyOrder("对外报价保留两位小数", "GMV 指成交总额", "ARR 指年经常性收入");
+
+            // Replace: old facts go away, the file's facts become the whole company memory.
+            var replaced = memory.importMemory("admin", "replace", withNew);
+            assertThat(replaced.added()).isEqualTo(2);
+            assertThat(replaced.skipped()).isZero();
+            assertThat(memory.facts()).extracting(MemoryFact::text)
+                    .containsExactlyInAnyOrder("对外报价保留两位小数", "ARR 指年经常性收入");
+            assertThat(memory.summary()).contains("ARR 指年经常性收入").doesNotContain("GMV");
+            // Replaced old facts stay as rows with their delete marks.
+            MemoryFact old = store.facts.values().stream().filter(f -> f.text().equals("GMV 指成交总额"))
+                    .findFirst().orElseThrow();
+            assertThat(old).satisfies(f -> {
+                assertThat(f.deletedAt()).isNotNull();
+                assertThat(f.deletedBy()).isEqualTo("admin");
+                assertThat(f.deleteReason()).contains("import replace");
+            });
+            assertThat(store.listIncludingDeleted(MemoryScope.COMPANY, "acme")).hasSize(5);
+
+            // An invalid file is rejected before anything is written.
+            assertThatThrownBy(() -> memory.importMemory("admin", "merge",
+                    new com.superagent.core.memory.MemoryPortability.File(2, Instant.now(), null, List.of(),
+                            List.of(), null, List.of())))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("版本不受支持");
+            assertThatThrownBy(() -> memory.importMemory("admin", "replace",
+                    new com.superagent.core.memory.MemoryPortability.File(1, Instant.now(), null, List.of(),
+                            List.of(new com.superagent.core.memory.MemoryPortability.Fact("x", "术语", " ",
+                                    null, 0.9, true, "alice", null, null, null, null, 0)), null, List.of())))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("空的记忆");
+            assertThatThrownBy(() -> memory.importMemory("admin", "append", file))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("merge");
+            assertThat(memory.facts()).extracting(MemoryFact::text)
+                    .containsExactlyInAnyOrder("对外报价保留两位小数", "ARR 指年经常性收入");
+        });
+    }
+
+    @Test
+    void crossCompanyImportBelongsToTheTargetAndLeavesTheSourceUnchanged() {
+        com.superagent.core.chat.ChatStore chats = org.mockito.Mockito.mock(
+                com.superagent.core.chat.ChatStore.class);
+        com.superagent.core.task.TaskStore tasks = org.mockito.Mockito.mock(
+                com.superagent.core.task.TaskStore.class);
+        memory.setChats(chats);
+        memory.setTasks(tasks);
+
+        com.superagent.core.memory.MemoryPortability.File file = TenantContext.call("acme", () -> {
+            memory.add("admin", "工作约定", "源公司的规矩");
+            return memory.exportMemory("admin");
+        });
+        var withRef = new com.superagent.core.memory.MemoryPortability.File(1, Instant.now(), file.source(),
+                List.of(), List.of(
+                        file.facts().get(0),
+                        new com.superagent.core.memory.MemoryPortability.Fact("f2", "项目理解", "引用了源公司的会话",
+                                "chat:missing", 0.8, false, "model", null, null, null, null, 0)),
+                null, List.of());
+
+        var result = TenantContext.call("other", () -> memory.importMemory("admin", "merge", withRef));
+
+        assertThat(result.added()).isEqualTo(2);
+        assertThat(result.unresolvedRefs()).containsExactly("chat:missing");
+        TenantContext.run("other", () -> {
+            assertThat(memory.facts()).hasSize(2).allSatisfy(f -> {
+                assertThat(f.scope()).isEqualTo(MemoryScope.COMPANY);
+                assertThat(f.scopeId()).isEqualTo("other");
+            });
+            assertThat(memory.summary()).contains("源公司的规矩").contains("引用了源公司的会话");
+        });
+        TenantContext.run("acme", () -> {
+            assertThat(memory.facts()).extracting(MemoryFact::text).containsExactly("源公司的规矩");
+            assertThat(memory.summary()).contains("源公司的规矩").doesNotContain("引用了源公司的会话");
+        });
+    }
+
+    @Test
+    void exportAndImportFollowTheCompanyMemoryWritePermission() {
+        CompanyMemoryPermissions denied = org.mockito.Mockito.mock(CompanyMemoryPermissions.class);
+        org.mockito.Mockito.when(denied.permits(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(false);
+        CompanyMemoryService restricted = new CompanyMemoryService(store, store, store, agents, projects, denied);
+        TenantContext.run("acme", () -> {
+            assertThatThrownBy(() -> restricted.exportMemory("member"))
+                    .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
+            assertThatThrownBy(() -> restricted.importMemory("member", "merge",
+                    new com.superagent.core.memory.MemoryPortability.File(1, Instant.now(), null, List.of(),
+                            List.of(), null, List.of())))
+                    .isInstanceOf(com.superagent.core.error.ForbiddenException.class);
+        });
+    }
+
+    @Test
     void anotherCompanysFactCannotBeEditedThroughHere() {
         TenantContext.run("acme", () -> memory.add("admin", "工作约定", "金额保留两位"));
         String id = store.facts.keySet().iterator().next();
@@ -124,6 +276,7 @@ class CompanyMemoryServiceTest {
                     .hasMessageContaining("没有这一条");
             assertThatThrownBy(() -> memory.delete("admin", id)).hasMessageContaining("没有这一条");
             assertThat(store.facts.get(id).status()).isEqualTo(MemoryFact.Status.ACTIVE); // untouched
+            assertThat(store.facts.get(id).deletedAt()).isNull();
         });
     }
 

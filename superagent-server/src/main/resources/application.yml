@@ -39,6 +39,10 @@ logging:
       max-history: 7
 
 superagent:
+  permission:
+    # Whether the permission engine must be present (M5): when it is (the default), a component that finds the
+    # engine or the subject resolver missing denies. False only on a single-machine install without the module.
+    required: ${SUPERAGENT_PERMISSION_REQUIRED:true}
   knowledge:
     # The small embedding model that comes with the program (libs/embedding): vector search with no key and no other
     # service. Used only when a company has neither an embedding service of its own nor a key; about 600 MB of memory
@@ -254,7 +258,8 @@ superagent:
     data-dir: ${SUPERAGENT_WORKER_DATA_DIR:./data}
     # How its runs are kept apart: auto = bubblewrap when it works there (Linux), bwrap = required, docker = a
     # container per run (Docker required; its image is built there from scratch, nothing pulled), gvisor / microvm =
-    # the docker runtime of that name, k8s = one pod per run, wsl = WSL2 on Windows, off = never.
+    # the docker runtime of that name, k8s = one pod per run, wsl = WSL2 on Windows, off = never (explicitly: runs
+    # go unconfined; under auto a machine with no driver refuses confined runs).
     # A company Worker's runs go out through its egress proxy. It lets them anywhere until SUPERAGENT_EGRESS_ALLOW (in
     # the Worker's environment) lists hosts, "git.acme.com,*.acme.com": then only those, the model vendors, package
     # registries, GitHub and this server. Under docker that is enforced (a container has no network of its own);
@@ -315,7 +320,7 @@ superagent:
     tick-seconds: 3
     max-wait-seconds: 60
     quiet-seconds: 10
-    team-limit: 6
+    team-limit: 200
     timezone: Asia/Shanghai
   # Agent memory consolidation and injection.
   memory:
@@ -329,6 +334,7 @@ superagent:
     auto-inject: false
     auto-inject-chars: 1500
     auto-inject-facts: 10
+    # Retention only decides when a memory is marked deleted; rows are kept for audit and never physically removed.
     unused-retention-days: 180
     inactive-retention-days: 90
     timezone: Asia/Shanghai

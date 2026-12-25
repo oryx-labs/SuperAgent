@@ -245,6 +245,8 @@ final class Git {
                 .tracked(killedOnShutdown);
         if (confined) { // code the agent wrote, or git reading config the agent wrote: only inside the sandbox
             spec = spec.confined(List.of());
+        } else {
+            spec = spec.platform(true); // the platform's own git operations, not a program the agent wrote
         }
         try {
             com.superagent.core.process.LaunchedProcess p = com.superagent.runtime.process.Processes.launcher().launch(spec);

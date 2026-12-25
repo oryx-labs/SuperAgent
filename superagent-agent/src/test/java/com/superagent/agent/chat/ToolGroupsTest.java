@@ -43,6 +43,20 @@ class ToolGroupsTest {
     }
 
     @Test
+    void anOrdinaryAgentChatIsAllowedTheRequirementTools() throws Exception {
+        com.superagent.runtime.mcp.McpGrants grants = org.mockito.Mockito
+                .mock(com.superagent.runtime.mcp.McpGrants.class);
+        org.mockito.Mockito.when(grants.available()).thenReturn(true);
+        ChatService chat = new ChatService(null, null, null, null, null, null, null, null, null, java.util.List.of(),
+                grants, null, null, "/tmp/sa-tools", "", "Read,Glob,Grep,LS,Bash", false, 1000, true, "");
+        java.lang.reflect.Field field = ChatService.class.getDeclaredField("allowedTools");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<String> allowed = (java.util.List<String>) field.get(chat);
+        assertThat(allowed).contains("mcp__superagent__requirement_create", "mcp__superagent__requirement_list");
+    }
+
+    @Test
     void aGrantWithoutASetOffersEverythingAndOneWithASetOffersOnlyItsPrefixes() {
         var all = new com.superagent.runtime.mcp.McpGrants.Grant("t", com.superagent.runtime.mcp.McpGrants.Kind.SUPER,
                 "ada", null, null, null, null, null);

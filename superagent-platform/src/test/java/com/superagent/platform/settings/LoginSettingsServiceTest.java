@@ -6,6 +6,8 @@ import com.superagent.core.connector.ConnectorCredentialStore;
 import com.superagent.core.security.SecretCipher;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
+import com.superagent.platform.sms.AliyunSmsProvider;
+import com.superagent.platform.sms.SmsProviders;
 import com.superagent.platform.sms.SmsService;
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +66,7 @@ class LoginSettingsServiceTest {
             @Override
             public void deleteAll(String connectorId) {
             }
+            @Override public void deleteByOwner(String owner) { }
         };
 
         Map<String, List<com.superagent.core.audit.AuditEvent>> auditByCompany = new HashMap<>();
@@ -84,8 +87,9 @@ class LoginSettingsServiceTest {
         });
 
         String testKey = Base64.getEncoder().encodeToString(new byte[32]);
-        SmsService smsService = new SmsService(credStore, new SecretCipher(testKey, "unused"));
-        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, auditService);
+        SmsProviders smsProviders = new SmsProviders(List.of(new AliyunSmsProvider()));
+        SmsService smsService = new SmsService(credStore, new SecretCipher(testKey, "unused"), smsProviders);
+        LoginSettingsService service = new LoginSettingsService(settingStore, smsService, smsProviders, auditService);
 
         TenantContext.run("acme", () -> {
             LoginSettingsDto def = service.get();

@@ -92,7 +92,7 @@ class RoutingAndPlacementTest {
 
             TenantContext.callChecked("acme", () -> {
                 files.write(remote, "a.txt", "from afar".getBytes(StandardCharsets.UTF_8));
-                LaunchedProcess p = launcher.launch(LaunchSpec.in(remote, List.of("sh", "-c", "pwd; cat a.txt")).tracked(false));
+                LaunchedProcess p = launcher.launch(LaunchSpec.in(remote, List.of("sh", "-c", "pwd; cat a.txt")).tracked(false).findCli(true).platform(true));
                 String out = new String(p.stdout().readAllBytes(), StandardCharsets.UTF_8);
                 assertThat(p.waitFor(Duration.ofSeconds(10))).isTrue();
                 assertThat(out).isEqualTo(there.toRealPath() + "\nfrom afar");
@@ -323,7 +323,7 @@ class RoutingAndPlacementTest {
             Files.createDirectories(tmp.resolve("big/acme"));
             com.superagent.core.process.LaunchedProcess acme = TenantContext.callChecked("acme", () ->
                     new com.superagent.worker.remote.RemoteProcessLauncher(registry.link(big.id()).orElseThrow())
-                            .launch(LaunchSpec.of(List.of("sh", "-c", "sleep 30"), tmp.resolve("big/acme")).tracked(false)));
+                            .launch(LaunchSpec.of(List.of("sh", "-c", "sleep 30"), tmp.resolve("big/acme")).tracked(false).findCli(true).platform(true)));
             try {
                 TenantContext.callChecked("acme", () -> {
                     assertThat(placement.place("chats", "a1", null)).as("its own company's there: the most room")

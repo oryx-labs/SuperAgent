@@ -21,15 +21,25 @@ public record ModelRunGrant(
         String model,
         RunAttribution attribution,
         Instant expiresAt,
-        boolean revoked) {
+        boolean revoked,
+        /** The models this run may call: its own plus the small helpers of its family (e.g. Claude Code's Haiku). */
+        java.util.Set<String> allowedModels) {
 
     public ModelRunGrant {
         attribution = attribution == null ? RunAttribution.NONE : attribution;
+        allowedModels = allowedModels == null ? java.util.Set.of() : java.util.Set.copyOf(allowedModels);
+    }
+
+    public ModelRunGrant(String token, String companyId, String payerUserId, String userKeyId, String turnId,
+                         String runId, String cli, String model, RunAttribution attribution, Instant expiresAt,
+                         boolean revoked) {
+        this(token, companyId, payerUserId, userKeyId, turnId, runId, cli, model, attribution, expiresAt, revoked,
+                model == null || model.isBlank() ? java.util.Set.of() : java.util.Set.of(model));
     }
 
     public ModelRunGrant revoke() {
         return new ModelRunGrant(token, companyId, payerUserId, userKeyId, turnId, runId, cli, model, attribution,
-                expiresAt, true);
+                expiresAt, true, allowedModels);
     }
 
     public boolean usable(Instant now) {

@@ -90,7 +90,7 @@ public final class AskedKeys implements Keys {
                 };
             }
             return Optional.of(new Key(k.key(), k.cli(), k.protocol(), k.model(), k.baseUrl(), k.apiKey(),
-                    Boolean.TRUE.equals(k.bearer())));
+                    Boolean.TRUE.equals(k.bearer()), k.allowedModels()));
         } catch (RuntimeException e) {
             if (e instanceof Refused r) {
                 throw r;

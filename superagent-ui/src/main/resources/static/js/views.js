@@ -33,7 +33,10 @@ const officeSuitesPane = document.querySelector('[data-pane="office-suites"]');
 const fileStoragePane = document.querySelector('[data-pane="file-storage"]');
 const placeholderPane = document.querySelector('[data-pane="placeholder"]');
 const automationPane = document.querySelector('[data-pane="automation"]');
-const analyticsPane = document.querySelector('[data-pane="analytics"]');
+const dashboardPane = document.querySelector('[data-pane="dashboard"]');
+const accountPane = document.querySelector('[data-pane="account"]');
+const usageAnalyticsPane = document.querySelector('[data-pane="usage-analytics"]');
+const securityAnalyticsPane = document.querySelector('[data-pane="security-analytics"]');
 const observabilityPane = document.querySelector('[data-pane="observability"]');
 const placeholderText = document.getElementById("placeholderText");
 const placeholderLabels = {
@@ -45,12 +48,12 @@ const placeholderLabels = {
 // for non-admins. See initialView().
 const KNOWN_VIEWS = new Set(["todo", "chat", "files", "knowledge", "knowledge-bases", "tasks", "messages", "projects", "skills", "automation", "requirements", "connectors",
   "users", "org", "settings", "login-config", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "req-source", "office-suites", "integrations", "file-storage", "workers", "worker-tokens", "worker-settings", "sandboxes", "cluster", "analytics", "usage",
-  "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm",
+  "company-usage", "audit", "observability", "computers", "model-prices", "api-keys", "proxy-confirm", "account", "dashboard", "usage-analytics", "security-analytics",
   "model-settings", "model-gateway", "quota-settings", "chat-tasks", "inbox-settings", "company-memory", "alerts"]);
 // The "Workspace" dropdown's pages, and the admin pages (shown with the admin sidebar).
 const WORKSPACE_VIEWS = new Set(["knowledge", "files", "skills", "connectors"]);
 // Two top-level entries split the admin area: 管理 (company: users, analytics) and 运维 (models, cluster, settings).
-const MANAGE_VIEWS = new Set(["users", "org", "analytics", "company-usage", "observability", "audit"]);
+const MANAGE_VIEWS = new Set(["users", "org", "dashboard", "usage-analytics", "security-analytics", "observability"]);
 const OPS_VIEWS = new Set(["api-keys", "model-prices", "model-gateway", "model-settings", "cluster", "workers", "worker-tokens", "worker-settings", "sandboxes",
   "settings", "login-config", "permission", "company-mcp", "company-mcp-tools", "company-mcp-calls", "quota-settings", "chat-tasks", "inbox-settings", "alerts", "knowledge-bases", "company-memory",
   "office-suites", "integrations", "req-source", "file-storage"]);
@@ -86,8 +89,21 @@ function initialView() {
     setDetailHash("knowledge", detail);
     return "knowledge";
   }
+  // Old pages: overview and company usage merged into usage analytics; the audit log is now a security analytics tab.
+  if (view === "analytics" || view === "company-usage") {
+    history.replaceState(null, document.title, window.location.pathname + window.location.search + "#usage-analytics");
+    return "usage-analytics";
+  }
+  if (view === "audit") {
+    history.replaceState(null, document.title, window.location.pathname + window.location.search + "#security-analytics/audit");
+    return "security-analytics";
+  }
+  if (view === "proxy-confirm") { // now a tab of personal settings
+    history.replaceState(null, document.title, window.location.pathname + window.location.search + "#account/proxy");
+    return "account";
+  }
   if (!KNOWN_VIEWS.has(view)) return DEFAULT_VIEW;
-  if (ADMIN_VIEWS.has(view) && !isAdmin && view !== "audit") return DEFAULT_VIEW; // a member may read their own audit
+  if (ADMIN_VIEWS.has(view) && !isAdmin) return DEFAULT_VIEW;
   return view;
 }
 
@@ -96,9 +112,9 @@ let currentView = null;
 let enteredTasksFrom = null;
 
 function setView(view) {
-  if (view === "proxy-confirm") { // now in personal settings; old links open it there
-    openAccount(false, "proxy");
-    view = currentView && currentView !== "proxy-confirm" ? currentView : "todo";
+  if (view === "proxy-confirm") { // now a tab of personal settings; old links land there
+    setDetailHash("account", "proxy");
+    view = "account";
   }
   if (view === "messages") { // the message stream is a tab of the to-do page (old links still land on it)
     todoFilter = "messages";
@@ -116,6 +132,7 @@ function setView(view) {
   navItems.forEach(a => a.classList.toggle("is-active", a.dataset.view === view));
   document.getElementById("myUsageLink").classList.toggle("is-active", view === "usage");
   document.getElementById("myComputersLink").classList.toggle("is-active", view === "computers");
+  document.getElementById("accountBtn").classList.toggle("is-active", view === "account");
   // Top menu: the dropdown and "Admin" light up for any of their pages; the dropdown also says which one.
   const inWorkspace = WORKSPACE_VIEWS.has(view);
   const inAdmin = ADMIN_VIEWS.has(view);
@@ -133,7 +150,7 @@ function setView(view) {
     renderNavGroups();
     const section = inOps ? "ops" : "manage";
     // A member only has the audit page here: the other admin groups would bounce them back anyway.
-    document.querySelectorAll(".admin-side .nav__group").forEach(g => {
+    document.querySelectorAll(".admin-side .nav__group, .admin-side .nav__item--top").forEach(g => {
       g.hidden = isAdmin ? g.dataset.section !== section : g.dataset.group !== "analytics";
     });
   }
@@ -172,10 +189,12 @@ function setView(view) {
   const isRequirements = view === "requirements";
   const isSkills = view === "skills";
   const isProjects = view === "projects";
-  const isAnalytics = view === "analytics";
+  const isDashboard = view === "dashboard";
+  const isUsageAnalytics = view === "usage-analytics";
+  const isSecurityAnalytics = view === "security-analytics";
   const isObservability = view === "observability";
-  const isUsage = view === "usage" || view === "company-usage"; // one page: mine, or (admins) the company's
-  const isAudit = view === "audit";
+  const isUsage = view === "usage"; // the personal page; the company's is usage analytics
+  const isAccount = view === "account";
   const isTodo = view === "todo";
   const isFiles = view === "files";
   const isKnowledge = view === "knowledge";
@@ -186,10 +205,12 @@ function setView(view) {
   kbaPane.hidden = !isKnowledgeBases;
   if (!flel.drawer.hidden) closeFile(); // a preview belongs to the page it was opened from
   chatPanes.forEach(p => { p.hidden = !isChat; });
-  analyticsPane.hidden = !isAnalytics;
+  if (accountPane) accountPane.hidden = !isAccount;
+  if (dashboardPane) dashboardPane.hidden = !isDashboard;
+  if (usageAnalyticsPane) usageAnalyticsPane.hidden = !isUsageAnalytics;
+  if (securityAnalyticsPane) securityAnalyticsPane.hidden = !isSecurityAnalytics;
   if (observabilityPane) observabilityPane.hidden = !isObservability;
   document.querySelector('[data-pane="usage"]').hidden = !isUsage;
-  document.querySelector('[data-pane="audit"]').hidden = !isAudit;
   automationPane.hidden = !isAutomation;
   document.querySelector('[data-pane="requirements"]').hidden = !isRequirements;
   if (from !== view) rqClose();
@@ -228,6 +249,7 @@ function setView(view) {
   document.querySelector('[data-pane="workers"]').hidden = !isWorkers;
   if (workerTokensPane) workerTokensPane.hidden = !isWorkerTokens;
   if (workerSettingsPane) workerSettingsPane.hidden = !isWorkerSettings;
+  if (sandboxesPane) sandboxesPane.hidden = !isSandboxes;
   document.querySelector('[data-pane="cluster"]').hidden = !isCluster;
   document.querySelector('[data-pane="computers"]').hidden = !isComputers;
   skPane.hidden = !isSkills;
@@ -238,8 +260,8 @@ function setView(view) {
   if (!isSkills && !skel.drawer.hidden) closeSkillDrawer();
   placeholderPane.hidden = isChat || isConnectors || isTasks || isUsers || isModelPrices
     || isSettings || isReqSource || isLoginConfig || isPermission || isOfficeSuites || isIntegrations || isFileStorage || isRequirements || isAutomation
-    || isSkills || isProjects || isAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isAudit || isWorkers || isWorkerTokens || isWorkerSettings || isCluster || isComputers || isApiKeys || isCompanyMcp || isCompanyMcpTools || isCompanyMcpCalls
-    || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isCompanyMemory || isAlerts;
+    || isSkills || isProjects || isDashboard || isUsageAnalytics || isSecurityAnalytics || isObservability || isTodo || isFiles || isKnowledge || isKnowledgeBases || isUsage || isWorkers || isWorkerTokens || isWorkerSettings || isSandboxes || isCluster || isComputers || isApiKeys || isCompanyMcp || isCompanyMcpTools || isCompanyMcpCalls
+    || isModelSettings || isModelGateway || isQuotaSettings || isChatTasks || isInboxSettings || isCompanyMemory || isAlerts || isAccount;
   if (!placeholderPane.hidden) placeholderText.textContent = L(placeholderLabels[view] || "placeholder.default");
   // Integrations loads the connectors itself, to join the apps in one list; here a refresh may reopen one.
   if (isConnectors) loadConnectors().then(() => {
@@ -304,16 +326,22 @@ function setView(view) {
   if (isKnowledgeBases) loadKnowledgeBases();
   if (isWorkers) loadWorkers();
   if (isWorkerTokens) loadWorkerTokens();
-  if (isWorkerSettings) loadWorkerSettings();
+  if (isWorkerSettings) {
+    loadWorkerSettings();
+    if (pendingDetail && document.querySelector('[data-wk-tab="' + pendingDetail + '"]'))
+      showPageTab("workerSettingsTabs", "data-wk-tab", "data-wk-panel", "worker-settings", pendingDetail);
+  }
   if (isSandboxes && typeof loadSandboxes === "function") loadSandboxes();
   if (isCluster && typeof loadCluster === "function") loadCluster();
   if (isComputers) loadMyComputers();
   if (isSkills) loadSkills().then(() => { if (pendingDetail) openSkillDrawer(pendingDetail); });
   if (isProjects) loadProjects().then(() => { if (pendingDetail) openProjectById(pendingDetail); });
-  if (isAnalytics) loadAnalytics();
+  if (isDashboard && typeof loadDashboard === "function") loadDashboard();
   if (isObservability && typeof loadObservability === "function") loadObservability();
-  if (isUsage) { usScope = view === "company-usage" ? "all" : "me"; loadUsage(); }
-  if (isAudit) { renderAuditChrome(); loadAudit(); }
+  if (isUsageAnalytics && typeof loadUsageAnalytics === "function") loadUsageAnalytics(pendingDetail);
+  if (isSecurityAnalytics && typeof loadSecurityAnalytics === "function") loadSecurityAnalytics(pendingDetail);
+  if (isUsage) { usScope = "me"; loadUsage(); }
+  if (isAccount && typeof loadAccountPage === "function") loadAccountPage(pendingDetail);
   if (isTodo) loadTodos();
   if (isFiles) loadFiles().then(() => { if (pendingDetail) openFile(pendingDetail); });
   if (isAutomation) {
@@ -422,7 +450,7 @@ workspaceBtn.addEventListener("click", e => {
 });
 
 // 管理 and 运维 each open their first page; the admin sidebar takes it from there.
-document.getElementById("adminTopNav").addEventListener("click", e => { e.preventDefault(); setView("users"); });
+document.getElementById("adminTopNav").addEventListener("click", e => { e.preventDefault(); setView("dashboard"); });
 document.getElementById("opsTopNav").addEventListener("click", e => { e.preventDefault(); setView("api-keys"); });
 
 // The logo goes home: the Agent page with the user's SuperAgent open.

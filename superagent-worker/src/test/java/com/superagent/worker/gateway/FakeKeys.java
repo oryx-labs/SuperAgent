@@ -70,7 +70,15 @@ final class FakeKeys implements Keys {
             return Optional.empty();
         }
         Key k = pool.get(next);
-        return Optional.of(new Key(k.id(), k.cli(), k.protocol(), g.model(), k.baseUrl(), k.apiKey(), k.bearer()));
+        java.util.Set<String> allowed = new java.util.LinkedHashSet<>();
+        if (g.model() != null && !g.model().isBlank()) {
+            allowed.add(g.model());
+        }
+        if (UpstreamProxy.PROTOCOL_ANTHROPIC.equals(k.protocol())) {
+            allowed.add("haiku"); // the same helper rule the gateway's run token applies
+        }
+        return Optional.of(new Key(k.id(), k.cli(), k.protocol(), g.model(), k.baseUrl(), k.apiKey(), k.bearer(),
+                allowed));
     }
 
     @Override

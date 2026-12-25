@@ -298,6 +298,105 @@ class TaskServiceTest {
     }
 
     @Test
+    void twoWritePermissionDenialsEndTheTurnOnItsOwn() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicInteger cancelledAfterOne = new AtomicInteger(-1);
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                c.onCancel(() -> cancelled.set(true));
+                long seq = 0;
+                for (int i = 1; i <= 2; i++) {
+                    sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.TOOL_USE, "Edit", Instant.now()));
+                    sink.emit(new AgentEvent(req.sessionId(), null, seq++, AgentEventType.TOOL_RESULT,
+                            "EPERM: operation not permitted, open '/work/x.java'", Instant.now()));
+                    if (i == 1) {
+                        cancelledAfterOne.set(c.isCancelled() ? 1 : 0);
+                    }
+                }
+                sink.emit(new AgentEvent(req.sessionId(), null, seq, AgentEventType.RESULT, "done.", Instant.now()));
+            }
+        };
+        TaskService service = service(runner, tasks);
+        String id = service.create(brief("Build widget")).id();
+        await().atMost(Duration.ofSeconds(15)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+        assertThat(cancelledAfterOne.get()).isZero(); // one refusal is not yet an accident
+        assertThat(cancelled).isTrue(); // two end the turn
+    }
+
+    @Test
+    void aReadOnlyTurnThatCallsAFileWritingToolIsEnded() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        InMemoryRunStore runs = new InMemoryRunStore();
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<List<String>> toolsSeen = new java.util.concurrent.atomic.AtomicReference<>();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) {
+                toolsSeen.set(req.allowedTools());
+                c.onCancel(() -> cancelled.set(true));
+                sink.emit(new AgentEvent(req.sessionId(), null, 0, AgentEventType.TOOL_USE, "Edit", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, 1, AgentEventType.TEXT, "改了", Instant.now()));
+                sink.emit(new AgentEvent(req.sessionId(), null, 2, AgentEventType.RESULT, "改了", Instant.now()));
+            }
+        };
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(), runs,
+                List.of(runner), IMAGES, System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false,
+                50, "tester", null, null, null, null, null);
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "general"; }
+            @Override public com.superagent.plugin.api.HarnessState start(Task task, String delivery) {
+                var st = new com.superagent.plugin.api.HarnessState();
+                st.harness = "general";
+                st.steps = new ArrayList<>(List.of(new com.superagent.plugin.api.HarnessState.Step("read", "读")));
+                return st;
+            }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) {
+                var stp = run.state().current();
+                run.begin(stp);
+                com.superagent.plugin.api.HarnessHost.Turn t = run.readOnlyOn(null, "只读地看看", UUID.randomUUID().toString(),
+                        true, "spec", 5);
+                run.done(stp, t.text());
+                run.finish("完成");
+            }
+        }));
+        String id = service.create(brief("读一下")).id();
+        await().atMost(Duration.ofSeconds(15)).until(() ->
+                tasks.findTask(id).map(t -> t.status().name()).orElse("").equals("DONE"));
+
+        assertThat(toolsSeen.get()).containsExactly("Read", "Grep", "Glob"); // read-only tools only
+        assertThat(cancelled).as("the platform ended the read-only turn on the write tool").isTrue();
+        assertThat(runs.listEvents(id)).anyMatch(e -> e.payload() != null && e.payload().contains("只读步骤里调用了改文件的工具（Edit）"));
+        assertThat(tasks.findTask(id).orElseThrow().status()).isEqualTo(TaskStatus.DONE); // not an ERROR; the harness goes on
+    }
+
+    @Test
+    void writeToolsAreRecognisedByNameOrLabel() {
+        assertThat(TaskService.writesFiles("Edit")).isTrue();
+        assertThat(TaskService.writesFiles("WriteFile: x.txt")).isTrue();
+        assertThat(TaskService.writesFiles("apply_patch 1 file")).isTrue();
+        assertThat(TaskService.writesFiles("Read")).isFalse();
+        assertThat(TaskService.writesFiles("Shell: grep -rn foo")).isFalse();
+        assertThat(TaskService.writesFiles(null)).isFalse();
+    }
+
+    @Test
+    void permissionWordsInSourceOrAListingAreNotARefusal() {
+        assertThat(TaskService.permissionFailure("EPERM: operation not permitted, open '/work/x.java'")).isTrue();
+        assertThat(TaskService.permissionFailure("EACCES: permission denied, open '/work/x.java'")).isTrue();
+        assertThat(TaskService.permissionFailure("PermissionError: [Errno 1] Operation not permitted")).isTrue();
+        assertThat(TaskService.permissionFailure("touch: /tmp/x: Permission denied")).isTrue();
+        assertThat(TaskService.permissionFailure("docs/x.html:157: FileAccess check for the agent")).isFalse();
+        assertThat(TaskService.permissionFailure("1\tpackage com.x; // permission denied")).isFalse();
+        assertThat(TaskService.permissionFailure("680\t    // eperm on write")).isFalse();
+        assertThat(TaskService.permissionFailure("diff --git a/x b/x\n+permission denied")).isFalse();
+        assertThat(TaskService.permissionFailure("all good")).isFalse();
+        assertThat(TaskService.permissionFailure(null)).isFalse();
+    }
+
+    @Test
     void eventPollsReadOnlyTheNewPageAndTheOneBeforeIt() {
         InMemoryTaskStore tasks = new InMemoryTaskStore();
         InMemoryRunStore runs = new InMemoryRunStore();
@@ -512,6 +611,21 @@ class TaskServiceTest {
         assertThat(first.items()).extracting(TaskDto::title).containsExactly("C", "B");
         assertThat(service.page("tester", null, 2, 2).items()).extracting(TaskDto::title).containsExactly("A");
         assertThat(service.page("tester", null, 9, 2).page()).isEqualTo(2);
+    }
+
+    @Test
+    void theListCanBeSearchedByTitle() {
+        TaskService service = service(new FakeRunner(() -> "done."), new InMemoryTaskStore());
+        service.create(brief("开发需求 #1：需求父子化"));
+        service.create(brief("市场调研：竞品定价"));
+        service.create(brief("周报整理"));
+
+        assertThat(service.page("tester", null, null, null, null, null, "需求", 1, 20).items())
+                .extracting(TaskDto::title).containsExactly("开发需求 #1：需求父子化");
+        assertThat(service.page("tester", null, null, null, null, null, "  调研 ", 1, 20).items())
+                .extracting(TaskDto::title).containsExactly("市场调研：竞品定价");
+        assertThat(service.page("tester", null, null, null, null, null, "不存在", 1, 20).total()).isZero();
+        assertThat(service.page("tester", null, null, null, null, null, "  ", 1, 20).total()).isEqualTo(3);
     }
 
     @Test

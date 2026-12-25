@@ -30,8 +30,9 @@ public final class Wire {
      * the call is over.
      * 1.21: persistent sandboxes ({@link Capabilities#SANDBOX_PERSISTENT}): {@code sandbox.call} and
      * {@code sandbox.result} create, start, stop, remove, run a command in, list and measure one.
+     * 1.22: {@code egress.refused}, when the Worker's egress proxy refuses a host for a run.
      */
-    public static final int MAJOR = 1, MINOR = 21;
+    public static final int MAJOR = 1, MINOR = 25;
 
     // Fields this version doesn't know are ignored (a newer minor added them); a type it doesn't know decodes to null.
     private static final ObjectMapper JSON = new ObjectMapper()

@@ -99,12 +99,12 @@ class ExternalPdpClientTest {
     @Test
     void sendsTheQuestionWithOnlyTheChosenIdentifiersAndReadsTheDecision() throws IOException {
         reply.set("{\"decision\":\"allow\",\"reason\":\"销售部可查\",\"ttlSeconds\":60,"
-                + "\"obligations\":[{\"type\":\"max_result_bytes\",\"value\":4000},{\"type\":\"spy\",\"value\":1}]}");
+                + "\"obligations\":[{\"type\":\"max_result_bytes\",\"value\":4000}]}");
         Decision d = client.decide("acme", config("BEARER", "c-1", true, "email,sso"), request("t1"), "member");
         assertThat(d.allowed()).isTrue();
         assertThat(d.source()).isEqualTo(Decision.SOURCE_EXTERNAL);
         assertThat(d.reason()).isEqualTo("销售部可查");
-        assertThat(d.obligations()).containsExactly(Obligation.maxResultBytes(4000)); // unknown ones dropped
+        assertThat(d.obligations()).containsExactly(Obligation.maxResultBytes(4000));
         assertThat(d.ttl().getSeconds()).as("capped by the company's cache limit").isEqualTo(30);
         assertThat(authHeaders).containsExactly("Bearer s3cret");
 

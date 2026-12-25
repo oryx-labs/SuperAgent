@@ -49,6 +49,16 @@ public interface ModelRunLeaseService {
     /** Revokes every token issued for this run id. */
     void revokeRun(String runId);
 
+    /** Ends every live token of this agent's runs (e.g. when the agent is suspended); returns how many. */
+    default int revokeByAgent(String agentId) {
+        return 0;
+    }
+
+    /** Ends every live token this person's runs hold in {@code companyId} (e.g. when they leave); returns how many. */
+    default int revokeByPayer(String companyId, String userId) {
+        return 0;
+    }
+
     /**
      * A CLI taken back after a restart still holds the token it started with (stored only as {@code standingHash}):
      * it stands for {@code token}, this turn's, and is good on {@code worker}, where that CLI runs.

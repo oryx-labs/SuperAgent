@@ -65,6 +65,7 @@ const knEl = {
   recentEmpty: document.getElementById("knRecentEmpty"),
   upload: document.getElementById("knUpload"),
   uploadInput: document.getElementById("knUploadInput"),
+  authTab: document.querySelector('#knTabs [data-kn-tab="auth"]'),
   authCount: document.getElementById("knAuthCount"),
   authRows: document.getElementById("knAuthRows"),
   authEmpty: document.getElementById("knAuthEmpty"),
@@ -299,19 +300,27 @@ async function loadKnRecent() {
   try { list = (await api.listFiles()) || []; } catch (e) { list = []; }
   const recent = list.slice().sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
     .slice(0, 12);
-  knEl.recentList.replaceChildren(...recent.map(f => {
-    const li = document.createElement("li");
-    li.className = "kn-recent__item";
+  knEl.recentList.replaceChildren(...recent.map((f, i) => {
+    const tr = document.createElement("tr");
+    const no = document.createElement("td");
+    no.className = "kn-recent__no";
+    no.textContent = String(i + 1);
+    const titleCell = document.createElement("td");
     const name = document.createElement("button");
     name.type = "button";
     name.className = "kn-recent__name";
     name.textContent = fileIcon(f) + " " + f.name;
+    name.title = f.name;
     name.addEventListener("click", () => openFile(f));
-    const meta = document.createElement("span");
-    meta.className = "kn-hit__meta";
-    meta.textContent = [fileSource(f), formatDateTime(f.updatedAt)].filter(Boolean).join(" · ");
-    li.append(name, meta);
-    return li;
+    titleCell.appendChild(name);
+    const by = document.createElement("td");
+    by.className = "kn-recent__creator";
+    by.textContent = f.agentName || f.ownerName || "—";
+    const at = document.createElement("td");
+    at.className = "kn-recent__time";
+    at.textContent = formatDateTime(f.createdAt || f.updatedAt);
+    tr.append(no, titleCell, by, at);
+    return tr;
   }));
   knEl.recentEmpty.hidden = recent.length > 0;
 }
@@ -339,6 +348,10 @@ knEl.uploadInput.addEventListener("change", async () => {
 // ---------- my authorisations ----------
 
 function renderKnAuth() {
+  // The tab only matters when the company connected a base that needs this person's own access.
+  const show = knAuthList.length > 0;
+  knEl.authTab.hidden = !show;
+  if (!show && knTab === "auth") showKnTab("search");
   const pending = knAuthList.filter(a => a.status !== "ok").length;
   knEl.authCount.textContent = pending || "";
   knEl.authRows.replaceChildren(...knAuthList.map(a => {
@@ -479,6 +492,7 @@ const kbaEl = {
   limMaxHits: document.getElementById("kbaLimMaxHits"),
   limSnippet: document.getElementById("kbaLimSnippet"),
   limPerRound: document.getElementById("kbaLimPerRound"),
+  limRerank: document.getElementById("kbaLimRerank"),
   limSave: document.getElementById("kbaLimSave"),
   syncSpaces: document.getElementById("kbaSyncSpaces"),
   syncTargets: document.getElementById("kbaSyncTargets"),
@@ -627,6 +641,7 @@ function renderSearchSettings(s) {
   kbaEl.limMaxHits.value = s.maxHits;
   kbaEl.limSnippet.value = s.snippetChars;
   kbaEl.limPerRound.value = s.maxPerRound;
+  kbaEl.limRerank.checked = !!s.rerank;
 }
 
 kbaEl.limSave.addEventListener("click", async () => {
@@ -637,6 +652,7 @@ kbaEl.limSave.addEventListener("click", async () => {
       maxHits: Number(kbaEl.limMaxHits.value),
       snippetChars: Number(kbaEl.limSnippet.value),
       maxPerRound: Number(kbaEl.limPerRound.value),
+      rerank: kbaEl.limRerank.checked,
     }));
     showToast(L("common.saved"));
   } catch (e) { showToast(e.message, true); }

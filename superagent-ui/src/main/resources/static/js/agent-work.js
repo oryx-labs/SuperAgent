@@ -174,7 +174,7 @@ document.addEventListener("keydown", e => {
 // The agent's chat talks, its tasks do the work: each reply that set off tasks gets a card of them (status, name,
 // a link to the task), and a task that finishes or fails reports back into the conversation. One that waits on the
 // user shows above the composer (task-cards.js).
-let agentTaskStatus = { agentId: null, byId: new Map(), items: [] };
+let agentTaskStatus = { agentId: null, byId: new Map(), updatedAt: new Map(), items: [] };
 
 /** Without {@code items}, the last list fetched for the open agent (the conversation was just re-rendered). */
 function attachAgentTaskCards(items) {
@@ -195,8 +195,11 @@ function attachAgentTaskCards(items) {
 
 /** A task that just stopped running has posted its outcome: show it (never over a reply that's streaming in). */
 function noticeSettledTasks(agent, items) {
-  const before = agentTaskStatus.agentId === agent.id ? agentTaskStatus.byId : null;
-  agentTaskStatus = { agentId: agent.id, byId: new Map(items.map(t => [t.id, t.status])), items };
+  const same = agentTaskStatus.agentId === agent.id;
+  const before = same ? agentTaskStatus.byId : null;
+  const beforeAt = same ? agentTaskStatus.updatedAt : null;
+  agentTaskStatus = { agentId: agent.id, byId: new Map(items.map(t => [t.id, t.status])),
+    updatedAt: new Map(items.map(t => [t.id, t.updatedAt])), items };
   // Notes drawn before the statuses arrived get their colour now.
   el.messages.querySelectorAll(".msg--task-report").forEach(m => {
     const s = agentTaskStatus.byId.get(m.dataset.taskId);
@@ -207,9 +210,12 @@ function noticeSettledTasks(agent, items) {
   // from elsewhere (the SuperAgent), with a note in this chat the page hasn't shown yet.
   const settled = items.some(t => before.get(t.id) !== t.status
     && (t.status === "done" || t.status === "error"));
+  // Stopped again on its question after the answer (it has posted why in the chat): reload to show that note.
+  const asked = items.some(t => t.status === "needs_confirmation" && before.has(t.id)
+    && beforeAt.get(t.id) !== t.updatedAt);
   const arrived = items.some(t => !before.has(t.id) && t.originMessageId
     && !el.messages.querySelector('.msg[data-mid="' + CSS.escape(t.originMessageId) + '"]'));
-  if (settled || arrived) selectSession(activeSessionId);
+  if (settled || asked || arrived) selectSession(activeSessionId);
 }
 
 /** A note from a task in the chat (taken on, finished, failed): labelled as such, with a way to open it. */

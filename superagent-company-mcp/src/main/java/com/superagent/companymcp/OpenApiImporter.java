@@ -439,8 +439,8 @@ public final class OpenApiImporter {
     }
 
     /**
-     * Fetches a document from an address, with the same outbound checks as any other configured endpoint: https
-     * and a public address unless the system allows internal ones, no redirects, a timeout and a size cap.
+     * Fetches a document from an address, with the same outbound checks as any other configured endpoint: a public
+     * address unless the system allows internal ones, no redirects, a timeout and a size cap.
      */
     public static String fetch(String url, boolean allowPrivate) {
         if (url == null || url.isBlank()) {
@@ -451,9 +451,6 @@ public final class OpenApiImporter {
             uri = (allowPrivate ? EgressGuard.ANY : EgressGuard.PUBLIC_ONLY).check(url.strip());
         } catch (EgressDeniedException e) {
             throw new IllegalArgumentException("文档地址不可用：" + e.getMessage());
-        }
-        if (!allowPrivate && !"https".equalsIgnoreCase(uri.getScheme())) {
-            throw new IllegalArgumentException("文档地址必须使用 https（或在系统配置里设置 allowPrivate）");
         }
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER).build();

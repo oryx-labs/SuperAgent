@@ -107,7 +107,9 @@ public class GeneralHarness implements TaskHarness {
                 run.waitFor(step, step.name + "这一步停下了：" + e.getMessage()); // no retry or stronger model fixes it
             } catch (RuntimeException e) {
                 log.warn("task {}: general step {} failed", run.task().id(), step.key, e);
-                run.fail(step, step.name + "这一步出错：" + e.getMessage());
+                String reason = com.superagent.plugin.api.Failures.describe(e);
+                run.note(step.name + "这一步出错：" + reason + "\n" + com.superagent.plugin.api.Failures.detail(e));
+                run.fail(step, step.name + "这一步出错：" + reason);
             }
         }
     }

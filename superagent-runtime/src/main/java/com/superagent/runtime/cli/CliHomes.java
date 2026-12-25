@@ -94,27 +94,11 @@ public class CliHomes {
     }
 
     /**
-     * Where a conversation's state directory for {@code name} is (not made): for reading what the CLI left there. Under
-     * whichever employee's it is, when one's.
+     * Where a conversation's state directory for {@code name} is (not made), for reading what the CLI left there:
+     * under {@code employee}'s when one is named, else the company's own.
      */
-    public static Path sessionDir(String name, String sessionId) {
-        if (!SAFE.matcher(name).matches() || !SAFE.matcher(sessionId).matches()) {
-            throw new IllegalArgumentException("not a CLI state directory: " + name + "/" + sessionId);
-        }
-        Path people = company().resolve(PEOPLE);
-        if (Files.isDirectory(people)) {
-            try (var each = Files.newDirectoryStream(people)) {
-                for (Path employee : each) {
-                    Path dir = employee.resolve(name).resolve(sessionId);
-                    if (Files.isDirectory(dir)) {
-                        return dir.toAbsolutePath().normalize();
-                    }
-                }
-            } catch (IOException e) {
-                throw new UncheckedIOException("Cannot read " + people, e);
-            }
-        }
-        return company().resolve(name).resolve(sessionId).toAbsolutePath().normalize();
+    public static Path sessionDir(String employee, String name, String sessionId) {
+        return sessionPath(employee, name, sessionId);
     }
 
     private static final String PEOPLE = "people";
@@ -173,6 +157,34 @@ public class CliHomes {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot prepare " + dir, e);
         }
+        return dir.toAbsolutePath().normalize();
+    }
+
+    /**
+     * Where a run's own temporary files (settings, MCP config, images) go: a Worker-private directory outside the
+     * company's CLI state, so a sandbox mounting its run directory sees nothing else of the company's.
+     */
+    public static Path runsDir() {
+        Path dir = root.resolveSibling("runs");
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot prepare " + dir, e);
+        }
+        return dir.toAbsolutePath().normalize();
+    }
+
+    /**
+     * A conversation's state directory ({@code <company>/<name>/<session>}, or under
+     * {@code people/<employee>/} when {@code employee} is known), without looking at the disk.
+     */
+    public static Path sessionPath(String employee, String name, String sessionId) {
+        if (!SAFE.matcher(name).matches() || !SAFE.matcher(sessionId).matches()
+                || (employee != null && !SAFE.matcher(employee).matches())) {
+            throw new IllegalArgumentException("not a CLI state directory: " + name + "/" + sessionId);
+        }
+        Path dir = employee == null ? company().resolve(name).resolve(sessionId)
+                : company().resolve(PEOPLE).resolve(employee).resolve(name).resolve(sessionId);
         return dir.toAbsolutePath().normalize();
     }
 

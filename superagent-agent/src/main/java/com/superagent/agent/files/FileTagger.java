@@ -91,11 +91,17 @@ public class FileTagger {
     }
 
     private com.superagent.platform.provider.ManagedRunFactory managedRuns; // null in tests / gateway off
+    private com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy; // null in tests: no refusal
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases;
 
     @Autowired(required = false)
     void setManagedRuns(com.superagent.platform.provider.ManagedRunFactory managedRuns) {
         this.managedRuns = managedRuns;
+    }
+
+    @Autowired(required = false)
+    void setCliKeyPolicy(com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy) {
+        this.cliKeyPolicy = cliKeyPolicy;
     }
 
     @Autowired(required = false)
@@ -295,10 +301,13 @@ public class FileTagger {
                 managed = managedRuns.open(cli, "file-tags-" + UUID.randomUUID(), owner, model);
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
+            com.superagent.core.chat.RunCredential runCredential = own ? null : managed != null ? managed.credential()
+                    : (credentials == null ? null : credentials.current(cli).credential());
+            if (cliKeyPolicy != null) {
+                cliKeyPolicy.check(cli, runCredential);
+            }
             AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
-                    model, List.of(), false, null, null, List.of(), null,
-                    own ? null : managed != null ? managed.credential()
-                            : (credentials == null ? null : credentials.current(cli).credential()));
+                    model, List.of(), false, null, null, List.of(), null, runCredential);
             // Tagging and filing someone's files is on them.
             com.superagent.core.usage.UsageContext context = new com.superagent.core.usage.UsageContext(owner,
                     com.superagent.core.usage.UsageContext.SOURCE_FILE_TAGS, null, null, null, cli, managedRunId);

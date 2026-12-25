@@ -36,7 +36,7 @@ const TODO_KIND = {
 async function loadTodos() {
   rqTodoPageShown();
   try { notices = (await api.listNotices()) || []; } catch (e) { notices = []; showToast(e.message, true); }
-  loadTodoQuestions();
+  await loadTodoQuestions();
   renderTodos();
   if (todoFilter === "messages") loadInbox();
   else api.ibSummary().then(s => { if (s) setTodoMessagesCount(s.today); }).catch(() => {});
@@ -256,6 +256,7 @@ function todoActions(n) {
 }
 
 async function confirmTaskFromTodo(taskId) {
+  if (!todoQuestions.has(taskId)) await loadTodoQuestions(); // the question id must be the one asked now
   const res = await api.taskMessage(taskId, L("tasks.confirmReply"), [], [], todoQuestions.get(taskId));
   if (!res.ok) {
     const body = await res.json().catch(() => null);

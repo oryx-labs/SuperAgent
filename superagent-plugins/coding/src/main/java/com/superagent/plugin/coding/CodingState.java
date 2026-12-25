@@ -55,6 +55,9 @@ public class CodingState extends HarnessState {
     public boolean humanMerge;
     /** The branch this delivery merges into; null: baseBranch. The user may name another one at the delivery stop. */
     public String deliveryTarget;
+    /** The commit the person was asked to approve, and the branch it goes into: an approval binds to it (M3). */
+    public String mergeAskSha;
+    public String mergeAskTarget;
 
     /** Where delivery lands: the branch the user named at the stop, else the one the task started on. */
     public String deliveryBranch() {
@@ -62,10 +65,16 @@ public class CodingState extends HarnessState {
     }
     /** Requirement supplied by the user when an older task had no brief. */
     public String supplementedBrief;
+    /** The conversation the spec is written in on the planner model: retries and revisions continue it. */
+    public String specConversation;
     public String spec;
     public boolean specApproved;
     public List<String> verifyCommands = new ArrayList<>();
     public List<ChangedFile> files = new ArrayList<>();
+    /** The base {@link #files} was last read against; when the base moves forward (a rebase), the list keeps what the task changed before. */
+    public String changesBase;
+    /** The base moved forward while the task ran: {@link #files} is the task's own change, not only what still differs from the base. */
+    public boolean changesRebased;
     /**
      * What the verify commands left in the worktree that git doesn't ignore (build output, caches such as
      * {@code __pycache__/}): not the task's work, so never committed. A directory ends with {@code /}.
@@ -77,6 +86,8 @@ public class CodingState extends HarnessState {
     public transient Map<String, String> patches = new LinkedHashMap<>();
     public List<Round> rounds = new ArrayList<>();
     public int fixBudget = 3;
+    /** The person said to go on at a verification failure in a module the change can't affect: it may be fixed too. */
+    public boolean fixUnrelated;
     /** Times the spec step was entered without a usable spec; past the cap the platform stops rewriting it. */
     public int specEntries;
     public int reviewRounds;

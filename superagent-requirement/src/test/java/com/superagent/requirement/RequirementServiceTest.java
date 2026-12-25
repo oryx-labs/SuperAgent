@@ -157,6 +157,35 @@ class RequirementServiceTest {
 
 
     @Test
+    void anOrdinaryAgentChatGetsRequirementToolsAndCreatesIntoThePool() {
+        var projects = mock(ProjectAccess.class);
+        when(projects.projectOfAgent("a1")).thenReturn(Optional.empty());
+        var tools = new RequirementMcpTools(service);
+        tools.setProjects(projects);
+        var grant = new McpGrants.Grant("unused", McpGrants.Kind.CHAT, "ada", null, "a1", "s1", null, null);
+
+        assertThat(tools.offeredTo(grant)).isTrue();
+        assertThat(tools.tools()).anyMatch(t -> "requirement_create".equals(t.path("name").asText()));
+        var create = new ObjectMapper().createObjectNode().put("title", "聊出来的需求");
+        assertThat(tools.call(grant, "requirement_create", create).error()).isFalse();
+        RequirementDtos.Detail d = service.detail(null, "#1", "ada");
+        assertThat(d.card().title()).isEqualTo("聊出来的需求");
+        assertThat(d.card().projectId()).isNull();
+        assertThat(d.card().needsYou()).isNull();
+
+        var proposed = new ObjectMapper().createObjectNode().put("title", "提议的需求").put("proposed", true);
+        assertThat(tools.call(grant, "requirement_create", proposed).error()).isFalse();
+        assertThat(service.detail(null, "#2", "ada").card().needsYou()).isEqualTo("approve");
+
+        // A task run gets them only when the task is in a project (an unprojected task can't change requirements).
+        var looseTask = new McpGrants.Grant("t1", McpGrants.Kind.TASK, "ada", "task-x", null, null, null, null);
+        assertThat(tools.offeredTo(looseTask)).isFalse();
+        when(projects.projectOfTask("task-y")).thenReturn(Optional.of("p1"));
+        var projectTask = new McpGrants.Grant("t2", McpGrants.Kind.TASK, "ada", "task-y", null, null, null, null);
+        assertThat(tools.offeredTo(projectTask)).isTrue();
+    }
+
+    @Test
     void aRequirementIsDoneThroughItsTasksAndOnlyMovesTheWayItMay() {
         Requirement r = write("p1", "给公开 API 加上限流", false, List.of());
         assertThat(r.label()).isEqualTo("#1");
@@ -189,6 +218,58 @@ class RequirementServiceTest {
         assertThat(service.detail("p1", "#1", "ada").card().needsYou()).isEqualTo("stuck");
 
         TenantContext.run("beta", () -> assertThat(service.board("p1", "bob").cards()).isEmpty());
+    }
+
+    @Test
+    void aStuckRequirementsScopeChangeIsProposedAndOnlyThePersonAcceptsOrKeepsIt() {
+        service.setScopeProposals(new com.superagent.storage.jdbc.PgRequirementScopeProposalStore(jdbc));
+        write("p1", "给公开 API 加上限流", false, List.of());
+        service.link("t1", "p1", "#1", "ada");
+        task("t1", TaskStatus.ERROR);
+        assertThat(service.detail("p1", "#1", "ada").card().needsYou()).isEqualTo("stuck");
+
+        assertThatThrownBy(() -> service.proposeScope("p1", "#1", "ada", "system", null, " ", "范围太大"))
+                .hasMessageContaining("新的说明");
+        Requirement proposed = service.proposeScope("p1", "#1", "ada", "system", "第一期：先限流读接口",
+                "## 目标\n只给读接口加限流。", "任务因范围太大失败，先做第一部分");
+        assertThat(proposed.needsYou()).isEqualTo(NeedsYou.SCOPE_CHANGE);
+        RequirementDtos.Detail detail = service.detail("p1", "#1", "ada");
+        assertThat(detail.card().needsYou()).isEqualTo("scope_change");
+        assertThat(detail.scopeProposal().title()).isEqualTo("第一期：先限流读接口");
+        assertThat(detail.scopeProposal().description()).contains("只给读接口加限流");
+        assertThat(detail.scopeProposal().reason()).contains("范围太大");
+        assertThatThrownBy(() -> service.proposeScope("p1", "#1", "ada", "system", "又改", "又改说明", "再改"))
+                .hasMessageContaining("已经评估过改范围");
+
+        // Keeping the current scope puts it back to stuck with the "go on / park" choices.
+        service.act("p1", "#1", "ada", "reject-scope", "先不改");
+        RequirementDtos.Detail kept = service.detail("p1", "#1", "ada");
+        assertThat(kept.card().needsYou()).isEqualTo("stuck");
+        assertThat(kept.card().title()).isEqualTo("给公开 API 加上限流");
+        assertThat(kept.scopeProposal()).isNull();
+        assertThat(kept.events()).extracting(RequirementDtos.Event::action).contains("SCOPE_PROPOSED", "SCOPE_KEPT");
+
+        // Accepting applies the new scope and sends it back to to-do so it is planned again.
+        write("p1", "第二条", false, List.of());
+        service.link("t2", "p1", "#2", "ada");
+        task("t2", TaskStatus.ERROR);
+        service.proposeScope("p1", "#2", "ada", "system", "缩小后的第二条", "## 目标\n只做第一部分。", "说明太宽");
+        service.act("p1", "#2", "ada", "accept-scope", "按这个来");
+        RequirementDtos.Detail accepted = service.detail("p1", "#2", "ada");
+        assertThat(accepted.card().title()).isEqualTo("缩小后的第二条");
+        assertThat(accepted.description()).contains("只做第一部分");
+        assertThat(accepted.card().status()).isEqualTo("todo");
+        assertThat(accepted.card().needsYou()).isNull();
+        assertThat(accepted.scopeProposal()).isNull();
+        assertThat(accepted.events()).extracting(RequirementDtos.Event::action).contains("SCOPE_CHANGED");
+
+        // A requirement that isn't stuck can't get a scope proposal; a reviewed one isn't reviewed again.
+        write("p1", "正常需求", false, List.of());
+        assertThatThrownBy(() -> service.proposeScope("p1", "#3", "ada", "system", null, "新说明", "原因"))
+                .hasMessageContaining("卡住");
+        service.noteScopeChecked("p1", "#1", "system", "保持原范围");
+        assertThatThrownBy(() -> service.act("p1", "#1", "ada", "accept-scope", null))
+                .hasMessageContaining("不在等你确认改范围");
     }
 
     @Test

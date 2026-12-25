@@ -68,6 +68,12 @@ public class TaskController {
                 .toList());
     }
 
+    /** Models available for explicit selection when creating a task (enabled, forTasks, runnable). */
+    @GetMapping(ApiPaths.TASKS + "/models")
+    public ApiResponse<List<java.util.Map<String, String>>> taskModels() {
+        return ApiResponse.ok(taskService.taskModelOptions());
+    }
+
     /**
      * The signed-in user's own tasks; {@code status}: all | active | a task status; {@code tag}, {@code agent} and
      * {@code source} narrow it further. Subtasks are listed under their complex task, and automation tasks under their
@@ -81,10 +87,11 @@ public class TaskController {
                                          @RequestParam(required = false) String agent,
                                          @RequestParam(required = false) String source,
                                          @RequestParam(required = false) String project,
+                                         @RequestParam(required = false) String q,
                                          Authentication auth) {
         // An automation's tasks show in its runs; the Work list leaves them out unless asked for (a project lists all of its own).
         String from = (source == null || source.isBlank()) && (project == null || project.isBlank()) ? TaskService.NOT_AUTOMATION : source;
-        return ApiResponse.ok(taskService.page(auth.getName(), status, tag, agent, from, project, page, size));
+        return ApiResponse.ok(taskService.page(auth.getName(), status, tag, agent, from, project, q, page, size));
     }
 
     /** What the user's tasks can be filtered by (tags, agents, sources), each with its count and cost. */

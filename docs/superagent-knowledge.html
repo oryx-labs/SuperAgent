@@ -90,7 +90,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="eyebrow">技术方案 · v0.3</div>
     <h1>OryxWork 知识库与检索</h1>
     <dl class="meta">
-      <div><dt>状态</dt><dd>方案 · v0.3 · 部分已实现：知识库抽象与存储、内置库（文件写入即索引、切块检索）、统一检索接口与 <code>knowledge_search</code>、知识库 REST、MCP 连接测试（<code>tools/list</code>、健康回写）、MCP 检索查询（<code>tools/call</code>、结果归一）、按人授权（每人 Key 加密存储、授权 / 撤销、检索前按人校验，MCP 只用本人凭证）、Agent / 项目收窄（所有者设置，运行时不能越过）、知识库设置页（管理员）、「知识」检索页与「我的授权」、Agent 详情里的「知识库」范围（所有者选，选完即存）、记忆按条进内置库（检索页可查记忆、点开即看）、OAuth 登录授权（授权码 + PKCE、自动续期）、代码适配器（飞书 / Lark 云文档、LightRAG）、内置库检索已迁到 PostgreSQL：全文用 pg_bigm 2-gram（缺扩展时退化为无索引的 ILIKE，结果正确、页面上明确提示），向量用 pgvector（独立向量表、全文 + 向量按排名合并、embedding 只选模型（默认标准档推荐模型）、地址与 Key 复用公司 API Key 池、后台补算、费用记公司、知识库设置页可配）；文件内容仍在本地盘 / S3 或按公司切 S3 兼容存储渠道，PostgreSQL 存元数据与索引；检索上限设置与检索统计、飞书云文档空间增量同步也已实现。索引一致性已实现（改名重索引、<code>knowledge_source</code> 状态与文件详情显示 / 单文件重新索引、定时对账与管理员重建、向量覆盖率）；命中回链与同源折叠也已实现（<code>sourceId</code>、折叠片段、页面可打开文件、Agent 可 <code>file_read</code> / <code>file_pull</code>）；可见性已收口（统一 <code>FileAccess</code>，知识检索的文件命中按 <code>FileService.canRead</code> 复核，与读取 / 下载同一套规则）。待做：部门 / 项目成员可见性接入、结构化切块、docx / xlsx 解析、回收站与存储渠道迁移、钉钉文档适配器、项目级收窄界面</dd></div>
+      <div><dt>状态</dt><dd>方案 · v0.3 · 部分已实现：知识库抽象与存储、内置库（文件写入即索引、切块检索）、统一检索接口与 <code>knowledge_search</code>、知识库 REST、MCP 连接测试（<code>tools/list</code>、健康回写）、MCP 检索查询（<code>tools/call</code>、结果归一）、按人授权（每人 Key 加密存储、授权 / 撤销、检索前按人校验，MCP 只用本人凭证）、Agent / 项目收窄（所有者设置，运行时不能越过）、知识库设置页（管理员）、「知识」检索页与「我的授权」、Agent 详情里的「知识库」范围（所有者选，选完即存）、记忆按条进内置库（检索页可查记忆、点开即看）、OAuth 登录授权（授权码 + PKCE、自动续期）、代码适配器（飞书 / Lark 云文档、LightRAG）、内置库检索已迁到 PostgreSQL：全文用 pg_bigm 2-gram（缺扩展时退化为无索引的 ILIKE，结果正确、页面上明确提示），向量用 pgvector（独立向量表、全文 + 向量按排名合并、embedding 只选模型（默认标准档推荐模型）、地址与 Key 复用公司 API Key 池、后台补算、费用记公司、知识库设置页可配）；文件内容仍在本地盘 / S3 或按公司切 S3 兼容存储渠道，PostgreSQL 存元数据与索引；检索上限设置与检索统计、飞书云文档空间增量同步也已实现。索引一致性已实现（改名重索引、<code>knowledge_source</code> 状态与文件详情显示 / 单文件重新索引、定时对账与管理员重建、向量覆盖率）；命中回链与同源折叠也已实现（<code>sourceId</code>、折叠片段、页面可打开文件、Agent 可 <code>file_read</code> / <code>file_pull</code>）；可见性已收口（统一 <code>FileAccess</code>，知识检索的文件命中按 <code>FileService.canRead</code> 复核，与读取 / 下载同一套规则）。结构化切块（幻灯片 / PDF 页 / 工作表 / Markdown 章节，命中带位置）已实现；待做：部门 / 项目成员可见性接入、回收站与存储渠道迁移、钉钉文档适配器、项目级收窄界面</dd></div>
       <div><dt>读者</dt><dd>研发团队 · 产品</dd></div>
       <div><dt>范围</dt><dd>知识库的接入与选择（默认查所有启用的库）、内置知识库、外部知识库（MCP / 代码适配，按人授权、实时查询）、统一检索、检索页、与 Agent 记忆的接口；权限、成本、分期</dd></div>
       <div><dt>边界</dt><dd>默认联合检索、不整库复制外部知识；不做文件树；内置文件存储只是知识库的一部分；记忆的详细设计见另篇《Agent 记忆》</dd></div>
@@ -145,13 +145,13 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
     <div class="table-wrap"><table>
       <thead><tr><th>能力</th><th>现状</th><th>缺口</th></tr></thead>
       <tbody>
-        <tr><td>文件存储</td><td><code>WorkFile</code> 元数据在 PostgreSQL（只留最新版，修订覆盖同一 id）；内容在本地盘或 S3，按「存储渠道」记录（默认本地盘，可切 S3 兼容，切换前探测，旧渠道保持可读）；有目录树、自动归档、标签、手写 Markdown、链接文件；上传按 SHA-256 去重；权限为发起人 + Agent 成员</td><td>删除即删内容（无回收站 / 恢复）；渠道切换后没有迁移 / 下线工具；没有版本历史；没有公司存储配额；页面没有内容搜索（由知识检索承担）</td></tr>
+        <tr><td>文件存储</td><td><code>WorkFile</code> 元数据在 PostgreSQL（只留最新版，修订覆盖同一 id）；内容在本地盘或 S3，按「存储渠道」记录（默认本地盘，可切 S3 兼容，切换前探测，旧渠道保持可读）；有目录树、自动归档、标签、手写 Markdown、链接文件；上传按 SHA-256 去重；权限为发起人 + Agent 成员</td><td>删除改为移入回收站：保留内容与删除时间，可恢复或彻底删除，保留期（默认 30 天，可配，0 表示一直保留）到点自动清理并记审计；存储渠道可把旧渠道的文件后台迁移到当前渠道（逐文件复制、回读校验后切换，失败计数，进度持久化），渠道列表有文件数与字节用量（含回收站），下线前检查引用、空渠道可下线；仍没有版本历史、公司级存储配额与用量、页面内容搜索（由知识检索承担）</td></tr>
         <tr><td>文件读取</td><td><code>file_find</code> 按名称、目录、标签找；<code>file_read</code>；<code>file_write</code> / <code>file_push</code> / <code>file_pull</code>；知识检索 <code>knowledge_search</code> 按内容查</td><td>文件工具自身不按内容找；知识命中只有 <code>file:&lt;id&gt;#seq</code>，没有文件 id / 打开链接（Agent 拿到片段后不能直接取全文）</td></tr>
         <tr><td>文档解析</td><td><code>DocumentText</code> 能读 pptx、pdf、txt、md、srt、vtt，以及用 POI 读 Word（docx 段落与表格）、Excel（xlsx 按 sheet 分页），用 jsoup 读 HTML 可见文字，CSV 按文本读（单文件文本上限 2MB）；抽不出文本时按文件名索引（状态 <code>name_only</code>）</td><td>扫描 PDF / 图片需要另配视觉模型（OpenAI 兼容，按公司开关、记公司费用，扫描 PDF 最多前 20 页）；音视频需要打开「索引时转写」（走 <code>superagent-media</code> 转写、按分钟计费）；复杂表格与旧版 doc / xls / ppt 不解析</td></tr>
         <tr><td>外部文档</td><td><code>superagent-docs</code> 已接飞书、钉钉文档；飞书云文档空间增量同步已实现（按空间开启，写进内置库，来源类型 <code>document</code>，公司级可见，删掉的文档会移出索引，失败按空间退避）</td><td>钉钉文档（我们接的钉钉接口没有关键词搜索）；同步状态页面与手动全量重同步</td></tr>
         <tr><td>其他知识库</td><td>知识库注册表与 REST、MCP 查询、连接测试、按人授权（每人 Key、OAuth 登录）、代码适配器（飞书 / Lark 云文档用员工在连接页的授权；LightRAG 用库自己的授权）已实现</td><td>钉钉文档；MCP 授权服务器自动发现；适配器真实环境联调</td></tr>
         <tr><td>知识库配置</td><td>REST 与页面已有：管理后台 → 系统设置 → 知识库（新增 / 修改 / 启停 / 测试连接 / 删除）；可配 OAuth 应用（授权地址、Token 地址、Client ID / Secret、Scope）；改地址、授权方式、OAuth 应用或删除，都会清掉所有人的授权</td><td>MCP 授权服务器自动发现、动态注册客户端</td></tr>
-        <tr><td>统一检索</td><td>核心接口、内置库检索（pg_bigm 全文 + pgvector 向量、RRF 合并、<code>vectorMode</code> auto / always / off）、<code>knowledge_search</code> 与 <code>/knowledge/search</code>、MCP 外部库实时查询、按人授权校验、Agent / 项目收窄、代码适配器（飞书 / LightRAG）、检索上限设置（命中条数 / 片段长度 / 每轮次数）、检索统计（次数 / 有结果比例 / 查询费用）已实现；同一来源的多段命中在后端折叠为一条（最好的一段 + 最多 1 段 <code>more</code>，限 <code>maxHits</code> 按来源计）；命中带 <code>sourceId</code>（文件命中即文件 id），页面可打开文件，Agent 可 <code>file_read</code> / <code>file_pull</code></td><td>多库合并的真实环境实测、重排</td></tr>
+        <tr><td>统一检索</td><td>核心接口、内置库检索（pg_bigm 全文 + pgvector 向量、RRF 合并、<code>vectorMode</code> auto / always / off）、<code>knowledge_search</code> 与 <code>/knowledge/search</code>、MCP 外部库实时查询、按人授权校验、Agent / 项目收窄、代码适配器（飞书 / LightRAG）、检索上限设置（命中条数 / 片段长度 / 每轮次数）、检索统计（次数 / 有结果比例 / 查询费用）已实现；同一来源的多段命中在后端折叠为一条（最好的一段 + 最多 1 段 <code>more</code>，限 <code>maxHits</code> 按来源计）；命中带 <code>sourceId</code>（文件命中即文件 id），页面可打开文件，Agent 可 <code>file_read</code> / <code>file_pull</code></td><td>标题命中加权（标题 / 章节标题 2 : 正文 1）、可选重排（按公司开关，用公司模型重排合并后的候选，token 记公司）已实现；多库合并的真实环境实测</td></tr>
         <tr><td>检索页</td><td>资源菜单「文件」已换成「知识」：搜索框、库与类型筛选、命中高亮与按文档折叠、查了哪些库 / 哪些不可用、最近更新、次要上传入口；「我的授权」标签页</td><td>时间范围筛选、最近搜索、沉淀为记忆</td></tr>
         <tr><td>索引一致性</td><td>文件保存 / 修订后同步推送索引（内容不变跳过重算）；改名后按新名字重新抽文本并重推；删除同步删块、向量与状态；每个来源的索引状态记在 <code>knowledge_source</code>（已索引 / 仅文件名 / 失败 + 原因 + 块数），文件详情显示并可单文件重新索引；定时对账（<code>FileKnowledgeIndex</code>，默认每小时）补齐缺失 / 失败 / 过期来源并清理孤儿来源，管理员可一键重建公司文件索引（<code>POST /knowledge/reindex</code>）；设置页显示向量覆盖率；embedding 失败留给后台补算；向量每条 chunk 一行，换模型后由补算覆盖</td><td>没有来源变更队列（<code>knowledge_job</code>）与按内容哈希判重（现按块文本比较）；对账只覆盖文件来源（记忆事实、同步文档靠各自写入路径）；没有 <code>knowledge_query_log</code> 检索日志</td></tr>
         <tr><td>检索权限</td><td>内置库 chunk 在 SQL 里按 <code>owner / agent_id / project_id</code> 或三者全空（公司级）过滤；记忆检索 <code>ownMemory</code> 只看本 Agent；记忆来源另按 <code>MemorySourceAccess.canRead</code> 复核；文件命中另按统一 <code>FileAccess</code>（<code>FileService</code> 实现：发起人 + Agent 成员 + 项目可见）复核一次，和文件读取 / 下载同一套规则</td><td>部门 / 项目成员可见性尚未接入；接入时只改 <code>FileService</code> 的规则，检索复核自动跟随；非文件来源（同步的外部文档等公司级内容）没有按人复核</td></tr>
@@ -242,9 +242,9 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
         <tr><td>存什么</td><td>已实现：文件（AI 产出、聊天 / 任务附件、手写 Markdown、任务与对话产物，来源 <code>file</code>）、记忆事实（<code>memory_fact</code>）、同步的飞书云文档（<code>document</code>，公司级可见）。每类内容有自己的来源类型和范围键；任务产出、需求单独作为来源待做。</td></tr>
         <tr><td>存储后端</td><td>本地盘默认，按公司可切 S3 兼容；元数据在 PostgreSQL；<code>FileStorageService</code> 统一读写。</td></tr>
         <tr><td>解析</td><td><code>DocumentText</code> 读 pptx（按 slide）、pdf（按页）、docx（POI：段落 + 表格）、xlsx（POI：按 sheet 分页）、html / htm（jsoup 可见文字）、csv / txt / md（按文本）、srt / vtt（按字幕），单文件文本上限 2MB，抽不出时退回文件名（<code>name_only</code>）。扫描 PDF 和图片走可选的视觉模型（<code>KnowledgeVisionText</code>：PDFBox 按页渲染成 PNG 后请视觉模型提取文字或给简短描述，配了模型才调用，费用记公司）；音视频走 <code>superagent-media</code> 的转写（<code>MediaFileText</code>，公司设置「索引音视频文件时转写为文字」打开才调用，按分钟记在文件发起人名下）；<code>FileExtraText</code> 是 core 里统一的补充文本口子，DocumentText 读不出内容时 FileService 依次问。</td></tr>
-        <tr><td>切块与索引</td><td>当前固定按 800 字、重叠 100 切块（未按标题 / 页边界），整源替换写 <code>knowledge_chunk</code>（PostgreSQL；pg_bigm 2-gram 全文索引，缺扩展时退化为无索引 ILIKE）；保存后同步推送，失败记录到 <code>knowledge_source</code>（不阻塞保存），由定时对账重试；内容 / 标题 / 位置不变跳过重算；向量每批 16 条写入 <code>knowledge_embedding</code>（pgvector，按 <code>model + dim</code> 过滤），失败留给后台补算，费用记公司；开放队列（<code>knowledge_job</code>）待做。</td></tr>
+        <tr><td>切块与索引</td><td>按文档自身边界切块：PPT 按 slide、PDF 按页、Excel 按工作表、Markdown 按章节（<code>locator</code> 写「slide N / 第 N 页 / 工作表「名」/ 章节：标题 &gt; 子标题」），docx / html / 文本仍固定按 800 字、重叠 100 切块；一个分段超过 800 字时再切并标「· 1」「· 2」…；整源替换写 <code>knowledge_chunk</code>（PostgreSQL；pg_bigm 2-gram 全文索引，缺扩展时退化为无索引 ILIKE）；保存后同步推送，失败记录到 <code>knowledge_source</code>（不阻塞保存），由定时对账重试；内容 / 标题 / 位置不变跳过重算；向量每批 16 条写入 <code>knowledge_embedding</code>（pgvector，按 <code>model + dim</code> 过滤），失败留给后台补算，费用记公司；开放队列（<code>knowledge_job</code>）待做。</td></tr>
         <tr><td>可见范围</td><td>chunk 在 SQL 里按 <code>owner / agent_id / project_id</code> 或三者全空（公司级）过滤；记忆按作用域（<code>ownMemory</code> 只看本 Agent）；文件命中再按统一 <code>FileAccess</code>（<code>FileService</code>：发起人 + Agent 成员 + 项目可见）复核，和文件读取 / 下载同一套规则。部门 / 项目成员可见性待接（见第 2 节）。</td></tr>
-        <tr><td>生命周期</td><td>当前：新建 / 覆盖 / 改名 → 重索引；删除 → 立即删内容、块、向量与状态；只留最新版；没有回收站 / 恢复；移动不触发重索引（源按文件 id，无影响）。</td></tr>
+        <tr><td>生命周期</td><td>当前：新建 / 覆盖 / 改名 → 重索引；删除 → 移入回收站（内容保留、退出列表并移除知识索引，记录 <code>deleted_at</code>）；恢复 → 回到列表并重新索引；彻底删除或保留期到点 → 删内容、块、向量与状态（清理任务每小时一次，也可由管理员在存储设置里调保留天数）；回收站支持按人可见范围列出；只留最新版；没有版本历史；移动不触发重索引（源按文件 id，无影响）。</td></tr>
         <tr><td>页面</td><td>已实现：「知识」检索页（搜索框、库与类型筛选、命中高亮与按文档折叠、最近更新、我的授权、次要上传入口）替换文件页；文件管理动作在结果条目或文件页入口里。</td></tr>
         <tr><td>配额</td><td>待做：尚未实现按公司 / 人限制存储量与索引条数。</td></tr>
       </tbody>
@@ -288,7 +288,7 @@ ol.phases span:not(.ph) { font-size: 14px; color: var(--muted); }
       <li><b>定库</b>：默认取所有启用的知识库；Agent 有收窄用 Agent 的，否则用它所在项目的；本次显式指定只能在收窄范围内，范围外的库标 <code>not_selected</code>；再按人授权过滤——没授权的库跳过，标 <code>needs_auth</code>，不替他用别人的凭证。</li>
       <li><b>扇出</b>：并发查询每个库，各自超时；内置库走本地索引，MCP 库实时调检索工具，代码适配器待接。</li>
       <li><b>归一</b>：每个结果补齐知识库 id、来源类型、<code>ref</code>、标题、片段、位置、链接、更新时间。</li>
-      <li><b>合并</b>：按 <code>ref</code> 去重取最高分；RRF 按各库排名合并（<code>1/(60+k)</code>），避免某个库一次返回很多把结果占满；同一来源（base + type + sourceId / 去掉段落号的 ref）的多段命中折叠为一条：最好的一段作为命中本身，最多再带一段在 <code>more</code> 里（<code>SNIPPETS_PER_SOURCE = 2</code>），<code>limit</code> 按来源计。重排待做。</li>
+      <li><b>合并</b>：按 <code>ref</code> 去重取最高分；RRF 按各库排名合并（<code>1/(60+k)</code>），避免某个库一次返回很多把结果占满；同一来源（base + type + sourceId / 去掉段落号的 ref）的多段命中折叠为一条：最好的一段作为命中本身，最多再带一段在 <code>more</code> 里（<code>SNIPPETS_PER_SOURCE = 2</code>），<code>limit</code> 按来源计。内置库全文检索里，查询词命中标题或章节标题（<code>locator</code>）权重高于正文（2 : 1），同分按来源更新时间；可选重排（按公司开关，默认关）：取合并后的前若干候选（命中条数 × 3），用公司的模型（标准档推荐模型，没有则最便宜的可用模型）按问题重新排序，答案里的 JSON 编号数组解析后重排、未提到的按原顺序排在后面，失败或没有模型时保持合并顺序，token 记公司。</li>
       <li><b>复核</b>：内置结果在 SQL 按范围键过滤（<code>owner / agent_id / project_id</code> 或公司级）；文件来源的命中再按 <code>FileAccess.canRead</code>（即 <code>FileService.canRead</code>）复核一次，索引时写入的范围键过期或成员变化不会让人看到读不到的文件；外部结果用调用人自己的授权，对方 ACL 决定能不能看。</li>
       <li><b>预算</b>：默认 8 条、片段 300 字、每轮最多 10 次检索（按公司可调，<code>KnowledgeSearchSettings</code>）；外部库 10 秒超时就丢掉这一路，不拖慢整体。</li>
       <li><b>返回</b>：片段 + 出处 + 知识库 + 链接；另带 <code>unavailable</code>（哪个库、为什么）和 <code>bases</code>（实际查了哪些）。</li>
@@ -527,7 +527,7 @@ knowledge_query_log (
     <ol class="phases">
       <li><span class="ph">P0</span><div><b>抽象 + 内置库 + 统一检索 + 检索页（已完成）</b><span>知识库表与 provider 接口；内置库（文件、解析、索引）；知识库设置页（列表、内置、添加 MCP、测试、按人授权、启用）；默认查所有启用的库；<code>knowledge_search</code> 与 <code>GET /knowledge/search</code>；「知识」检索页替换文件页（无目录树、带最近更新）；权限复核与部分失败。</span></div></li>
       <li><span class="ph">P1</span><div><b>外部库与选择（已完成，真实环境联调待做）</b><span>MCP 知识库联调（含按人授权，飞书知识库等）；代码适配（飞书 / 钉钉文档、LightRAG + OpenSearch）；Agent / 项目的库收窄；健康、限额、不可用与未授权提示；记忆事实作为内置来源；结果「沉淀为记忆」。</span></div></li>
-      <li><span class="ph">P2</span><div><b>质量与规模（检索统计与向量 / RRF 已完成；重排与更多适配器待做）</b><span>重排；检索使用统计；代码图；更多适配器。内置库的向量与混合检索已在存储迁移中完成（pgvector + RRF）。</span></div></li>
+      <li><span class="ph">P2</span><div><b>质量与规模（检索统计、向量 / RRF、标题命中加权与可选重排已完成；更多适配器待做）</b><span>检索使用统计；代码图；更多适配器。内置库的向量与混合检索已在存储迁移中完成（pgvector + RRF）。</span></div></li>
     </ol>
     <h3>验收</h3>
     <ul class="tight">
@@ -548,8 +548,11 @@ knowledge_query_log (
         <tr><td>已完成</td><td>命中回链与折叠</td><td>已实现：<code>KnowledgeHit</code> 与 <code>KnowledgeSearchResultDto.Hit</code> 带 <code>sourceId</code>（内置文件命中即文件 id；MCP 文本提示 <code>file_read</code> / <code>file_pull</code>）；检索结果在后端按来源折叠为一条、最多带 2 段片段（<code>more</code>），<code>limit</code> 按来源计并截断每段片段；「知识」页展示折叠的片段并可直接打开文件。</td></tr>
         <tr><td>已完成</td><td>可见性收口</td><td>已实现：core 抽出 <code>FileAccess</code>（<code>canRead</code> / <code>canManage</code>），<code>FileService</code> 实现，读取 / 下载 / 修改与知识检索共用一条 <code>readable</code> 规则；<code>BuiltinKnowledgeSearcher</code> 对文件命中（全文与向量两路）按 <code>FileAccess.canRead</code> 复核，索引时写入的范围键过期也不会漏出读不到的文件。部门 / 项目成员可见性接入时只改 <code>FileService</code>。</td></tr>
         <tr><td>已完成</td><td>解析覆盖</td><td>已实现：docx（POI 段落与表格）、xlsx（按 sheet）、html（jsoup 可见文字）、csv 抽文本（<code>DocumentText</code>）；扫描 PDF / 图片走视觉模型（<code>KnowledgeVisionText</code> + 知识库设置页「图片与扫描件」：OpenAI 兼容视觉接口，地址和模型留空即关，按 token 记公司知识费用，扫描 PDF 最多前 20 页、单图 4MB 上限）；音视频走 <code>superagent-media</code> 转写（<code>MediaFileText</code>：语音设置里的「索引音视频文件时转写为文字」，默认关，按分钟记文件发起人费用，无法转写时退回仅文件名）；抽不出文本的文件显示「仅按文件名索引」（<code>name_only</code>）。</td></tr>
-        <tr><td>P1</td><td>文件生命周期</td><td>回收站 / 保留期（删除先软删内容、可恢复）与审计；存储渠道迁移任务（旧渠道 → 当前渠道）、渠道下线前引用检查与用量；版本历史；公司级存储配额与用量。</td></tr>
-        <tr><td>P1</td><td>切块与检索质量</td><td>按 Markdown 标题 / PDF 页 / PPT slide 的逻辑边界切块，<code>locator</code> 写成「第 N 页 / slide N / 章节」；标题命中加权；可选重排（按公司开关）；空结果 / 低分查询抽样（按公司开关）用于发现内容缺口；外部库权重。</td></tr>
+        <tr><td>已完成</td><td>回收站与存储渠道迁移</td><td>已实现：删除改为移入回收站（内容保留、退出列表与知识索引、记录删除时间），可恢复或彻底删除，审计记 <code>file.delete</code> / <code>file.restore</code> / <code>file.purge</code>；保留天数按公司在存储设置里配（默认 30 天，0 表示一直保留），定时任务清理过期的回收站文件；存储渠道后台迁移（旧渠道 → 当前渠道：逐文件复制、SHA-256 回读校验后更新文件渠道并删除旧内容，失败计数与最后错误，进度持久化，重启中断可重新开始）；渠道列表显示文件数与字节（含回收站），渠道下线前检查引用，空渠道可下线（本地与当前渠道不可下线）。</td></tr>
+        <tr><td>P1</td><td>文件生命周期</td><td>版本历史；公司级存储配额与用量。</td></tr>
+        <tr><td>已完成</td><td>结构化切块</td><td>已实现：<code>DocumentText.sections</code> 按文档自身边界切块——PPT 按 slide、PDF 按页、Excel 按工作表、Markdown 按标题层级（章节路径，前言并入第一章）——<code>locator</code> 写「slide N / 第 N 页 / 工作表「名」/ 章节：标题 &gt; 子标题」；<code>FileService</code> 通过 <code>changedPieces</code> 推送（长段落仍按 800 字切并标「· 1」「· 2」）；docx / html / 文本 / 字幕保持整篇按 800 字切（「第 N 段」）。</td></tr>
+        <tr><td>已完成</td><td>标题命中加权与重排</td><td>已实现：全文检索按查询词命中标题 / 章节标题（<code>locator</code>）加权（2）高于正文（1），同分按来源更新时间；可选重排（知识库设置「检索上限」里的开关，默认关）：合并后的前若干候选（命中条数 × 3）交公司模型（标准档推荐模型，没有则最便宜的可用模型）按问题排序，解析返回的编号数组并重排、未提到的按原顺序排在后面，失败或无模型回退合并顺序；token 记公司。</td></tr>
+        <tr><td>P1</td><td>切块与检索质量</td><td>空结果 / 低分查询抽样（按公司开关）用于发现内容缺口；外部库权重。</td></tr>
         <tr><td>P2</td><td>检索页与外部库</td><td>检索页时间范围筛选、最近搜索、结果「沉淀为记忆」；外部库（飞书 / LightRAG）真实环境联调、钉钉受限说明、授权过期提醒、按库权重；按目录 / 标签 / 单文件排除出知识库；知识库设置页按来源显示条数、最近索引时间、失败数。</td></tr>
       </tbody>
     </table></div>
@@ -570,7 +573,7 @@ knowledge_query_log (
         <tr><td>记忆与知识库的边界</td><td>两边都存文本，容易重复</td><td>记忆事实作为内置来源；检索走同一出口；不复制正文</td></tr>
         <tr><td>索引漂移</td><td>改名不重索引、索引失败只记 warn、没有状态与对账</td><td>改名重索引 + 索引状态表 / 对账任务 / 重建入口（见第 16 节下一步）</td></tr>
         <tr><td>权限两套规则</td><td>文件可见性与 chunk 的 SQL 过滤各写一套</td><td>已收口：统一 <code>FileAccess</code>，检索文件命中按它复核；部门 / 项目成员可见性只改 <code>FileService</code></td></tr>
-        <tr><td>删除不可逆与版本</td><td>只留最新版，删除立即删内容；覆盖后旧内容不可追</td><td>回收站 / 保留期与版本历史；渠道迁移任务</td></tr>
+        <tr><td>删除不可逆与版本</td><td>只留最新版；删除先移入回收站，保留期内可恢复，之后彻底删除；覆盖后旧内容不可追</td><td>版本历史；公司级存储配额与用量</td></tr>
         <tr><td>解析覆盖面</td><td>docx / xlsx / html / csv / 音视频 / 扫描件 / 图片不抽正文，只按文件名索引</td><td>已补本地格式解析；扫描件 / 图片与音视频走公司开关的视觉模型与转写（计量费用）；仍读不出时文件上标明「仅按文件名索引」</td></tr>
       </tbody>
     </table></div>

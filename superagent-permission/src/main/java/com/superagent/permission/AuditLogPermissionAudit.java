@@ -18,16 +18,15 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Writes permission decisions into the company's audit trail as {@code permission.allow} / {@code permission.deny}
- * events (detail: action, source, rule, cache, duration, context, reason). A check never waits on the audit write:
- * decisions go through a bounded queue and one writer thread; when the queue is full the record is dropped and
- * counted, so authorization keeps deciding.
+ * Writes refused permission decisions into the company's audit trail as {@code permission.deny} events (detail:
+ * action, source, rule, cache, duration, context, reason). Allows are decided on every check and are not recorded.
+ * A check never waits on the audit write: decisions go through a bounded queue and one writer thread; when the
+ * queue is full the record is dropped and counted, so authorization keeps deciding.
  */
 @Component
 public class AuditLogPermissionAudit implements PermissionAudit {
 
     private static final Logger log = LoggerFactory.getLogger(AuditLogPermissionAudit.class);
-    public static final String ALLOW_ACTION = "permission.allow";
     public static final String DENY_ACTION = "permission.deny";
     private static final int QUEUE = 10_000;
     private static final int DETAIL_CHARS = 1000;
@@ -39,7 +38,7 @@ public class AuditLogPermissionAudit implements PermissionAudit {
     private Thread worker;
 
     private record Pending(String companyId, String actor, String action, String targetType, String targetId,
-                           String result, String detail) {
+                           String result, String detail, String agentId) {
     }
 
     public AuditLogPermissionAudit(AuditRecorder audit) {
@@ -72,15 +71,14 @@ public class AuditLogPermissionAudit implements PermissionAudit {
 
     @Override
     public void record(String companyId, PermissionRequest request, Decision decision, long durationMs) {
-        if (companyId == null || companyId.isBlank() || decision == null) {
+        if (companyId == null || companyId.isBlank() || decision == null || decision.allowed()) {
             return;
         }
         String actor = request != null && request.subject() != null && request.subject().userId() != null
                 ? request.subject().userId() : AuditRecorder.SYSTEM;
-        String allowed = decision.allowed() ? "allow" : "deny";
-        String action = decision.allowed() ? ALLOW_ACTION : DENY_ACTION;
+        String action = DENY_ACTION;
         StringBuilder detail = new StringBuilder();
-        detail.append("result=").append(allowed);
+        detail.append("result=deny");
         detail.append("; source=").append(decision.source() == null ? "-" : decision.source());
         detail.append("; rule=").append(decision.ruleId() == null ? "-" : decision.ruleId());
         detail.append("; cached=").append(decision.cached());
@@ -104,7 +102,8 @@ public class AuditLogPermissionAudit implements PermissionAudit {
         Pending p = new Pending(companyId, clip(actor, 190), action,
                 request != null && request.resource() != null ? clip(request.resource().type(), 64) : null,
                 request != null && request.resource() != null ? clip(request.resource().id(), 190) : null,
-                decision.allowed() ? AuditEvent.SUCCESS : AuditEvent.FAILURE, text);
+                AuditEvent.FAILURE, text,
+                request != null && request.subject() != null ? clip(request.subject().agentId(), 64) : null);
         if (!queue.offer(p)) {
             dropped.incrementAndGet();
             if (dropped.get() % 1000 == 1) {
@@ -133,7 +132,7 @@ public class AuditLogPermissionAudit implements PermissionAudit {
     private void write(Pending p) {
         try {
             TenantContext.run(p.companyId(), () -> audit.recordOutcome(p.actor(), p.action(), p.targetType(),
-                    p.targetId(), null, p.result(), p.detail()));
+                    p.targetId(), null, p.result(), p.detail(), p.agentId()));
         } catch (RuntimeException e) {
             log.warn("permission audit write failed ({} {}): {}", p.action(), p.targetId(), e.toString());
         }

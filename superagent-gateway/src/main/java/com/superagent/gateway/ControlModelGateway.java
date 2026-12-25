@@ -66,7 +66,7 @@ public class ControlModelGateway {
             try {
                 return gateway.key(WORKER, token, callId, failed == null ? null : failed.id(), reason)
                         .map(k -> new Key(k.id(), k.cli(), k.protocol(), k.model(), k.baseUrl(), k.apiKey(),
-                                k.bearer()));
+                                k.bearer(), k.allowedModels()));
             } catch (WorkerGateway.BadToken e) {
                 throw new Refused(401, e.getMessage());
             } catch (WorkerGateway.RateLimited e) {

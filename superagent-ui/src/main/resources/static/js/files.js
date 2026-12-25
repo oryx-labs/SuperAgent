@@ -5,11 +5,14 @@
 
 Object.assign(api, {
   listFiles: agent => fetch("/api/v1/files" + (agent ? "?agent=" + encodeURIComponent(agent) : "")).then(kbJson),
+  listTrashFiles: () => fetch("/api/v1/files/trash").then(kbJson),
   getFile: id => fetch("/api/v1/files/" + encodeURIComponent(id)).then(kbJson),
   renameFile: (id, name) => fetch("/api/v1/files/" + encodeURIComponent(id), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
   }).then(kbJson),
   deleteFile: id => fetch("/api/v1/files/" + encodeURIComponent(id), { method: "DELETE" }).then(kbJson),
+  restoreFile: id => fetch("/api/v1/files/" + encodeURIComponent(id) + "/restore", { method: "POST" }).then(kbJson),
+  purgeFile: id => fetch("/api/v1/files/" + encodeURIComponent(id) + "/purge", { method: "DELETE" }).then(kbJson),
   reindexFile: id => fetch("/api/v1/files/" + encodeURIComponent(id) + "/reindex", { method: "POST" }).then(kbJson),
   setFileTags: (id, tags) => fetch("/api/v1/files/" + encodeURIComponent(id) + "/tags", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tags }),
@@ -37,9 +40,11 @@ const flel = {
   preview: document.getElementById("flPreview"),
   tagBar: document.getElementById("flTagBar"),
   tags: document.getElementById("flTags"),
+  trashBtn: document.getElementById("flTrash"),
 };
 let files = [];
 let flKind = "";
+let flTrashMode = false;        // showing the trash instead of the live files
 const flTags = new Set();       // tags picked in the bar: a file must carry all of them
 let flTagsExpanded = false;
 const TAG_BAR_LIMIT = 12;       // more than this folds behind "more"
@@ -53,6 +58,10 @@ const fileSource = f => [f.agentName ? (f.agentAvatar ? f.agentAvatar + " " : ""
 
 // ---------- the Files page ----------
 async function loadFiles() {
+  if (flTrashMode) {
+    await loadTrashFiles();
+    return;
+  }
   await renderFileProjects();
   // A project shows every file made in it, whoever asked for it; otherwise the files the user can see.
   const project = flel.project.value;
@@ -60,6 +69,80 @@ async function loadFiles() {
   await ffLoad();
   renderFileAgents();
   renderFileTable();
+}
+
+async function loadTrashFiles() {
+  try { files = (await api.listTrashFiles()) || []; } catch (e) { files = []; showToast(e.message, true); }
+  renderTrashTable();
+}
+
+function setTrashMode(on) {
+  flTrashMode = on;
+  flel.trashBtn.setAttribute("aria-pressed", String(on));
+  flel.trashBtn.classList.toggle("btn--primary", on);
+  flel.trashBtn.classList.toggle("btn--ghost", !on);
+  if (on) {
+    flel.project.hidden = true;
+    flel.agent.hidden = true;
+    flel.tabs.hidden = true;
+  }
+  loadFiles();
+}
+
+function renderTrashTable() {
+  const q = flel.search.value.trim().toLowerCase();
+  const shown = files.filter(f => !q || [f.name, f.agentName, f.taskTitle, ...(f.tags || [])]
+    .some(v => (v || "").toLowerCase().includes(q)));
+  flel.tagBar.hidden = true;
+  flel.tabs.hidden = true;
+  flel.rows.replaceChildren(...shown.map(trashRow));
+  flel.empty.hidden = shown.length > 0;
+  flel.empty.textContent = L("fl.trashEmpty");
+}
+
+function trashRow(f) {
+  const tr = document.createElement("tr");
+  tr.className = "sk-row fl-row";
+  const cell = (text, cls) => {
+    const td = document.createElement("td");
+    if (cls) td.className = cls;
+    td.textContent = text;
+    td.title = text;
+    return td;
+  };
+  const name = document.createElement("td");
+  const wrap = document.createElement("div");
+  wrap.className = "fl-row__name";
+  const icon = document.createElement("span");
+  icon.className = "fl-tile fl-tile--" + (FILE_ICON[f.kind] ? f.kind : "other");
+  icon.textContent = fileIcon(f);
+  const text = document.createElement("div");
+  text.className = "fl-row__text";
+  const label = document.createElement("span");
+  label.className = "fl-row__label";
+  label.textContent = f.name;
+  text.appendChild(label);
+  if ((f.tags || []).length) text.appendChild(tagChips(f.tags));
+  wrap.append(icon, text);
+  name.appendChild(wrap);
+  const actions = document.createElement("td");
+  actions.className = "fl-num";
+  actions.append(
+    linkBtn(L("fl.restore"), async () => {
+      try { await api.restoreFile(f.id); showToast(L("fl.restored")); await loadFiles(); } catch (e) { showToast(e.message, true); }
+    }),
+    " ",
+    linkBtn(L("fl.purge"), () => {
+      kbOpenModal({
+        title: L("fl.purgeTitle"), submit: L("fl.purge"), danger: true,
+        message: L("fl.purgeConfirm", { name: f.name }),
+        action: async () => { await api.purgeFile(f.id); showToast(L("fl.purged")); await loadFiles(); },
+      });
+    }, "link-btn--danger"));
+  tr.append(name, cell(fileSource(f), "sk-row__meta"), cell(f.ownerName || f.owner || "—", "sk-row__meta"),
+    cell(f.kind === "link" ? "—" : kbFormatSize(f.size), "sk-row__meta fl-num"),
+    cell(formatDateTime(f.deletedAt || f.updatedAt), "sk-row__meta fl-num"), actions);
+  return tr;
 }
 
 async function renderFileProjects() {
@@ -83,8 +166,14 @@ function renderFileAgents() {
 }
 
 function renderFileTable() {
+  if (flTrashMode) {
+    renderTrashTable();
+    return;
+  }
+  flel.tabs.hidden = false;
   const q = flel.search.value.trim().toLowerCase();
   const agent = flel.agent.value;
+  flel.agent.hidden = false;
   ffRenderTree();
   const scoped = ffPool().filter(f => ffInScope(f) && (!agent || f.agentId === agent)
     && (!q || [f.name, f.agentName, f.taskTitle, ...(f.tags || [])].some(v => (v || "").toLowerCase().includes(q))));
@@ -179,7 +268,7 @@ function fileRow(f) {
   name.appendChild(wrap);
   tr.append(name, cell(fileSource(f), "sk-row__meta"), cell(f.ownerName || f.owner || "—", "sk-row__meta"),
     cell(f.kind === "link" ? "—" : kbFormatSize(f.size), "sk-row__meta fl-num"),
-    cell(formatDateTime(f.updatedAt), "sk-row__meta fl-num"));
+    cell(formatDateTime(f.updatedAt), "sk-row__meta fl-num"), document.createElement("td"));
   tr.addEventListener("click", () => openFile(f));
   tr.addEventListener("keydown", e => { if (e.key === "Enter") openFile(f); });
   return tr;
@@ -187,6 +276,7 @@ function fileRow(f) {
 
 flel.search.addEventListener("input", renderFileTable);
 flel.agent.addEventListener("change", renderFileTable);
+flel.trashBtn.addEventListener("click", () => setTrashMode(!flTrashMode));
 flel.project.addEventListener("change", () => {
   remember("superagent.files.project", flel.project.value);
   loadFiles();
@@ -207,7 +297,7 @@ async function openFile(fileOrId) {
   if (currentView === "files" || currentView === "knowledge") setDetailHash(currentView, f.id); // a refresh comes back to this file
   flel.title.textContent = fileIcon(f) + " " + f.name;
   const link = f.kind === "link";
-  flel.meta.textContent = [fileSource(f), L(link ? "fl.sharedBy" : "fl.askedBy", { name: f.ownerName || personName(f.owner) }),
+  flel.meta.textContent = [fileSource(f), f.ownerName || personName(f.owner),
     link ? null : kbFormatSize(f.size), formatDateTime(f.updatedAt)].filter(Boolean).join(" · ");
   flel.download.href = fileContentUrl(f.id, true);
   flel.download.hidden = link; // a link has no content of its own
@@ -254,8 +344,9 @@ const KNOWLEDGE_KEY = { indexed: "fl.knIndexed", name_only: "fl.knNameOnly", fai
 function renderFileKnowledge(f) {
   const key = f.knowledgeStatus && KNOWLEDGE_KEY[f.knowledgeStatus];
   flel.knowledge.hidden = !key;
-  flel.knowledge.textContent = key
-    ? L(key) + (f.knowledgeStatus === "failed" && f.knowledgeError ? "：" + f.knowledgeError : "") : "";
+  flel.knowledge.dataset.state = f.knowledgeStatus || "";
+  flel.knowledge.textContent = key ? L(key) : "";
+  flel.knowledge.title = f.knowledgeStatus === "failed" && f.knowledgeError ? f.knowledgeError : "";
   flel.reindex.hidden = !f.canManage;
   flel.reindex.disabled = false;
 }

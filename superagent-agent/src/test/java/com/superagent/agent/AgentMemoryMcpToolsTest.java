@@ -39,7 +39,7 @@ class AgentMemoryMcpToolsTest {
 
     @Test
     void chatsAndTasksWriteForgetAndSearchTheirAgentsMemory() throws Exception {
-        assertThat(tools.kinds()).containsExactlyInAnyOrder(McpGrants.Kind.CHAT, McpGrants.Kind.TASK);
+        assertThat(tools.kinds()).containsExactlyInAnyOrder(McpGrants.Kind.CHAT, McpGrants.Kind.TASK, McpGrants.Kind.SUPER);
         McpGrants.Grant chat = new McpGrants.Grant("t", McpGrants.Kind.CHAT, "alice", null, "a1", "s1", "m1", null);
         when(agents.requireViewer("a1", "alice")).thenReturn(ada);
         Instant now = Instant.now();
@@ -59,7 +59,7 @@ class AgentMemoryMcpToolsTest {
         when(agents.searchMemory(eq(ada), eq("alice"), eq("端口"), eq(5))).thenReturn(List.of(new KnowledgeHit("builtin", "内置",
                 "memory_fact", "f1", "Ada 的记忆", "踩过的坑", "18080 不能随便重启", null, now, 1.0)));
         assertThat(tools.call(chat, "memory_search", json.readTree("{\"query\":\"端口\",\"limit\":5}")).text())
-                .contains("[踩过的坑] 18080 不能随便重启");
+                .contains("[踩过的坑] 18080 不能随便重启").doesNotContain("Ada 的记忆");
         when(agents.searchMemory(eq(ada), eq("alice"), eq("端口"), eq(8))).thenReturn(List.of(new KnowledgeHit(
                 "builtin", "内置", "memory_fact", "f1", "Ada 的记忆", "踩过的坑", "18080 不能随便重启", null, now, 1.0)));
         assertThat(tools.call(chat, "memory_search", json.readTree("{\"query\":\"端口\"}")).text())
@@ -75,6 +75,35 @@ class AgentMemoryMcpToolsTest {
         McpGrants.Grant eve = new McpGrants.Grant("t", McpGrants.Kind.CHAT, "eve", null, "a1", "s9", "m1", null);
         assertThatThrownBy(() -> tools.call(eve, "memory_write", json.readTree("{\"category\":\"a\",\"text\":\"b\"}")))
                 .isInstanceOf(McpToolException.class);
+    }
+
+    /** The SuperAgent reads across the user's agents (labelled by source), but writes only its own memory. */
+    @Test
+    void superAgentSearchesAcrossAgentsAndWritesOnlyItsOwn() throws Exception {
+        Instant now = Instant.parse("2026-01-02T03:04:05Z");
+        Agent sa = new Agent("sa", "SuperAgent", null, null, null, null, AgentStatus.ACTIVE, "alice",
+                AgentKind.SUPER, now, now);
+        McpGrants.Grant grant = new McpGrants.Grant("t", McpGrants.Kind.SUPER, "alice", null, "sa", "s1", "m1", null);
+        when(agents.requireViewer("sa", "alice")).thenReturn(sa);
+        when(agents.searchMemoryAcrossAgents(sa, "alice", "端口", 8)).thenReturn(List.of(new KnowledgeHit("builtin", "内置",
+                "memory_fact", "memory_fact:f2#0", "Bob 的记忆", "踩过的坑", "端口要避开 18080", null, now, 1.0)));
+        assertThat(tools.call(grant, "memory_search", json.readTree("{\"query\":\"端口\"}")).text())
+                .contains("Bob 的记忆", "[踩过的坑] 端口要避开 18080", "2026-01-02");
+        verify(agents, org.mockito.Mockito.never()).searchMemory(any(), anyString(), anyString(), anyInt());
+
+        when(agents.searchMemoryAcrossAgents(sa, "alice", "秘密", 8)).thenReturn(List.of());
+        assertThat(tools.call(grant, "memory_search", json.readTree("{\"query\":\"秘密\"}")).text())
+                .isEqualTo("记忆里没有相关的条目。");
+
+        assertThatThrownBy(() -> tools.call(grant, "memory_write",
+                json.readTree("{\"category\":\"x\",\"text\":\"y\",\"scope_id\":\"a1\"}")))
+                .isInstanceOf(McpToolException.class).hasMessageContaining("只能写你自己这个 Agent 的记忆");
+        when(agents.writeOwnMemory(sa, "alice", "关键事实", "用户偏好深色主题", "chat:s1")).thenReturn(
+                new MemoryFact("f9", MemoryScope.AGENT, "sa", "关键事实", "用户偏好深色主题",
+                        MemoryFact.Status.ACTIVE, "chat:s1", 0.7, false, "alice", null, now, now, null, 0));
+        assertThat(tools.call(grant, "memory_write",
+                json.readTree("{\"category\":\"关键事实\",\"text\":\"用户偏好深色主题\"}")).text())
+                .contains("已记进记忆「关键事实」（id f9）");
     }
 
     /** A task no agent set off has no memory: its run isn't offered the tools at all (it could only refuse). */

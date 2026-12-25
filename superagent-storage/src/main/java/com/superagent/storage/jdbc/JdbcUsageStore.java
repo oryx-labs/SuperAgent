@@ -1,5 +1,9 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.gateway.GatewayReportMode;
+import com.superagent.core.usage.UsageAggregateQuery;
+import com.superagent.core.usage.UsageBucket;
+import com.superagent.core.usage.UsageGroup;
 import com.superagent.core.usage.UsageRecord;
 import com.superagent.core.usage.UsageStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -139,6 +143,12 @@ public class JdbcUsageStore implements UsageStore {
     }
 
     @Override
+    public List<UsageRecord> forRun(String runId) {
+        return jdbc.query(dedupedSelect("AND run_id = ?") + " ORDER BY at", mapper,
+                TenantSchema.company(), runId);
+    }
+
+    @Override
     public List<UsageRecord> between(String user, Instant from, Instant to) {
         List<Object> args = new ArrayList<>(List.of(TenantSchema.company(), timeParam(from), timeParam(to)));
         String byUser = "";
@@ -149,6 +159,131 @@ public class JdbcUsageStore implements UsageStore {
         return jdbc.query(
                 dedupedSelect("AND at >= ? AND at < ?" + byUser) + " ORDER BY at",
                 mapper, args.toArray());
+    }
+
+
+    /**
+     * Adds the usage up in SQL: one row per combination of the requested groups and model. The report-mode dedupe
+     * ({@code UsageRows.reportRows}) runs here too: duplicate ids keep the latest row, and in GATEWAY_PRIMARY a run
+     * the gateway settled is read from its gateway row only.
+     */
+    @Override
+    public List<UsageBucket> aggregate(UsageAggregateQuery q) {
+        List<Object> selectArgs = new ArrayList<>();
+        List<Object> whereArgs = new ArrayList<>();
+        StringBuilder inner = new StringBuilder("SELECT *, ROW_NUMBER() OVER (PARTITION BY company_id, id ORDER BY at DESC) AS _rn, ")
+                .append("MAX(CASE WHEN source = 'gateway' AND run_id IS NOT NULL AND run_id <> '' THEN 1 ELSE 0 END) ")
+                .append("OVER (PARTITION BY company_id, run_id) AS _settled FROM token_usage ")
+                .append("WHERE company_id = ? AND at >= ? AND at < ?");
+        whereArgs.add(TenantSchema.company());
+        whereArgs.add(timeParam(q.from()));
+        whereArgs.add(timeParam(q.to()));
+        if (q.users() != null) {
+            if (q.users().isEmpty()) {
+                return List.of();
+            }
+            inner.append(" AND user_name IN (").append("?,".repeat(q.users().size()), 0, q.users().size() * 2 - 1).append(")");
+            whereArgs.addAll(q.users());
+        }
+        addFilter(inner, whereArgs, "agent_id", q.agentId(), true);
+        addFilter(inner, whereArgs, "project_id", q.projectId(), true);
+        addFilter(inner, whereArgs, "task_id", q.taskId(), true);
+        addFilter(inner, whereArgs, "model", q.model(), true);
+        addFilter(inner, whereArgs, "source", q.source(), false);
+
+        StringBuilder sql = new StringBuilder("SELECT ");
+        List<String> groupBy = new ArrayList<>();
+        sql.append(dim(UsageGroup.DAY, "day", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.HOUR, "hour", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.USER, "user_name", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.AGENT, "agent_id", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.PROJECT, "project_id", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.TASK, "task_id", q, selectArgs)).append(", ")
+                .append("t.model AS model, ")
+                .append(dim(UsageGroup.SOURCE, "source", q, selectArgs)).append(", ")
+                .append(dim(UsageGroup.STEP, "step", q, selectArgs)).append(", ")
+                .append("SUM(t.input_tokens) AS input_tokens, SUM(t.cache_read) AS cache_read, ")
+                .append("SUM(t.cache_write) AS cache_write, SUM(t.cache_write_1h) AS cache_write_1h, ")
+                .append("SUM(t.output_tokens) AS output_tokens, SUM(t.reasoning) AS reasoning, ")
+                .append("COUNT(*) AS runs, COUNT(t.cost_usd) AS priced, COALESCE(SUM(t.cost_usd), 0) AS cost_sum, ")
+                .append(clickHouse
+                        ? "uniqExactIf(t.message_id, t.source = 'chat' AND t.message_id IS NOT NULL) AS chat_replies, "
+                        : "COUNT(DISTINCT CASE WHEN t.source = 'chat' AND t.message_id IS NOT NULL THEN t.message_id END) AS chat_replies, ")
+                .append("MAX(t.at) AS last_at ")
+                .append("FROM (").append(inner).append(") t WHERE t._rn = 1 ");
+        if (q.mode() == GatewayReportMode.GATEWAY_PRIMARY) {
+            sql.append("AND ((t.source = 'gateway' AND t.run_id IS NOT NULL AND t.run_id <> '') ")
+                    .append("OR (t.source <> 'gateway' AND (t.run_id IS NULL OR t.run_id = '' OR t._settled = 0))) ");
+        } else {
+            sql.append("AND t.source <> 'gateway' ");
+        }
+        for (UsageGroup g : new UsageGroup[]{UsageGroup.DAY, UsageGroup.HOUR, UsageGroup.USER,
+                UsageGroup.AGENT, UsageGroup.PROJECT, UsageGroup.TASK, UsageGroup.SOURCE, UsageGroup.STEP}) {
+            if (q.grouped(g)) {
+                groupBy.add(alias(g));
+            }
+        }
+        groupBy.add("model");
+        sql.append("GROUP BY ").append(String.join(", ", groupBy));
+        List<Object> args = new ArrayList<>(selectArgs);
+        args.addAll(whereArgs);
+        return jdbc.query(sql.toString(), (rs, i) -> new UsageBucket(
+                rs.getString("day"), rs.getString("hour"), rs.getString("user_name"), rs.getString("agent_id"),
+                rs.getString("project_id"), rs.getString("task_id"), rs.getString("model"), rs.getString("source"),
+                rs.getString("step"), rs.getLong("input_tokens"), rs.getLong("cache_read"), rs.getLong("cache_write"),
+                rs.getLong("cache_write_1h"), rs.getLong("output_tokens"), rs.getLong("reasoning"),
+                rs.getInt("runs"), rs.getInt("priced"), rs.getInt("priced") == 0 ? null : rs.getDouble("cost_sum"),
+                rs.getLong("chat_replies"), readTime(rs, "last_at")), args.toArray());
+    }
+
+    private static String alias(UsageGroup group) {
+        return switch (group) {
+            case DAY -> "day";
+            case HOUR -> "hour";
+            case USER -> "user_name";
+            case AGENT -> "agent_id";
+            case PROJECT -> "project_id";
+            case TASK -> "task_id";
+            case MODEL -> "model";
+            case SOURCE -> "source";
+            case STEP -> "step";
+        };
+    }
+
+    /** One selected dimension: its expression in this store's SQL, or a typed NULL when not grouped on. */
+    private String dim(UsageGroup group, String column, UsageAggregateQuery q, List<Object> args) {
+        if (!q.grouped(group)) {
+            return clickHouse ? "CAST(NULL AS Nullable(String)) AS " + alias(group) : "NULL AS " + alias(group);
+        }
+        if (group == UsageGroup.DAY) {
+            if (clickHouse) {
+                args.add(q.zone().getId());
+                return "formatDateTime(toTimeZone(t.at, ?), '%Y-%m-%d') AS day";
+            }
+            args.add(q.zone().getId());
+            return "to_char(timezone(?, t.at), 'YYYY-MM-DD') AS day";
+        }
+        if (group == UsageGroup.HOUR) {
+            if (clickHouse) {
+                args.add(q.zone().getId());
+                return "formatDateTime(toTimeZone(t.at, ?), '%Y-%m-%d %H:00') AS hour";
+            }
+            args.add(q.zone().getId());
+            return "to_char(timezone(?, t.at), 'YYYY-MM-DD HH24:00') AS hour";
+        }
+        return "t." + column + " AS " + alias(group);
+    }
+
+    private static void addFilter(StringBuilder where, List<Object> args, String column, String value, boolean nullForEmpty) {
+        if (value == null) {
+            return;
+        }
+        if (nullForEmpty && value.isEmpty()) {
+            where.append(" AND ").append(column).append(" IS NULL");
+            return;
+        }
+        where.append(" AND ").append(column).append(" = ?");
+        args.add(value);
     }
 
     private Object timeParam(Instant t) {

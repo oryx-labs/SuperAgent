@@ -128,6 +128,7 @@ class CompanyMcpInvokerTest {
         @Override public void save(CompanyMcpCredential c) { rows.put(k(c.systemId(), c.owner()), c); }
         @Override public void delete(String systemId, String owner) { rows.remove(k(systemId, owner)); }
         @Override public void deleteAll(String systemId) { rows.values().removeIf(c -> c.systemId().equals(systemId)); }
+        @Override public void deleteByOwner(String owner) { rows.values().removeIf(c -> c.owner().equals(owner)); }
     }
 
     private final Systems systems = new Systems();

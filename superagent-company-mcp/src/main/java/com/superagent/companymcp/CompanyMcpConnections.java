@@ -67,6 +67,18 @@ public class CompanyMcpConnections {
         return view(s, user);
     }
 
+    /** A departure (or a disabled account) removes every personal credential the person held. */
+    @org.springframework.context.event.EventListener
+    public void onLeft(com.superagent.core.tenant.EmployeeLeft left) {
+        com.superagent.core.tenant.TenantContext.run(left.companyId(), () -> {
+            credentials.deleteByOwner(left.userId());
+            if (audit != null) {
+                audit.record(com.superagent.core.audit.AuditRecorder.SYSTEM, "company_mcp.credential.delete_all",
+                        "user", left.userId(), left.userId(), "employee left: personal credentials removed");
+            }
+        });
+    }
+
     /** Removes {@code user}'s own token; agents stop being able to call the system as them. */
     public CompanyMcpDtos.Connection disconnect(String systemId, String user) {
         CompanyMcpSystem s = require(systemId);

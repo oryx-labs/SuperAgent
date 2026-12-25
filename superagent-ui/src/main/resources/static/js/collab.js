@@ -183,8 +183,7 @@ async function watchLiveTurn(agent, live) {
   head.className = "live-head";
   head.textContent = mine ? L("chat.resuming") : L("co.liveBy", { name: live.byName });
   handles.text.closest(".bubble").prepend(head);
-  // Our own turn: wait for it (the button stops it). Someone else's: what we send now waits in line for it.
-  el.input.disabled = mine;
+  // Our own turn: wait for it (the button stops it), the box stays editable. Someone else's: what we send now waits in line for it.
   el.input.placeholder = mine ? L("chat.resumingPh") : L("co.waitFor", { name: live.byName });
   setSendButtonStop(mine);
   scrollToBottomSoon();
@@ -197,7 +196,6 @@ async function watchLiveTurn(agent, live) {
   liveWatch = null;
   if (abort.signal.aborted) return; // stopLiveWatch already restored the composer
   if (streaming) return; // our own message, sent meanwhile, runs next: its stream owns the composer and reloads after
-  el.input.disabled = false;
   el.input.placeholder = L("chat.composer");
   setSendButtonStop(false);
   if (!activeAgent || activeAgent.id !== agent.id || handles.interrupted) return;
@@ -211,7 +209,6 @@ function stopLiveWatch() {
   if (!liveWatch) return;
   liveWatch.abort.abort();
   liveWatch = null;
-  el.input.disabled = false;
   el.input.placeholder = L("chat.composer");
   setSendButtonStop(false);
 }
@@ -281,7 +278,19 @@ function renderHistoryItem(m) {
   const msg = renderStoredMessage(m.role, m.content, m.role === "system" ? null : m.id, m.images, m.sessionId);
   if (m.role === "user" && isShared(activeAgent) && m.authorName) addAuthor(msg, m.author === currentUserId ? L("co.me") : m.authorName);
   if (m.role === "assistant" && m.author && m.author.startsWith("task:")) markTaskReport(msg, m.author.slice(5));
+  if (m.role === "assistant" && m.author && m.author.startsWith("proxy:")) markProxy(msg, m.content || "");
   return msg;
+}
+
+// SuperAgent acting for the user (confirmed something on their behalf, or handed it back to them):
+// a slim notice card — blue when confirmed, amber when it waits on the user.
+function markProxy(msg, content) {
+  const refer = !content.startsWith("SuperAgent 已代你确认");
+  msg.classList.add("msg--proxy", refer ? "msg--proxy-refer" : "msg--proxy-confirm");
+  const tag = document.createElement("div");
+  tag.className = "msg__proxy-tag";
+  tag.textContent = L("chat.proxyTag") + " · " + L(refer ? "chat.proxyReferTag" : "chat.proxyConfirmTag");
+  msg.prepend(tag);
 }
 
 function addAuthor(msg, name) {

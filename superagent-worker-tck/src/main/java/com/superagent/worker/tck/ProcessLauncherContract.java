@@ -36,7 +36,7 @@ public abstract class ProcessLauncherContract {
     protected abstract String read(Path dir, String name) throws IOException;
 
     private LaunchSpec sh(String script, Path dir) {
-        return LaunchSpec.of(List.of("sh", "-c", script), dir).tracked(false);
+        return LaunchSpec.of(List.of("sh", "-c", script), dir).tracked(false).findCli(true).platform(true);
     }
 
     private static String out(LaunchedProcess p) throws IOException, InterruptedException {
@@ -132,7 +132,7 @@ public abstract class ProcessLauncherContract {
         Path dir = newDirectory();
         LaunchSpec spec = LaunchSpec.of(List.of("sh", "-c", "cat \"$CONF\"; printf '|'; cat \"$0\"; printf '|%s|' \"$CONF\"; "
                         + "ls -l \"$CONF\" | cut -c1-10", Placeholders.run("args.txt")), dir).tracked(false)
-                .env(Map.of("CONF", Placeholders.run("conf/a.json")))
+                .env(Map.of("CONF", Placeholders.run("conf/a.json"))).findCli(true).platform(true)
                 .stage(StagedFile.text(Placeholders.run("conf/a.json"), "A"))
                 .stage(StagedFile.text(Placeholders.run("args.txt"), "B"));
         LaunchedProcess p = launcher().launch(spec);
@@ -151,10 +151,10 @@ public abstract class ProcessLauncherContract {
     void onlyThePlatformsOwnPlaceholdersAreTouchedAndAFileStaysWhereItsPlaceholderSays() throws Exception {
         // A command's own ${...} (a shell variable) is the command's: it reaches it as written.
         LaunchedProcess p = launcher().launch(LaunchSpec.of(List.of("sh", "-c", "echo \"${MARK:-unset}\"", "${HOME}"), newDirectory())
-                .tracked(false));
+                .tracked(false).findCli(true).platform(true));
         assertThat(out(p).strip()).isEqualTo("unset");
         assertThatThrownBy(() -> launcher().launch(LaunchSpec.of(List.of("true"), newDirectory())
-                .stage(StagedFile.text(Placeholders.run("../../escape"), "x"))))
+                .stage(StagedFile.text(Placeholders.run("../../escape"), "x")).findCli(true).platform(true)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -165,7 +165,7 @@ public abstract class ProcessLauncherContract {
 
     @Test
     void aProgramThatIsNotThereStartsNothing() {
-        assertThatThrownBy(() -> launcher().launch(LaunchSpec.of(List.of("no-such-program-" + System.nanoTime()), newDirectory())))
+        assertThatThrownBy(() -> launcher().launch(LaunchSpec.of(List.of("no-such-program-" + System.nanoTime()), newDirectory()).findCli(true).platform(true)))
                 .isInstanceOf(IOException.class);
     }
 

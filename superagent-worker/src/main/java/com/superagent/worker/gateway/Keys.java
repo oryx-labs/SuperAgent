@@ -21,7 +21,14 @@ public interface Keys {
     void used(String token, String model, long input, long output, long cacheRead, long cacheWrite);
 
     /** One key, for one call, in memory only. */
-    record Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer) {
+    record Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer,
+               java.util.Set<String> allowedModels) {
+
+        public Key(String id, String cli, String protocol, String model, String baseUrl, String apiKey, boolean bearer) {
+            this(id, cli, protocol, model, baseUrl, apiKey, bearer,
+                    model == null || model.isBlank() ? java.util.Set.of() : java.util.Set.of(model));
+        }
+
         @Override
         public String toString() { // never print the key
             return "Key[" + id + " " + cli + "]";

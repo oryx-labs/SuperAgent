@@ -155,7 +155,7 @@ public class ProjectService implements ProjectAccess {
      */
     private boolean permitted(String projectId, String user, String action) {
         if (permissions == null || subjects == null) {
-            return true;
+            return !com.superagent.permission.PermissionRequired.required();
         }
         com.superagent.core.permission.Subject subject;
         try {
@@ -170,6 +170,9 @@ public class ProjectService implements ProjectAccess {
     /** With the engine wired, a view can also come from a rule (or the company's permission system). */
     private boolean viewable(String projectId, String user) {
         if (permissions == null || subjects == null) {
+            if (com.superagent.permission.PermissionRequired.required()) {
+                return false;
+            }
             return store.projectsOf(user).contains(projectId) || inItsDepartments(projectId, visibleDepartments(user));
         }
         return permitted(projectId, user, ProjectPermissions.VIEW);

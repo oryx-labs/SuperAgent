@@ -52,14 +52,17 @@ public class RequirementMcpTools implements McpToolProvider {
         return Set.of(McpGrants.Kind.CHAT, McpGrants.Kind.TASK, McpGrants.Kind.SUPER);
     }
 
-    /** The SuperAgent (who names the project) and runs inside a project; an everyday chat has no requirements. */
+    /**
+     * Every agent chat and the SuperAgent may use these tools; a task run only when the task belongs to a project.
+     * The requirement service checks per call what the run's user may touch (membership, creator or admin; the
+     * company pool is readable by all, writable only by the creator or an administrator).
+     */
     @Override
     public boolean offeredTo(McpGrants.Grant grant) {
-        if (grant.kind() == McpGrants.Kind.SUPER || projects == null) {
+        if (grant.kind() == McpGrants.Kind.SUPER || grant.kind() == McpGrants.Kind.CHAT || projects == null) {
             return true;
         }
-        return (grant.taskId() != null && projects.projectOfTask(grant.taskId()).isPresent())
-                || (grant.agentId() != null && projects.projectOfAgent(grant.agentId()).isPresent());
+        return grant.taskId() != null && projects.projectOfTask(grant.taskId()).isPresent();
     }
 
     @Override
@@ -119,7 +122,12 @@ public class RequirementMcpTools implements McpToolProvider {
                             checkedDescription(strOrNull(args, "description")), strOrNull(args, "page_prd"),
                             strOrNull(args, "priority"), tags(args)),
                             proposed ? RequirementOrigin.PROPOSAL : RequirementOrigin.MANUAL, proposed);
-                    yield "已新建需求 " + r.label() + "「" + r.title() + "」" + (proposed ? "，等用户批准。" : "。");
+                    // The tail names the requirement for the chat's link card (see chat-stream.js), like a saved file's id.
+                    yield "已新建需求 " + r.label() + "「" + r.title() + "」" + (proposed ? "，等用户批准。" : "。")
+                            + "（project: " + (r.projectId() == null ? "" : r.projectId()) + ", key: " + r.key()
+                            + ", status: " + r.status().name().toLowerCase(java.util.Locale.ROOT)
+                            + (r.needsYou() == null ? "" : ", needs: " + r.needsYou().name().toLowerCase(java.util.Locale.ROOT))
+                            + "）";
                 }
                 case "requirement_update" -> {
                     Requirement r = requirements.update(projectId, require(args, "key"), user, actor, new RequirementDtos.Update(

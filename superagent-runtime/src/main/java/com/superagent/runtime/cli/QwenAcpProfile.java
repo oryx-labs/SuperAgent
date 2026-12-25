@@ -18,6 +18,8 @@ final class QwenAcpProfile extends CliAcpProfile {
 
     @Override
     List<String> command(AgentRunRequest request) {
-        return withModel(List.of(runner.command(), "--acp"), "-m", request);
+        List<String> cmd = new java.util.ArrayList<>(withModel(List.of(runner.command(), "--acp"), "-m", request));
+        cmd.addAll(QwenCliAgentRunner.readOnlyTools(request)); // a kept read-only session is its own (the fingerprint)
+        return cmd;
     }
 }

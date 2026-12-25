@@ -90,11 +90,12 @@ async function loadAudit() {
   auEl.next.disabled = data.page >= pages;
 }
 
-/** Opens the audit page narrowed to one action (the login configuration page links here). */
+/** Opens the audit tab narrowed to one action (the login configuration page links here). */
 function openAudit(action) {
   auditPageNo = 1;
   if (auEl.action) auEl.action.value = action || "";
-  setView("audit");
+  setView("security-analytics");
+  if (typeof showSaTab === "function") showSaTab("audit");
 }
 
 /** The person filter is for admins only; a member sees their own sign-ins and nothing else. */

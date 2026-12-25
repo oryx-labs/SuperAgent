@@ -2,23 +2,27 @@ package com.superagent.platform.memory;
 
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentStore;
+import com.superagent.core.chat.ChatStore;
 import com.superagent.core.error.NotFoundException;
 import com.superagent.core.memory.MemoryEvent;
 import com.superagent.core.memory.MemoryEventStore;
 import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.memory.MemoryFactStore;
+import com.superagent.core.memory.MemoryPortability;
 import com.superagent.core.memory.MemoryRanker;
 import com.superagent.core.memory.MemoryScope;
 import com.superagent.core.memory.MemorySummary;
 import com.superagent.core.memory.MemorySummaryStore;
 import com.superagent.core.project.Project;
 import com.superagent.core.project.ProjectStore;
+import com.superagent.core.task.TaskStore;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.tenant.TenantContext;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,6 +54,18 @@ public class CompanyMemoryService {
     private final AgentStore agents;
     private final ProjectStore projects;
     private final CompanyMemoryPermissions access;
+    private ChatStore chats;
+    private TaskStore tasks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChats(ChatStore chats) {
+        this.chats = chats;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTasks(TaskStore tasks) {
+        this.tasks = tasks;
+    }
 
     public CompanyMemoryService(MemoryFactStore facts, MemorySummaryStore summaries, MemoryEventStore events,
                                 AgentStore agents, ProjectStore projects) {
@@ -129,11 +145,99 @@ public class CompanyMemoryService {
     public void delete(String by, String id) {
         requireWrite(by);
         MemoryFact now = fact(id);
+        Instant at = Instant.now();
         synchronized (this) {
-            save(now.withStatus(MemoryFact.Status.DELETED, by, Instant.now()), MemoryEvent.Action.DELETE,
-                    now.text(), by);
+            save(now.withStatus(MemoryFact.Status.DELETED, by, at).withDeleted(by, "user deleted", at),
+                    MemoryEvent.Action.DELETE, now.text(), by);
             regenerateSummary();
         }
+    }
+
+    /** The versioned file a company's memory exports to: facts and summary, no raw conversations. */
+    public MemoryPortability.File exportMemory(String user) {
+        requireWrite(user);
+        String tenant = company();
+        List<MemoryPortability.Fact> exported = facts().stream()
+                .map(f -> new MemoryPortability.Fact(f.id(), f.category(), f.text(), f.sourceRef(), f.confidence(),
+                        f.pinned(), f.createdBy(), f.updatedBy(), f.createdAt(), f.updatedAt(), f.lastUsedAt(),
+                        f.useCount()))
+                .toList();
+        return new MemoryPortability.File(MemoryPortability.VERSION, Instant.now(),
+                new MemoryPortability.Source(tenant, MemoryScope.COMPANY.name(), tenant, null),
+                List.of(), exported, summary(), List.of());
+    }
+
+    /**
+     * Imports a validated file into company memory: merge dedupes by text (a person-written fact wins), replace
+     * clears the company's facts and summary first. Facts get fresh ids and belong to the target company; the source
+     * company is never touched. L1 digests don't apply at company level and are ignored.
+     */
+    public MemoryPortability.Import importMemory(String user, String mode, MemoryPortability.File file) {
+        requireWrite(user);
+        String how = mode == null || mode.isBlank() ? "merge" : mode.strip().toLowerCase(Locale.ROOT);
+        if (!how.equals("merge") && !how.equals("replace")) {
+            throw new IllegalArgumentException("导入模式只能是 merge（合并）或 replace（覆盖）");
+        }
+        MemoryPortability.validate(file);
+        List<MemoryPortability.Fact> incoming = MemoryPortability.incoming(file);
+        String tenant = company();
+        int added = 0;
+        int updated = 0;
+        List<MemoryPortability.Fact> written = new ArrayList<>();
+        synchronized (this) {
+            Instant now = Instant.now();
+            if (how.equals("replace")) {
+                for (MemoryFact f : facts.list(MemoryScope.COMPANY, tenant, false)) {
+                    facts.softDelete(f.id(), user, "import replace", now);
+                }
+                summaries.softDelete(MemoryScope.COMPANY, tenant, user, "import replace", now);
+                for (MemoryPortability.Fact f : incoming) {
+                    MemoryFact fact = MemoryPortability.toFact(f, MemoryScope.COMPANY, tenant,
+                            UUID.randomUUID().toString(), now);
+                    save(fact, MemoryEvent.Action.ADD, null, user, "import");
+                    written.add(f);
+                    added++;
+                }
+            } else {
+                Map<String, MemoryFact> existing = new HashMap<>();
+                for (MemoryFact f : facts()) {
+                    existing.putIfAbsent(MemoryPortability.normalize(f.text()), f);
+                }
+                for (MemoryPortability.Fact f : incoming) {
+                    String key = MemoryPortability.normalize(f.text());
+                    MemoryFact seen = existing.get(key);
+                    if (seen == null) {
+                        MemoryFact fact = MemoryPortability.toFact(f, MemoryScope.COMPANY, tenant,
+                                UUID.randomUUID().toString(), now);
+                        save(fact, MemoryEvent.Action.ADD, null, user, "import");
+                        existing.put(key, fact);
+                        written.add(f);
+                        added++;
+                    } else if (f.pinned() && !seen.pinned()) {
+                        MemoryFact next = MemoryPortability.toFact(f, MemoryScope.COMPANY, tenant, seen.id(), now);
+                        save(next, MemoryEvent.Action.UPDATE, seen.text(), user, "import");
+                        existing.put(key, next);
+                        written.add(f);
+                        updated++;
+                    }
+                }
+            }
+            regenerateSummary();
+        }
+        List<String> unresolved = MemoryPortability.unresolvedRefs(written, this::sourceExists);
+        return new MemoryPortability.Import(added, updated, file.facts().size() - added - updated, unresolved);
+    }
+
+    private boolean sourceExists(String ref) {
+        if (ref.startsWith("chat:")) {
+            String id = ref.substring("chat:".length());
+            return chats != null && !id.isBlank() && chats.findSession(id).isPresent();
+        }
+        if (ref.startsWith("task:")) {
+            String id = ref.substring("task:".length());
+            return tasks != null && !id.isBlank() && tasks.findTask(id).isPresent();
+        }
+        return true;
     }
 
     /** One theme several agents or projects learned on their own; promoting it makes it company policy. */
@@ -238,16 +342,21 @@ public class CompanyMemoryService {
     }
 
     private void save(MemoryFact fact, MemoryEvent.Action action, String before, String actor) {
+        save(fact, action, before, actor, null);
+    }
+
+    private void save(MemoryFact fact, MemoryEvent.Action action, String before, String actor, String reason) {
         facts.save(fact);
         events.append(new MemoryEvent(UUID.randomUUID().toString(), MemoryScope.COMPANY, company(), fact.id(), action,
-                before, fact.text(), actor, null, Instant.now()));
+                before, fact.text(), actor, reason, Instant.now()));
     }
 
     /** The summary always follows the facts: rendered again after every change, gone when none is left. */
     private void regenerateSummary() {
         List<MemoryFact> active = facts.list(MemoryScope.COMPANY, company(), true);
         if (active.isEmpty()) {
-            summaries.delete(MemoryScope.COMPANY, company());
+            summaries.softDelete(MemoryScope.COMPANY, company(), "system", "summary empty (no active facts)",
+                    Instant.now());
             return;
         }
         summaries.save(new MemorySummary(MemoryScope.COMPANY, company(),

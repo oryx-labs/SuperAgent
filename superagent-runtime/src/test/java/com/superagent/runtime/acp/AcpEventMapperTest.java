@@ -61,6 +61,19 @@ class AcpEventMapperTest {
     }
 
     @Test
+    void readsQwenUsageEmbeddedInMessageMetaAndCountsPromptAsTotal() throws Exception {
+        var params = params("""
+                {"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"},
+                  "_meta":{"usage":{"inputTokens":100,"outputTokens":8,"totalTokens":118,
+                                    "thoughtTokens":2,"cachedReadTokens":40}}}}
+                """);
+        assertThat(AcpEventMapper.hasMetaUsage(params)).isTrue();
+        assertThat(AcpEventMapper.isUsageUpdate(params)).isFalse();
+        assertThat(AcpEventMapper.mapUsage(params, "qwen3.8-max"))
+                .containsExactly(new TokenUsage("qwen3.8-max", 60, 40, 0, 0, 8, 0, null));
+    }
+
+    @Test
     void picksAllowOnceFromPermissionOptions() throws Exception {
         AcpEventMapper.PermissionRequest req = AcpEventMapper.mapPermission(JSON.readTree("""
                 {"toolCall":{"toolCallId":"tc1","title":"Run a shell command","name":"run_terminal_command","kind":"execute"},

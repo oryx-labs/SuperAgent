@@ -143,8 +143,14 @@ public class LocalWorkspaceFiles implements WorkspaceFiles {
                 return TenantContext.call(parts[0], () -> CliHomes.companyDir(parts[2]));
             }
             if (parts[1].equals("session")) {
-                String[] named = parts[2].split("/", 2);
-                return TenantContext.call(parts[0], () -> CliHomes.sessionDir(named[0], named[1]));
+                String[] seg = parts[2].split("/");
+                if (seg.length == 3) {
+                    return TenantContext.call(parts[0], () -> CliHomes.sessionDir(seg[0], seg[1], seg[2]));
+                }
+                if (seg.length == 2) {
+                    return TenantContext.call(parts[0], () -> CliHomes.sessionDir(null, seg[0], seg[1]));
+                }
+                throw new IllegalArgumentException("not a CLI session directory: " + ws.root());
             }
             Path own = TenantContext.call(parts[0], () -> CliHomes.companyConfig(parts[2]));
             return own != null ? own : CliHomes.operatorConfig(parts[2]);

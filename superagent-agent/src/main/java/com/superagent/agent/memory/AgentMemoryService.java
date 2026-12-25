@@ -2,6 +2,7 @@ package com.superagent.agent.memory;
 
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.provider.CredentialService;
+import com.superagent.agent.AgentService;
 import com.superagent.agent.log.AgentLogService;
 import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentSessionState;
@@ -15,6 +16,7 @@ import com.superagent.core.chat.AgentType;
 import com.superagent.core.chat.Cancellation;
 import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.ChatSession;
+import com.superagent.core.chat.MessageRole;
 import com.superagent.core.chat.ChatStore;
 import com.superagent.core.chat.SessionStatus;
 import com.superagent.core.knowledge.KnowledgeBase;
@@ -22,10 +24,13 @@ import com.superagent.core.knowledge.KnowledgeHit;
 import com.superagent.core.knowledge.KnowledgeIndex;
 import com.superagent.core.knowledge.KnowledgeSearch;
 import com.superagent.core.knowledge.KnowledgeSearchQuery;
+import com.superagent.core.memory.MemoryDigest;
+import com.superagent.core.memory.MemoryDigestStore;
 import com.superagent.core.memory.MemoryEvent;
 import com.superagent.core.memory.MemoryEventStore;
 import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.memory.MemoryFactStore;
+import com.superagent.core.memory.MemoryPortability;
 import com.superagent.core.memory.MemoryRanker;
 import com.superagent.core.memory.MemorySourceAccess;
 import com.superagent.core.memory.MemoryScope;
@@ -33,6 +38,7 @@ import com.superagent.core.memory.MemorySummary;
 import com.superagent.core.memory.MemorySummaryStore;
 import com.superagent.core.memory.TaskMemoryHook;
 import com.superagent.core.task.TaskAgentStore;
+import com.superagent.core.task.TaskStore;
 import com.superagent.platform.provider.ProviderService;
 import com.superagent.platform.settings.SettingsService;
 import jakarta.annotation.PreDestroy;
@@ -46,10 +52,14 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -74,7 +84,10 @@ public class AgentMemoryService implements TaskMemoryHook {
     private static final Logger log = LoggerFactory.getLogger(AgentMemoryService.class);
     /** {@link #recordModel} key for "the CLI's own default model", so it isn't confused with "never recorded". */
     private static final String CLI_DEFAULT = "-";
-    static final int MAX_FACTS = 2_000;
+    static final int MAX_FACTS = AgentMemoryRules.MAX_FACTS;
+    private static final int OVERVIEW_CHARS = 3000;
+    private static final int OVERVIEW_RECENT = 3;
+    private static final int OVERVIEW_FACT_CHARS = 120;
 
     private final AgentStore agents;
     private final ChatStore chats;
@@ -82,13 +95,16 @@ public class AgentMemoryService implements TaskMemoryHook {
     private final MemoryFactStore factStore;
     private final MemorySummaryStore summaryStore;
     private final MemoryEventStore eventStore;
+    private final MemoryDigestStore digestStore;
     private final ProviderService providers;
     private final SettingsService settings;
     private final AgentLogService runLog;
     private final Map<AgentType, AgentRunner> runners = new EnumMap<>(AgentType.class);
 
     private CredentialService credentials; // null in tests: runs use the server's environment
+    private AgentService agentService; // null in tests: only the agent's own memory is searched
     private com.superagent.platform.provider.ManagedRunFactory managedRuns;
+    private com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy; // null in tests: no refusal
     private com.superagent.core.gateway.ModelRunLeaseService modelRunLeases;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -97,8 +113,18 @@ public class AgentMemoryService implements TaskMemoryHook {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAgentService(AgentService agentService) {
+        this.agentService = agentService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setManagedRuns(com.superagent.platform.provider.ManagedRunFactory managedRuns) {
         this.managedRuns = managedRuns;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCliKeyPolicy(com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy) {
+        this.cliKeyPolicy = cliKeyPolicy;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -155,6 +181,13 @@ public class AgentMemoryService implements TaskMemoryHook {
         this.taskAgents = taskAgents;
     }
 
+    private TaskStore tasks; // null in tests: imported task refs then read as unresolved
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTasks(TaskStore tasks) {
+        this.tasks = tasks;
+    }
+
     private MemorySourceAccess sourceAccess = MemorySourceAccess.OPEN; // who may see what a fact came from
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -182,6 +215,7 @@ public class AgentMemoryService implements TaskMemoryHook {
 
     public AgentMemoryService(AgentStore agents, ChatStore chats, AgentSessionStateStore sessions,
                               MemoryFactStore factStore, MemorySummaryStore summaryStore, MemoryEventStore eventStore,
+                              MemoryDigestStore digestStore,
                               ProviderService providers, SettingsService settings, List<AgentRunner> agentRunners,
                               @Value("${superagent.memory.min-messages:10}") int minMessages,
                               @Value("${superagent.memory.settle-minutes:2}") long settleMinutes,
@@ -197,6 +231,7 @@ public class AgentMemoryService implements TaskMemoryHook {
         this.factStore = factStore;
         this.summaryStore = summaryStore;
         this.eventStore = eventStore;
+        this.digestStore = digestStore;
         this.providers = providers;
         this.settings = settings;
         for (AgentRunner r : agentRunners) {
@@ -222,7 +257,7 @@ public class AgentMemoryService implements TaskMemoryHook {
      */
     public String context(Agent agent, Collection<String> exclude, String user) {
         String memory = read(agent);
-        List<ChatMessage> all = messages(agent.id()).stream()
+        List<ChatMessage> all = messagesOf(agent.id(), user).stream()
                 .filter(m -> exclude == null || !exclude.contains(m.id())).toList();
         String transcript = all.isEmpty() ? "" : AgentMemoryRules.carryOver(all, zone, recentMessages);
         String madeFiles = filesSection(agent, user);
@@ -233,6 +268,10 @@ public class AgentMemoryService implements TaskMemoryHook {
         }
         if (memory != null && !memory.isBlank()) {
             parts.add(memory.strip());
+        }
+        String overview = agentsOverview(agent, user);
+        if (overview != null) {
+            parts.add(overview);
         }
         String related = relatedSection(agent, user, focusOf(agent.id(), exclude), memory);
         if (related != null) {
@@ -276,7 +315,7 @@ public class AgentMemoryService implements TaskMemoryHook {
     /** Small startup context for interactive chats; full history/files remain available through scoped tools. */
     public String chatContext(Agent agent, Collection<String> exclude, String user) {
         String remembered = chatMemory(agent);
-        List<ChatMessage> recent = messages(agent.id()).stream()
+        List<ChatMessage> recent = messagesOf(agent.id(), user).stream()
                 .filter(m -> exclude == null || !exclude.contains(m.id())).toList();
         String transcript = AgentMemoryRules.chatCarryOver(recent, zone, Math.min(recentMessages, 2000));
         String related = relatedSection(agent, user, focusOf(agent.id(), exclude), remembered);
@@ -287,6 +326,10 @@ public class AgentMemoryService implements TaskMemoryHook {
         }
         if (remembered != null) {
             out.append(out.isEmpty() ? "" : "\n\n").append(remembered);
+        }
+        String overview = agentsOverview(agent, user);
+        if (overview != null) {
+            out.append(out.isEmpty() ? "" : "\n\n").append(overview);
         }
         if (related != null) {
             out.append(out.isEmpty() ? "" : "\n\n").append(related);
@@ -357,6 +400,52 @@ public class AgentMemoryService implements TaskMemoryHook {
         if (text == null || text.length() <= 3000) return text;
         int end = Character.isHighSurrogate(text.charAt(2999)) ? 2999 : 3000;
         return text.substring(0, end) + "\n（记忆节选；需要更多背景时通过记忆和历史查询工具读取。）";
+    }
+
+    /**
+     * SuperAgent only: a read-only overview of the memories of every agent the user can see — one line per agent with
+     * its fact count and newest few facts, kept within a fixed character budget. Agents without facts are left out.
+     */
+    private String agentsOverview(Agent agent, String user) {
+        if (!agent.isSuper() || agentService == null || user == null || user.isBlank()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(
+                "## 各 Agent 记忆概览（只读；每个 Agent 的条数与最近几条，完整内容用 memory_search 搜索）\n");
+        boolean any = false;
+        for (Agent a : agentService.visibleTo(user)) {
+            List<MemoryFact> facts = facts(a, user);
+            if (facts.isEmpty()) {
+                continue;
+            }
+            any = true;
+            sb.append("- ").append(a.name()).append("（").append(facts.size()).append(" 条）\n");
+            for (MemoryFact f : facts.stream().limit(OVERVIEW_RECENT).toList()) {
+                sb.append("  - [").append(f.category()).append("] ").append(overviewText(f.text())).append('\n');
+            }
+        }
+        if (!any) {
+            return null;
+        }
+        String text = sb.toString().stripTrailing();
+        if (text.length() <= OVERVIEW_CHARS) {
+            return text;
+        }
+        String hint = "\n（概览已截断，完整内容用 memory_search 搜索）";
+        int end = OVERVIEW_CHARS - hint.length();
+        int cut = text.lastIndexOf('\n', end);
+        if (cut < 0) {
+            cut = end;
+        }
+        if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return text.substring(0, cut) + hint;
+    }
+
+    private static String overviewText(String text) {
+        String s = text == null ? "" : text.strip().replaceAll("\\s+", " ");
+        return s.length() <= OVERVIEW_FACT_CHARS ? s : s.substring(0, OVERVIEW_FACT_CHARS) + "…";
     }
 
     /** The agent's files, newest first, and the start of the newest text ones: where its earlier work ended up. */
@@ -467,14 +556,25 @@ public class AgentMemoryService implements TaskMemoryHook {
         return factStore.list(MemoryScope.AGENT, agent.id(), true);
     }
 
-    /** What {@code reader} may see of them: a fact whose source they cannot see is left out. */
+    /** What {@code reader} may see of them: another member's private fact and a source they cannot see are left out. */
     public List<MemoryFact> facts(Agent agent, String reader) {
-        return facts(agent).stream().filter(f -> sourceAccess.canRead(f.sourceRef(), reader)).toList();
+        return facts(agent).stream()
+                .filter(f -> f.visibleTo(reader) && sourceAccess.canRead(f.sourceRef(), reader)).toList();
+    }
+
+    /** Only the facts every member who can reach the agent sees: what the shared summary and distillation may use. */
+    private List<MemoryFact> sharedFacts(Agent agent) {
+        return facts(agent).stream().filter(MemoryFact::shared).toList();
     }
 
     /** True while a distilling run is going for the agent. */
     public boolean distilling(String agentId) {
         return inFlight.contains(agentId);
+    }
+
+    /** The agent's L1 digests, newest first, for the memory panel's 「提炼记录」 tab. */
+    public List<MemoryDigest> digests(Agent agent) {
+        return digestStore == null ? List.of() : digestStore.list(MemoryScope.AGENT, agent.id(), 100);
     }
 
     // --- memory: writing ---
@@ -504,13 +604,27 @@ public class AgentMemoryService implements TaskMemoryHook {
     /** A person deletes a fact (soft: it stays as history, its search copy goes). */
     public void deleteByPerson(Agent agent, String by, String factId) {
         MemoryFact now = fact(agent, factId);
-        save(agent, now.withStatus(MemoryFact.Status.DELETED, by, Instant.now()), MemoryEvent.Action.DELETE,
-                now.text(), by, null);
+        Instant at = Instant.now();
+        save(agent, now.withStatus(MemoryFact.Status.DELETED, by, at).withDeleted(by, "user deleted", at),
+                MemoryEvent.Action.DELETE, now.text(), by, null);
         regenerateSummary(agent);
         runLog.info(agent, AgentLogService.MEMORY, by + " 删除了记忆「" + now.category() + "」里的一条", now.text());
     }
 
+    /**
+     * A fact the agent writes for {@code by} that only {@code by} may see (content read with their own credential,
+     * docs §5.7): it stays out of the shared summary and of distillation.
+     */
+    public MemoryFact addPrivateByAgent(Agent agent, String by, String category, String text, String sourceRef) {
+        return add(agent, by, category, text, sourceRef, false, MemoryFact.Visibility.PRIVATE, by);
+    }
+
     private MemoryFact add(Agent agent, String by, String category, String text, String sourceRef, boolean pinned) {
+        return add(agent, by, category, text, sourceRef, pinned, MemoryFact.Visibility.SHARED, null);
+    }
+
+    private MemoryFact add(Agent agent, String by, String category, String text, String sourceRef, boolean pinned,
+                           MemoryFact.Visibility visibility, String visibleTo) {
         String cat = MemorySections.category(category);
         if (cat.length() > AgentMemoryRules.MAX_CATEGORY_CHARS) {
             throw new IllegalArgumentException("类别名最多 " + AgentMemoryRules.MAX_CATEGORY_CHARS + " 个字");
@@ -522,7 +636,7 @@ public class AgentMemoryService implements TaskMemoryHook {
             }
             MemoryFact fact = new MemoryFact(UUID.randomUUID().toString(), MemoryScope.AGENT, agent.id(), cat, body,
                     MemoryFact.Status.ACTIVE, sourceRef, pinned ? 1.0 : 0.7, pinned, by, null, Instant.now(),
-                    Instant.now(), null, 0);
+                    Instant.now(), null, 0, visibility, visibleTo);
             save(agent, fact, MemoryEvent.Action.ADD, null, by, null);
             regenerateSummary(agent);
             runLog.info(agent, AgentLogService.MEMORY, (pinned ? by + " 记了一条" : agent.name() + " 记了一条")
@@ -563,9 +677,12 @@ public class AgentMemoryService implements TaskMemoryHook {
 
     /** The summary always follows the facts: rendered again after every change, gone when no fact is left. */
     void regenerateSummary(Agent agent) {
-        List<MemoryFact> active = factStore.list(MemoryScope.AGENT, agent.id(), true);
+        // A private fact (read with one member's own credential) never enters the shared summary (docs §5.7).
+        List<MemoryFact> active = factStore.list(MemoryScope.AGENT, agent.id(), true).stream()
+                .filter(MemoryFact::shared).toList();
         if (active.isEmpty()) {
-            summaryStore.delete(MemoryScope.AGENT, agent.id());
+            summaryStore.softDelete(MemoryScope.AGENT, agent.id(), "system", "summary empty (no active facts)",
+                    Instant.now());
             return;
         }
         summaryStore.save(new MemorySummary(MemoryScope.AGENT, agent.id(),
@@ -612,7 +729,7 @@ public class AgentMemoryService implements TaskMemoryHook {
                 ? knowledgeSearch.search(KnowledgeSearchQuery.ownMemory(query, user, agent.id(), limit)).hits().stream()
                         .filter(h -> sourceVisible(h, user)).toList()
                 : factStore.search(MemoryScope.AGENT, agent.id(), query, limit).stream()
-                        .filter(f -> sourceAccess.canRead(f.sourceRef(), user))
+                        .filter(f -> f.visibleTo(user) && sourceAccess.canRead(f.sourceRef(), user))
                         // Same ref shape as the indexed path, so both look alike to a reader and to the source filter.
                         .map(f -> new KnowledgeHit(KnowledgeBase.BUILTIN_ID, "内置", KnowledgeSearchQuery.MEMORY_FACT,
                                 KnowledgeSearchQuery.MEMORY_FACT + ":" + f.id() + "#0", agent.name() + " 的记忆",
@@ -639,6 +756,48 @@ public class AgentMemoryService implements TaskMemoryHook {
         return out;
     }
 
+    /**
+     * memory_search for the SuperAgent: its own facts plus those of every agent {@code user} can see, each hit
+     * labelled with the agent it came from. Only active facts the user may see are returned; another person's private
+     * agent is never looked at.
+     */
+    public List<KnowledgeHit> searchAcrossAgents(Agent superAgent, String user, String query, int limit) {
+        if (superAgent == null || user == null || user.isBlank() || query == null || query.isBlank()) {
+            return List.of();
+        }
+        int max = Math.max(1, limit);
+        Map<String, Agent> targets = new java.util.LinkedHashMap<>();
+        targets.put(superAgent.id(), superAgent);
+        if (agentService != null) {
+            agentService.visibleTo(user).forEach(a -> targets.putIfAbsent(a.id(), a));
+        }
+        List<KnowledgeHit> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Agent a : targets.values()) {
+            for (KnowledgeHit h : search(a, user, query, max)) {
+                String id = factIdOf(h.ref());
+                MemoryFact f = id == null ? null : factStore.find(id).orElse(null);
+                if (f == null || f.status() != MemoryFact.Status.ACTIVE || !f.visibleTo(user)
+                        || !sourceAccess.canRead(f.sourceRef(), user)) {
+                    continue;
+                }
+                boolean own = f.scope() == MemoryScope.AGENT && f.scopeId().equals(a.id());
+                boolean company = f.scope() == MemoryScope.COMPANY;
+                if (!own && !company) {
+                    continue;
+                }
+                if (!seen.add(f.id())) {
+                    continue;
+                }
+                String title = company ? "公司记忆" : a.name() + " 的记忆";
+                out.add(new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), title, h.locator(), h.snippet(),
+                        h.url(), h.updatedAt(), h.score(), h.sourceId(), h.more()));
+            }
+        }
+        out.sort(Comparator.comparingDouble(KnowledgeHit::score).reversed());
+        return out.size() <= max ? out : out.subList(0, max);
+    }
+
     /** The company's facts matching the query, labelled as such; empty without a company in context. */
     private List<KnowledgeHit> companyHits(String user, String query, int limit, Instant now) {
         String companyId = TenantContext.current().orElse(null);
@@ -646,7 +805,7 @@ public class AgentMemoryService implements TaskMemoryHook {
             return List.of();
         }
         return factStore.search(MemoryScope.COMPANY, companyId, query, Math.min(4, Math.max(1, limit / 2))).stream()
-                .filter(f -> sourceAccess.canRead(f.sourceRef(), user))
+                .filter(f -> f.visibleTo(user) && sourceAccess.canRead(f.sourceRef(), user))
                 .map(f -> {
                     factStore.used(f.id(), now);
                     return new KnowledgeHit(KnowledgeBase.BUILTIN_ID, "内置", KnowledgeSearchQuery.MEMORY_FACT,
@@ -660,7 +819,7 @@ public class AgentMemoryService implements TaskMemoryHook {
     private boolean sourceVisible(KnowledgeHit hit, String reader) {
         String factId = factIdOf(hit.ref());
         return factId != null && factStore.find(factId)
-                .map(f -> sourceAccess.canRead(f.sourceRef(), reader)).orElse(false);
+                .map(f -> f.visibleTo(reader) && sourceAccess.canRead(f.sourceRef(), reader)).orElse(false);
     }
 
     /** "memory_fact:<factId>#<seq>" → the fact id. */
@@ -748,12 +907,12 @@ public class AgentMemoryService implements TaskMemoryHook {
     /** Categories that describe one task's current state, never carried over to later work. */
     private static final java.util.Set<String> TASK_ONLY = java.util.Set.of("进行中与待办", "任务上下文");
 
-    /** Drops task facts nobody touched for {@code days}; returns how many went. */
+    /** Marks task facts nobody touched for {@code days} deleted; returns how many were marked. */
     public int cleanupTaskFacts(Duration age) {
         List<MemoryFact> stale = factStore.stale(MemoryScope.TASK, Instant.now().minus(age), 200);
         for (MemoryFact f : stale) {
             unindex(f.id());
-            factStore.delete(f.id());
+            factStore.softDelete(f.id(), "system", "task memory expired (stale)", Instant.now());
         }
         return stale.size();
     }
@@ -781,17 +940,136 @@ public class AgentMemoryService implements TaskMemoryHook {
         factStore.list(MemoryScope.AGENT, agent.id(), true).forEach(f -> index(agent, newOwner, f));
     }
 
-    /** Deletes everything the agent remembers (when the agent itself is deleted). */
+    /** Marks everything the agent remembers deleted (rows stay for audit). */
     public void forget(Agent agent) {
+        forget(agent, agent.owner());
+    }
+
+    /** Marks everything the agent remembers deleted (rows stay for audit); {@code by} is who deleted it. */
+    public void forget(Agent agent, String by) {
         synchronized (lock(agent.id())) {
+            Instant at = Instant.now();
             for (MemoryFact f : factStore.list(MemoryScope.AGENT, agent.id(), false)) {
                 unindex(f.id());
-                factStore.delete(f.id());
+                factStore.softDelete(f.id(), by, "agent deleted", at);
             }
-            summaryStore.delete(MemoryScope.AGENT, agent.id());
-            sessions.delete(agent.id());
+            summaryStore.softDelete(MemoryScope.AGENT, agent.id(), by, "agent deleted", at);
+            if (digestStore != null) {
+                digestStore.softDeleteAll(MemoryScope.AGENT, agent.id(), by, "agent deleted", at);
+            }
+            sessions.softDelete(agent.id(), by, "agent deleted", at);
         }
         backoff.remove(agent.id());
+    }
+
+    // --- memory: export / import ---
+
+    /** The agent's whole memory as a portable file: L1 digests, L2 facts, L3 summary. Raw messages stay out. */
+    public MemoryPortability.File exportMemory(Agent agent) {
+        List<MemoryPortability.Digest> digests = digestStore == null ? List.of()
+                : digestStore.list(MemoryScope.AGENT, agent.id(), Integer.MAX_VALUE).stream()
+                        .map(d -> new MemoryPortability.Digest(d.id(), d.fromAt(), d.toAt(), d.fromMessageId(),
+                                d.toMessageId(), d.messageCount(), d.digestText(), d.status().name(), d.createdAt()))
+                        .toList();
+        List<MemoryPortability.Fact> facts = facts(agent).stream()
+                .map(f -> new MemoryPortability.Fact(f.id(), f.category(), f.text(), f.sourceRef(), f.confidence(),
+                        f.pinned(), f.createdBy(), f.updatedBy(), f.createdAt(), f.updatedAt(), f.lastUsedAt(),
+                        f.useCount()))
+                .toList();
+        return new MemoryPortability.File(MemoryPortability.VERSION, Instant.now(),
+                new MemoryPortability.Source(TenantContext.require(), MemoryScope.AGENT.name(), agent.id(),
+                        agent.name()),
+                digests, facts, read(agent), List.of());
+    }
+
+    /**
+     * Imports a validated file into the agent's memory: merge dedupes by text (a person-written fact wins), replace
+     * clears the agent's facts, summary and digests first. Facts get fresh ids; the summary and search copies are
+     * rebuilt afterwards. Any invalid file is rejected before a single write.
+     */
+    public MemoryPortability.Import importMemory(Agent agent, String user, String mode, MemoryPortability.File file) {
+        String how = mode == null || mode.isBlank() ? "merge" : mode.strip().toLowerCase(Locale.ROOT);
+        if (!how.equals("merge") && !how.equals("replace")) {
+            throw new IllegalArgumentException("导入模式只能是 merge（合并）或 replace（覆盖）");
+        }
+        MemoryPortability.validate(file);
+        List<MemoryPortability.Fact> incoming = MemoryPortability.incoming(file);
+        int added = 0;
+        int updated = 0;
+        List<MemoryPortability.Fact> written = new ArrayList<>();
+        synchronized (lock(agent.id())) {
+            Instant now = Instant.now();
+            if (how.equals("replace")) {
+                for (MemoryFact f : factStore.list(MemoryScope.AGENT, agent.id(), false)) {
+                    unindex(f.id());
+                    factStore.softDelete(f.id(), user, "import replace", now);
+                }
+                summaryStore.softDelete(MemoryScope.AGENT, agent.id(), user, "import replace", now);
+                if (digestStore != null) {
+                    digestStore.softDeleteAll(MemoryScope.AGENT, agent.id(), user, "import replace", now);
+                }
+                for (MemoryPortability.Fact f : incoming) {
+                    MemoryFact fact = MemoryPortability.toFact(f, MemoryScope.AGENT, agent.id(),
+                            UUID.randomUUID().toString(), now);
+                    save(agent, fact, MemoryEvent.Action.ADD, null, user, "import");
+                    written.add(f);
+                    added++;
+                }
+            } else {
+                Map<String, MemoryFact> existing = new HashMap<>();
+                for (MemoryFact f : facts(agent)) {
+                    existing.putIfAbsent(MemoryPortability.normalize(f.text()), f);
+                }
+                for (MemoryPortability.Fact f : incoming) {
+                    String key = MemoryPortability.normalize(f.text());
+                    MemoryFact seen = existing.get(key);
+                    if (seen == null) {
+                        MemoryFact fact = MemoryPortability.toFact(f, MemoryScope.AGENT, agent.id(),
+                                UUID.randomUUID().toString(), now);
+                        save(agent, fact, MemoryEvent.Action.ADD, null, user, "import");
+                        existing.put(key, fact);
+                        written.add(f);
+                        added++;
+                    } else if (f.pinned() && !seen.pinned()) {
+                        MemoryFact next = MemoryPortability.toFact(f, MemoryScope.AGENT, agent.id(), seen.id(), now);
+                        save(agent, next, MemoryEvent.Action.UPDATE, seen.text(), user, "import");
+                        existing.put(key, next);
+                        written.add(f);
+                        updated++;
+                    }
+                }
+            }
+            List<MemoryDigest> current = new ArrayList<>(digests(agent));
+            List<MemoryPortability.Digest> fileDigests = file.digests() == null
+                    ? List.of() : file.digests();
+            for (MemoryPortability.Digest d : fileDigests) {
+                if (current.stream().anyMatch(c -> sameDigest(c, d)) || digestStore == null) {
+                    continue;
+                }
+                MemoryDigest saved = digestStore.save(MemoryPortability.toDigest(d, MemoryScope.AGENT, agent.id(),
+                        UUID.randomUUID().toString(), now));
+                current.add(saved);
+            }
+            regenerateSummary(agent);
+        }
+        List<String> unresolved = MemoryPortability.unresolvedRefs(written, this::sourceExists);
+        return new MemoryPortability.Import(added, updated, file.facts().size() - added - updated, unresolved);
+    }
+
+    private static boolean sameDigest(MemoryDigest a, MemoryPortability.Digest b) {
+        return a.digestText().equals(b.digestText()) && a.fromAt().equals(b.fromAt()) && a.toAt().equals(b.toAt());
+    }
+
+    private boolean sourceExists(String ref) {
+        if (ref.startsWith("chat:")) {
+            String id = ref.substring("chat:".length());
+            return chats != null && !id.isBlank() && chats.findSession(id).isPresent();
+        }
+        if (ref.startsWith("task:")) {
+            String id = ref.substring("task:".length());
+            return tasks != null && !id.isBlank() && tasks.findTask(id).isPresent();
+        }
+        return true;
     }
 
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
@@ -802,7 +1080,7 @@ public class AgentMemoryService implements TaskMemoryHook {
 
     /** Distils now whatever isn't in memory yet; false when there's nothing new or a run is already going. */
     public boolean distillNow(Agent agent) {
-        if (undistilled(agent).isEmpty() || inFlight.contains(agent.id())) {
+        if ((undistilled(agent).isEmpty() && pending(agent).isEmpty()) || inFlight.contains(agent.id())) {
             return false;
         }
         consolidateSoon(agent);
@@ -834,16 +1112,17 @@ public class AgentMemoryService implements TaskMemoryHook {
     // --- retention ---
 
     /**
-     * Drops what no longer earns its keep: superseded and deleted facts past their retention, and model-written agent
-     * facts nobody ever used and nobody touched for a long time. Person-written facts are never dropped here.
-     * Returns the number dropped and how many agents' summaries were regenerated.
+     * Marks deleted what no longer earns its keep: superseded and deleted facts past their retention, and
+     * model-written agent facts nobody ever used and nobody touched for a long time. Rows are only marked, never
+     * physically removed; person-written facts are never marked here.
+     * Returns the number marked and how many agents' summaries were regenerated.
      */
     int[] cleanup() {
         int dropped = 0;
         Instant inactive = Instant.now().minus(Duration.ofDays(Math.max(1, inactiveRetentionDays)));
         for (MemoryFact f : factStore.inactiveBefore(inactive, 500)) {
             unindex(f.id());
-            factStore.delete(f.id());
+            factStore.softDelete(f.id(), "system", "inactive retention expired", Instant.now());
             dropped++;
         }
         Instant unused = Instant.now().minus(Duration.ofDays(Math.max(1, unusedRetentionDays)));
@@ -853,7 +1132,7 @@ public class AgentMemoryService implements TaskMemoryHook {
                 continue;
             }
             unindex(f.id());
-            factStore.delete(f.id());
+            factStore.softDelete(f.id(), "system", "unused retention expired", Instant.now());
             touched.add(f.scopeId());
             dropped++;
         }
@@ -884,7 +1163,8 @@ public class AgentMemoryService implements TaskMemoryHook {
                 continue;
             }
             List<ChatMessage> fresh = undistilled(agent);
-            if (!AgentMemoryRules.due(fresh, now, minMessages, settle, idle) || !inFlight.add(agent.id())) {
+            boolean waiting = !pending(agent).isEmpty();
+            if ((!waiting && !AgentMemoryRules.due(fresh, now, minMessages, settle, idle)) || !inFlight.add(agent.id())) {
                 continue;
             }
             try {
@@ -904,7 +1184,8 @@ public class AgentMemoryService implements TaskMemoryHook {
     public void consolidateSoon(Agent agent) {
         soon.execute(TenantContext.wrap(() -> {
             List<ChatMessage> fresh = undistilled(agent);
-            if (fresh.isEmpty() || !inFlight.add(agent.id())) {
+            if (backoff.getOrDefault(agent.id(), Instant.MIN).isAfter(Instant.now())
+                    || (fresh.isEmpty() && pending(agent).isEmpty()) || !inFlight.add(agent.id())) {
                 return;
             }
             try {
@@ -922,59 +1203,188 @@ public class AgentMemoryService implements TaskMemoryHook {
         return messages(agent.id()).stream().filter(m -> cursor == null || m.createdAt().isAfter(cursor)).toList();
     }
 
+    private List<MemoryDigest> pending(Agent agent) {
+        return digestStore == null ? List.of() : digestStore.pendingMerge(MemoryScope.AGENT, agent.id());
+    }
+
     void consolidate(Agent agent, List<ChatMessage> fresh) {
-        Instant until = fresh.get(fresh.size() - 1).createdAt();
-        String answer;
+        List<MemoryDigest> pending = new ArrayList<>(pending(agent));
+        List<AgentMemoryRules.Batch> batches = AgentMemoryRules.batches(fresh, zone);
+        if (batches.isEmpty() && pending.isEmpty()) {
+            if (!fresh.isEmpty()) {
+                sessions.save(state(agent).summarizedTo(fresh.get(fresh.size() - 1).createdAt()));
+            }
+            return;
+        }
+        int covered = pending.stream().mapToInt(MemoryDigest::messageCount).sum();
+        MemoryDigest lastDigest = null;
         try {
-            answer = summarize(agent, AgentMemoryRules.factsPrompt(agent.name(), facts(agent),
-                    AgentMemoryRules.transcript(fresh, zone)));
+            // Map: every batch but the last is condensed on its own and kept as a digest waiting to be merged into
+            // the facts; the cursor moves past each as soon as its digest is stored, so a later failure never re-reads
+            // it and no part of a long conversation is dropped.
+            for (int i = 0; i < batches.size() - 1; i++) {
+                AgentMemoryRules.Batch batch = batches.get(i);
+                String text = AgentMemoryRules.digestText(summarize(agent,
+                        AgentMemoryRules.digestPrompt(agent.name(), batch.transcript())));
+                if (text == null) {
+                    offProtocol(agent);
+                    return;
+                }
+                MemoryDigest digest = digestOf(agent, batch, text);
+                if (digestStore != null) {
+                    digestStore.save(digest);
+                }
+                pending.add(digest);
+                covered += batch.messages().size();
+                sessions.save(state(agent).summarizedTo(endOf(batch)));
+            }
+            if (!batches.isEmpty()) {
+                AgentMemoryRules.Batch last = batches.get(batches.size() - 1);
+                String text = AgentMemoryRules.digestText(summarize(agent,
+                        AgentMemoryRules.digestPrompt(agent.name(), last.transcript())));
+                if (text == null) {
+                    offProtocol(agent);
+                    return;
+                }
+                lastDigest = digestOf(agent, last, text);
+                covered += last.messages().size();
+            }
+            List<MemoryDigest> segments = new ArrayList<>(pending);
+            if (lastDigest != null) {
+                segments.add(lastDigest);
+            }
+            String answer = segments.isEmpty() ? AgentMemoryRules.NONE
+                    : summarize(agent, AgentMemoryRules.mergePrompt(agent.name(), sharedFacts(agent), segments, zone));
+            List<AgentMemoryRules.Op> ops = AgentMemoryRules.parseOps(answer);
+            if (ops == null) {
+                // Never apply something that isn't a memory change; try again later.
+                offProtocol(agent);
+                return;
+            }
+            String sourceRef = fresh.isEmpty() ? null : "chat:" + fresh.get(0).sessionId();
+            Applied changed = apply(agent, ops, sourceRef);
+            List<String> produced = new ArrayList<>();
+            for (MemoryDigest d : pending) {
+                produced.add(d.id());
+            }
+            if (changed.blocked().isEmpty()) {
+                if (lastDigest != null && digestStore != null) {
+                    digestStore.save(lastDigest.withStatus(MemoryDigest.Status.PRODUCED));
+                }
+                if (digestStore != null) {
+                    digestStore.markProduced(MemoryScope.AGENT, agent.id(), produced);
+                }
+            } else {
+                // Memory is full: the new facts stay in a digest waiting for the next merge instead of being dropped.
+                MemoryDigest carry;
+                if (lastDigest != null) {
+                    carry = lastDigest;
+                } else {
+                    carry = pending.remove(pending.size() - 1);
+                    produced.remove(carry.id());
+                }
+                if (digestStore != null) {
+                    digestStore.save(carry.withDigestText(withBlocked(carry.digestText(), changed.blocked()))
+                            .withStatus(MemoryDigest.Status.PENDING_MERGE));
+                    digestStore.markProduced(MemoryScope.AGENT, agent.id(), produced);
+                }
+                log.warn("memory of agent {} is full at {} facts; {} new fact(s) kept in a digest for merging",
+                        agent.id(), MAX_FACTS, changed.blocked().size());
+                runLog.warn(agent, AgentLogService.MEMORY, "记忆已满（" + MAX_FACTS + " 条），"
+                        + changed.blocked().size() + " 条新内容转入待合并分段，下次提炼时合并", null);
+            }
+            regenerateSummary(agent);
+            if (changed.added() + changed.updated() + changed.deleted() == 0) {
+                log.info("memory of agent {}: nothing worth keeping in {} message(s)", agent.id(), covered);
+                runLog.info(agent, AgentLogService.MEMORY,
+                        "沉淀了 " + covered + " 条消息：没有值得长期记住的内容，记忆未改动", null);
+            } else {
+                log.info("memory of agent {} changed from {} message(s)", agent.id(), covered);
+                runLog.info(agent, AgentLogService.MEMORY, "记忆已整理（新增 " + changed.added() + "、改写 "
+                        + changed.updated() + "、删除 " + changed.deleted() + " 条，来自 " + covered + " 条消息）",
+                        null);
+            }
+            if (!batches.isEmpty()) {
+                sessions.save(state(agent).summarizedTo(endOf(batches.get(batches.size() - 1))));
+            }
+            if (changed.blocked().isEmpty()) {
+                backoff.remove(agent.id());
+            } else {
+                backoff.put(agent.id(), Instant.now().plus(idle));
+            }
         } catch (NoMemoryModel e) {
             log.info("memory of agent {} skipped: {}", agent.id(), e.getMessage());
             runLog.warn(agent, AgentLogService.MEMORY, "本次记忆整理已跳过", e.getMessage());
             backoff.put(agent.id(), Instant.now().plus(idle));
-            return;
         } catch (RuntimeException e) {
             log.warn("memory run for agent {} failed, retrying later: {}", agent.id(), e.getMessage());
             runLog.warn(agent, AgentLogService.MEMORY, "记忆沉淀失败，稍后重试", e.getMessage());
             backoff.put(agent.id(), Instant.now().plus(idle));
-            return;
         }
-        List<AgentMemoryRules.Op> ops = AgentMemoryRules.parseOps(answer);
-        if (ops == null) {
-            // Never apply something that isn't a memory change; try again later.
-            log.warn("memory run for agent {} answered off protocol; retrying later", agent.id());
-            runLog.warn(agent, AgentLogService.MEMORY, "记忆整理没有得到可用的改动，未写入，稍后重试", null);
-            backoff.put(agent.id(), Instant.now().plus(idle));
-            return;
-        }
-        int[] changed = apply(agent, ops, "chat:" + fresh.get(0).sessionId());
-        regenerateSummary(agent);
-        if (changed[0] + changed[1] + changed[2] == 0) {
-            log.info("memory of agent {}: nothing worth keeping in {} message(s)", agent.id(), fresh.size());
-            runLog.info(agent, AgentLogService.MEMORY,
-                    "沉淀了 " + fresh.size() + " 条消息：没有值得长期记住的内容，记忆未改动", null);
-        } else {
-            log.info("memory of agent {} changed from {} message(s)", agent.id(), fresh.size());
-            runLog.info(agent, AgentLogService.MEMORY, "记忆已整理（新增 " + changed[0] + "、改写 " + changed[1]
-                    + "、删除 " + changed[2] + " 条，来自 " + fresh.size() + " 条消息）", null);
-        }
-        sessions.save(state(agent).summarizedTo(until));
-        backoff.remove(agent.id());
     }
 
-    /** Applies the model's changes, skipping anything a person pinned; returns added, updated, deleted. */
-    private int[] apply(Agent agent, List<AgentMemoryRules.Op> ops, String sourceRef) {
+    private void offProtocol(Agent agent) {
+        log.warn("memory run for agent {} answered off protocol; retrying later", agent.id());
+        runLog.warn(agent, AgentLogService.MEMORY, "记忆整理没有得到可用的改动，未写入，稍后重试", null);
+        backoff.put(agent.id(), Instant.now().plus(idle));
+    }
+
+    private MemoryDigest digestOf(Agent agent, AgentMemoryRules.Batch batch, String text) {
+        List<ChatMessage> msgs = batch.messages();
+        return new MemoryDigest(UUID.randomUUID().toString(), MemoryScope.AGENT, agent.id(), msgs.get(0).createdAt(),
+                endOf(batch), msgs.get(0).id(), msgs.get(msgs.size() - 1).id(), msgs.size(), text,
+                MemoryDigest.Status.PENDING_MERGE, Instant.now());
+    }
+
+    private static Instant endOf(AgentMemoryRules.Batch batch) {
+        return batch.messages().get(batch.messages().size() - 1).createdAt();
+    }
+
+    private static final int MAX_PENDING_DIGEST_CHARS = 8_000;
+
+    private static String withBlocked(String text, List<AgentMemoryRules.Op> blocked) {
+        String existing = text == null ? "" : text;
+        Set<String> seen = new HashSet<>();
+        for (String line : existing.split("\n")) {
+            seen.add(line.strip());
+        }
+        StringBuilder entries = new StringBuilder();
+        for (AgentMemoryRules.Op op : blocked) {
+            String line = "- " + op.category() + "｜" + op.text();
+            if (seen.add(line)) {
+                entries.append(line).append('\n');
+            }
+        }
+        if (entries.isEmpty()) {
+            return existing;
+        }
+        String header = existing.contains("## 待合并的新条目") ? "" : "## 待合并的新条目\n";
+        String merged = existing.isEmpty() ? header + entries : existing + "\n\n" + header + entries;
+        if (merged.length() <= MAX_PENDING_DIGEST_CHARS) {
+            return merged;
+        }
+        String tail = header + entries;
+        if (tail.length() >= MAX_PENDING_DIGEST_CHARS) {
+            return tail.substring(0, MAX_PENDING_DIGEST_CHARS);
+        }
+        int keep = MAX_PENDING_DIGEST_CHARS - tail.length() - 2;
+        return existing.substring(0, Math.min(existing.length(), keep)) + "\n\n" + tail;
+    }
+
+    private record Applied(int added, int updated, int deleted, List<AgentMemoryRules.Op> blocked) {
+    }
+
+    /** Applies the model's changes, skipping anything a person pinned; returns counts and ADDs that didn't fit. */
+    private Applied apply(Agent agent, List<AgentMemoryRules.Op> ops, String sourceRef) {
         int added = 0;
         int updated = 0;
         int deleted = 0;
+        List<AgentMemoryRules.Op> blocked = new ArrayList<>();
         int active = factStore.countActive(MemoryScope.AGENT, agent.id());
         for (AgentMemoryRules.Op op : ops) {
             Instant now = Instant.now();
             switch (op.kind()) {
                 case ADD -> {
-                    if (active >= MAX_FACTS) {
-                        continue;
-                    }
                     String body = op.text() == null ? "" : op.text().strip();
                     if (body.isEmpty()) {
                         continue;
@@ -982,8 +1392,13 @@ public class AgentMemoryService implements TaskMemoryHook {
                     if (body.length() > AgentMemoryRules.MAX_FACT_CHARS) {
                         body = body.substring(0, AgentMemoryRules.MAX_FACT_CHARS);
                     }
+                    String category = MemorySections.category(op.category());
+                    if (active >= MAX_FACTS) {
+                        blocked.add(new AgentMemoryRules.Op(AgentMemoryRules.Op.Kind.ADD, null, category, body));
+                        continue;
+                    }
                     MemoryFact fact = new MemoryFact(UUID.randomUUID().toString(), MemoryScope.AGENT, agent.id(),
-                            MemorySections.category(op.category()), body, MemoryFact.Status.ACTIVE, sourceRef, 0.7,
+                            category, body, MemoryFact.Status.ACTIVE, sourceRef, 0.7,
                             false, "model", null, now, now, null, 0);
                     save(agent, fact, MemoryEvent.Action.ADD, null, "model", "distilled");
                     active++;
@@ -1010,10 +1425,11 @@ public class AgentMemoryService implements TaskMemoryHook {
                     save(agent, old.withStatus(MemoryFact.Status.DELETED, "model", now), MemoryEvent.Action.DELETE,
                             old.text(), "model", "distilled");
                     deleted++;
+                    active--;
                 }
             }
         }
-        return new int[]{added, updated, deleted};
+        return new Applied(added, updated, deleted, List.copyOf(blocked));
     }
 
     /** The fact the model may change: an active, model-written fact of this agent (a person's is never touched). */
@@ -1023,7 +1439,7 @@ public class AgentMemoryService implements TaskMemoryHook {
         }
         return factStore.find(factId)
                 .filter(f -> f.scope() == MemoryScope.AGENT && f.scopeId().equals(agent.id())
-                        && f.status() == MemoryFact.Status.ACTIVE && !f.pinned())
+                        && f.status() == MemoryFact.Status.ACTIVE && !f.pinned() && f.shared())
                 .orElse(null);
     }
 
@@ -1104,10 +1520,13 @@ public class AgentMemoryService implements TaskMemoryHook {
                 managed = managedRuns.open(cli, tid, payerUserId, model);
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
+            com.superagent.core.chat.RunCredential runCredential = own ? null : managed != null ? managed.credential()
+                    : (credentials == null ? null : credentials.current(cli, model).credential());
+            if (cliKeyPolicy != null) {
+                cliKeyPolicy.check(cli, runCredential);
+            }
             AgentRunRequest request = new AgentRunRequest(UUID.randomUUID().toString(), null, scratch.workspace(), prompt,
-                    model, List.of(), false, null, null, List.of(), null,
-                    own ? null : managed != null ? managed.credential()
-                            : (credentials == null ? null : credentials.current(cli, model).credential())).asTextOnly();
+                    model, List.of(), false, null, null, List.of(), null, runCredential).asTextOnly();
             com.superagent.core.usage.UsageContext context = new com.superagent.core.usage.UsageContext(payerUserId,
                     source, agent.id(), null, null, type.cliName(), managedRunId);
             runner.run(own ? request.onLocalAccount() : request,
@@ -1178,6 +1597,33 @@ public class AgentMemoryService implements TaskMemoryHook {
     }
 
     /** Every message of every session the agent has had, oldest first. */
+    /**
+     * The agent's messages from {@code user}'s own sessions only (M1): a shared agent's other members' conversations
+     * are never injected as raw text; what they said since this person last spoke comes as {@link #missedSince}'s
+     * summary. A session whose user messages carry no author (before authors were recorded) is kept as before.
+     */
+    private List<ChatMessage> messagesOf(String agentId, String user) {
+        if (user == null) {
+            return messages(agentId);
+        }
+        List<ChatMessage> out = new ArrayList<>();
+        for (ChatSession s : chats.listSessionsByAgent(agentId)) {
+            if (s.status() == SessionStatus.DELETED) {
+                continue;
+            }
+            List<ChatMessage> msgs = chats.listMessages(s.id());
+            boolean someoneElse = msgs.stream().anyMatch(m -> m.role() == MessageRole.USER
+                    && m.author() != null && !user.equals(m.author()));
+            boolean mine = msgs.stream().anyMatch(m -> m.role() == MessageRole.USER && user.equals(m.author()));
+            if (someoneElse && !mine) {
+                continue;
+            }
+            out.addAll(msgs);
+        }
+        out.sort(Comparator.comparing(ChatMessage::createdAt));
+        return out;
+    }
+
     private List<ChatMessage> messages(String agentId) {
         return chats.listSessionsByAgent(agentId).stream()
                 .filter(s -> s.status() != SessionStatus.DELETED)

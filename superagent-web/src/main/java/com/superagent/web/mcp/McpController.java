@@ -56,6 +56,12 @@ public class McpController {
     private SpanRecorder observability;
     private final ObjectMapper mapper = new ObjectMapper();
     private boolean compactChat;
+    private com.superagent.core.security.AgentActionRecorder actions; // null in tests: nothing recorded
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setActions(com.superagent.core.security.AgentActionRecorder actions) {
+        this.actions = actions;
+    }
 
     @org.springframework.beans.factory.annotation.Value("${superagent.mcp.compact-chat:true}")
     void setCompactChat(boolean enabled) { compactChat = enabled; }
@@ -63,6 +69,13 @@ public class McpController {
     private boolean compact(McpGrants.Grant grant) {
         return compactChat && (grant.kind() == McpGrants.Kind.CHAT
                 || grant.kind() == McpGrants.Kind.SUPER && grant.sessionId() != null);
+    }
+
+    private com.superagent.platform.connector.ConnectorProxy connectorProxy; // null in tests: no external connectors
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setConnectorProxy(com.superagent.platform.connector.ConnectorProxy connectorProxy) {
+        this.connectorProxy = connectorProxy;
     }
 
     public McpController(McpGrants grants, List<McpToolProvider> providers) {
@@ -103,6 +116,67 @@ public class McpController {
             return ok(id, textContent("错误：" + e.getMessage(), true)); // tool-level error, not a protocol error
         } catch (Exception e) {
             log.warn("mcp method {} failed", method, e);
+            return error(id, -32603, "Internal error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * The platform's Connector proxy (docs/superagent-agent-security.html §5.3): one endpoint per connector, the
+     * CLI's MCP config points here with its per-turn token and carries no external secret. The proxy connects
+     * upstream with the delegate's credential and records every call in {@code agent_action}.
+     */
+    @PostMapping(value = "/mcp/connector/{connector}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> connectorRpc(@org.springframework.web.bind.annotation.PathVariable("connector") String connector,
+                                                 @RequestBody JsonNode body,
+                                                 @RequestHeader(value = "Authorization", required = false) String authorization) {
+        String credential = authorization != null && authorization.startsWith("Bearer ")
+                ? authorization.substring(7).trim() : null;
+        McpGrants.Grant grant = grants.find(credential).orElse(null);
+        if (grant == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String method = body.path("method").asText("");
+        JsonNode id = body.get("id");
+        if (id == null || id.isNull()) {
+            return ResponseEntity.accepted().build();
+        }
+        if (connectorProxy == null) {
+            return error(id, -32603, "Connector proxy is not available");
+        }
+        try {
+            return TenantContext.call(grants.companyOf(grant), () -> switch (method) {
+                case "initialize" -> ok(id, initializeResult());
+                case "ping" -> ok(id, mapper.createObjectNode());
+                case "tools/list" -> {
+                    ArrayNode tools = mapper.createArrayNode();
+                    try {
+                        connectorProxy.listTools(connector, grant.owner()).forEach(tools::add);
+                    } catch (java.io.IOException e) {
+                        throw new McpToolException(e.getMessage() == null ? "连接上游失败" : e.getMessage());
+                    }
+                    ObjectNode result = mapper.createObjectNode();
+                    result.set("tools", tools);
+                    yield ok(id, result);
+                }
+                case "tools/call" -> {
+                    JsonNode params = body.path("params");
+                    com.superagent.runtime.mcp.McpClient.ToolCallResult r;
+                    try {
+                        r = connectorProxy.call(connector, grant.owner(), grant.agentId(),
+                                params.path("name").asText(""), params.path("arguments"));
+                    } catch (java.io.IOException e) {
+                        throw new McpToolException(e.getMessage() == null ? "连接上游失败" : e.getMessage());
+                    }
+                    String text = r.text() != null ? r.text()
+                            : r.structuredContent() == null ? "" : r.structuredContent().toString();
+                    yield ok(id, textContent(text, false));
+                }
+                default -> error(id, -32601, "Method not found: " + method);
+            });
+        } catch (McpToolException e) {
+            return ok(id, textContent("错误：" + e.getMessage(), true));
+        } catch (Exception e) {
+            log.warn("mcp connector {} method {} failed", connector, method, e);
             return error(id, -32603, "Internal error: " + e.getMessage());
         }
     }
@@ -177,6 +251,18 @@ public class McpController {
         if (!grant.offers(name)) {
             throw new McpToolException("这个工具这次没有带过来：" + name); // not listed for this turn
         }
+        // The execution's security context (docs §5.1): its scope must allow this tool as well as the grant.
+        com.superagent.core.security.RunContext context = grants.contextOf(grant);
+        if (context == null) {
+            java.util.Set<String> scope = grant.tools() == null
+                    ? com.superagent.core.security.RunContext.ANY : grant.tools();
+            context = new com.superagent.core.security.RunContext(grants.companyOf(grant), grant.owner(),
+                    com.superagent.core.security.RunContext.CREDENTIAL_COMPANY, grant.agentId(), grant.taskId(),
+                    null, null, scope);
+        }
+        if (!context.allows(name)) {
+            throw new McpToolException("这个工具不在本次执行的授权范围内：" + name);
+        }
         McpToolProvider provider = providersFor(grant).stream().filter(p -> p.handles(name)).findFirst()
                 .orElseThrow(() -> new McpToolException("Unknown tool: " + name));
         SpanHandle span = observability == null ? null : observability.startSpan(new ObsSpan(
@@ -189,14 +275,47 @@ public class McpController {
                 span.attribute("mcp.error", r.error());
                 span.end(r.error() ? ObsStatus.ERROR : ObsStatus.OK);
             }
+            recordAction(grant, provider, name, params.path("arguments"),
+                    r.error() ? com.superagent.core.security.AgentAction.FAILED : com.superagent.core.security.AgentAction.OK,
+                    r.error() ? clip(r.text(), 500) : null);
             return textContent(r.text(), r.error());
         } catch (RuntimeException e) {
             if (span != null) {
                 span.error(e.getClass().getSimpleName());
                 span.end(ObsStatus.ERROR);
             }
+            String message = e.getMessage() == null ? "" : e.getMessage();
+            // Refusals are typed (McpToolDeniedException, ForbiddenException): never inferred from the wording.
+            String outcome = e instanceof com.superagent.runtime.mcp.McpToolDeniedException
+                    || e instanceof com.superagent.core.error.ForbiddenException
+                    ? com.superagent.core.security.AgentAction.DENIED
+                    : com.superagent.core.security.AgentAction.FAILED;
+            recordAction(grant, provider, name, params.path("arguments"), outcome, clip(message, 500));
             throw e;
         }
+    }
+
+    /** Records an outside-system tool call in {@code agent_action}; never fails the call it describes. */
+    private void recordAction(McpGrants.Grant grant, McpToolProvider provider, String tool, JsonNode args,
+                              String outcome, String reason) {
+        if (actions == null || provider.system() == null) {
+            return;
+        }
+        try {
+            actions.record(new com.superagent.core.security.AgentAction(UUID.randomUUID().toString(), Instant.now(),
+                    grant.owner(), grant.agentId(), grant.kind().name().toLowerCase(java.util.Locale.ROOT),
+                    grant.sessionId(), grant.taskId(), null, provider.system(), tool, provider.access(tool),
+                    clip(provider.target(tool, args), 255), outcome, reason, provider.credential()));
+        } catch (RuntimeException e) {
+            log.debug("agent action not recorded ({} {}): {}", provider.system(), tool, e.toString());
+        }
+    }
+
+    private static String clip(String v, int max) {
+        if (v == null) {
+            return null;
+        }
+        return v.length() <= max ? v : v.substring(0, max);
     }
 
     private ObjectNode initializeResult() {

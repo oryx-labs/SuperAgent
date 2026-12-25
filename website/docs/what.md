@@ -71,10 +71,7 @@ To try it: the [live demo](http://superagent.robustmq.com), or deploy it yoursel
 
 ## License
 
-[Apache License 2.0 with the Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE):
-
-- **Free to use** for individuals and inside your company, and you can modify it for your own use.
-- **Not for sale**: no reselling, no paid hosted service built on it, and no selling modified versions.
+[Apache License 2.0](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE).
 
 ## Read next
 

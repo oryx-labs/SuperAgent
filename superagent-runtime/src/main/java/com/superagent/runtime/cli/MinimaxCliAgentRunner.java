@@ -94,18 +94,31 @@ public class MinimaxCliAgentRunner extends JsonLineCliRunner {
     }
 
     /**
-     * User-level mcp.json under {@code MINIMAX_DATA_DIR}: remote HTTP MCP as {@code type: http}
-     * (streamable-http also accepted by Runtime).
+     * User-level mcp.json under {@code MINIMAX_DATA_DIR}: HTTP MCP as {@code type: http}, stdio as
+     * {@code type: stdio} with command/args/env.
      */
     static String mcpJson(List<CodexCliAgentRunner.McpServer> servers) {
         ObjectNode root = JSON.createObjectNode();
         ObjectNode all = root.putObject("mcpServers");
         for (CodexCliAgentRunner.McpServer s : servers) {
             ObjectNode server = all.putObject(s.name());
-            server.put("type", "http");
-            server.put("url", s.url());
-            if (s.token() != null) {
-                server.putObject("headers").put("Authorization", "Bearer " + s.token());
+            if (s.stdio()) {
+                server.put("type", "stdio");
+                server.put("command", s.command());
+                if (!s.args().isEmpty()) {
+                    var args = server.putArray("args");
+                    s.args().forEach(args::add);
+                }
+                if (!s.env().isEmpty()) {
+                    ObjectNode env = server.putObject("env");
+                    s.env().forEach(env::put);
+                }
+            } else {
+                server.put("type", "http");
+                server.put("url", s.url());
+                if (s.token() != null) {
+                    server.putObject("headers").put("Authorization", "Bearer " + s.token());
+                }
             }
         }
         return root.toString();

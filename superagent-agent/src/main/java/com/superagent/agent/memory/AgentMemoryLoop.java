@@ -86,7 +86,7 @@ public class AgentMemoryLoop {
         cleanupIfDue();
     }
 
-    /** Once a day, per company: superseded / unused facts past their retention go, and their summaries follow. */
+    /** Once a day, per company: superseded / unused facts past their retention are marked deleted, never removed. */
     private void cleanupIfDue() {
         long now = System.currentTimeMillis();
         if (now - lastCleanup < Duration.ofDays(1).toMillis()) {
@@ -97,7 +97,7 @@ public class AgentMemoryLoop {
             try {
                 int[] done = service.cleanup();
                 if (done[0] > 0) {
-                    log.info("memory cleanup: dropped {} facts, regenerated {} summaries", done[0], done[1]);
+                    log.info("memory cleanup: marked {} facts deleted, regenerated {} summaries", done[0], done[1]);
                 }
             } catch (RuntimeException e) {
                 log.warn("memory cleanup failed (will retry tomorrow): {}", e.getMessage());

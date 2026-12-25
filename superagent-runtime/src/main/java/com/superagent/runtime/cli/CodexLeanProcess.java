@@ -42,7 +42,7 @@ public final class CodexLeanProcess {
             home = Path.of(user, ".codex").toString();
         }
         Set<String> supplied = new java.util.HashSet<>();
-        Pattern explicit = Pattern.compile("mcp_servers\\.([A-Za-z0-9_-]+)\\.url=.*");
+        Pattern explicit = Pattern.compile("mcp_servers\\.([A-Za-z0-9_-]+)\\.(?:url|command)=.*");
         for (String arg : process.command()) {
             var match = explicit.matcher(arg);
             if (match.matches()) supplied.add(match.group(1));

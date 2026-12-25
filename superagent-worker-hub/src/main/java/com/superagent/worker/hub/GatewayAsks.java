@@ -50,7 +50,8 @@ final class GatewayAsks implements WorkerLink.Asks {
             }
             WorkerGateway.Key key = k.get();
             return new Message.GatewayKey(a.id(), null, key.id(), key.cli(), key.protocol(), key.model(), key.baseUrl(),
-                    key.apiKey(), key.bearer());
+                    key.apiKey(), key.bearer(), null,
+                    key.allowedModels() == null || key.allowedModels().isEmpty() ? null : key.allowedModels());
         } catch (WorkerGateway.BadToken e) {
             return refused(a, Message.ErrorCode.revoked, e.getMessage());
         } catch (ForbiddenException e) {

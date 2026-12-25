@@ -37,6 +37,7 @@ public final class UpstreamProxy {
 
     public static final String PROTOCOL_ANTHROPIC = "anthropic";
     public static final String PROTOCOL_OPENAI = "openai";
+    public static final String PROTOCOL_GEMINI = "gemini";
 
     private static final Set<String> HOP_BY_HOP = Set.of(
             "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -98,19 +99,40 @@ public final class UpstreamProxy {
         }
     }
 
+    /**
+     * Outbound content check (docs/superagent-agent-security.html §5.7): a request whose body carries the company's
+     * model key or this run's token is refused with the reason, never forwarded and never silently rewritten.
+     */
+    static void assertNoKnownSecret(byte[] body, String... secrets) {
+        if (body == null || body.length == 0) {
+            return;
+        }
+        String text = new String(body, java.nio.charset.StandardCharsets.ISO_8859_1);
+        for (String s : secrets) {
+            if (s != null && s.length() >= 8 && text.contains(s)) {
+                throw new com.superagent.core.error.ForbiddenException(
+                        "请求内容里包含已知的公司密钥或运行令牌，已拒绝发送；请去掉密钥后重试");
+            }
+        }
+    }
+
     private int forward(String token, String callId, String protocol, String suffix, String method,
                         Map<String, String> requestHeaders, byte[] body, OutputStream out,
                         BiConsumer<Integer, String> onHeaders) throws IOException, InterruptedException {
-        String path = GatewayRoutePolicy.normalizeSuffix(suffix);
+        String raw = suffix == null ? "" : suffix;
+        int q = raw.indexOf('?');
+        String query = q < 0 ? null : raw.substring(q + 1);
+        String path = GatewayRoutePolicy.normalizeSuffix(q < 0 ? raw : raw.substring(0, q));
         Keys.Key key = keys.key(token, callId, null, null)
                 .orElseThrow(() -> new Keys.Refused(403, "本公司没有可用的 API Key"));
         if (!protocol.equals(key.protocol())) {
             throw new Keys.Refused(403, "protocol mismatch for cli " + key.cli());
         }
-        GatewayRoutePolicy.assertAllowed(protocol, method, path, key.model(), body);
+        GatewayRoutePolicy.assertAllowed(protocol, method, path, key.model(), key.allowedModels(), body);
+        assertNoKnownSecret(body, token, key.apiKey());
         long deadline = System.nanoTime() + timeouts.request().toNanos();
         for (int attempt = 1; ; attempt++) {
-            String target = joinUrl(key.baseUrl(), path);
+            String target = joinUrl(key.baseUrl(), path) + (query == null || query.isBlank() ? "" : "?" + query);
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(target))
                     .timeout(timeouts.request().plus(JDK_REQUEST_TIMEOUT_SLACK));
             applyMethod(req, method, body);
@@ -308,6 +330,10 @@ public final class UpstreamProxy {
 
     /** {@code anthropic-version} is set here alone: forwarding the CLI's too would send it twice. */
     private static void applyKey(HttpRequest.Builder req, String protocol, Keys.Key key) {
+        if (PROTOCOL_GEMINI.equals(protocol)) {
+            req.header("x-goog-api-key", key.apiKey()); // Gemini's own header; never forwarded from the CLI
+            return;
+        }
         if (key.bearer() || PROTOCOL_OPENAI.equals(protocol)) {
             req.header("Authorization", "Bearer " + key.apiKey());
         } else {

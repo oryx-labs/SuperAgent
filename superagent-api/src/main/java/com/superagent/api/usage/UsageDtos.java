@@ -175,4 +175,90 @@ public final class UsageDtos {
     public record Metrics(int replies, Double costPerReply, int tasks, Double costPerTask, double cacheHitRate,
                           double advancedShare) {
     }
+
+    /**
+     * Narrows a usage read: all fields null = the whole company. {@code dept} is a department id (its primary members
+     * only); {@code agentId} / {@code projectId} / {@code taskId} as the empty string mean "none".
+     */
+    public record Filter(String user, String dept, String agentId, String projectId, String taskId, String model,
+                         String source) {
+        public static final Filter NONE = new Filter(null, null, null, null, null, null, null);
+
+        public boolean empty() {
+            return user == null && dept == null && agentId == null && projectId == null && taskId == null
+                    && model == null && source == null;
+        }
+    }
+
+    /** A period's usage for the usage analytics overview: total, the same-length period before, trend and split. */
+    public record Overview(Instant from, Instant to, Total total, Total previous, List<Total> bySource,
+                           List<Total> byDay, List<Total> byHour, List<Total> byModel, long input, long cacheRead,
+                           long cacheWrite, long output, long reasoning, double cacheHitRate, Double cacheSavingsUsd,
+                           TaskCount taskCounts, String reportMode, String displayCurrency, Double displayRate) {
+    }
+
+    /** Tasks in the period: how many were created, finished and failed. */
+    public record TaskCount(int created, int done, int failed) {
+    }
+
+    /**
+     * People ranked by spend ({@code group=user}) or departments ({@code group=dept}): {@code key} is the user or
+     * department id ({@code ""} = 未分配); {@code daily} the last 7 days' spend; {@code quotaPct} the share of this
+     * month's quota used (null when the period doesn't include this month or there is no limit).
+     */
+    public record AnalyticsPeople(List<AnalyticsPerson> items, int total, Double costUsd, int userCount,
+                                  boolean quotaApplies, String displayCurrency, Double displayRate) {
+    }
+
+    /** One person or department row; {@code bySource} is where the money went. */
+    public record AnalyticsPerson(String key, String name, String dept, Double costUsd, Double previousUsd,
+                                  List<Double> daily, Double quotaPct, List<Total> bySource, long replies,
+                                  long totalTokens) {
+    }
+
+    /** Agents and projects by spend; {@code agents} includes a {@code ""} row for runs with no agent (系统). */
+    public record AnalyticsAgents(List<AnalyticsAgent> agents, List<AnalyticsAgent> projects, Double costUsd,
+                                  String displayCurrency, Double displayRate) {
+    }
+
+    /** One agent or project row; {@code kind} is agent / superagent / project / system. */
+    public record AnalyticsAgent(String key, String name, String ownerName, String kind, Double costUsd, int runs,
+                                 long replies, Double avgPerReply, long totalTokens) {
+    }
+
+    /** The dearest tasks of the period, most expensive first. */
+    public record AnalyticsTasks(List<AnalyticsTask> items, Double costUsd, String displayCurrency, Double displayRate) {
+    }
+
+    /** One task's usage: {@code status} and {@code flow} as the task has them now. */
+    public record AnalyticsTask(String taskId, String title, String status, String user, String userName, String flow,
+                                Double costUsd, int runs, List<String> models, Instant createdAt, Instant finishedAt) {
+    }
+
+    /** Models by spend, and the same rolled up by tier (basic / standard / advanced / other). */
+    public record AnalyticsModels(List<AnalyticsModel> items, List<AnalyticsTier> tiers, Double costUsd,
+                                  String displayCurrency, Double displayRate) {
+    }
+
+    /** One model's spend and calls; {@code share} of the period's cost, {@code avgCostUsd} per call. */
+    public record AnalyticsModel(String model, String tier, Double costUsd, int runs, double share, Double avgCostUsd,
+                                 long totalTokens) {
+    }
+
+    public record AnalyticsTier(String tier, Double costUsd, int runs, double share) {
+    }
+
+    /** One page of usage rows (newest first) and the cost of all matching rows. */
+    public record RowPage(List<Row> items, long total, int page, int size, Double costUsd, String displayCurrency,
+                          Double displayRate) {
+    }
+
+    /** One selectable value for a usage filter; {@code sub} gives a little context (department, owner). */
+    public record FilterOption(String id, String label, String sub) {
+    }
+
+    /** Values the usage analytics filter row offers. */
+    public record FilterOptions(List<FilterOption> users, List<FilterOption> depts, List<FilterOption> agents,
+                                List<String> models) {
+    }
 }

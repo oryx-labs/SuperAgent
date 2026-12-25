@@ -87,7 +87,7 @@ public class UserService {
         quotas.checkCanAddUser(users.listUsers().size());
         UserSource source = parseSource(request.source());
         String phone = storedPhone(request.phone(), null);
-        if (source == UserSource.PHONE && phone == null) {
+        if (phone == null) {
             throw new IllegalArgumentException("phone is required");
         }
         Set<String> granted = roles(request.roles());

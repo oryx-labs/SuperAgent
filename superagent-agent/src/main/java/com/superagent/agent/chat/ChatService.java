@@ -139,6 +139,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private final SettingsService settingsService;
     private final ProviderService providerService;
     private CredentialService credentials; // null in tests: runs use the server's environment
+    private com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy; // null in tests: no refusal
     private ModelRunLeaseService modelRunLeases; // null: CLI still gets the company key
     private final ImageAttachmentStore images;
     private final FileService files;
@@ -260,9 +261,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         this.skipPermissions = skipPermissions;
         this.sseTimeoutMs = sseTimeoutMs;
         if (mcpInChat && mcpGrants.available()) {
-            // Expose SuperAgent's own MCP so the chat agent can create/steer tasks as tools.
+            // Expose SuperAgent's own MCP so the chat agent can create/steer tasks as tools. The per-turn allowlist
+            // also gets the concrete names offered for the run's grant (see McpToolCatalog).
             this.mcpGrants = mcpGrants;
             tools.addAll(SUPERAGENT_MCP_TOOLS);
+            tools.addAll(McpGrants.REQUIREMENT_TOOLS);
             tools.addAll(McpGrants.WORK_TOOLS);
             tools.addAll(AgentCollabMcpTools.TOOLS);
             tools.addAll(com.superagent.agent.AgentCreateMcpTools.TOOLS);
@@ -320,6 +323,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCliKeyPolicy(com.superagent.platform.provider.CliKeyPolicy cliKeyPolicy) {
+        this.cliKeyPolicy = cliKeyPolicy;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setModelRunLeases(ModelRunLeaseService modelRunLeases) {
         this.modelRunLeases = modelRunLeases;
     }
@@ -346,6 +354,23 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setConnectors(com.superagent.platform.connector.ConnectorService connectors) {
         this.connectors = connectors;
+    }
+
+    private com.superagent.runtime.mcp.McpToolCatalog toolCatalog; // null in tests: the static lists apply
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setToolCatalog(com.superagent.runtime.mcp.McpToolCatalog toolCatalog) {
+        this.toolCatalog = toolCatalog;
+    }
+
+    /** Adds the concrete built-in MCP tools offered to this grant; the MCP endpoint offers and checks the same set. */
+    private List<String> withBuiltinMcpTools(List<String> tools, McpGrants.Grant grant, AgentTurnCustomizer special) {
+        if (grant == null || special != null || compactChat || toolCatalog == null) {
+            return tools;
+        }
+        java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>(tools);
+        all.addAll(toolCatalog.toolNames(grant));
+        return new ArrayList<>(all);
     }
 
     // --- session management ---
@@ -427,9 +452,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     /**
-     * The session an agent's turn on {@code model} runs in. An agent has many sessions over time: a turn
-     * on a different model than the current session's starts a new one (same workspace, so files carry
-     * over), and the agent's long-term memory — not the old conversation — is what the new one starts from.
+     * The session an agent's turn on {@code model} runs in. It keeps the current session while that session's
+     * workspace still fits where the turn runs and its CLI can resume the conversation — another model on the same
+     * CLI resumes it too, on the new model (context and prompt cache carry over). A turn on another CLI starts a new
+     * session (same workspace, so files carry over), and the agent's long-term memory — not the old conversation —
+     * is what the new one starts from.
      */
     public ChatSession sessionForTurn(Agent agent, String model) {
         return sessionForTurn(agent, model, false, agent.owner());
@@ -445,7 +472,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String runOn = runOn(speaker, agent.id());
         ChatSession current = currentSession(agent.id()).orElse(null);
         boolean fits = current == null || placement == null || placement.fits(current.workspaceDir(), runOn, speaker);
-        if (current == null || memory.modelChanged(agent.id(), model)) {
+        boolean modelSwitch = current != null && memory.modelChanged(agent.id(), model);
+        if (current == null || (modelSwitch && !sameCli(current, model))) {
             boolean switching = current != null;
             String previous = memory.lastModel(agent.id());
             String workspace = current == null ? null
@@ -485,9 +513,18 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         if (placement != null && placement.heldByItsOwner(current.workspaceDir())) {
             throw com.superagent.worker.hub.MyComputerOfflineException.inUse(); // nothing new starts while they use it
         }
+        if (current.model() == null ? model != null : !current.model().equals(model)) {
+            current = current.withModel(model);
+            store.updateSession(current);
+        }
         // No length rule: a long conversation is compacted by the CLI itself (see the compaction notes in the chat).
         memory.recordModel(agent, model);
         return current;
+    }
+
+    /** Whether {@code model} runs on the CLI this conversation is with, so that CLI can resume it. */
+    private boolean sameCli(ChatSession session, String model) {
+        return cliOf(model).map(type -> type == session.agentType()).orElse(true);
     }
 
     /**
@@ -612,7 +649,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
         return store.listSessionsByAgent(agent.id()).stream()
                 .filter(s -> s.status() == SessionStatus.ACTIVE && s.agentSessionId() != null && s.workspaceDir() != null
-                        && model.equals(s.model()) && s.updatedAt() != null)
+                        && sameCli(s, model) && s.updatedAt() != null)
                 .filter(s -> placement.fits(s.workspaceDir(), runOn, speaker) && placement.usable(s.workspaceDir()))
                 .max(Comparator.comparing(ChatSession::updatedAt));
     }
@@ -1055,7 +1092,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         Optional<String> cli = isOwnComputerModel(model)
                 ? Optional.of(com.superagent.api.provider.ChatModelsDto.localCli(model))
                 : (modelRouter == null ? Optional.<String>empty() : modelRouter.cliFor(model))
-                        .or(() -> providerService.cliFor(model));
+                        .or(() -> providerService == null ? Optional.empty() : providerService.cliFor(model));
         return cli.map(AgentType::fromString).filter(runners::containsKey);
     }
 
@@ -1111,7 +1148,7 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             return false; // no model to run: the message itself will say so
         }
         String runOn = runOn(user, agent.id());
-        if (memory.modelChanged(agent.id(), model)) {
+        if (memory.modelChanged(agent.id(), model) && !sameCli(session, model)) {
             return false; // that turn starts another conversation
         }
         if (placement != null && (!placement.fits(session.workspaceDir(), runOn, user) || !placement.usable(session.workspaceDir()))) {
@@ -1142,12 +1179,18 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                     : compactChat ? memory.chatMemory(agent) : memory.read(agent);
             String effort = ReasoningEffort.check(agentType.cliName(), requestedEffort);
             AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), "", runModel(model),
-                    turnTools(agent, special, connected, grant != null, chatRepos),
+                    withBuiltinMcpTools(turnTools(agent, special, connected, grant != null, chatRepos), grant, special),
                     skipPermissions && (special == null || special.runsCommands(agent)),
-                    McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
+                    mcpGrants == null ? null : mcpGrants.withConnectorProxies(
+                            grant == null ? null : mcpGrants.mcpConfig(grant), grant,
+                            connectors == null ? List.of() : connectors.proxyTargets(user)),
                     instructions(agent, special, user), List.of(), agentMemory, null, runEffort(agentType, effort));
             if (!chatRepos.isEmpty()) {
                 request = request.withAddDirs(chatRepos);
+            }
+            String company = com.superagent.core.tenant.TenantContext.current().orElse(null);
+            if (company != null) {
+                request = request.withEgressDomain(company + "/" + user + "/session:" + session.id());
             }
             AgentRunRequest ahead = personalRuns.onTheirAccount(request);
             executor.execute(TenantContext.wrap(() -> runner.prewarmChat(ahead, release)));
@@ -1163,14 +1206,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
      * it current), then the index of the agent's skills (their full text is read on demand).
      */
     private String instructions(Agent agent, AgentTurnCustomizer special, String user) {
+        String connectorSection = connectors == null || user == null ? null : connectors.agentPrompt(user);
         if (special != null) {
-            return special.systemPrompt(agent);
+            return joinPrompt(special.systemPrompt(agent), connectorSection);
         }
         String skillIndex = skills.index(agent == null ? List.of() : skills.forAgent(agent.id(), agent.owner()), mcpGrants != null);
         String requirementsNow = agent == null || requirementOverview == null ? null
                 : requirementOverview.forAgent(agent.id(), user).orElse(null);
-        return joinPrompt(joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects), requirementsNow), skillIndex),
-                        toolRules(mcpGrants != null)),
+        return joinPrompt(joinPrompt(joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects), requirementsNow),
+                        skillIndex), toolRules(mcpGrants != null)), connectorSection),
                 worksInTasks(agent) ? ChatTaskResults.guide(taskKinds) : null);
     }
 
@@ -1280,6 +1324,30 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     /** Stops locally only (no caller to pass a remote stop on as). */
     public void stopGeneration(String sessionId) {
         stopGeneration(sessionId, null);
+    }
+
+    /**
+     * Stops every turn of {@code agentId} in flight on this node (the agent was suspended): its CLI process is
+     * ended and the reply marked interrupted. Returns how many were stopped.
+     */
+    public int stopAgentTurns(String agentId) {
+        if (agentId == null || agentId.isBlank()) {
+            return 0;
+        }
+        int n = 0;
+        LiveTurn live = liveTurns.get(agentId);
+        if (live != null) {
+            live.interrupt();
+            n++;
+        }
+        for (ChatSession s : store.listSessionsByAgent(agentId)) {
+            Cancellation c = activeRuns.get(s.id());
+            if (c != null) {
+                c.cancel();
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
@@ -1502,6 +1570,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             lease = modelRunLeases.issue(userMessageId, managedRunId, user, cli, model, java.time.Duration.ofHours(2));
             runCredential = new RunCredential(lease.runId(), lease.gatewayBaseUrl(), lease.token(), true);
         }
+        if (cliKeyPolicy != null) {
+            cliKeyPolicy.check(cli, runCredential);
+        }
 
         // The tokens go on whoever sent the message (in a shared agent, that member), not the agent's owner.
         // sessionId stays the chat session (tooLong / latestChatTurn); runId is only for gateway shadowing.
@@ -1560,7 +1631,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         ChatRepositoryAccess repoAccess = special == null ? chatRepositoryAccess(emitter.agent(), session, user)
                 : new ChatRepositoryAccess(List.of(), null);
         List<String> chatRepos = repoAccess.paths();
-        List<String> tools = turnTools(emitter.agent(), special, connected, grant != null, chatRepos);
+        List<String> tools = withBuiltinMcpTools(turnTools(emitter.agent(), special, connected, grant != null, chatRepos),
+                grant, special);
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
         if (special == null && !chatRepos.isEmpty()) {
@@ -1579,9 +1651,16 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String promptHash = systemPrompt == null ? null : hashOf(systemPrompt);
         boolean injectPrompt = systemPrompt != null && !promptHash.equals(injectedPrompts.get(session.id()));
         AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), sent, runModel(model),
-                tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())), McpGrants.withServers(grant == null ? null : mcpGrants.mcpConfig(grant), connected),
+                tools, skipPermissions && (special == null || special.runsCommands(emitter.agent())),
+                mcpGrants == null ? null : mcpGrants.withConnectorProxies(
+                        grant == null ? null : mcpGrants.mcpConfig(grant), grant,
+                        connectors == null ? List.of() : connectors.proxyTargets(user)),
                 injectPrompt ? systemPrompt : null, attached, agentMemory, runCredential, runEffort(agentType, emitter.effort()));
         if (special == null && !chatRepos.isEmpty()) request = request.withAddDirs(chatRepos);
+        String company = com.superagent.core.tenant.TenantContext.current().orElse(null);
+        if (company != null) {
+            request = request.withEgressDomain(company + "/" + user + "/session:" + session.id());
+        }
         try {
             runOnce(runner, request, sink, cancellation, error, session, emitter.timer());
             // The endpoint or key failed (auth, quota, server down) before anything was said: switch to the

@@ -10,6 +10,7 @@ import com.superagent.core.chat.ChatMessage;
 import com.superagent.core.chat.MessageRole;
 import com.superagent.core.knowledge.KnowledgeHit;
 import com.superagent.core.knowledge.KnowledgeIndex;
+import com.superagent.core.memory.MemoryDigest;
 import com.superagent.core.memory.MemoryEvent;
 import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.memory.MemoryScope;
@@ -35,9 +36,18 @@ class AgentMemoryWriteTest {
 
     private static final class InMemorySessions implements AgentSessionStateStore {
         final Map<String, AgentSessionState> rows = new HashMap<>();
-        @Override public Optional<AgentSessionState> find(String id) { return Optional.ofNullable(rows.get(id)); }
-        @Override public AgentSessionState save(AgentSessionState s) { rows.put(s.agentId(), s); return s; }
-        @Override public void delete(String id) { rows.remove(id); }
+        final Map<String, Instant> deletedAt = new HashMap<>();
+        @Override public Optional<AgentSessionState> find(String id) {
+            return deletedAt.containsKey(id) ? Optional.empty() : Optional.ofNullable(rows.get(id));
+        }
+        @Override public AgentSessionState save(AgentSessionState s) {
+            deletedAt.remove(s.agentId());
+            rows.put(s.agentId(), s);
+            return s;
+        }
+        @Override public void softDelete(String id, String by, String reason, Instant at) {
+            if (rows.containsKey(id)) deletedAt.putIfAbsent(id, at);
+        }
     }
 
     private final InMemorySessions sessions = new InMemorySessions();
@@ -45,7 +55,7 @@ class AgentMemoryWriteTest {
     private String modelAnswer;
     private String lastPrompt;
 
-    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, store, store, store, null,
+    private final AgentMemoryService memory = new AgentMemoryService(null, null, sessions, store, store, store, store, null,
             null, List.of(), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class)) {
         @Override
         String summarize(Agent agent, String prompt) {
@@ -113,7 +123,7 @@ class AgentMemoryWriteTest {
         assertThat(memory.facts(agent)).hasSize(1);
         assertThat(sessions.find("a1")).get().extracting(AgentSessionState::summarizedUntil).isNotNull(); // read it all
 
-        sessions.delete("a1");
+        sessions.softDelete("a1", "system", "test", Instant.now());
         distill("抱歉，我无法完成这个请求。");
         assertThat(memory.facts(agent)).hasSize(1);
         assertThat(sessions.find("a1")).isEmpty(); // retried later
@@ -133,13 +143,46 @@ class AgentMemoryWriteTest {
         memory.deleteByPerson(agent, "alice", fact.id());
         verify(index).removed("memory_fact", fact.id());
         assertThat(memory.read(agent)).isNull(); // the last fact went with it
+        // The summary row stays with its delete mark; only the default view is empty.
+        assertThat(store.find(MemoryScope.AGENT, "a1")).isEmpty();
+        assertThat(store.summaryMarks).containsKey("AGENT:a1");
+        // The row stays with its delete mark; only the default view is empty.
+        assertThat(store.facts.get(fact.id())).satisfies(f -> {
+            assertThat(f.status()).isEqualTo(MemoryFact.Status.DELETED);
+            assertThat(f.deletedAt()).isNotNull();
+            assertThat(f.deletedBy()).isEqualTo("alice");
+            assertThat(f.deleteReason()).contains("user deleted");
+        });
+        assertThat(store.events).extracting(MemoryEvent::action).contains(MemoryEvent.Action.DELETE);
 
-        memory.addByAgent(agent, "alice", "踩过的坑", "x", null);
-        memory.forget(agent);
+        MemoryFact later = memory.addByAgent(agent, "alice", "踩过的坑", "x", null);
+        store.save(new MemoryDigest("dig-1", MemoryScope.AGENT, "a1", Instant.now(), Instant.now(), "m1", "m2", 1,
+                "- 摘要", MemoryDigest.Status.PRODUCED, Instant.now()));
+        sessions.save(new AgentSessionState("a1", Instant.now(), "model-x", 0, Instant.now()));
+        memory.forget(agent, "bob");
         org.mockito.Mockito.verify(index, org.mockito.Mockito.atLeastOnce()).removed(eq("memory_fact"), anyString());
         assertThat(memory.facts(agent)).isEmpty();
-        assertThat(store.facts).isEmpty();
+        assertThat(store.facts).containsKeys(fact.id(), later.id());
+        assertThat(store.facts.get(later.id())).satisfies(f -> {
+            assertThat(f.deletedAt()).isNotNull();
+            assertThat(f.deletedBy()).isEqualTo("bob");
+            assertThat(f.deleteReason()).contains("agent deleted");
+        });
         assertThat(sessions.find("a1")).isEmpty();
+        assertThat(sessions.deletedAt).containsKey("a1");
+        assertThat(store.find(MemoryScope.AGENT, "a1")).isEmpty(); // nothing left to read, the summary row stays marked
+        assertThat(store.summaryMarks).containsKey("AGENT:a1");
+        assertThat(store.summaryMarks.get("AGENT:a1")).satisfies(m -> {
+            assertThat(m.by()).isEqualTo("bob");
+            assertThat(m.reason()).contains("agent deleted");
+        });
+        assertThat(memory.digests(agent)).isEmpty();
+        assertThat(store.digests).containsKey("dig-1");
+        assertThat(store.digestMarks.get("dig-1")).satisfies(m -> {
+            assertThat(m.by()).isEqualTo("bob");
+            assertThat(m.reason()).contains("agent deleted");
+            assertThat(m.at()).isNotNull();
+        });
     }
 
     @Test
@@ -151,7 +194,7 @@ class AgentMemoryWriteTest {
         org.mockito.Mockito.when(router.cheapest()).thenReturn(Optional.empty());
         org.mockito.Mockito.when(router.chatModels()).thenReturn(List.of());
         org.mockito.Mockito.when(settings.agentDefaultModel()).thenReturn("unavailable");
-        var service = new AgentMemoryService(null, null, sessions, store, store, store, providers, settings, List.of(),
+        var service = new AgentMemoryService(null, null, sessions, store, store, store, store, providers, settings, List.of(),
                 10, 2, 30, 3, "Asia/Shanghai", 10, 10, log);
         service.setModelRouter(router);
         try {
@@ -188,7 +231,7 @@ class AgentMemoryWriteTest {
                         "{\"ops\":[{\"op\":\"add\",\"category\":\"fact\",\"text\":\"部署在周五\"}]}", Instant.now()));
             }
         };
-        var service = new AgentMemoryService(null, null, sessions, store, store, store, providers, settings,
+        var service = new AgentMemoryService(null, null, sessions, store, store, store, store, providers, settings,
                 List.of(runner), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
         service.setModelRouter(router);
         service.setMachines(machines);
@@ -220,7 +263,7 @@ class AgentMemoryWriteTest {
                         com.superagent.core.chat.AgentEventType.RESULT, "NONE", Instant.now()));
             }
         };
-        var service = new AgentMemoryService(null, null, sessions, store, store, store, providers, settings,
+        var service = new AgentMemoryService(null, null, sessions, store, store, store, store, providers, settings,
                 List.of(runner), 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
         try {
             assertThat(service.summarize(agent, "distill this conversation")).isEqualTo("NONE");
@@ -237,16 +280,20 @@ class AgentMemoryWriteTest {
     void reindexingRebuildsEveryAgentsFactCopies() {
         com.superagent.core.agent.AgentStore agents = mock(com.superagent.core.agent.AgentStore.class);
         org.mockito.Mockito.when(agents.list()).thenReturn(List.of(agent));
-        var service = new AgentMemoryService(agents, null, sessions, store, store, store, null, null, List.of(),
+        var service = new AgentMemoryService(agents, null, sessions, store, store, store, store, null, null, List.of(),
                 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
         KnowledgeIndex index = mock(KnowledgeIndex.class);
         service.setKnowledgeIndex(index);
         service.addByPerson(agent, "alice", "用户偏好", "回答简短");
+        MemoryFact gone = service.addByPerson(agent, "alice", "项目理解", "已经删掉的事实");
+        service.deleteByPerson(agent, "alice", gone.id());
         org.mockito.Mockito.clearInvocations(index);
 
         assertThat(service.reindexAll()).isEqualTo(1);
         verify(index).changedPieces(eq("memory_fact"), anyString(), eq("Ada 的记忆"),
                 eq(List.of(new KnowledgeIndex.Piece("用户偏好", "回答简短"))), eq("alice"), eq("a1"), isNull(), any());
+        org.mockito.Mockito.verify(index, org.mockito.Mockito.never()).changedPieces(eq("memory_fact"), eq(gone.id()),
+                anyString(), any(), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -255,7 +302,7 @@ class AgentMemoryWriteTest {
         org.mockito.Mockito.when(agents.find("a1")).thenReturn(Optional.of(agent));
         com.superagent.core.task.TaskAgentStore taskAgents = mock(com.superagent.core.task.TaskAgentStore.class);
         org.mockito.Mockito.when(taskAgents.agentOf("t1")).thenReturn(Optional.of("a1"));
-        var service = new AgentMemoryService(agents, null, sessions, store, store, store, null, null, List.of(),
+        var service = new AgentMemoryService(agents, null, sessions, store, store, store, store, null, null, List.of(),
                 10, 2, 30, 3, "Asia/Shanghai", 10, 10, mock(AgentLogService.class));
         service.setTaskAgents(taskAgents);
 

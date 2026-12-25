@@ -103,17 +103,33 @@ public class KimiCliAgentRunner extends JsonLineCliRunner {
         String home = home(request);
         staged.add(StagedFile.text(home + "/config.toml",
                 config(request.model(), request.credential().baseUrl(), request.credential().apiKey())));
-        List<CodexCliAgentRunner.McpServer> servers = CodexCliAgentRunner.mcpServers(request);
+        staged.add(StagedFile.text(home + "/mcp.json", mcpJson(CodexCliAgentRunner.mcpServers(request))));
+    }
+
+    /** Kimi's mcp.json: HTTP servers by url + headers, stdio by command/args/env (transport inferred). */
+    static String mcpJson(List<CodexCliAgentRunner.McpServer> servers) {
         ObjectNode root = JSON.createObjectNode();
         ObjectNode all = root.putObject("mcpServers");
         for (CodexCliAgentRunner.McpServer s : servers) {
             ObjectNode server = all.putObject(s.name());
-            server.put("url", s.url());
-            if (s.token() != null) {
-                server.putObject("headers").put("Authorization", "Bearer " + s.token());
+            if (s.stdio()) {
+                server.put("command", s.command());
+                if (!s.args().isEmpty()) {
+                    var args = server.putArray("args");
+                    s.args().forEach(args::add);
+                }
+                if (!s.env().isEmpty()) {
+                    ObjectNode env = server.putObject("env");
+                    s.env().forEach(env::put);
+                }
+            } else {
+                server.put("url", s.url());
+                if (s.token() != null) {
+                    server.putObject("headers").put("Authorization", "Bearer " + s.token());
+                }
             }
         }
-        staged.add(StagedFile.text(home + "/mcp.json", root.toString()));
+        return root.toString();
     }
 
     static String config(String model, String baseUrl, String apiKey) throws IOException {

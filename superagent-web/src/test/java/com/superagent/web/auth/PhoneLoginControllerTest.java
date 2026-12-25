@@ -403,6 +403,7 @@ class PhoneLoginControllerTest {
                 @Override
                 public void deleteAll(String connectorId) {
                 }
+            @Override public void deleteByOwner(String owner) { }
             };
         }
 
@@ -421,11 +422,18 @@ class PhoneLoginControllerTest {
         }
 
         @Bean
+        com.superagent.platform.sms.SmsProviders smsProviders() {
+            return new com.superagent.platform.sms.SmsProviders(
+                    List.of(new com.superagent.platform.sms.AliyunSmsProvider()));
+        }
+
+        @Bean
         LoginSettingsService loginSettingsService(
                 SystemSettingStore settingStore,
                 SmsService smsService,
+                com.superagent.platform.sms.SmsProviders smsProviders,
                 com.superagent.platform.settings.AuditService audit) {
-            return new LoginSettingsService(settingStore, smsService, audit);
+            return new LoginSettingsService(settingStore, smsService, smsProviders, audit);
         }
 
         @Bean

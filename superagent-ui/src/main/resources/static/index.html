@@ -101,11 +101,19 @@
           <button type="button" class="pj-icon-btn" id="pjSettingsBtn" data-i18n-title="proj.settings" title="Project settings" aria-label="Project settings">⚙</button>
         </div>
       </div>
-      <div class="messages" id="messages">
-        <div class="empty-state" id="emptyState">
-          <img class="empty-state__logo" src="/oryxwork-logo.png" alt="" aria-hidden="true" />
-          <p data-i18n="chat.empty">Start a new conversation and work with SuperAgent.</p>
+      <div class="messages-wrap">
+        <div class="messages" id="messages">
+          <div class="empty-state" id="emptyState">
+            <img class="empty-state__logo" src="/oryxwork-logo.png" alt="" aria-hidden="true" />
+            <p data-i18n="chat.empty">Start a new conversation and work with SuperAgent.</p>
+          </div>
         </div>
+        <button type="button" class="scroll-bottom" id="scrollBottomBtn" hidden
+                data-i18n-title="chat.scrollToBottom" data-i18n-aria="chat.scrollToBottom"
+                title="Scroll to bottom" aria-label="Scroll to bottom">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </div>
 
       <section class="task-waits" id="taskWaits" hidden></section>
@@ -291,7 +299,7 @@
       <!-- Work types (the way a kind of work is done) first; the standards their steps follow under 规范. -->
       <div class="model-tabs wt-tabs" id="wtTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-wt-tab="types" data-i18n="wt.tabTypes">Work types</button>
-        <button type="button" class="model-tab" data-wt-tab="standards" data-i18n="wt.tabStandards">Standards</button>
+        <button type="button" class="model-tab" data-wt-tab="standards" data-i18n="wt.tabStandards">Skill</button>
       </div>
       <div class="wt-layout" id="wtView">
         <div class="wt-list" id="wtList" role="list"></div>
@@ -360,6 +368,7 @@
               <input type="search" id="flSearch" data-i18n-ph="fl.search" aria-label="Search files" />
               <button type="button" class="btn btn--sm" id="flNewMd" data-i18n="fl.newMd">New Markdown</button>
               <button type="button" class="btn btn--sm btn--primary" id="flUpload" data-i18n="fl.upload">Upload</button>
+              <button type="button" class="btn btn--sm btn--ghost" id="flTrash" aria-pressed="false" data-i18n="fl.trash">Trash</button>
               <input type="file" id="flUploadInput" multiple hidden />
             </div>
           </div>
@@ -370,7 +379,7 @@
               <table class="ctable fl-table"><thead><tr>
                 <th data-i18n="fl.colName">Name</th><th class="fl-col-source" data-i18n="fl.colSource">From</th>
                 <th class="fl-col-owner" data-i18n="fl.colOwner">Asked by</th><th class="fl-col-size" data-i18n="fl.colSize">Size</th>
-                <th class="fl-col-time" data-i18n="fl.colUpdated">Updated</th>
+                <th class="fl-col-time" data-i18n="fl.colUpdated">Updated</th><th class="ctable__actions-col"></th>
               </tr></thead><tbody id="flRows"></tbody></table>
               <p class="kb-empty fl-empty" id="flEmpty" hidden></p>
             </div>
@@ -382,16 +391,6 @@
     <!-- Knowledge: one search over every knowledge base the person may use (built-in files, connected bases).
          No folder tree: what was produced is found by searching, and recent updates sit under the box. -->
     <section class="admin kn-page" data-pane="knowledge" aria-label="Knowledge" hidden>
-      <div class="admin__head">
-        <div>
-          <h2 class="admin__title" data-i18n="kn.title">Knowledge</h2>
-          <p class="admin__sub" data-i18n="kn.sub">Search every knowledge base you can use at once: the built-in files and memories, plus the bases the company connected.</p>
-        </div>
-        <div class="kn-head-actions">
-          <button type="button" class="btn btn--sm" id="knUpload" data-i18n="kn.upload">Upload files</button>
-          <input type="file" id="knUploadInput" multiple hidden />
-        </div>
-      </div>
       <div class="model-tabs page-tabs settings-tabs" id="knTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-kn-tab="search" data-i18n="kn.tabSearch">Search</button>
         <button type="button" class="model-tab" data-kn-tab="auth"><span data-i18n="kn.tabAuth">My authorisations</span> <b id="knAuthCount"></b></button>
@@ -400,6 +399,8 @@
         <form class="kn-searchbar" id="knForm" role="search">
           <input type="search" id="knQuery" data-i18n-ph="kn.placeholder" aria-label="Search" autocomplete="off" />
           <button type="submit" class="btn btn--primary" data-i18n="kn.search">Search</button>
+          <button type="button" class="btn btn--ghost" id="knUpload" data-i18n="kn.upload">Upload files</button>
+          <input type="file" id="knUploadInput" multiple hidden />
         </form>
         <div class="kn-filters">
           <div class="kn-bases" id="knBases" role="group" aria-label="Knowledge bases"></div>
@@ -415,7 +416,17 @@
         <p class="kb-empty" id="knEmpty" hidden></p>
         <div class="kn-recent" id="knRecent">
           <h3 class="kn-recent__title" data-i18n="kn.recent">Recently updated</h3>
-          <ul class="kn-recent__list" id="knRecentList"></ul>
+          <div class="table-wrap kn-recent__wrap">
+            <table class="ctable kn-recent__table">
+              <thead><tr>
+                <th class="kn-recent__col-no" data-i18n="kn.colNo">#</th>
+                <th data-i18n="kn.colTitle">Title</th>
+                <th class="kn-recent__col-by" data-i18n="kn.colCreator">Creator</th>
+                <th class="kn-recent__col-at" data-i18n="kn.colCreated">Created</th>
+              </tr></thead>
+              <tbody id="knRecentList"></tbody>
+            </table>
+          </div>
           <p class="kb-empty" id="knRecentEmpty" data-i18n="kn.recentEmpty" hidden>Nothing yet: files from chats, tasks and uploads show up here.</p>
         </div>
       </div>
@@ -463,9 +474,10 @@
         <!-- Views and projects, each project opening onto its latest tasks: the work, not the agents, comes first. -->
         <aside class="work-side" id="workSide" aria-label="Work"></aside>
         <div class="admin__body">
-          <!-- Narrow the list by topic tag, with what the tag's tasks add up to. -->
+          <!-- Search the list by title; a tag filter opened from a task's tags stays clearable here. -->
           <div class="task-filter" id="taskFilter">
-            <div class="tag-bar" id="taskTagBar" role="tablist" data-i18n-title="tasks.filterTag" aria-label="Tags"></div>
+            <input type="search" id="taskSearch" class="task-search" data-i18n-ph="tasks.searchPh" data-i18n-title="tasks.searchTitle" autocomplete="off" />
+            <button type="button" class="task-filter__tag" id="taskActiveTag" hidden></button>
             <span class="task-filter__sum" id="taskFilterSum"></span>
           </div>
           <!-- In "all tasks": one tab per status, each paging through its own tasks. -->
@@ -502,13 +514,10 @@
           </div>
           <span class="status-badge" id="taskDetailStatus">pending</span>
           <div class="task-detail__actions">
-            <button class="btn" id="taskAcceptBtn" type="button" data-i18n="tasks.acceptDelivery" hidden>Accept</button>
-            <button class="btn" id="taskEditBtn" type="button" data-i18n="tasks.requestChanges" hidden>Request changes</button>
             <button class="btn" id="taskResumeBtn" type="button" data-i18n="tasks.resume" data-i18n-title="tasks.resumeHint" hidden>Continue</button>
-            <button class="btn" id="taskFollowBtn" type="button" data-i18n="tasks.followUp" data-i18n-title="tasks.followUpHint" hidden>Carry on</button>
             <button class="btn" id="taskExportBtn" type="button" data-i18n="tasks.export" data-i18n-title="tasks.exportHint">Export</button>
-            <button class="btn" id="taskStopBtn" type="button" data-i18n="tasks.stop">Stop</button>
-            <button class="btn" id="taskDeleteBtn" type="button" data-i18n="tasks.delete">Delete</button>
+            <button class="btn" id="taskStopBtn" type="button" data-i18n="tasks.stop" hidden>Stop</button>
+            <button class="btn btn--danger" id="taskDeleteBtn" type="button" data-i18n="tasks.delete">Delete</button>
           </div>
         </div>
         <!-- A task run by a harness: its steps (and above them what a plugin shows of where it works), or a general task's card. -->
@@ -573,6 +582,20 @@
               <dl class="task-facts session-facts" id="taskSessionInfo"></dl>
               <p class="session-note" data-i18n="tasks.sessionNote">Steering messages resume this same session.</p>
             </div>
+            <!-- Company MCP: a write / high-risk tool call the task is waiting on, confirmed here. -->
+            <section class="cmcp-confirm" id="taskCmcpConfirmDock" hidden></section>
+            <div class="image-tray image-tray--steer" id="taskImageTray" hidden></div>
+            <form class="task-steer" id="taskSteerForm">
+              <!-- The task paused for a decision (its question is the last message above): one click says yes. -->
+              <div class="task-confirm" id="taskConfirmBar" hidden>
+                <button type="button" class="task-confirm__btn task-confirm__btn--go" id="taskConfirmGo" data-i18n="tasks.confirmGo">Confirm and continue</button>
+                <button type="button" class="task-confirm__btn" id="taskConfirmEdit" data-i18n="tasks.confirmEdit">Change something</button>
+              </div>
+              <button class="attach-btn" type="button" id="taskAttachBtn" data-i18n-title="img.attach" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+              <input type="file" id="taskImageInput" multiple hidden />
+              <textarea class="task-steer__input" id="taskSteerInput" rows="1" data-i18n-ph="tasks.steer"></textarea>
+              <button class="send" type="submit" id="taskSteerBtn" aria-label="Send">↑</button>
+            </form>
           </div>
           <aside class="task-side">
             <h3 class="panel__title" data-i18n="tasks.progress">Progress</h3>
@@ -594,26 +617,21 @@
             <p class="artifact-empty" id="taskFilesEmpty" data-i18n="tasks.filesEmpty" hidden>No files yet.</p>
           </aside>
         </div>
-        <!-- Company MCP: a write / high-risk tool call the task is waiting on, confirmed here. -->
-        <section class="cmcp-confirm" id="taskCmcpConfirmDock" hidden></section>
-        <div class="image-tray image-tray--steer" id="taskImageTray" hidden></div>
-        <form class="task-steer" id="taskSteerForm">
-          <!-- The task paused for a decision (its question is the last message above): one click says yes. -->
-          <div class="task-confirm" id="taskConfirmBar" hidden>
-            <button type="button" class="task-confirm__btn task-confirm__btn--go" id="taskConfirmGo" data-i18n="tasks.confirmGo">Confirm and continue</button>
-            <button type="button" class="task-confirm__btn" id="taskConfirmEdit" data-i18n="tasks.confirmEdit">Change something</button>
-          </div>
-          <button class="attach-btn" type="button" id="taskAttachBtn" data-i18n-title="img.attach" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-          <input type="file" id="taskImageInput" multiple hidden />
-          <textarea class="task-steer__input" id="taskSteerInput" rows="1" data-i18n-ph="tasks.steer"></textarea>
-          <button class="send" type="submit" id="taskSteerBtn" aria-label="Send">↑</button>
-        </form>
       </div>
     </section>
 
     <!-- Administration: one sidebar for every admin page, current and future. -->
     <aside class="admin-side" id="adminSide" hidden>
       <nav class="nav" aria-label="Administration">
+        <a class="nav__item nav__item--top" href="#dashboard" data-view="dashboard" data-section="manage"><span class="nav__dot"></span><span data-i18n="nav.dashboard">Overview</span></a>
+        <div class="nav__group" data-group="analytics" data-section="manage">
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.analytics">Analytics</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#usage-analytics" data-view="usage-analytics"><span data-i18n="nav.usageAnalytics">Usage analytics</span></a>
+            <a class="nav__item nav__item--sub" href="#security-analytics" data-view="security-analytics"><span data-i18n="nav.securityAnalytics">Security analytics</span></a>
+            <a class="nav__item nav__item--sub" href="#observability" data-view="observability"><span data-i18n="nav.observability">Observability</span></a>
+          </div>
+        </div>
         <div class="nav__group" data-group="users" data-section="manage">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
@@ -629,15 +647,6 @@
             <a class="nav__item nav__item--sub" href="#model-prices" data-view="model-prices"><span data-i18n="nav.modelPrices">Models</span></a>
             <a class="nav__item nav__item--sub" href="#model-gateway" data-view="model-gateway"><span data-i18n="nav.modelGateway">Model gateway</span></a>
             <a class="nav__item nav__item--sub" href="#model-settings" data-view="model-settings"><span data-i18n="nav.modelSettings">Model settings</span></a>
-          </div>
-        </div>
-        <div class="nav__group" data-group="analytics" data-section="manage">
-          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.analytics">Analytics</span><span class="nav__caret" aria-hidden="true"></span></button>
-          <div class="nav__group-items">
-            <a class="nav__item nav__item--sub" href="#analytics" data-view="analytics"><span data-i18n="nav.analyticsOverview">Overview</span></a>
-            <a class="nav__item nav__item--sub" href="#company-usage" data-view="company-usage"><span data-i18n="nav.companyUsage">Usage</span></a>
-            <a class="nav__item nav__item--sub" href="#observability" data-view="observability"><span data-i18n="nav.observability">Observability</span></a>
-            <a class="nav__item nav__item--sub" href="#audit" data-view="audit"><span data-i18n="nav.audit">Audit log</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="infra" data-section="ops">
@@ -749,133 +758,327 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="analytics" aria-label="Analytics" hidden>
+    <!-- Personal settings: a page of its own; tabs for the account, sign-in security, and what SuperAgent may confirm. -->
+    <section class="admin" data-pane="account" aria-label="Personal settings" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title" data-i18n="an.title">Analytics</h2>
-          <p class="admin__sub" data-i18n="an.sub">How the platform is being used.</p>
-        </div>
-        <div class="an-periods" id="anPeriods" role="tablist">
-          <button type="button" data-days="1" data-i18n="an.p1">Last day</button>
-          <button type="button" data-days="7" data-i18n="an.p7">Last week</button>
-          <button type="button" data-days="30" class="is-active" data-i18n="an.p30">Last month</button>
-          <button type="button" data-days="90" data-i18n="an.p90">Last 3 months</button>
-          <button type="button" data-days="180" data-i18n="an.p180">Last 6 months</button>
-          <button type="button" data-days="365" data-i18n="an.p365">Last year</button>
+          <h2 class="admin__title" data-i18n="account.title">Personal settings</h2>
+          <p class="admin__sub" data-i18n="account.sub">Your avatar, password, sign-in security and what SuperAgent may confirm for you.</p>
         </div>
       </div>
-      <div class="admin__body an-body">
-        <!-- What the period cost, up front; the rest of the figures next to it. -->
-        <section class="an-summary">
-          <div class="an-hero">
-            <span class="an-hero__label" id="anHeroLabel"></span>
-            <span class="an-hero__cost" id="anHeroCost">—</span>
-            <span class="an-hero__sub" id="anHeroSub"></span>
-          </div>
-          <div class="stat-cards an-cards" id="anCards"></div>
+      <div class="model-tabs page-tabs settings-tabs" id="acTabs" role="tablist">
+        <button type="button" class="model-tab is-active" data-ac-tab="account" role="tab" aria-selected="true" data-i18n="account.tabAccount">Account</button>
+        <button type="button" class="model-tab" data-ac-tab="security" role="tab" aria-selected="false" data-i18n="account.tabSecurity">Security</button>
+        <button type="button" class="model-tab" data-ac-tab="proxy" role="tab" aria-selected="false" data-i18n="pc.title">Confirm for me</button>
+      </div>
+      <div class="admin__body settings-body account-page">
+        <div class="account-panel" data-ac-panel="account">
+          <section class="settings-card" id="acAvatarSection">
+            <h3 class="settings-card__title" data-i18n="account.avatar">Avatar</h3>
+            <div class="account-avatar">
+              <span class="user__avatar account-avatar__pic" id="acAvatar" aria-hidden="true"></span>
+              <div class="account-avatar__actions">
+                <label class="btn"><span data-i18n="account.upload">Upload image</span>
+                  <input type="file" id="acAvatarInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
+                <button class="link-btn link-btn--muted" type="button" id="acAvatarRemove" data-i18n="account.remove">Remove</button>
+                <p class="field-hint" data-i18n="account.avatarHint">PNG, JPEG, GIF or WebP. It's cropped to a square.</p>
+              </div>
+            </div>
+          </section>
+          <form class="settings-card" id="acPasswordForm">
+            <h3 class="settings-card__title" data-i18n="account.password">Password</h3>
+            <p class="account-forced" id="acForced" data-i18n="account.forced" hidden>You signed in with a password someone else set. Choose your own to continue.</p>
+            <p class="field-hint" id="acPasswordNone" hidden></p>
+            <div id="acPasswordFields">
+              <label class="field"><span data-i18n="account.current">Current password</span>
+                <input type="password" id="acCurrent" autocomplete="current-password" /></label>
+              <label class="field"><span data-i18n="account.next">New password</span>
+                <input type="password" id="acNext" autocomplete="new-password" data-i18n-ph="account.nextPh" /></label>
+              <label class="field"><span data-i18n="account.confirm">Confirm new password</span>
+                <input type="password" id="acConfirm" autocomplete="new-password" /></label>
+              <p class="field-hint kb-modal__error" id="acError" hidden></p>
+              <div class="account-actions"><button type="submit" class="btn btn--primary" data-i18n="account.change">Change password</button></div>
+            </div>
+          </form>
+        </div>
+        <div class="account-panel" data-ac-panel="security" hidden>
+          <section class="settings-card" id="acTokensSection">
+            <h3 class="settings-card__title" data-i18n="account.tokens">Access tokens</h3>
+            <p class="field-hint" data-i18n="account.tokensHint">For scripts and MCP clients. The secret is shown once; anyone holding it acts as you until it expires or you revoke it.</p>
+            <div class="token-list" id="acTokenList"></div>
+            <p class="field-hint kb-modal__error" id="acTokenError" hidden></p>
+            <div class="account-actions"><button class="btn" type="button" id="acTokenCreate" data-i18n="account.createToken">Create token</button></div>
+          </section>
+          <section class="settings-card" id="acSessionsSection">
+            <h3 class="settings-card__title" data-i18n="account.sessions">Signed-in devices</h3>
+            <p class="field-hint" data-i18n="account.sessionsHint">Sign out a device you don't recognise; changing your password signs out all of them.</p>
+            <div class="token-list" id="acSessionList"></div>
+            <div class="account-actions"><button class="btn" type="button" id="acRevokeOthers" data-i18n="account.signOutOthers">Sign out other devices</button></div>
+          </section>
+          <section class="settings-card" id="acMfaSection">
+            <h3 class="settings-card__title" data-i18n="account.mfa">Two-step verification</h3>
+            <p class="field-hint" id="acMfaStatus"></p>
+            <div id="acMfaSetup" hidden>
+              <p class="field-hint" data-i18n="account.mfaScan">Add this secret to your authenticator app, or open the link on that device:</p>
+              <div class="token-row token-row--secret">
+                <input type="text" readonly id="acMfaSecret" class="token-row__secret" />
+                <button type="button" class="btn btn--sm" id="acMfaCopy" data-i18n="account.copy">Copy</button>
+              </div>
+              <p class="field-hint" id="acMfaUri" style="word-break:break-all"></p>
+              <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
+                <input type="text" id="acMfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
+              <p class="field-hint kb-modal__error" id="acMfaError" hidden></p>
+              <div class="account-actions"><button type="button" class="btn btn--primary" id="acMfaConfirm" data-i18n="account.mfaConfirm">Turn on</button></div>
+              <div id="acMfaRecovery" hidden>
+                <p class="field-hint" data-i18n="account.mfaRecovery">Save these recovery codes; each one works once.</p>
+                <div class="token-list" id="acMfaRecoveryList"></div>
+              </div>
+            </div>
+            <div class="account-actions">
+              <button type="button" class="btn" id="acMfaEnable" data-i18n="account.mfaEnable">Turn on two-step verification</button>
+              <button type="button" class="btn" id="acMfaDisable" data-i18n="account.mfaDisable" hidden>Turn off</button>
+            </div>
+            <div id="acMfaDisableRow" hidden>
+              <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
+                <input type="text" id="acMfaDisableCode" inputmode="numeric" maxlength="10" /></label>
+              <div class="account-actions"><button type="button" class="btn" id="acMfaDisableConfirm" data-i18n="account.mfaDisable">Turn off</button></div>
+            </div>
+          </section>
+        </div>
+        <div class="account-panel" data-ac-panel="proxy" hidden>
+          <div class="proxy-confirm proxy-confirm--page" id="acProxyBody"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="dashboard" aria-label="Dashboard" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="db.title">Dashboard</h2>
+        </div>
+        <div class="fl-toolbar">
+          <label class="field"><span data-i18n="ua.period">Period</span>
+            <select id="dbPeriod">
+              <option value="today" data-i18n="ua.today">Today</option>
+              <option value="yesterday" data-i18n="ua.yesterday">Yesterday</option>
+              <option value="3" selected data-i18n="ua.d3">Last 3 days</option>
+              <option value="7" data-i18n="ua.d7">Last 7 days</option>
+              <option value="30" data-i18n="ua.d30">Last 30 days</option>
+              <option value="month" data-i18n="ua.thisMonth">This month</option>
+              <option value="lastmonth" data-i18n="ua.lastMonth">Last month</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="admin__body db-body">
+        <div class="db-grid db-grid--4" id="dbActivity"></div>
+        <div class="db-grid db-grid--4" id="dbCards"></div>
+        <section class="db-card">
+          <div class="db-card__head"><h3 class="db-card__title" data-i18n="db.daily30">Spend per day (last 30 days)</h3><a class="link-btn" href="#usage-analytics" data-i18n="db.toUsage">Usage analytics →</a></div>
+          <div class="db-bars" id="dbBars"></div>
+          <div class="db-axis" id="dbAxis"></div>
         </section>
-        <section class="an-card">
-          <h3 class="an-card__title" data-i18n="an.daily">Tasks per day</h3>
-          <div class="an-chart" id="anChart"></div>
-          <div class="an-legend">
-            <span><i class="is-created"></i><span data-i18n="an.created">Created</span></span>
-            <span><i class="is-done"></i><span data-i18n="an.done">Done</span></span>
-            <span><i class="is-failed"></i><span data-i18n="an.failed">Failed</span></span>
-          </div>
-        </section>
-        <!-- Everyone in the company by what they spent in the period, a page at a time. -->
-        <section class="an-card">
-          <div class="an-card__head">
-            <h3 class="an-card__title" data-i18n="an.people">People by spend</h3>
-          <div class="pager" id="anPeoplePager" hidden>
-            <span class="pager__info" id="anPeopleInfo"></span>
-            <button class="btn pager__btn" type="button" id="anPeoplePrev" data-i18n-title="tasks.pagePrev" aria-label="Previous page">‹</button>
-            <button class="btn pager__btn" type="button" id="anPeopleNext" data-i18n-title="tasks.pageNext" aria-label="Next page">›</button>
-          </div>
-          </div>
-          <div class="us-scroll">
-            <table class="ctable an-people">
-              <thead><tr><th class="num">#</th><th data-i18n="us.colPerson">Person</th><th class="num" data-i18n="us.cost">Est. cost</th>
-                <th data-i18n="us.colShare">Share</th><th class="num" data-i18n="us.colVsBefore">vs before</th>
-                <th class="num" data-i18n="us.colReplies">Replies · each</th><th class="num" data-i18n="us.colTasks">Tasks · each</th>
-                <th data-i18n="us.colTopAgent">Mostly on</th><th class="num" data-i18n="us.colLast">Last use</th></tr></thead>
-              <tbody id="anPeople"></tbody>
-            </table>
-          </div>
-        </section>
-        <!-- Every model by what was spent on it in the period, a page at a time. -->
-        <section class="an-card">
-          <div class="an-card__head">
-            <h3 class="an-card__title" data-i18n="an.models">Models by spend</h3>
-          <div class="pager" id="anModelsPager" hidden>
-            <span class="pager__info" id="anModelsInfo"></span>
-            <button class="btn pager__btn" type="button" id="anModelsPrev" data-i18n-title="tasks.pagePrev" aria-label="Previous page">‹</button>
-            <button class="btn pager__btn" type="button" id="anModelsNext" data-i18n-title="tasks.pageNext" aria-label="Next page">›</button>
-          </div>
-          </div>
-          <div class="us-scroll">
-            <table class="ctable an-people">
-              <thead><tr><th class="num">#</th><th data-i18n="us.colModel">Model</th><th class="num" data-i18n="us.cost">Est. cost</th>
-                <th data-i18n="us.colShare">Share</th><th class="num" data-i18n="us.colTotal">Total</th>
-                <th class="num" data-i18n="us.input">Input</th><th class="num" data-i18n="us.cacheRead">Cache read</th>
-                <th class="num" data-i18n="us.output">Output</th><th class="num" data-i18n="us.colRuns">Runs</th>
-                <th class="num" data-i18n="us.colLast">Last use</th></tr></thead>
-              <tbody id="anModels"></tbody>
-            </table>
-          </div>
+        <div class="db-grid db-grid--2">
+          <section class="db-card db-card--wide">
+            <div class="db-card__head"><h3 class="db-card__title" data-i18n="db.where7">Where it went (7 days)</h3></div>
+            <div class="db-stack" id="dbStack"></div>
+            <div class="db-legend" id="dbLegend"></div>
+            <div class="db-card__title db-card__title--sub" data-i18n="db.models">Models</div>
+            <div class="db-rank" id="dbModels"></div>
+          </section>
+          <section class="db-card">
+            <div class="db-card__head"><h3 class="db-card__title" data-i18n="db.who7">Who spent (7 days)</h3><a class="link-btn" href="#usage-analytics" id="dbAllPeople" data-i18n="db.all">All →</a></div>
+            <div class="db-rank" id="dbPeople"></div>
+          </section>
+          <section class="db-card">
+            <div class="db-card__head"><h3 class="db-card__title" data-i18n="db.agents7">Agents and tasks (7 days)</h3><a class="link-btn" href="#usage-analytics" id="dbAllAgents" data-i18n="db.all">All →</a></div>
+            <div class="db-rank" id="dbAgents"></div>
+          </section>
+        </div>
+        <section class="db-card">
+          <div class="db-card__head"><h3 class="db-card__title" data-i18n="db.alerts">Needs your attention</h3><a class="link-btn" href="#security-analytics" data-i18n="db.toSecurity">Security analytics →</a></div>
+          <div class="db-alerts" id="dbAlerts"></div>
         </section>
       </div>
     </section>
 
-    <!-- The company's audit trail: security-relevant actions with who did it and from where. Admins see all of it;
-         a member only their own sign-ins. Filters, a page at a time. -->
-    <section class="admin" data-pane="audit" aria-label="Audit log" hidden>
+    <section class="admin" data-pane="usage-analytics" aria-label="Usage analytics" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title" data-i18n="au.title">Audit log</h2>
-          <p class="admin__sub" data-i18n="au.sub">Security-relevant actions in this company: settings changed, sign-in configuration changed, and people signing in.</p>
+          <h2 class="admin__title" data-i18n="ua.title">Usage analytics</h2>
+        </div>
+        <div class="ua-filters" id="uaFilters">
+          <label class="field"><span data-i18n="ua.period">Period</span>
+            <select id="uaPeriod">
+              <option value="today" data-i18n="ua.today">Today</option>
+              <option value="yesterday" data-i18n="ua.yesterday">Yesterday</option>
+              <option value="7" selected data-i18n="ua.d7">Last 7 days</option>
+              <option value="30" data-i18n="ua.d30">Last 30 days</option>
+              <option value="90" data-i18n="ua.d90">Last 90 days</option>
+              <option value="month" data-i18n="ua.thisMonth">This month</option>
+              <option value="lastmonth" data-i18n="ua.lastMonth">Last month</option>
+              <option value="custom" data-i18n="ua.custom">Custom</option>
+            </select></label>
+          <label class="field" id="uaFromField" hidden><span data-i18n="ua.from">From</span><input type="date" id="uaFrom" /></label>
+          <label class="field" id="uaToField" hidden><span data-i18n="ua.to">To</span><input type="date" id="uaTo" /></label>
+          <label class="field"><span data-i18n="ua.deptFilter">Department</span><select id="uaDept"><option value="" data-i18n="ua.allDepts">All departments</option></select></label>
+          <label class="field"><span data-i18n="ua.agentFilter">Agent</span><select id="uaAgent"><option value="" data-i18n="ua.allAgents">All agents</option></select></label>
+          <label class="field"><span data-i18n="ua.userFilter">Person</span><select id="uaUser"><option value="" data-i18n="ua.allPeople">Everyone</option></select></label>
+          <label class="field"><span data-i18n="ua.modelFilter">Model</span><select id="uaModel"><option value="" data-i18n="ua.allModels">All models</option></select></label>
+          <button type="button" class="btn" id="uaExport" data-i18n="ua.export">Export CSV</button>
         </div>
       </div>
       <div class="admin__body">
-        <div class="audit-filters">
-          <label class="field"><span data-i18n="au.filterAction">Action</span>
-            <select id="auditAction">
-              <option value="" data-i18n="au.actionAll">All actions</option>
-              <option value="auth.login" data-i18n="au.actionLogin">Sign-in</option>
-              <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
-              <option value="isolation.refuse" data-i18n="au.actionIsolation">Isolation refused</option>
-              <option value="permission.allow,permission.deny" data-i18n="au.actionPermission">Permission decisions</option>
-            </select></label>
-          <label class="field"><span data-i18n="au.filterTime">Time</span>
-            <select id="auditPeriod">
-              <option value="" data-i18n="au.timeAll">All time</option>
-              <option value="1" data-i18n="au.time1">Last day</option>
-              <option value="7" data-i18n="au.time7">Last week</option>
-              <option value="30" data-i18n="au.time30">Last month</option>
-              <option value="90" data-i18n="au.time90">Last 3 months</option>
-            </select></label>
-          <label class="field" id="auditActorField"><span data-i18n="au.filterActor">Person</span>
-            <input type="search" id="auditActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
-          <button type="button" class="btn btn--sm" id="auditExport" data-i18n="au.export">Export CSV</button>
+        <div class="model-tabs page-tabs" id="uaTabs" role="tablist">
+          <button type="button" class="model-tab is-active" data-ua-tab="overview" data-i18n="ua.tabOverview">Overview</button>
+          <button type="button" class="model-tab" data-ua-tab="people" data-i18n="ua.tabPeople">By person</button>
+          <button type="button" class="model-tab" data-ua-tab="agents" data-i18n="ua.tabAgents">By agent / project</button>
+          <button type="button" class="model-tab" data-ua-tab="tasks" data-i18n="ua.tabTasks">By task</button>
+          <button type="button" class="model-tab" data-ua-tab="models" data-i18n="ua.tabModels">By model</button>
+          <button type="button" class="model-tab" data-ua-tab="detail" data-i18n="ua.tabDetail">Detail</button>
         </div>
-        <div class="us-scroll">
-          <table class="ctable">
-            <thead>
-              <tr><th data-i18n="au.colTime">Time</th><th data-i18n="au.colActor">Person</th>
-                <th data-i18n="au.colAction">Action</th><th data-i18n="au.colTarget">Object</th>
-                <th data-i18n="au.colResult">Result</th><th data-i18n="au.colIp">IP</th></tr>
-            </thead>
-            <tbody id="auditRows"></tbody>
-          </table>
+        <div class="ua-overview" data-ua-panel="overview" id="uaOverview"></div>
+        <div data-ua-panel="people" hidden>
+          <div class="model-tabs ua-people-tabs" id="uaPeopleGroup" role="tablist">
+            <button type="button" class="model-tab is-active" data-group="user" data-i18n="ua.byUser">By person</button>
+            <button type="button" class="model-tab" data-group="dept" data-i18n="ua.byDept">By department</button>
+          </div>
+          <div id="uaPeople"></div>
         </div>
-        <p class="admin__empty" id="auditEmpty" data-i18n="au.empty" hidden>No audit events match these filters.</p>
-        <div class="pager" id="auditPager" hidden>
-          <span class="pager__info" id="auditPagerInfo"></span>
-          <button class="btn pager__btn" type="button" id="auditPrev" aria-label="Previous page">‹</button>
-          <button class="btn pager__btn" type="button" id="auditNext" aria-label="Next page">›</button>
+        <div data-ua-panel="agents" hidden><div id="uaAgents"></div></div>
+        <div data-ua-panel="tasks" hidden><div id="uaTasks"></div></div>
+        <div data-ua-panel="models" hidden><div id="uaModels"></div></div>
+        <div data-ua-panel="detail" hidden>
+          <div id="uaDetail"></div>
+          <div class="pager" id="uaDetailPager" hidden>
+            <span class="pager__info" id="uaDetailInfo"></span>
+            <button class="btn pager__btn" type="button" id="uaDetailPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="uaDetailNext" aria-label="Next page">›</button>
+          </div>
         </div>
       </div>
     </section>
+
+    <section class="admin" data-pane="security-analytics" aria-label="Security analytics" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="sa.title">Security analytics</h2>
+        </div>
+        <div class="ua-filters">
+          <label class="field"><span data-i18n="ua.period">Period</span><select id="saPeriod">
+            <option value="today" selected data-i18n="ua.today">Today</option>
+            <option value="yesterday" data-i18n="ua.yesterday">Yesterday</option>
+            <option value="7" data-i18n="ua.d7">Last 7 days</option>
+            <option value="30" data-i18n="ua.d30">Last 30 days</option>
+          </select></label>
+          <label class="field"><span data-i18n="sa.systemFilter">System</span><select id="saSystem">
+            <option value="" data-i18n="sa.allSystems">All systems</option>
+            <option value="feishu_doc" data-i18n="sa.sysFeishu">Feishu docs</option>
+            <option value="dingtalk_doc" data-i18n="sa.sysDingtalk">DingTalk docs</option>
+            <option value="company_mcp" data-i18n="sa.sysCompanyMcp">Company MCP</option>
+            <option value="git">git</option>
+            <option value="link" data-i18n="sa.sysLink">Links</option>
+            <option value="egress" data-i18n="sa.sysEgress">Egress</option>
+            <option value="gateway" data-i18n="sa.sysGateway">Model gateway</option>
+            <option value="quota" data-i18n="sa.sysQuota">Quota</option>
+          </select></label>
+          <label class="field"><span data-i18n="ua.agentFilter">Agent</span><select id="saAgent"><option value="" data-i18n="sa.allAgents">All agents</option></select></label>
+          <label class="field"><span data-i18n="sa.outcomeFilter">Result</span><select id="saOutcome">
+            <option value="" data-i18n="sa.allOutcomes">All results</option>
+            <option value="ok" data-i18n="sa.ocOk">Success</option>
+            <option value="failed" data-i18n="sa.ocFailed">Failed</option>
+            <option value="denied" data-i18n="sa.ocDenied">Permission denied</option>
+            <option value="blocked" data-i18n="sa.ocBlocked">Blocked</option>
+            <option value="confirmed" data-i18n="sa.ocConfirmed">Confirmed for me</option>
+          </select></label>
+        </div>
+      </div>
+      <div class="admin__body">
+        <div class="model-tabs page-tabs" id="saTabs" role="tablist">
+          <button type="button" class="model-tab is-active" data-sa-tab="overview" data-i18n="sa.tabOverview">Behavior overview</button>
+          <button type="button" class="model-tab" data-sa-tab="actions" data-i18n="sa.tabActions">External actions</button>
+          <button type="button" class="model-tab" data-sa-tab="blocked" data-i18n="sa.tabBlocked">Blocks &amp; denials</button>
+          <button type="button" class="model-tab" data-sa-tab="confirm" data-i18n="sa.tabConfirm">Confirmations &amp; handovers</button>
+          <button type="button" class="model-tab" data-sa-tab="audit" data-i18n="au.title">Audit log</button>
+        </div>
+        <div data-sa-panel="overview" id="saOverview"></div>
+        <div data-sa-panel="actions" hidden>
+          <div class="sa-scope">
+            <button type="button" class="btn btn--sm is-active" id="saWritesOnly" data-i18n="sa.writesOnly">Writes only</button>
+            <button type="button" class="btn btn--sm" id="saAllActions" data-i18n="sa.allActions">All</button>
+          </div>
+          <div id="saActions"></div>
+          <div class="pager" id="saActionsPager" hidden>
+            <span class="pager__info" id="saActionsInfo"></span>
+            <button class="btn pager__btn" type="button" id="saActionsPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="saActionsNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+        <div data-sa-panel="blocked" hidden><div id="saBlocked"></div></div>
+        <div data-sa-panel="confirm" hidden><div id="saConfirm"></div></div>
+          <!-- The audit log (moved here from its own page; #audit redirects here). -->
+          <div data-sa-panel="audit" hidden>
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="au.title">Audit log</h2>
+            <p class="admin__sub" data-i18n="au.sub">Security-relevant actions in this company: settings changed, sign-in configuration changed, and people signing in.</p>
+          </div>
+        </div>
+        <div class="admin__body">
+          <div class="audit-filters">
+            <label class="field"><span data-i18n="au.filterAction">Action</span>
+              <select id="auditAction">
+                <option value="" data-i18n="au.actionAll">All actions</option>
+                <option value="auth.login" data-i18n="au.actionLogin">Sign-in</option>
+                <option value="settings.update" data-i18n="au.actionSettings">Settings changed</option>
+                <option value="isolation.refuse" data-i18n="au.actionIsolation">Isolation refused</option>
+                <option value="permission.allow,permission.deny" data-i18n="au.actionPermission">Permission decisions</option>
+              </select></label>
+            <label class="field"><span data-i18n="au.filterTime">Time</span>
+              <select id="auditPeriod">
+                <option value="" data-i18n="au.timeAll">All time</option>
+                <option value="1" data-i18n="au.time1">Last day</option>
+                <option value="7" data-i18n="au.time7">Last week</option>
+                <option value="30" data-i18n="au.time30">Last month</option>
+                <option value="90" data-i18n="au.time90">Last 3 months</option>
+              </select></label>
+            <label class="field" id="auditActorField"><span data-i18n="au.filterActor">Person</span>
+              <input type="search" id="auditActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
+            <button type="button" class="btn btn--sm" id="auditExport" data-i18n="au.export">Export CSV</button>
+          </div>
+          <div class="us-scroll">
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="au.colTime">Time</th><th data-i18n="au.colActor">Person</th>
+                  <th data-i18n="au.colAction">Action</th><th data-i18n="au.colTarget">Object</th>
+                  <th data-i18n="au.colResult">Result</th><th data-i18n="au.colIp">IP</th></tr>
+              </thead>
+              <tbody id="auditRows"></tbody>
+            </table>
+          </div>
+          <p class="admin__empty" id="auditEmpty" data-i18n="au.empty" hidden>No audit events match these filters.</p>
+          <div class="pager" id="auditPager" hidden>
+            <span class="pager__info" id="auditPagerInfo"></span>
+            <button class="btn pager__btn" type="button" id="auditPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="auditNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+    
+          </div>
+      </div>
+      <aside class="sa-drawer" id="saDrawer" hidden aria-live="polite">
+        <div class="sa-drawer__head">
+          <div><h3 class="sa-drawer__title" id="saDrawerTitle"></h3><p class="sa-drawer__sub" id="saDrawerSub"></p></div>
+          <button type="button" class="btn btn--ghost" id="saDrawerClose" aria-label="Close">×</button>
+        </div>
+        <div class="sa-drawer__body" id="saDrawerBody"></div>
+        <div class="sa-drawer__foot">
+          <button type="button" class="btn" id="saDrawerUsage" data-i18n="sa.viewUsage">View in usage analytics</button>
+          <button type="button" class="btn btn--danger" id="saDrawerSuspend" data-i18n="sa.suspend">Suspend agent</button>
+        </div>
+      </aside>
+    </section>
+
 
     <section class="admin" data-pane="users" aria-label="Users" hidden>
       <div class="admin__head">
@@ -1296,6 +1499,17 @@
           <h3 class="fs-channels__title" data-i18n="fs.channels">Storage channels</h3>
           <p class="fs-channels__sub" data-i18n="fs.channelsSub">A channel is a store at one location. Changing the location opens a new channel; changing only the keys updates the current one.</p>
           <ul class="fs-channel-list" id="fsChannelList"></ul>
+          <p class="fs-result" id="fsMigration" hidden></p>
+        </div>
+        <div class="fs-channels" id="fsTrash">
+          <h3 class="fs-channels__title" data-i18n="fs.trashTitle">Trash retention</h3>
+          <p class="fs-channels__sub" data-i18n="fs.trashSub">Deleted files stay in the trash for this many days before they are removed for good; 0 keeps them.</p>
+          <div class="fs-actions">
+            <label class="field"><span data-i18n="fs.trashDays">Days</span>
+              <input type="number" id="fsTrashDays" min="0" max="3650" step="1" /></label>
+            <button type="button" class="btn btn--primary" id="fsTrashSave" data-i18n="common.save">Save</button>
+          </div>
+          <p class="fs-result" id="fsTrashResult" hidden></p>
         </div>
       </div>
     </section>
@@ -1396,6 +1610,8 @@
             <input type="number" id="kbaLimSnippet" min="80" max="4000" /></label>
           <label class="field"><span data-i18n="kb2.limPerRound">Most searches per agent round (1–100)</span>
             <input type="number" id="kbaLimPerRound" min="1" max="100" /></label>
+          <label class="check-field"><input type="checkbox" id="kbaLimRerank" data-toggle />
+            <span class="field__label" data-i18n="kb2.limRerank">Rerank results with the company’s model (off by default; the tokens are billed to the company)</span></label>
           <div class="wk-created__actions">
             <button type="button" class="btn btn--primary" id="kbaLimSave" data-i18n="kb2.limSave">Save</button>
           </div>
@@ -1505,77 +1721,88 @@
           <h2 class="admin__title" data-i18n="nav.workerSettings">Worker settings</h2>
         </div>
       </div>
+      <div class="model-tabs page-tabs settings-tabs" id="workerSettingsTabs" role="tablist">
+        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-wk-tab="basic" data-i18n="wk.basicTitle">Basic configuration</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-wk-tab="isolation" data-i18n="wk.isolationTitle">Isolation level</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-wk-tab="sandbox" data-i18n="wk.sandboxTitle">Persistent sandboxes</button>
+      </div>
       <div class="admin__body wk-body">
         <div class="settings-form wk-basic">
-          <section class="settings-card" id="wkBasic">
-            <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
-            <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
-            <label class="check-field"><input type="checkbox" id="wkPersonalWorkers" /><span class="field__label"><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</span></span></span></label>
-            <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
-              <input type="number" id="wkPersonalWait" min="0" max="10080" step="10" /></label>
-            <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
-              <select id="wkPersonalDefault">
-                <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
-                <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
-              </select></label>
-            <label class="check-field"><input type="checkbox" id="wkPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
-            <div class="wk-created__actions">
-              <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
-            </div>
-          </section>
-          <section class="settings-card" id="wkIsolation">
-            <h3 class="settings-card__title"><span data-i18n="wk.isolationTitle">Isolation level</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.isolationHint">What keeps a run apart from this machine and other companies: none (plain process), bwrap, docker, gvisor, microvm. Each machine reports what it can run; the expected level decides what runs get. A run is never quietly downgraded: a machine that can't run the expected level takes no runs until the level is changed or a capable machine joins.</span></span></h3>
-            <div class="field-row">
-              <label class="field" id="wkIsolationDefaultRow"><span data-i18n="wk.isolationDefault">Default level expected of Workers</span>
-                <select id="wkIsolationDefault">
-                  <option value="" data-i18n="wk.isolationUnsetDefault">Not set (each Worker runs at its own default)</option>
-                  <option value="none">none</option>
-                  <option value="bwrap">bwrap</option>
-                  <option value="docker">docker</option>
-                  <option value="gvisor">gvisor</option>
-                  <option value="microvm">microvm</option>
+          <div data-wk-panel="basic">
+            <section class="settings-card" id="wkBasic">
+              <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
+              <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
+              <label class="check-field"><input type="checkbox" id="wkPersonalWorkers" /><span class="field__label"><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</span></span></span></label>
+              <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
+                <input type="number" id="wkPersonalWait" min="0" max="10080" step="10" /></label>
+              <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
+                <select id="wkPersonalDefault">
+                  <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
+                  <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
                 </select></label>
-              <label class="field"><span data-i18n="wk.isolationMin">Company minimum level</span>
-                <select id="wkIsolationMin">
-                  <option value="" data-i18n="wk.isolationUnset">Not set</option>
-                  <option value="none">none</option>
-                  <option value="bwrap">bwrap</option>
-                  <option value="docker">docker</option>
-                  <option value="gvisor">gvisor</option>
-                  <option value="microvm">microvm</option>
-                </select></label>
-            </div>
-            <div class="wk-created__actions">
-              <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
-            </div>
-          </section>
-          <section class="settings-card" id="wkSandbox">
-            <h3 class="settings-card__title"><span data-i18n="wk.sandboxTitle">Persistent sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sandboxHint">At strong isolation levels (docker, gvisor, microvm) each employee gets one sandbox and each project gets one. Your chats and tasks run in your own sandbox, a project's work in the project's: it keeps its workspace, files and sessions between runs, starts on first use and is stopped when idle. Weaker levels (none, bwrap) run in a fresh workspace each time and don't use sandboxes.</span></span></h3>
-            <div class="field-row">
-              <label class="field"><span data-i18n="wk.sandboxIdleStop">Stop a sandbox after this many idle minutes (0: never)</span>
-                <input type="number" id="wkSandboxIdleStop" min="0" max="10080" step="5" /></label>
-              <label class="field"><span data-i18n="wk.sandboxMaxRuns">Runs at once in one sandbox</span>
-                <input type="number" id="wkSandboxMaxRuns" min="1" max="16" step="1" /></label>
-            </div>
-            <label class="check-field"><input type="checkbox" id="wkSandboxAutoDestroy" data-toggle /><span class="field__label" data-i18n="wk.sandboxAutoDestroy">Remove a sandbox unused for this many days (off by default: keep it until the employee leaves or the project ends)</span></label>
-            <div class="field-row">
-              <label class="field"><span data-i18n="wk.sandboxDestroyDays">Days unused before removal</span>
-                <input type="number" id="wkSandboxDestroyDays" min="1" max="3650" step="1" /></label>
-              <label class="field"><span data-i18n="wk.sandboxCost">Cost per running hour</span>
-                <input type="number" id="wkSandboxCost" min="0" step="any" /></label>
-            </div>
-            <div class="field-row">
-              <label class="field"><span data-i18n="wk.sandboxCpus">CPUs per sandbox</span>
-                <input type="number" id="wkSandboxCpus" min="0.5" max="64" step="0.5" /></label>
-              <label class="field"><span data-i18n="wk.sandboxMemory">Memory per sandbox (MB)</span>
-                <input type="number" id="wkSandboxMemory" min="256" max="65536" step="256" /></label>
-              <label class="field"><span data-i18n="wk.sandboxDisk">Disk per sandbox (GB)</span>
-                <input type="number" id="wkSandboxDisk" min="1" max="1024" step="1" /></label>
-            </div>
-            <div class="wk-created__actions">
-              <button type="button" class="btn btn--primary" id="wkSandboxSave" data-i18n="common.save">Save</button>
-            </div>
-          </section>
+              <label class="check-field"><input type="checkbox" id="wkPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
+              </div>
+            </section>
+          </div>
+          <div data-wk-panel="isolation" hidden>
+            <section class="settings-card" id="wkIsolation">
+              <h3 class="settings-card__title"><span data-i18n="wk.isolationTitle">Isolation level</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.isolationHint">What keeps a run apart from this machine and other companies: none (plain process), bwrap, docker, gvisor, microvm. Each machine reports what it can run; the expected level decides what runs get. A run is never quietly downgraded: a machine that can't run the expected level takes no runs until the level is changed or a capable machine joins.</span></span></h3>
+              <div class="field-row">
+                <label class="field" id="wkIsolationDefaultRow"><span data-i18n="wk.isolationDefault">Default level expected of Workers</span>
+                  <select id="wkIsolationDefault">
+                    <option value="" data-i18n="wk.isolationUnsetDefault">Not set (each Worker runs at its own default)</option>
+                    <option value="none">none</option>
+                    <option value="bwrap">bwrap</option>
+                    <option value="docker">docker</option>
+                    <option value="gvisor">gvisor</option>
+                    <option value="microvm">microvm</option>
+                  </select></label>
+                <label class="field"><span data-i18n="wk.isolationMin">Company minimum level</span>
+                  <select id="wkIsolationMin">
+                    <option value="" data-i18n="wk.isolationUnset">Not set</option>
+                    <option value="none">none</option>
+                    <option value="bwrap">bwrap</option>
+                    <option value="docker">docker</option>
+                    <option value="gvisor">gvisor</option>
+                    <option value="microvm">microvm</option>
+                  </select></label>
+              </div>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
+              </div>
+            </section>
+          </div>
+          <div data-wk-panel="sandbox" hidden>
+            <section class="settings-card" id="wkSandbox">
+              <h3 class="settings-card__title"><span data-i18n="wk.sandboxTitle">Persistent sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sandboxHint">At strong isolation levels (docker, gvisor, microvm) each employee gets one sandbox and each project gets one. Your chats and tasks run in your own sandbox, a project's work in the project's: it keeps its workspace, files and sessions between runs, starts on first use and is stopped when idle. Weaker levels (none, bwrap) run in a fresh workspace each time and don't use sandboxes.</span></span></h3>
+              <div class="field-row">
+                <label class="field"><span data-i18n="wk.sandboxIdleStop">Stop a sandbox after this many idle minutes (0: never)</span>
+                  <input type="number" id="wkSandboxIdleStop" min="0" max="10080" step="5" /></label>
+                <label class="field"><span data-i18n="wk.sandboxMaxRuns">Runs at once in one sandbox</span>
+                  <input type="number" id="wkSandboxMaxRuns" min="1" max="16" step="1" /></label>
+              </div>
+              <label class="check-field"><input type="checkbox" id="wkSandboxAutoDestroy" data-toggle /><span class="field__label" data-i18n="wk.sandboxAutoDestroy">Remove a sandbox unused for this many days (off by default: keep it until the employee leaves or the project ends)</span></label>
+              <div class="field-row">
+                <label class="field"><span data-i18n="wk.sandboxDestroyDays">Days unused before removal</span>
+                  <input type="number" id="wkSandboxDestroyDays" min="1" max="3650" step="1" /></label>
+                <label class="field"><span data-i18n="wk.sandboxCost">Cost per running hour</span>
+                  <input type="number" id="wkSandboxCost" min="0" step="any" /></label>
+              </div>
+              <div class="field-row">
+                <label class="field"><span data-i18n="wk.sandboxCpus">CPUs per sandbox</span>
+                  <input type="number" id="wkSandboxCpus" min="0.5" max="64" step="0.5" /></label>
+                <label class="field"><span data-i18n="wk.sandboxMemory">Memory per sandbox (MB)</span>
+                  <input type="number" id="wkSandboxMemory" min="256" max="65536" step="256" /></label>
+                <label class="field"><span data-i18n="wk.sandboxDisk">Disk per sandbox (GB)</span>
+                  <input type="number" id="wkSandboxDisk" min="1" max="1024" step="1" /></label>
+              </div>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="wkSandboxSave" data-i18n="common.save">Save</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </section>
@@ -1688,10 +1915,12 @@
           <div class="perm-rule-bar">
             <label class="field"><span data-i18n="perm.colType">Resource type</span>
               <select id="permTypeFilter"><option value="" data-i18n="perm.allTypes">All types</option></select></label>
-            <button type="button" class="btn btn--ghost" id="permExportRules" data-i18n="perm.exportRules">Export</button>
-            <button type="button" class="btn btn--ghost" id="permImportRules" data-i18n="perm.importRules">Import</button>
-            <input type="file" id="permImportInput" accept="application/json,.json" hidden />
-            <button type="button" class="btn btn--primary" id="permAddRule" data-i18n="perm.addRule">+ Add rule</button>
+            <div class="perm-rule-bar__actions">
+              <button type="button" class="btn btn--ghost" id="permExportRules" data-i18n="perm.exportRules">Export</button>
+              <button type="button" class="btn btn--ghost" id="permImportRules" data-i18n="perm.importRules">Import</button>
+              <input type="file" id="permImportInput" accept="application/json,.json" hidden />
+              <button type="button" class="btn btn--primary" id="permAddRule" data-i18n="perm.addRule">+ Add rule</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="ctable">
@@ -2209,20 +2438,13 @@
             <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
             <div class="field-row">
               <label class="field"><span data-i18n="lc.smsProvider">Active SMS provider</span>
-                <select id="lcSmsProvider">
-                  <option value="aliyun" data-i18n="lc.providerAliyun">Alibaba Cloud SMS</option>
-                </select></label>
+                <select id="lcSmsProvider"></select></label>
               <label class="field"><span data-i18n="lc.signName">SMS signature</span>
                 <input type="text" id="lcSignName" maxlength="64" data-i18n-ph="lc.signNamePh" autocomplete="off" /></label>
               <label class="field"><span data-i18n="lc.templateCode">Template code</span>
                 <input type="text" id="lcTemplateCode" maxlength="64" data-i18n-ph="lc.templateCodePh" autocomplete="off" /></label>
             </div>
-            <div class="field-row">
-              <label class="field"><span data-i18n="lc.accessKeyId">AccessKey ID</span>
-                <input type="text" id="lcAccessKeyId" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="off" /></label>
-              <label class="field"><span data-i18n="lc.accessKeySecret">AccessKey Secret</span>
-                <input type="password" id="lcAccessKeySecret" maxlength="128" data-i18n-ph="lc.accessKeyPh" autocomplete="new-password" /></label>
-            </div>
+            <div id="lcCredFields" class="field-row"></div>
             <p class="field-hint" id="lcCredHint"></p>
           </section>
           </div>
@@ -2538,6 +2760,9 @@
                 </div>
                 <label class="field"><span class="field__label"><span data-i18n="settings.publicUrl">Public address</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.publicUrlHint">Only needed when people reach this server through a domain or a reverse proxy. Leave it empty to use the address in the browser.</span></span></span>
                   <input type="url" id="sfPublicUrl" placeholder="https://ai.company.com" autocomplete="off" /></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.companyTimezone">Company time zone</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.companyTimezoneHint">Days in the dashboard and usage analytics are cut in this time zone. Leave it empty to follow each viewer's browser. Example: Asia/Shanghai</span></span></span>
+                  <input type="text" id="sfCompanyTimezone" placeholder="Asia/Shanghai" autocomplete="off" /></label>
+                <label class="check-field"><input type="checkbox" id="sfAllowCliCompanyKey" /><span data-i18n="settings.allowCliCompanyKey">Allow CLIs to hold the company API key directly</span></label>
               </section>
             <div class="settings-form__actions">
               <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
@@ -2812,6 +3037,8 @@
                   <input type="number" id="sfChatMaxToolCalls" min="0" max="2000" step="10" /></label>
                 <label class="field"><span class="field__label"><span data-i18n="settings.chatMaxMinutes">Minutes per reply at most</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.chatMaxMinutesHint">While an agent replies, its other members wait. A reply that runs this long stops and suggests turning the work into a task (0 = no limit).</span></span></span>
                   <input type="number" id="sfChatMaxMinutes" min="0" max="240" step="1" /></label>
+                <label class="field"><span class="field__label"><span data-i18n="settings.reqChildConcurrency">Max concurrent child requirements per parent</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.reqChildConcurrencyHint">How many child requirements under one parent can be DOING at the same time (1–5).</span></span></span>
+                  <input type="number" id="sfReqChildConcurrency" min="1" max="5" step="1" /></label>
               </section>
   <section class="settings-card">
                 <h3 class="settings-card__title" data-i18n="settings.sectionDocStyle">Document standard</h3>
@@ -2954,6 +3181,8 @@
             </div>
           </form>
           <div class="wk-created__actions">
+            <button type="button" class="btn btn--ghost" id="cmemExport" data-i18n="cmem.export">Export company memory</button>
+            <button type="button" class="btn btn--ghost" id="cmemImport" data-i18n="cmem.import">Import company memory</button>
             <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
           </div>
         </section>
@@ -2971,6 +3200,7 @@
         <button type="button" class="model-tab" data-alert-tab="records" data-i18n="nf.recordsTitle">Records</button>
         <button type="button" class="model-tab" data-alert-tab="detectors" data-i18n="nf.detectorsTitle">Detectors</button>
         <button type="button" class="model-tab" data-alert-tab="silences" data-i18n="nf.silencesTitle">Silences</button>
+        <button type="button" class="model-tab" data-alert-tab="security" data-i18n="nf.securityTitle">Security records</button>
       </div>
       <div class="admin__body">
         <div data-alert-panel="channels">
@@ -3126,6 +3356,29 @@
               </section>
         </div>
       </div>
+        <div data-alert-panel="security" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="nf.securityTitle">Security records</h3>
+            <p class="field-hint" data-i18n="nf.securityHint">Audit events, agent actions, company MCP calls and agent run logs older than this are deleted once a day. Token usage is never deleted.</p>
+            <div class="field-row nf-form">
+              <label class="field"><span data-i18n="nf.retentionDays">Keep security records for (days)</span>
+                <input id="sfSecurityRetention" type="number" min="30" max="730" /></label>
+              <label class="field"><span data-i18n="nf.anomalyFactor">Spend anomaly: times the 30-day daily average</span>
+                <input id="sfSecurityAnomalyFactor" type="number" min="1" max="100" step="0.5" /></label>
+              <label class="field"><span data-i18n="nf.anomalyMin">Spend anomaly: minimum day spend (USD)</span>
+                <input id="sfSecurityAnomalyMin" type="number" min="0" max="100000" step="1" /></label>
+              <label class="field"><span data-i18n="nf.stepBudgetUsd">Step budget: max spend (USD, 0 = no limit)</span>
+                <input id="sfStepBudgetUsd" type="number" min="0" max="10000" step="0.5" /></label>
+              <label class="field"><span data-i18n="nf.stepBudgetMinutes">Step budget: max minutes (0 = no limit)</span>
+                <input id="sfStepBudgetMinutes" type="number" min="0" max="1440" step="1" /></label>
+              <label class="field"><span data-i18n="nf.stepBudgetToolCalls">Step budget: max tool calls (0 = no limit)</span>
+                <input id="sfStepBudgetToolCalls" type="number" min="0" max="100000" step="1" /></label>
+            </div>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="sfSecuritySave" data-i18n="common.save">Save</button>
+            </div>
+          </section>
+        </div>
     </section>
 
     <section class="admin" data-pane="req-source" aria-label="Requirement" hidden>
@@ -3176,8 +3429,10 @@
         <form class="rq-new" id="rqNewForm">
           <input type="text" id="rqNewInput" maxlength="500" autocomplete="off" data-i18n-ph="rq.newPh" aria-label="New requirement" />
           <select id="rqNewProject" data-i18n-aria="rq.scope" aria-label="Requirement scope"></select>
+          <select id="rqNewParent" data-i18n-aria="rq.parent" aria-label="Parent requirement"></select>
           <button type="submit" class="btn btn--primary btn--sm" data-i18n="rq.add">Add</button>
         </form>
+        <p class="rq-d-err" id="rqNewError" role="alert" hidden></p>
         <div class="rq-cols" id="rqCols"></div>
       </div>
       </div>
@@ -3337,24 +3592,30 @@
   <div class="drawer" id="flDrawer" hidden>
     <div class="drawer__backdrop" data-close></div>
     <div class="drawer__panel drawer__panel--wide">
-      <div class="drawer__head">
+      <div class="drawer__head fl-head">
         <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
-        <div class="fl-head">
-          <h3 class="drawer__title" id="flTitle"></h3>
-          <p class="fl-meta" id="flMeta"></p>
-          <p class="fl-meta" id="flKnowledge" hidden></p>
-          <div class="fl-tags" id="flTags"></div>
-          <label class="ff-move"><span data-i18n="ff.folder">Folder</span>
-            <select id="ffMove"></select></label>
-          <div class="ff-projects" id="ffProjects" hidden></div>
+        <div class="fl-head__body">
+          <div class="fl-head__top">
+            <h3 class="drawer__title" id="flTitle"></h3>
+            <span class="fl-actions">
+              <a class="btn" id="flDownload" href="#" data-i18n="fl.download">Download</a>
+              <button class="btn btn--ghost" type="button" id="flEdit" data-i18n="fl.edit" hidden>Edit</button>
+              <button class="btn btn--ghost" type="button" id="flRename" data-i18n="fl.rename">Rename</button>
+              <button class="btn btn--ghost" type="button" id="flReindex" data-i18n="fl.reindex" hidden>Reindex</button>
+              <button class="btn btn--danger" type="button" id="flDelete" data-i18n="common.delete">Delete</button>
+            </span>
+          </div>
+          <div class="fl-head__meta">
+            <span class="fl-meta" id="flMeta"></span>
+            <span class="fl-kn" id="flKnowledge" hidden></span>
+          </div>
+          <div class="fl-head__row">
+            <div class="fl-tags" id="flTags"></div>
+            <div class="ff-projects" id="ffProjects" hidden></div>
+            <label class="ff-move"><span data-i18n="ff.folder">Folder</span>
+              <select id="ffMove"></select></label>
+          </div>
         </div>
-        <span class="agent-detail__actions">
-          <a class="btn btn--sm" id="flDownload" href="#" data-i18n="fl.download">Download</a>
-          <button class="link-btn" type="button" id="flEdit" data-i18n="fl.edit" hidden>Edit</button>
-          <button class="link-btn" type="button" id="flRename" data-i18n="fl.rename">Rename</button>
-          <button class="link-btn" type="button" id="flReindex" data-i18n="fl.reindex" hidden>Reindex for search</button>
-          <button class="link-btn link-btn--danger" type="button" id="flDelete" data-i18n="common.delete">Delete</button>
-        </span>
       </div>
       <div class="drawer__body fl-preview" id="flPreview"></div>
     </div>
@@ -3498,29 +3759,6 @@
     </div>
   </div>
 
-  <!-- A new task that carries on from the open one: it starts from that task's conclusion. -->
-  <div class="modal" id="taskFollowModal" hidden>
-    <div class="modal__backdrop" data-close></div>
-    <form class="modal__card" id="taskFollowForm">
-      <h3 class="modal__title" data-i18n="tasks.followUpTitle">Carry on from this task</h3>
-      <p class="field-hint" id="taskFollowHint"></p>
-      <label class="field"><span data-i18n="tasks.followUpName">Title</span><input type="text" id="taskFollowName" maxlength="200" required /></label>
-      <label class="field"><span data-i18n="tasks.followUpBrief">What to do next</span><textarea id="taskFollowBrief" rows="6" required data-i18n-ph="tasks.followUpBriefPh"></textarea></label>
-      <label class="field" id="taskFollowRunOnWrap" hidden><span data-i18n="runon.where">Where it runs</span>
-        <select id="taskFollowRunOn">
-          <option value="" data-i18n="runon.same">Where the task it carries on ran</option>
-          <option value="cloud" data-i18n="runon.cloud">Cloud</option>
-          <option value="my_computer" data-i18n="runon.mine">My computer</option>
-        </select></label>
-      <label class="check-field"><input type="checkbox" id="taskFollowComplex" /><span data-i18n="tasks.followUpComplex">Complex: split it into subtasks that run side by side</span></label>
-      <p class="field-hint kb-modal__error" id="taskFollowError" hidden></p>
-      <div class="modal__actions">
-        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn btn--primary" id="taskFollowSubmit" data-i18n="tasks.followUpGo">Start</button>
-      </div>
-    </form>
-  </div>
-
   <div class="modal" id="connTokenModal" hidden>
     <div class="modal__backdrop" data-close></div>
     <form class="modal__card" id="connTokenForm">
@@ -3535,95 +3773,6 @@
         <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
       </div>
     </form>
-  </div>
-
-  <!-- The signed-in user's personal settings: avatar and password, and what SuperAgent may confirm for them. -->
-  <div class="modal" id="accountModal" hidden>
-    <div class="modal__backdrop" data-close></div>
-    <div class="modal__card account-modal">
-      <h3 class="modal__title" data-i18n="account.title">Personal settings</h3>
-      <div class="account-tabs" id="acTabs" role="tablist">
-        <button type="button" class="account-tab is-active" data-ac-tab="account" data-i18n="account.tabAccount">Account</button>
-        <button type="button" class="account-tab" data-ac-tab="proxy" data-i18n="pc.title">Confirm for me</button>
-      </div>
-      <div data-ac-panel="account">
-      <section class="account-section">
-        <h4 class="account-section__title" data-i18n="account.avatar">Avatar</h4>
-        <div class="account-avatar">
-          <span class="user__avatar account-avatar__pic" id="acAvatar" aria-hidden="true"></span>
-          <div class="account-avatar__actions">
-            <label class="btn"><span data-i18n="account.upload">Upload image</span>
-              <input type="file" id="acAvatarInput" accept="image/png,image/jpeg,image/gif,image/webp" hidden /></label>
-            <button class="link-btn link-btn--muted" type="button" id="acAvatarRemove" data-i18n="account.remove">Remove</button>
-            <p class="field-hint" data-i18n="account.avatarHint">PNG, JPEG, GIF or WebP. It's cropped to a square.</p>
-          </div>
-        </div>
-      </section>
-      <form class="account-section" id="acPasswordForm">
-        <h4 class="account-section__title" data-i18n="account.password">Password</h4>
-        <p class="account-forced" id="acForced" data-i18n="account.forced" hidden>You signed in with a password someone else set. Choose your own to continue.</p>
-        <p class="field-hint" id="acPasswordNone" hidden></p>
-        <div id="acPasswordFields">
-          <label class="field"><span data-i18n="account.current">Current password</span>
-            <input type="password" id="acCurrent" autocomplete="current-password" /></label>
-          <label class="field"><span data-i18n="account.next">New password</span>
-            <input type="password" id="acNext" autocomplete="new-password" data-i18n-ph="account.nextPh" /></label>
-          <label class="field"><span data-i18n="account.confirm">Confirm new password</span>
-            <input type="password" id="acConfirm" autocomplete="new-password" /></label>
-          <p class="field-hint kb-modal__error" id="acError" hidden></p>
-          <div class="account-actions"><button type="submit" class="btn btn--primary" data-i18n="account.change">Change password</button></div>
-        </div>
-      </form>
-      <section class="account-section" id="acTokensSection">
-        <h4 class="account-section__title" data-i18n="account.tokens">Access tokens</h4>
-        <p class="field-hint" data-i18n="account.tokensHint">For scripts and MCP clients. The secret is shown once; anyone holding it acts as you until it expires or you revoke it.</p>
-        <div class="token-list" id="acTokenList"></div>
-        <p class="field-hint kb-modal__error" id="acTokenError" hidden></p>
-        <div class="account-actions"><button class="btn" type="button" id="acTokenCreate" data-i18n="account.createToken">Create token</button></div>
-      </section>
-      <section class="account-section" id="acSessionsSection">
-        <h4 class="account-section__title" data-i18n="account.sessions">Signed-in devices</h4>
-        <p class="field-hint" data-i18n="account.sessionsHint">Sign out a device you don't recognise; changing your password signs out all of them.</p>
-        <div class="token-list" id="acSessionList"></div>
-        <div class="account-actions"><button class="btn" type="button" id="acRevokeOthers" data-i18n="account.signOutOthers">Sign out other devices</button></div>
-      </section>
-      <section class="account-section" id="acMfaSection">
-        <h4 class="account-section__title" data-i18n="account.mfa">Two-step verification</h4>
-        <p class="field-hint" id="acMfaStatus"></p>
-        <div id="acMfaSetup" hidden>
-          <p class="field-hint" data-i18n="account.mfaScan">Add this secret to your authenticator app, or open the link on that device:</p>
-          <div class="token-row token-row--secret">
-            <input type="text" readonly id="acMfaSecret" class="token-row__secret" />
-            <button type="button" class="btn btn--sm" id="acMfaCopy" data-i18n="account.copy">Copy</button>
-          </div>
-          <p class="field-hint" id="acMfaUri" style="word-break:break-all"></p>
-          <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
-            <input type="text" id="acMfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
-          <p class="field-hint kb-modal__error" id="acMfaError" hidden></p>
-          <div class="account-actions"><button type="button" class="btn btn--primary" id="acMfaConfirm" data-i18n="account.mfaConfirm">Turn on</button></div>
-          <div id="acMfaRecovery" hidden>
-            <p class="field-hint" data-i18n="account.mfaRecovery">Save these recovery codes; each one works once.</p>
-            <div class="token-list" id="acMfaRecoveryList"></div>
-          </div>
-        </div>
-        <div class="account-actions">
-          <button type="button" class="btn" id="acMfaEnable" data-i18n="account.mfaEnable">Turn on two-step verification</button>
-          <button type="button" class="btn" id="acMfaDisable" data-i18n="account.mfaDisable" hidden>Turn off</button>
-        </div>
-        <div id="acMfaDisableRow" hidden>
-          <label class="field"><span data-i18n="account.mfaCode">Code from the app</span>
-            <input type="text" id="acMfaDisableCode" inputmode="numeric" maxlength="10" /></label>
-          <div class="account-actions"><button type="button" class="btn" id="acMfaDisableConfirm" data-i18n="account.mfaDisable">Turn off</button></div>
-        </div>
-      </section>
-      </div>
-      <!-- Each person's own rule: what SuperAgent may confirm for them. A project can have its own (project settings). -->
-      <div data-ac-panel="proxy" hidden>
-        <p class="field-hint" data-i18n="pc.sub">When on, SuperAgent confirms what can go on by itself, by the rules below.</p>
-        <div class="proxy-confirm" id="acProxyBody"></div>
-      </div>
-      <div class="modal__actions"><button type="button" class="btn" data-close data-i18n="common.close">Close</button></div>
-    </div>
   </div>
 
   <div class="modal" id="inviteMemberModal" hidden>
@@ -3671,24 +3820,20 @@
     <div class="modal__backdrop" data-close></div>
     <form class="modal__card user-modal" id="userForm">
       <h3 class="modal__title" id="userModalTitle" data-i18n="users.modalAdd">Add User</h3>
-      <div class="seg" id="ufKind" role="radiogroup">
-        <button type="button" class="seg__btn is-active" data-kind="local" data-i18n="users.kindLocal">Username &amp; password</button>
-        <button type="button" class="seg__btn" data-kind="phone" data-i18n="users.kindPhone">Phone number</button>
-      </div>
-      <label class="field" data-for="local"><span data-i18n="users.fUsername">Username</span>
+      <label class="field"><span data-i18n="users.fUsername">Username</span>
         <input type="text" id="ufUsername" autocomplete="off" data-i18n-ph="users.fUsernamePh" />
       </label>
-      <label class="field"><span id="ufDisplayLabel" data-i18n="users.fDisplay">Display name</span>
-        <input type="text" id="ufDisplayName" autocomplete="off" />
+      <label class="field"><span data-i18n="users.fDisplay">Display name</span>
+        <input type="text" id="ufDisplayName" autocomplete="off" data-i18n-ph="common.optional" />
       </label>
-      <label class="field" data-for="phone"><span data-i18n="users.fPhone">Phone</span>
+      <label class="field"><span data-i18n="users.fPhone">Phone</span>
         <input type="tel" id="ufPhone" autocomplete="off" data-i18n-ph="users.fPhonePh" />
       </label>
       <label class="field"><span data-i18n="users.fEmail">Email</span>
         <input type="email" id="ufEmail" autocomplete="off" data-i18n-ph="users.fEmailPh" />
       </label>
-      <label class="field" data-for="local"><span id="ufPasswordLabel" data-i18n="users.fPassword">Password</span>
-        <input type="password" id="ufPassword" autocomplete="new-password" />
+      <label class="field"><span id="ufPasswordLabel" data-i18n="users.fPassword">Initial password</span>
+        <input type="text" id="ufPassword" autocomplete="off" spellcheck="false" />
       </label>
       <label class="field"><span data-i18n="users.fRole">Role</span>
         <select id="ufRole">
@@ -4032,13 +4177,20 @@
         <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
         <h3 class="drawer__title" id="memTitle">Memory</h3>
         <span class="kb__actions">
+          <button class="btn btn--sm" id="memExport" type="button" data-i18n="mem.export">Export memory</button>
+          <button class="btn btn--sm" id="memImport" type="button" data-i18n="mem.import">Import memory</button>
           <button class="btn btn--sm" id="memDistill" type="button" data-i18n="mem.distill">Update now</button>
           <button class="btn btn--sm" id="memAdd" type="button" data-i18n="mem.add">Add a fact</button>
         </span>
       </div>
       <div class="drawer__body">
         <p class="mem-meta" id="memMeta"></p>
+        <div class="auto-tabs" id="memTabs" role="tablist">
+          <button type="button" class="auto-tab is-active" data-mem-tab="facts" data-i18n="mem.tabFacts">Facts</button>
+          <button type="button" class="auto-tab" data-mem-tab="digests" data-i18n="mem.tabDigests">Distillation log</button>
+        </div>
         <div class="mem-facts" id="memView"></div>
+        <div class="mem-facts" id="memDigests" hidden></div>
         <form class="mem-form" id="memForm" hidden>
           <input id="memCategory" maxlength="36" data-i18n-ph="mem.categoryPh">
           <textarea id="memText" rows="4" maxlength="500" data-i18n-ph="mem.factPh"></textarea>
@@ -4049,6 +4201,27 @@
             <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Importing a memory file: where it came from, what it holds and how to bring it in, before anything changes. -->
+  <div class="modal" id="memImportModal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__card">
+      <h3 class="modal__title" data-i18n="mem.importTitle">Import memory</h3>
+      <p class="kb-modal__msg" id="memImportSource"></p>
+      <p class="kb-modal__msg" id="memImportCounts"></p>
+      <label class="field"><span data-i18n="mem.importMode">Import mode</span>
+        <select id="memImportMode">
+          <option value="merge" data-i18n="mem.importMerge">Merge — dedupe by content; person-written facts win</option>
+          <option value="replace" data-i18n="mem.importReplace">Replace — clear the target's memory first</option>
+        </select>
+      </label>
+      <p class="field-hint kb-modal__error" id="memImportError" hidden></p>
+      <div class="modal__actions">
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn btn--primary" id="memImportConfirm" data-i18n="mem.importConfirm">Import</button>
       </div>
     </div>
   </div>
@@ -4206,6 +4379,9 @@
             <option value="parallel" data-i18n="auto.overlapParallel">Run in parallel</option>
           </select>
         </label>
+        <label class="field" id="afModelField"><span data-i18n="auto.execModel">Execution model</span>
+          <select id="afModel"></select>
+        </label>
         <p class="field-hint" data-i18n="auto.deliveryHint">Each run becomes a task; see results in Tasks.</p>
         <p class="model-error" id="afAutoError" hidden></p>
       </div>
@@ -4310,8 +4486,8 @@
   <script src="/js/sandboxes.js"></script>
   <script src="/js/workers.js"></script>
   <script src="/js/cluster.js"></script>
-  <script src="/js/analytics.js"></script>
   <script src="/js/usage.js"></script>
+  <script src="/js/insight.js"></script>
   <script src="/js/todo.js"></script>
   <script src="/js/quota.js"></script>
   <script src="/js/proxy-confirm.js"></script>

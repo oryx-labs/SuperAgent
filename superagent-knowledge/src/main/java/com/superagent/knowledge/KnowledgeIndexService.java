@@ -28,9 +28,6 @@ public class KnowledgeIndexService implements KnowledgeIndex {
     static final int CHUNK = 800;
     static final int OVERLAP = 100;
     private static final Logger log = LoggerFactory.getLogger(KnowledgeIndexService.class);
-    /** Chunks embedded per request: endpoints take a batch, and this keeps one call from being huge. */
-    static final int EMBED_BATCH = 16;
-
     private final KnowledgeChunkStore chunks;
     private final KnowledgeEmbeddingService embeddings;
     /** Resolved on use: the usage recorder reaches back to the project service, which indexes through here. */
@@ -130,10 +127,15 @@ public class KnowledgeIndexService implements KnowledgeIndex {
         List<KnowledgeChunk> out = new ArrayList<>();
         for (Piece piece : pieces) {
             // A piece longer than a chunk still splits; the slices keep the piece's own place.
-            for (KnowledgeChunk c : chunk(sourceType, sourceId, title, piece.text(), owner, agentId, projectId,
-                    sourceUpdatedAt)) {
+            List<KnowledgeChunk> sliced = chunk(sourceType, sourceId, title, piece.text(), owner, agentId, projectId,
+                    sourceUpdatedAt);
+            boolean placed = piece.locator() != null && !piece.locator().isBlank();
+            for (int i = 0; i < sliced.size(); i++) {
+                KnowledgeChunk c = sliced.get(i);
+                String locator = !placed ? c.locator() : sliced.size() == 1 ? piece.locator()
+                        : piece.locator() + " · " + (i + 1);
                 out.add(new KnowledgeChunk(c.id(), c.baseId(), c.sourceType(), c.sourceId(), out.size(), c.title(),
-                        piece.locator(), c.text(), owner, agentId, projectId, sourceUpdatedAt));
+                        locator, c.text(), owner, agentId, projectId, sourceUpdatedAt));
             }
         }
         if (out.isEmpty()) {
@@ -232,9 +234,12 @@ public class KnowledgeIndexService implements KnowledgeIndex {
     }
 
     private void embedNow(List<KnowledgeChunk> chunksOfSource, KnowledgeEmbeddingService.Config config) {
-        try {
-            for (int from = 0; from < chunksOfSource.size(); from += EMBED_BATCH) {
-                List<KnowledgeChunk> batch = chunksOfSource.subList(from, Math.min(chunksOfSource.size(), from + EMBED_BATCH));
+        long tokens = 0;
+        RuntimeException firstError = null;
+        for (int from = 0; from < chunksOfSource.size(); from += KnowledgeEmbeddingService.PER_REQUEST) {
+            List<KnowledgeChunk> batch = chunksOfSource.subList(from,
+                    Math.min(chunksOfSource.size(), from + KnowledgeEmbeddingService.PER_REQUEST));
+            try {
                 KnowledgeEmbeddingService.EmbeddingResult embedded =
                         embeddings.embedAll(batch.stream().map(KnowledgeChunk::text).toList());
                 List<KnowledgeChunkStore.ChunkVector> out = new ArrayList<>(batch.size());
@@ -244,10 +249,16 @@ public class KnowledgeIndexService implements KnowledgeIndex {
                             vector));
                 }
                 chunks.saveVectors(out);
-                recordUsage(config, embedded.tokens());
+                tokens += embedded.tokens();
+            } catch (RuntimeException e) {
+                if (firstError == null) {
+                    firstError = e;
+                }
             }
-        } catch (RuntimeException e) {
-            log.warn("knowledge vectors left for the backfill: {}", e.getMessage());
+        }
+        recordUsage(config, tokens);
+        if (firstError != null) {
+            log.warn("knowledge vectors left for the backfill: {}", firstError.getMessage());
         }
     }
 

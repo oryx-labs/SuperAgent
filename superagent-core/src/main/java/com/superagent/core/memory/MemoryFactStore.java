@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-/** The facts of one scope at a time; every call is within one company (tenant context). */
+/** The facts of one scope at a time; every call is within one company (tenant context). Default reads leave out deleted rows. */
 public interface MemoryFactStore {
 
     Optional<MemoryFact> find(String id);
@@ -17,7 +17,8 @@ public interface MemoryFactStore {
 
     MemoryFact save(MemoryFact fact);
 
-    void delete(String id);
+    /** Marks the fact deleted (when, by whom, why); a row already marked keeps its first mark. */
+    void softDelete(String id, String by, String reason, Instant at);
 
     int countActive(MemoryScope scope, String scopeId);
 
@@ -32,4 +33,7 @@ public interface MemoryFactStore {
 
     /** Records one use: a hit from memory_search or an automatic injection (the quality signal cleanup reads). */
     void used(String id, Instant at);
+
+    /** Trace read: every fact of the scope, deleted ones included with their delete marks. */
+    List<MemoryFact> listIncludingDeleted(MemoryScope scope, String scopeId);
 }

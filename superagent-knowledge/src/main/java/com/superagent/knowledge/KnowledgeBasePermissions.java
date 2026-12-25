@@ -60,7 +60,8 @@ public class KnowledgeBasePermissions {
         PermissionService engine = permissions.get();
         SubjectResolver resolver = subjects.get();
         if (engine == null || resolver == null) {
-            return true; // the permission module isn't deployed: the callers' own checks decide, as they always did
+            // Missing engine: denied unless the install explicitly says it has no permission module.
+            return !com.superagent.permission.PermissionRequired.required();
         }
         if (user == null || baseId == null) {
             return false;

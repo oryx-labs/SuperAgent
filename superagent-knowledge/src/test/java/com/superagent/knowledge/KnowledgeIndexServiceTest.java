@@ -114,6 +114,27 @@ class KnowledgeIndexServiceTest {
     }
 
     @Test
+    void piecesKeepTheirOwnPlaceAndALongPieceSaysWhichSlice() {
+        List<KnowledgeChunk> stored = new ArrayList<>();
+        KnowledgeIndexService index = new KnowledgeIndexService(new KnowledgeSearchServiceTest.Chunks() {
+            @Override
+            public void replaceSource(String baseId, String sourceType, String sourceId, List<KnowledgeChunk> chunks) {
+                stored.clear();
+                stored.addAll(chunks);
+            }
+        }, Embeddings.none(), (context, tokens) -> null);
+
+        index.changedPieces("file", "f1", "手册", List.of(
+                new KnowledgeIndex.Piece("第 1 页", "a".repeat(900)),
+                new KnowledgeIndex.Piece(null, "没有位置的一段"),
+                new KnowledgeIndex.Piece("第 2 页", "b")), "ada", null, null, Instant.now());
+
+        assertThat(stored).extracting(KnowledgeChunk::seq, KnowledgeChunk::locator)
+                .containsExactly(tuple(0, "第 1 页 · 1"), tuple(1, "第 1 页 · 2"), tuple(2, "第 1 段"),
+                        tuple(3, "第 2 页"));
+    }
+
+    @Test
     void sourceStatesSayWhetherContentOrOnlyTheNameWentInAndRemovalsClearThem() {
         KnowledgeSearchServiceTest.Chunks chunks = new KnowledgeSearchServiceTest.Chunks() {
             @Override

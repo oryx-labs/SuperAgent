@@ -376,8 +376,38 @@ async function openAutomation(id, freshToken) {
 }
 
 // --- form (drawer) ---
-// No model to pick: each run's task gets one chosen for the job.
-const autoModelLabel = () => L("auto.modelAuto");
+
+let autoTaskModels = []; // { model, cli } — loaded once
+async function ensureAutoTaskModels() {
+  if (autoTaskModels.length) return;
+  try {
+    const res = await api.taskModels();
+    autoTaskModels = (res && res.data) || [];
+  } catch (e) { autoTaskModels = []; }
+  const sel = document.getElementById("afModel");
+  if (!sel) return;
+  sel.innerHTML = "";
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = L("auto.execModelAuto");
+  sel.appendChild(auto);
+  const byCli = {};
+  for (const m of autoTaskModels) {
+    if (!byCli[m.cli]) byCli[m.cli] = [];
+    byCli[m.cli].push(m.model);
+  }
+  for (const [cli, models] of Object.entries(byCli)) {
+    const grp = document.createElement("optgroup");
+    grp.label = cli;
+    for (const model of models) {
+      const o = document.createElement("option");
+      o.value = model;
+      o.textContent = model;
+      grp.appendChild(o);
+    }
+    sel.appendChild(grp);
+  }
+}
 
 function syncAutoForm() {
   const type = ael2.fType.value;
@@ -395,6 +425,7 @@ function syncAutoForm() {
 
 function autoFormBody() {
   const type = ael2.fType.value;
+  const modelSel = document.getElementById("afModel");
   return {
     name: ael2.fName.value.trim(),
     prompt: ael2.fPrompt.value,
@@ -402,6 +433,7 @@ function autoFormBody() {
     cron: type === "recurring" ? presetToCron() : null,
     runAt: type === "once" ? ael2.fRunAt.value || null : null,
     timezone: ael2.fTimezone.value,
+    model: modelSel && modelSel.value ? modelSel.value : null,
     overlap: ael2.fOverlap.value,
   };
 }
@@ -451,6 +483,9 @@ async function openAutoForm(a) {
   document.getElementById("afTypeApi").hidden = !(a && a.type === "api");
   ael2.fType.value = a ? a.type : "recurring";
   ael2.fOverlap.value = a ? a.overlap : "skip";
+  await ensureAutoTaskModels();
+  const modelSel = document.getElementById("afModel");
+  if (modelSel) modelSel.value = (a && a.model) ? a.model : "";
   if (a && a.timezone) {
     if (![...ael2.fTimezone.options].some(o => o.value === a.timezone)) {
       const o = document.createElement("option");

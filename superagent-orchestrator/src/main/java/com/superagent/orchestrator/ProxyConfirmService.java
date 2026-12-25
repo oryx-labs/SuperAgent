@@ -166,7 +166,7 @@ public class ProxyConfirmService implements ProxyConfirmGate {
                 return Decision.refer(null); // off: exactly as without this feature
             }
             if (!type.allowed()) {
-                return refer(owner, type, objectType, objectId, "这类事项只能本人确认（" + type.name() + "）");
+                return refer(owner, type, objectType, objectId, "这类事项只能本人确认（" + type.label() + "）");
             }
             if (!rule.allows(type)) {
                 return Decision.refer(null); // not ticked
@@ -215,24 +215,48 @@ public class ProxyConfirmService implements ProxyConfirmGate {
     private Decision refer(String owner, ConfirmType type, String objectType, String objectId, String why) {
         log(owner, "代我确认：转给本人 " + type.name() + " " + objectType + " " + objectId, why);
         events.publishEvent(new NoticeEvents.ProxyRefer(owner, type.name(), objectType, objectId, why));
-        notices.save(notices.findByKey(owner, "proxyconfirm:refer:" + objectType + ":" + objectId)
-                .map(n -> n.with(Notice.Kind.CONFIRM, Notice.State.OPEN, n.title(), why, "SuperAgent"))
-                .orElseGet(() -> new Notice(UUID.randomUUID().toString(), owner, "proxyconfirm:refer:" + objectType + ":" + objectId,
-                        Notice.Kind.CONFIRM, Notice.State.OPEN, "SuperAgent 没有代你确认：" + type.name(), why, "SuperAgent",
+        String key = "proxyconfirm:refer:" + objectType + ":" + objectId;
+        String title = referTitle(owner, type, objectType, objectId);
+        boolean task = "task".equals(objectType);
+        String body = "SuperAgent 没有代你确认，原因：" + why + "。"
+                + (task ? "\n处理完这一项后任务会继续；也可以点「确认继续」按当前方案放行，或打开任务查看细节。" : "");
+        notices.save(notices.findByKey(owner, key)
+                .map(n -> n.with(Notice.Kind.CONFIRM, Notice.State.OPEN, title, body, "SuperAgent"))
+                .orElseGet(() -> new Notice(UUID.randomUUID().toString(), owner, key,
+                        Notice.Kind.CONFIRM, Notice.State.OPEN, title, body, "SuperAgent",
                         objectType, objectId, Instant.now(), Instant.now())));
         return Decision.refer(why);
+    }
+
+    /** What the to-do item says: which task and which kind of confirmation, in plain words. */
+    private String referTitle(String owner, ConfirmType type, String objectType, String objectId) {
+        if ("task".equals(objectType)) {
+            TaskService ts = tasks.getIfAvailable();
+            if (ts != null) {
+                try {
+                    com.superagent.api.task.TaskDto t = ts.status(objectId, owner);
+                    if (t != null && t.title() != null && !t.title().isBlank()) {
+                        return "「" + t.title() + "」等你确认：" + type.label();
+                    }
+                } catch (RuntimeException ignored) {
+                    // task gone or not visible: fall back to the kind alone
+                }
+            }
+        }
+        return "需要你确认：" + type.label();
     }
 
     /** Null when nothing stands in the way; else why it goes back to the person. */
     private static String doubt(ConfirmType type, Map<String, Object> facts) {
         return switch (type) {
-            case TASK_PARAMS -> number(facts, "openParams") == 0 ? null : "参数表里还有 " + number(facts, "openParams") + " 项待你确认（❓）";
+            case TASK_PARAMS -> number(facts, "openParams") == 0 ? null
+                    : "参数表里还有 " + number(facts, "openParams") + " 项标着 ❓，需要你来定";
             case CODING_SPEC -> number(facts, "criteria") == 0 ? "规格里没有验收标准"
                     : number(facts, "commands") == 0 ? "规格里没有验证命令"
-                    : !aligned(facts.get("prdAligned")) ? "规格里有待定或和 PRD 对不上的地方" : null;
+                    : !aligned(facts.get("prdAligned")) ? "规格里还有待定内容，或和需求（PRD）对不上" : null;
             case WRITING_OUTLINE -> number(facts, "sections") == 0 ? "提纲里没有小节"
-                    : number(facts, "problems") > 0 ? "提纲还有没解决的问题" : null;
-            default -> Boolean.TRUE.equals(facts.get("clear")) ? null : "信息不全或有歧义，交给本人";
+                    : number(facts, "problems") > 0 ? "提纲里还有 " + number(facts, "problems") + " 个问题没解决" : null;
+            default -> Boolean.TRUE.equals(facts.get("clear")) ? null : "信息不全或有歧义，需要你确认";
         };
     }
 

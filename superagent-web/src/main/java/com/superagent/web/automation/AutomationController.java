@@ -82,6 +82,11 @@ public class AutomationController {
         return ApiResponse.ok(service.runNow(id, auth.getName(), isAdmin(auth)));
     }
 
+    @PostMapping(ApiPaths.AUTOMATIONS + "/{id}/confirm-prompt")
+    public ApiResponse<AutomationDto> confirmPrompt(@PathVariable String id, Authentication auth) {
+        return ApiResponse.ok(service.confirmPrompt(id, auth.getName(), isAdmin(auth)));
+    }
+
     @PostMapping(ApiPaths.AUTOMATIONS + "/{id}/token")
     public ApiResponse<AutomationDto> regenerateToken(@PathVariable String id, Authentication auth) {
         return ApiResponse.ok(service.regenerateToken(id, auth.getName(), isAdmin(auth)));

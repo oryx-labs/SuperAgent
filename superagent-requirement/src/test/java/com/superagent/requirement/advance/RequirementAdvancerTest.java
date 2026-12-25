@@ -71,4 +71,28 @@ class RequirementAdvancerTest {
             assertThat(c.reason()).contains("反复失败");
         });
     }
+
+    @Test
+    void aParentIsRemindedOnceWithItsPendingChildren() {
+        RequirementStore requirements = mock(RequirementStore.class);
+        NoticeStore notices = mock(NoticeStore.class);
+        Requirement parent = new Requirement("id10", "p1", RequirementSource.BUILTIN, "10", "报表重做", null, null,
+                RequirementStatus.TODO, null, null, RequirementPriority.NORMAL, true,
+                RequirementOrigin.MANUAL, "bob", "ada", null, List.of(), OLD, OLD);
+        Requirement child = new Requirement("id11", "p1", RequirementSource.BUILTIN, "11", "子任务", null, null,
+                RequirementStatus.TODO, NeedsYou.STUCK, "任务失败三次", RequirementPriority.NORMAL, true,
+                RequirementOrigin.MANUAL, "ada", "ada", null, List.of(), OLD, OLD, 0, "10");
+        when(requirements.needingYou(50)).thenReturn(List.of(child));
+        when(requirements.list("p1")).thenReturn(List.of(parent, child));
+
+        List<AdvanceCandidate> waiting = new RequirementAdvancer(requirements, notices).waiting();
+
+        assertThat(waiting).singleElement().satisfies(c -> {
+            assertThat(c.refId()).isEqualTo("p1|10");
+            assertThat(c.owner()).isEqualTo("bob");
+            assertThat(c.title()).isEqualTo("#10 报表重做");
+            assertThat(c.kind()).isEqualTo(WaitKind.BLOCKED);
+            assertThat(c.reason()).contains("有 1 个子需求需要你").contains("#11「子任务」").contains("任务失败三次");
+        });
+    }
 }

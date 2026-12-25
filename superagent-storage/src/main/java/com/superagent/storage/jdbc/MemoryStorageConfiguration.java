@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.memory.MemoryDigestStore;
 import com.superagent.core.memory.MemoryEventStore;
 import com.superagent.core.memory.MemoryFactStore;
 import com.superagent.core.memory.MemorySummaryStore;
@@ -25,5 +26,10 @@ public class MemoryStorageConfiguration {
     @Bean
     MemoryEventStore pgMemoryEventStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
         return new PgMemoryEventStore(jdbc);
+    }
+
+    @Bean
+    MemoryDigestStore pgMemoryDigestStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new PgMemoryDigestStore(jdbc);
     }
 }

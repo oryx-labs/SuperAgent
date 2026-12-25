@@ -199,12 +199,43 @@ public class KnowledgeEmbeddingService {
         List<float[]> vectors = new ArrayList<>(texts.size());
         long tokens = 0;
         for (int from = 0; from < texts.size(); from += PER_REQUEST) {
-            EmbeddingResult part = request(target, key, model,
+            EmbeddingResult part = requestSplit(target, key, model,
                     texts.subList(from, Math.min(texts.size(), from + PER_REQUEST)));
             vectors.addAll(part.vectors());
             tokens += part.tokens();
         }
         return new EmbeddingResult(vectors, tokens);
+    }
+
+    /**
+     * One request; when the endpoint says the payload is too large (413) or rejects the batch (400), it is split in
+     * half and each half tried, until a size goes through or one passage alone still fails. Some models cap the
+     * whole batch's tokens rather than one passage.
+     */
+    private EmbeddingResult requestSplit(URI target, String key, String model, List<String> texts) {
+        try {
+            return request(target, key, model, texts);
+        } catch (HttpStatusException e) {
+            if (texts.size() <= 1 || (e.status != 400 && e.status != 413)) {
+                throw e;
+            }
+            int mid = texts.size() / 2;
+            EmbeddingResult left = requestSplit(target, key, model, texts.subList(0, mid));
+            EmbeddingResult right = requestSplit(target, key, model, texts.subList(mid, texts.size()));
+            List<float[]> vectors = new ArrayList<>(left.vectors());
+            vectors.addAll(right.vectors());
+            return new EmbeddingResult(vectors, left.tokens() + right.tokens());
+        }
+    }
+
+    /** The endpoint answered with a non-2xx status; the status decides whether a smaller batch is worth a try. */
+    private static final class HttpStatusException extends IllegalStateException {
+        final int status;
+
+        HttpStatusException(int status) {
+            super("embedding 接口返回 " + status);
+            this.status = status;
+        }
     }
 
     /** One call to the embeddings endpoint. */
@@ -231,7 +262,7 @@ public class KnowledgeEmbeddingService {
         }
         if (response.statusCode() / 100 != 2) {
             // The status only: the body may echo back what was sent, and errors travel as far as the page.
-            throw new IllegalStateException("embedding 接口返回 " + response.statusCode());
+            throw new HttpStatusException(response.statusCode());
         }
         return parse(response.body(), texts.size());
     }

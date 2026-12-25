@@ -59,11 +59,23 @@ public class McpGrants {
     public record Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
                         String messageId, com.superagent.core.workspace.WorkspaceRef workspace,
                         /** Tool names or name prefixes this run may see; null: every tool of its kind. */
-                        java.util.Set<String> tools) {
+                        java.util.Set<String> tools,
+                        /** When the token stops being valid (docs/superagent-agent-security.html §5.1); null: never. */
+                        java.time.Instant expiresAt) {
+
+        public Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
+                     String messageId, com.superagent.core.workspace.WorkspaceRef workspace,
+                     java.util.Set<String> tools) {
+            this(token, kind, owner, taskId, agentId, sessionId, messageId, workspace, tools, null);
+        }
 
         public Grant(String token, Kind kind, String owner, String taskId, String agentId, String sessionId,
                      String messageId, com.superagent.core.workspace.WorkspaceRef workspace) {
-            this(token, kind, owner, taskId, agentId, sessionId, messageId, workspace, null);
+            this(token, kind, owner, taskId, agentId, sessionId, messageId, workspace, null, null);
+        }
+
+        public boolean expired(java.time.Instant now) {
+            return expiresAt != null && !now.isBefore(expiresAt);
         }
 
         /** Whether {@code name} is one this run was given: its exact name or a prefix in the set. */
@@ -85,6 +97,9 @@ public class McpGrants {
             "mcp__superagent__inbox_search", "mcp__superagent__inbox_add_todo", "mcp__superagent__inbox_notify",
             "mcp__superagent__inbox_mark", "mcp__superagent__todo_list", "mcp__superagent__todo_update",
             "mcp__superagent__todo_to_requirement");
+
+    /** The built-in server's prefix: allowing it in a CLI's tool allowlist lets the run call whichever of its tools the MCP endpoint offers for the grant. */
+    public static final String BUILTIN_SERVER = "mcp__superagent";
 
     /** The requirement space, as the Claude CLI sees it. */
     public static final List<String> REQUIREMENT_TOOLS = List.of(
@@ -222,6 +237,8 @@ public class McpGrants {
     private final Map<String, String> adopted = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final ObjectMapper mapper = new ObjectMapper();
+    /** How long a grant stays valid (same default as the model run token: 2 hours). */
+    private final java.time.Duration ttl;
     /** Set explicitly (a proxy, another host); otherwise found from the port the server actually listens on. */
     private final boolean configured;
     private volatile String selfUrl;
@@ -230,12 +247,15 @@ public class McpGrants {
     public McpGrants(String selfUrl) {
         this.configured = true;
         this.selfUrl = selfUrl == null ? "" : selfUrl.trim();
+        this.ttl = java.time.Duration.ofHours(2);
     }
 
     @Autowired
-    public McpGrants(@Value("${superagent.mcp.self-url:}") String selfUrl, @Value("${server.port:18080}") int port) {
+    public McpGrants(@Value("${superagent.mcp.self-url:}") String selfUrl, @Value("${server.port:18080}") int port,
+                     @Value("${superagent.mcp.grant-ttl-minutes:120}") long ttlMinutes) {
         this.configured = selfUrl != null && !selfUrl.isBlank();
         this.selfUrl = configured ? selfUrl.trim() : local(port);
+        this.ttl = java.time.Duration.ofMinutes(Math.max(1, ttlMinutes));
     }
 
     private static String local(int port) {
@@ -341,7 +361,8 @@ public class McpGrants {
                        com.superagent.core.workspace.WorkspaceRef workspace, java.util.Set<String> tools) {
         byte[] bytes = new byte[24];
         random.nextBytes(bytes);
-        Grant grant = new Grant(HexFormat.of().formatHex(bytes), kind, owner, taskId, agentId, sessionId, messageId, workspace, tools);
+        Grant grant = new Grant(HexFormat.of().formatHex(bytes), kind, owner, taskId, agentId, sessionId, messageId,
+                workspace, tools, Instant.now().plus(ttl));
         companies.put(grant.token(), TenantContext.require());
         grants.put(grant.token(), grant);
         return grant;
@@ -354,11 +375,65 @@ public class McpGrants {
         }
     }
 
+    /** Revokes every grant for {@code agentId} (an agent was suspended): its running CLIs lose the MCP at once. */
+    public int revokeByAgent(String agentId) {
+        return revokeMatching(g -> agentId != null && agentId.equals(g.agentId()));
+    }
+
+    /** The security context a grant stands for (docs §5.1): the delegate, its scope and what it is attached to. */
+    public com.superagent.core.security.RunContext contextOf(Grant grant) {
+        if (grant == null) {
+            return null;
+        }
+        // Grant.tools() == null has always meant "every tool of its kind"; make that explicit in the scope.
+        java.util.Set<String> scope = grant.tools() == null
+                ? com.superagent.core.security.RunContext.ANY : grant.tools();
+        return new com.superagent.core.security.RunContext(companies.get(grant.token()), grant.owner(),
+                com.superagent.core.security.RunContext.CREDENTIAL_COMPANY, grant.agentId(), grant.taskId(), null,
+                null, scope);
+    }
+
+    /** Revokes every grant for {@code owner} (a person left or was disabled). */
+    public int revokeByOwner(String owner) {
+        return revokeMatching(g -> owner != null && owner.equals(g.owner()));
+    }
+
+    /** Revokes every grant that offers tools of the MCP server {@code server} (its connector was revoked or turned off). */
+    public int revokeOffering(String server) {
+        if (server == null || server.isBlank()) {
+            return 0;
+        }
+        String prefix = "mcp__" + server;
+        return revokeMatching(g -> g.tools() != null
+                && g.tools().stream().anyMatch(t -> t.equals(prefix) || t.startsWith(prefix)));
+    }
+
+    private int revokeMatching(java.util.function.Predicate<Grant> match) {
+        int n = 0;
+        for (Grant g : new java.util.ArrayList<>(grants.values())) {
+            if (match.test(g)) {
+                grants.remove(g.token());
+                companies.remove(g.token());
+                standIns.values().removeIf(g.token()::equals);
+                adopted.values().removeIf(g.token()::equals);
+                n++;
+            }
+        }
+        return n;
+    }
+
     public Optional<Grant> find(String token) {
         if (token == null) {
             return Optional.empty();
         }
         Grant grant = grants.get(token);
+        if (grant != null && grant.expired(Instant.now())) {
+            grants.remove(token);
+            companies.remove(token);
+            standIns.values().removeIf(token::equals);
+            adopted.values().removeIf(token::equals);
+            return Optional.empty();
+        }
         if (grant == null) {
             String current = standIns.get(token);
             if (current == null && !adopted.isEmpty()) {
@@ -433,6 +508,35 @@ public class McpGrants {
         files.put("type", "http");
         files.put("url", com.superagent.core.process.Placeholders.FILES_MCP);
         files.putObject("headers").put("Authorization", "Bearer " + grant.token());
+        return root.toString();
+    }
+
+    /**
+     * {@code baseConfig} (SuperAgent's own server, or null) plus one proxied server entry per connector
+     * ({@code [serverName, connectorId]}): each points at this server's {@code /mcp/connector/<id>} with the run's
+     * token, so no external secret enters the CLI's config (docs/superagent-agent-security.html §5.3).
+     */
+    public String withConnectorProxies(String baseConfig, Grant grant, List<String[]> targets) {
+        if (grant == null || targets == null || targets.isEmpty()) {
+            return baseConfig;
+        }
+        ObjectNode root;
+        try {
+            JsonNode parsed = baseConfig == null ? null : mapper.readTree(baseConfig);
+            root = parsed instanceof ObjectNode o ? o : mapper.createObjectNode();
+        } catch (IOException e) {
+            root = mapper.createObjectNode();
+        }
+        ObjectNode all = root.has("mcpServers") ? (ObjectNode) root.get("mcpServers") : root.putObject("mcpServers");
+        for (String[] t : targets) {
+            if (all.has(t[0])) {
+                continue;
+            }
+            ObjectNode server = all.putObject(t[0]);
+            server.put("type", "http");
+            server.put("url", selfUrl + "/connector/" + t[1]);
+            server.putObject("headers").put("Authorization", "Bearer " + grant.token());
+        }
         return root.toString();
     }
 

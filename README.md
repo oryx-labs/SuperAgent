@@ -115,4 +115,4 @@ A version is released by pushing its tag (`git tag v1.2.3 && git push origin v1.
 
 ## License
 
-Apache License 2.0 with the Commons Clause. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).

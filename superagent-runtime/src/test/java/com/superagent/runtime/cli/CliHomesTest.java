@@ -54,7 +54,7 @@ class CliHomesTest {
         Path home = TenantContext.call("acme", () -> CliHomes.session(theirs, "s7", "kimi-home"));
         assertThat(home).isEqualTo(root.resolve("acme/people/u-1/kimi-home/s7").toAbsolutePath().normalize());
         assertThat(home.resolve("wire.jsonl")).as("moved: the conversation resumes").exists();
-        assertThat(TenantContext.call("acme", () -> CliHomes.sessionDir("kimi-home", "s7"))).isEqualTo(home);
+        assertThat(TenantContext.call("acme", () -> CliHomes.sessionDir("u-1", "kimi-home", "s7"))).isEqualTo(home);
         assertThat(CliHomes.employeeOf(tmp.resolve("workspaces/acme/chats/s0"), "acme")).as("no one's").isNull();
         Path other = TenantContext.call("acme", () -> CliHomes.session(tmp.resolve("workspaces/acme/u-2/tasks/t1"), "t1", "grok-home"));
 

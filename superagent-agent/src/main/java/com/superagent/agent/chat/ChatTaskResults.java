@@ -192,8 +192,14 @@ public class ChatTaskResults {
             case "done" -> "任务" + title + "完成了。" + (e.result() == null || e.result().isBlank() ? ""
                     : "\n\n" + clip(e.result().strip()));
             case "error" -> "任务" + title + "失败了" + (e.error() == null || e.error().isBlank() ? "。" : "：" + clip(e.error().strip()));
-            // Waiting on the user shows above the composer (the task's card), wherever the task was set off.
-            default -> null; // pending, running, needs_confirmation, stopped (the user stopped it), deleted
+            // Waiting on the user shows above the composer (the task's card). When the person answered and it stopped
+            // on the very same question again (nothing moved), the card alone looks as if the answer went nowhere:
+            // say it in the chat too, with what it still asks.
+            case "needs_confirmation" -> e.repeated()
+                    ? "任务" + title + "没有继续，还在等你："
+                    + (e.result() == null || e.result().isBlank() ? "" : "\n\n" + clip(e.result().strip()))
+                    : null;
+            default -> null; // pending, running, stopped (the user stopped it), deleted
         };
     }
 

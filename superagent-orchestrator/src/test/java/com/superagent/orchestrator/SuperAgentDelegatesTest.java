@@ -26,6 +26,17 @@ class SuperAgentDelegatesTest {
     }
 
     @Test
+    void backgroundRoundsGetConnectorsButExternalMessageRoundsDoNot() {
+        var github = new com.superagent.core.connector.McpServerSpec("github",
+                com.superagent.core.connector.ConnectorTransport.HTTP, "https://api.githubcopilot.com/mcp", java.util.Map.of(),
+                null, java.util.List.of(), java.util.Map.of());
+        assertThat(SuperAgentService.backgroundTools(false, java.util.List.of(github)))
+                .contains("mcp__github", "mcp__superagent__tell_user");
+        assertThat(SuperAgentService.backgroundTools(true, java.util.List.of(github)))
+                .doesNotContain("mcp__github").contains("mcp__superagent__inbox_add_todo");
+    }
+
+    @Test
     void theChatSetsUpAutomationsButItsBackgroundCannot() {
         assertThat(SuperAgentService.CHAT_TOOLS).contains("mcp__superagent__create_automation", "mcp__superagent__list_automations");
         assertThat(SuperAgentService.BACKGROUND_TOOLS).noneMatch(t -> t.contains("automation"));

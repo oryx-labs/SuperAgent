@@ -155,7 +155,7 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
         com.superagent.core.process.LaunchSpec spec = com.superagent.core.process.LaunchSpec
                 .in(com.superagent.core.workspace.WorkspaceRef.of(request.workspaceDir()), cmd).findCli(cliPaths != null)
                 .env(env).confined(request.addDirs()).key(request.runKey())
-                .companyKey(request.credential() != null);
+                .companyKey(request.credential() != null).egressDomain(request.egressDomain());
         for (StagedFile f : staged) {
             spec = spec.stage(f);
         }
@@ -367,9 +367,11 @@ abstract class JsonLineCliRunner implements AgentRunner, com.superagent.core.pro
 
     /** The same directory, to read what the CLI left there (its logs); null outside a company (a unit test). */
     protected static WorkspaceRef sessionStateRef(AgentRunRequest request, String name) {
-        return com.superagent.core.tenant.TenantContext.current()
-                .map(c -> WorkspaceRef.cliSession(WorkspaceRef.of(request.workspaceDir()).worker(), c, name, request.sessionId()))
-                .orElse(null);
+        return com.superagent.core.tenant.TenantContext.current().map(c -> {
+            WorkspaceRef ws = WorkspaceRef.of(request.workspaceDir());
+            String employee = CliHomes.employeeOf(java.nio.file.Path.of(ws.root()), c);
+            return WorkspaceRef.cliSession(ws.worker(), c, employee, name, request.sessionId());
+        }).orElse(null);
     }
 
     /** Filters Node's own warnings, which every CLI prints here and aren't an explanation of anything. */

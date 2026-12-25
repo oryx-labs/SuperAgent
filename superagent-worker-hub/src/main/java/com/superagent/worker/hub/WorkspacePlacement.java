@@ -508,9 +508,12 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
             return !mine;
         }
         if (WorkerService.embeddedId().equals(w.get().id())) {
-            // This server stands in for their computer only while none of theirs is online, as place() picks it: once
-            // one is, their work moves there.
-            return mine && localAllowed() && (user == null || TenantContext.current().isEmpty() || theirs(user, null).isEmpty());
+            if (!localAllowed()) {
+                return false;
+            }
+            // On a single-machine install this server's Worker is the cloud's. For "my computer", it stands in only
+            // while none of theirs is online, as place() picks: once one is, their work moves there.
+            return !mine || user == null || TenantContext.current().isEmpty() || theirs(user, null).isEmpty();
         }
         if (!w.get().personal()) {
             return !mine;

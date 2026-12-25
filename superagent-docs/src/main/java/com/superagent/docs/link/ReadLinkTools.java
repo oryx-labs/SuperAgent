@@ -38,6 +38,25 @@ public class ReadLinkTools implements McpToolProvider {
     }
 
     @Override
+    public String system() {
+        return "link";
+    }
+
+    @Override
+    public String access(String tool) {
+        return com.superagent.core.security.AgentAction.READ;
+    }
+
+    @Override
+    public String target(String tool, JsonNode args) {
+        String url = args == null ? "" : args.path("url").asText("");
+        if (url.isBlank()) {
+            return null;
+        }
+        return url.length() <= 255 ? url : url.substring(0, 255);
+    }
+
+    @Override
     public List<ObjectNode> tools() {
         return List.of(tool(NAME, "读取一个链接里的内容：网页、飞书 / Lark 文档和知识库、Google 文档、GitHub（文件、README、Issue）、"
                         + "公众号文章、PDF 等。公开的资料不用登录直接读；需要登录的，用用户本人授权过的连接读。"

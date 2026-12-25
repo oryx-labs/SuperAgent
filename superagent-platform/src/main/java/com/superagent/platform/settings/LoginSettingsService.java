@@ -6,13 +6,14 @@ import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.sms.SmsConfig;
 import com.superagent.core.verification.LoginPolicy;
 import com.superagent.core.verification.LoginSettings;
+import com.superagent.platform.sms.SmsProviders;
 import com.superagent.platform.sms.SmsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -24,11 +25,14 @@ public class LoginSettingsService implements LoginPolicy {
 
     private final SystemSettingStore store;
     private final SmsService smsService;
+    private final SmsProviders smsProviders;
     private final AuditService audit;
 
-    public LoginSettingsService(SystemSettingStore store, SmsService smsService, AuditService audit) {
+    public LoginSettingsService(SystemSettingStore store, SmsService smsService,
+                                SmsProviders smsProviders, AuditService audit) {
         this.store = store;
         this.smsService = smsService;
+        this.smsProviders = smsProviders;
         this.audit = audit;
     }
 
@@ -44,11 +48,12 @@ public class LoginSettingsService implements LoginPolicy {
     public LoginSettingsDto get() {
         Map<String, String> all = store.all();
         SmsConfig sms = smsService.config().orElse(null);
-        boolean credsSet = sms != null && notBlank(sms.accessKeyId()) && notBlank(sms.accessKeySecret());
+        String provider = sms != null ? sms.provider() : LoginSettings.smsProvider(all);
+        boolean credsSet = sms != null && !sms.credentials().isEmpty();
         return new LoginSettingsDto(
                 LoginSettings.passwordEnabled(all),
                 LoginSettings.phoneEnabled(all),
-                LoginSettings.smsProvider(all),
+                provider,
                 sms == null ? "" : nullToEmpty(sms.signName()),
                 sms == null ? "" : nullToEmpty(sms.loginTemplateCode()),
                 null,
@@ -58,7 +63,10 @@ public class LoginSettingsService implements LoginPolicy {
                 LoginSettings.resendIntervalSeconds(all),
                 LoginSettings.dailyLimit(all),
                 LoginSettings.ssoForced(all),
-                LoginSettings.mfaForced(all));
+                LoginSettings.mfaForced(all),
+                smsProviders.fieldsFor(provider),
+                smsProviders.providerOptions(),
+                null);
     }
 
     public LoginOptionsDto options() {
@@ -97,7 +105,7 @@ public class LoginSettingsService implements LoginPolicy {
         }
 
         String nextProvider = request.smsProvider() != null
-                ? LoginSettings.checkSmsProvider(request.smsProvider()) : oldProvider;
+                ? LoginSettings.checkSmsProvider(request.smsProvider(), smsProviders.providerIds()) : oldProvider;
         int nextTtl = request.codeTtlMinutes() != null
                 ? LoginSettings.checkCodeTtlMinutes(request.codeTtlMinutes()) : oldTtl;
         int nextResend = request.resendIntervalSeconds() != null
@@ -108,13 +116,23 @@ public class LoginSettingsService implements LoginPolicy {
         SmsConfig prevSms = smsService.config().orElse(null);
         String oldSign = prevSms == null ? "" : nullToEmpty(prevSms.signName());
         String oldTpl = prevSms == null ? "" : nullToEmpty(prevSms.loginTemplateCode());
-        String oldAkId = prevSms == null ? "" : nullToEmpty(prevSms.accessKeyId());
-        String oldAkSecret = prevSms == null ? "" : nullToEmpty(prevSms.accessKeySecret());
+        Map<String, String> oldCreds = prevSms == null ? Map.of() : prevSms.credentials();
 
         String nextSign = request.signName() != null ? request.signName().strip() : oldSign;
         String nextTpl = request.loginTemplateCode() != null ? request.loginTemplateCode().strip() : oldTpl;
-        String nextAkId = notBlank(request.accessKeyId()) ? request.accessKeyId().strip() : oldAkId;
-        String nextAkSecret = notBlank(request.accessKeySecret()) ? request.accessKeySecret().strip() : oldAkSecret;
+
+        // Merge incoming credentials: blank values mean "keep existing", non-blank values override.
+        // Legacy write-only fields (accessKeyId / accessKeySecret) are mapped for backward compat.
+        Map<String, String> incomingCreds = buildIncomingCreds(request);
+        Map<String, String> nextCreds = mergeCreds(oldCreds, incomingCreds);
+
+        // Validate before any writes: required credential fields must all be present when credentials are submitted.
+        if (!incomingCreds.isEmpty()) {
+            smsProviders.fieldsFor(nextProvider).stream()
+                    .filter(f -> f.required() && !nextCreds.containsKey(f.id()))
+                    .findFirst()
+                    .ifPresent(f -> { throw new IllegalArgumentException("短信服务商 " + nextProvider + " 缺少必填凭证：" + f.id()); });
+        }
 
         if (request.passwordEnabled() != null && nextPw != oldPw) {
             store.put(LoginSettings.PASSWORD_ENABLED, String.valueOf(nextPw));
@@ -143,10 +161,10 @@ public class LoginSettingsService implements LoginPolicy {
 
         boolean signChanged = request.signName() != null && !Objects.equals(nextSign, oldSign);
         boolean tplChanged = request.loginTemplateCode() != null && !Objects.equals(nextTpl, oldTpl);
-        boolean akIdChanged = notBlank(request.accessKeyId()) && !Objects.equals(nextAkId, oldAkId);
-        boolean akSecretChanged = notBlank(request.accessKeySecret()) && !Objects.equals(nextAkSecret, oldAkSecret);
-        if (signChanged || tplChanged || akIdChanged || akSecretChanged) {
-            smsService.save(new SmsConfig(nextAkId, nextAkSecret, nextSign, nextTpl));
+        boolean credsChanged = !nextCreds.equals(oldCreds);
+        boolean providerChanged = !Objects.equals(nextProvider, oldProvider);
+        if (signChanged || tplChanged || credsChanged || providerChanged) {
+            smsService.save(new SmsConfig(nextProvider, nextSign, nextTpl, nextCreds, Map.of()));
         }
 
         audit.recordChange(actor, "login", "passwordEnabled", oldPw, nextPw);
@@ -159,7 +177,7 @@ public class LoginSettingsService implements LoginPolicy {
         audit.recordChange(actor, "login", "dailyLimit", oldDaily, nextDaily);
         audit.recordChange(actor, "login", "signName", oldSign, nextSign);
         audit.recordChange(actor, "login", "loginTemplateCode", oldTpl, nextTpl);
-        if (akIdChanged || akSecretChanged) {
+        if (credsChanged) {
             audit.recordChange(actor, "login", "smsCredentials", "previous", "updated");
         }
         return get();
@@ -195,6 +213,27 @@ public class LoginSettingsService implements LoginPolicy {
     @Override
     public int dailyLimit() {
         return LoginSettings.dailyLimit(store.all());
+    }
+
+    private static Map<String, String> buildIncomingCreds(LoginSettingsDto req) {
+        Map<String, String> map = new LinkedHashMap<>();
+        // new-style smsCredentials map takes priority
+        if (req.smsCredentials() != null) {
+            map.putAll(req.smsCredentials());
+        }
+        // legacy write-only fields
+        if (notBlank(req.accessKeyId())) map.putIfAbsent("accessKeyId", req.accessKeyId().strip());
+        if (notBlank(req.accessKeySecret())) map.putIfAbsent("accessKeySecret", req.accessKeySecret().strip());
+        return map;
+    }
+
+    /** Merge: for each key in incoming, blank means keep old, non-blank overrides. */
+    private static Map<String, String> mergeCreds(Map<String, String> old, Map<String, String> incoming) {
+        Map<String, String> result = new LinkedHashMap<>(old);
+        incoming.forEach((k, v) -> {
+            if (v != null && !v.isBlank()) result.put(k, v);
+        });
+        return result;
     }
 
     private static boolean notBlank(String s) {

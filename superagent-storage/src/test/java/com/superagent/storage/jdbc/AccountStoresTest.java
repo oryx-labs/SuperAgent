@@ -110,13 +110,15 @@ class AccountStoresTest {
         audit.append(new AuditEvent("e1", "u1", "Ada Lovelace", "USER", "login", null, null, null, "SUCCESS",
                 "1.1.1.1", "ua", null, now));
         audit.append(new AuditEvent("e2", "u2", "Bob", "USER", "settings.update", null, null, null, "SUCCESS",
-                null, null, "x", now.plusSeconds(1)));
+                null, null, "x", now.plusSeconds(1), "ag-1"));
 
         assertThat(audit.query(new AuditQuery(List.of(), "ada", null, null, 1, 20)).items())
                 .extracting(AuditEvent::id).containsExactly("e1");
         assertThat(audit.query(new AuditQuery(List.of("settings.update"), null, null, null, 1, 20)).total()).isEqualTo(1);
         assertThat(audit.query(new AuditQuery(List.of(), null, now, now.plusSeconds(1), 1, 20)).items())
                 .extracting(AuditEvent::id).containsExactly("e1");
+        assertThat(audit.query(new AuditQuery(List.of("settings.update"), null, null, null, 1, 20)).items())
+                .singleElement().satisfies(e -> assertThat(e.agentId()).isEqualTo("ag-1"));
         assertThat(audit.deleteBefore(now.plusSeconds(1))).isEqualTo(1);
         TenantContext.run(InCompany.OTHER, () ->
                 assertThat(audit.query(new AuditQuery(List.of(), null, null, null, 1, 20)).total()).isZero());

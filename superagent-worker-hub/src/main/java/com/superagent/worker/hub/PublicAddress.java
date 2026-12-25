@@ -37,7 +37,7 @@ final class PublicAddress {
         return new LaunchSpec(argv, spec.workdir(), env, spec.keepEnv(), spec.unsetEnv(), spec.inheritEnv(), spec.findCli(),
                 spec.confined(), spec.writable(), spec.stdout(), spec.stdoutFile(), spec.stderr(), spec.tracked(),
                 spec.timeout(), spec.company(), files, spec.worker(), spec.collect(), spec.key(), spec.companyKey(),
-                spec.isolation());
+                spec.isolation(), spec.sandbox(), spec.sandboxHome(), spec.sandboxMaxRuns(), spec.platform());
     }
 
     static String replace(Pattern p, String text, String publicBase) {

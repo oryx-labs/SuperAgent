@@ -45,6 +45,7 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
     protected List<String> buildCommand(AgentRunRequest request, String resumeId, List<StagedFile> staged) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(command(), "-o", "stream-json", "--include-partial-messages",
                 "--approval-mode", canWrite(request) ? "yolo" : "plan", "-m", request.model()));
+        cmd.addAll(readOnlyTools(request));
         if (resumeId != null) {
             cmd.addAll(List.of("-r", resumeId));
         } else if (request.systemPromptWithMemory() != null) {
@@ -58,16 +59,44 @@ public class QwenCliAgentRunner extends JsonLineCliRunner {
         return cmd;
     }
 
-    /** Qwen's MCP config takes streamable-HTTP servers under {@code httpUrl}. */
+    /**
+     * A read-only run's tools, set on the command line: Qwen runs a shell command it judges read-only (grep, cat)
+     * without asking, in plan mode and over ACP alike, so the allowlist alone never sees it. Only reading and searching
+     * stay ({@code --core-tools}), and the tools that run commands or change files are refused outright
+     * ({@code --exclude-tools}, a hard denial even where the first would not apply).
+     */
+    static List<String> readOnlyTools(AgentRunRequest request) {
+        if (canWrite(request)) {
+            return List.of();
+        }
+        return List.of("--core-tools", READ_TOOLS, "--exclude-tools", WRITE_OR_RUN_TOOLS);
+    }
+
+    static final String READ_TOOLS = "read_file,grep_search,glob,list_directory";
+    static final String WRITE_OR_RUN_TOOLS = "run_shell_command,exec,monitor,edit,write_file,notebook_edit";
+
+    /** Qwen's MCP config takes streamable-HTTP servers under {@code httpUrl} and stdio ones under command/args/env. */
     static String mcpConfig(List<CodexCliAgentRunner.McpServer> servers) {
         ObjectNode root = JSON.createObjectNode();
         ObjectNode all = root.putObject("mcpServers");
         for (CodexCliAgentRunner.McpServer s : servers) {
             ObjectNode server = all.putObject(s.name());
-            server.put("httpUrl", s.url());
             server.put("trust", true); // SuperAgent's own, scoped to this turn
-            if (s.token() != null) {
-                server.putObject("headers").put("Authorization", "Bearer " + s.token());
+            if (s.stdio()) {
+                server.put("command", s.command());
+                if (!s.args().isEmpty()) {
+                    var args = server.putArray("args");
+                    s.args().forEach(args::add);
+                }
+                if (!s.env().isEmpty()) {
+                    ObjectNode env = server.putObject("env");
+                    s.env().forEach(env::put);
+                }
+            } else {
+                server.put("httpUrl", s.url());
+                if (s.token() != null) {
+                    server.putObject("headers").put("Authorization", "Bearer " + s.token());
+                }
             }
         }
         return root.toString();

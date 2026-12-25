@@ -15,7 +15,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -64,10 +66,12 @@ final class VerifyCommands {
     }
 
     /**
-     * Makes sure each Maven module the change touches gets its module-level tests run: appends
-     * {@code mvn -pl <module dir> -am test} for every module (nearest ancestor with a pom.xml of a changed file) that no
-     * command already covers (same module run whole, or inside another command's {@code -am} chain). A targeted
-     * {@code -Dtest=...} command does not count: it is narrower than the module's tests. Nothing readable: unchanged.
+     * Makes sure each Maven module whose code the change touches gets its own module tests run: appends
+     * {@code mvn -q -pl <module dir> -am test -Dtest=<its test classes> -Dsurefire.failIfNoSpecifiedTests=false} for
+     * every module (nearest ancestor with a pom.xml of a changed code file) that no command already covers (same
+     * module run whole, or inside another command's {@code -am} chain). The {@code -Dtest} list keeps the upstream
+     * modules' tests from running: only this module's own tests do. Docs and configuration files don't add module
+     * tests. Nothing readable: unchanged.
      */
     static List<String> withModuleTests(List<String> commands, List<String> changedFiles, Path root) {
         if (changedFiles == null || changedFiles.isEmpty()) {
@@ -79,6 +83,9 @@ final class VerifyCommands {
             Map<String, String> modules = new LinkedHashMap<>(); // dir -> artifactId
             Map<String, Boolean> isModule = new HashMap<>();
             for (String file : changedFiles) {
+                if (!code(file)) {
+                    continue;
+                }
                 String dir = file;
                 int slash;
                 while ((slash = dir.lastIndexOf('/')) > 0) {
@@ -108,9 +115,14 @@ final class VerifyCommands {
                             break;
                         }
                     }
+                    Matcher scoped = SCOPED_MODULE_TEST.matcher(c.strip());
+                    if (scoped.matches() && (scoped.group(1).equals(dir) || scoped.group(1).equals(id))) {
+                        covered = true;
+                        break;
+                    }
                 }
-                if (!covered && SAFE_DIR.matcher(dir).matches()) { // the dir goes into a shell string: odd names are skipped
-                    out.add("mvn -pl " + dir + " -am test");
+                if (!covered && safeDir(dir)) { // the dir goes into a shell string: odd names are skipped
+                    out.add(moduleTest(files, ws, dir));
                 }
             }
             return out;
@@ -124,7 +136,177 @@ final class VerifyCommands {
     private static final Pattern MODULE_TEST = Pattern.compile(
             "^mvn((?:\\s+-[oq])*)\\s+-pl\\s+([\\w./-]+)(?:\\s+-am)((?:\\s+-[oq])*)\\s+(test|verify|install)$");
 
+    /** A module-test command the platform added: only that module's own tests run. */
+    private static final Pattern SCOPED_MODULE_TEST = Pattern.compile(
+            "^mvn(?:\\s+-[oq])*\\s+-pl\\s+([\\w./-]+)\\s+-am\\s+(?:test\\s+-Dtest=\\S+\\s+-Dsurefire\\.failIfNoSpecifiedTests=false|test-compile)$");
+
     private static final Pattern SAFE_DIR = Pattern.compile("[\\w.][\\w./-]*");
+
+    /** A plain Java class name: letters, digits, underscores, dollar signs and dots only. */
+    private static final Pattern SAFE_TEST_CLASS = Pattern.compile("[A-Za-z_$][\\w$]*(\\.[A-Za-z_$][\\w$]*)*");
+
+    /** Docs, configuration and assets: a change to them alone doesn't call for a module's tests. */
+    private static final Set<String> DOC_OR_CONFIG = Set.of("md", "markdown", "txt", "rst", "adoc",
+            "yml", "yaml", "properties", "json", "toml", "ini", "cfg", "conf", "lock",
+            "png", "jpg", "jpeg", "gif", "svg", "ico", "pdf");
+
+    private static boolean code(String path) {
+        if (path.startsWith("docs/")) {
+            return false;
+        }
+        int dot = path.lastIndexOf('.');
+        int slash = path.lastIndexOf('/');
+        if (dot < slash) {
+            return true;
+        }
+        return !DOC_OR_CONFIG.contains(path.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    /** The module's own tests, run through the reactor without running the modules it depends on. */
+    private static String moduleTest(WorkspaceFiles files, WorkspaceRef ws, String dir) {
+        List<String> tests = testClasses(files, ws, dir);
+        if (tests.isEmpty()) {
+            return "mvn -q -pl " + dir + " -am test-compile";
+        }
+        return "mvn -q -pl " + dir + " -am test -Dtest=" + String.join(",", tests)
+                + " -Dsurefire.failIfNoSpecifiedTests=false";
+    }
+
+    private static List<String> testClasses(WorkspaceFiles files, WorkspaceRef ws, String dir) {
+        List<String> out = new ArrayList<>();
+        collectTests(files, ws, dir + "/src/test/java", "", 0, out);
+        out.sort(String::compareTo);
+        return out;
+    }
+
+    /** A module directory that is plain path characters with no {@code ..} segment (it goes into a shell string). */
+    private static boolean safeDir(String dir) {
+        if (!SAFE_DIR.matcher(dir).matches()) {
+            return false;
+        }
+        for (String part : dir.split("/")) {
+            if (part.isEmpty() || part.equals("..") || part.startsWith("-")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void collectTests(WorkspaceFiles files, WorkspaceRef ws, String base, String rel, int depth,
+                                     List<String> out) {
+        if (depth > 20) {
+            return;
+        }
+        List<String> names;
+        try {
+            names = files.list(ws, rel.isEmpty() ? base : base + "/" + rel);
+        } catch (IOException | IllegalArgumentException e) {
+            return;
+        }
+        for (String name : names) {
+            String path = rel.isEmpty() ? name : rel + "/" + name;
+            WorkspaceFiles.Entry entry;
+            try {
+                var found = files.stat(ws, base + "/" + path);
+                if (found.isEmpty()) {
+                    continue;
+                }
+                entry = found.get();
+            } catch (IOException | IllegalArgumentException e) {
+                continue;
+            }
+            if (entry.directory()) {
+                collectTests(files, ws, base, path, depth + 1, out);
+            } else if (testClass(name)) {
+                String cls = path.substring(0, path.length() - ".java".length()).replace('/', '.');
+                // The name goes into a shell command string: only a plain Java class name may (injection guard).
+                if (SAFE_TEST_CLASS.matcher(cls).matches()) {
+                    out.add(cls);
+                }
+            }
+        }
+    }
+
+    /** The default surefire includes: Test*, *Test, *Tests, *TestCase. */
+    private static boolean testClass(String name) {
+        return name.endsWith(".java") && (name.startsWith("Test") || name.endsWith("Test.java")
+                || name.endsWith("Tests.java") || name.endsWith("TestCase.java"));
+    }
+
+    /** {@code on project <artifact>: There are test failures} from surefire. */
+    private static final Pattern FAILED_MODULE = Pattern.compile("on project ([\\w.-]+): There are test failures");
+
+    /**
+     * The Maven modules whose tests failed in these check logs and that this change can't affect: modules that
+     * neither changed nor depend on a module that did. Empty when any failure is in a module the change touches,
+     * when a changed file can't be placed in a module (the parent pom, say), or when the logs don't say which module
+     * failed.
+     */
+    static List<String> unrelatedModules(List<String> logs, List<String> changedFiles, Path root) {
+        if (logs == null || logs.isEmpty() || changedFiles == null || changedFiles.isEmpty()) {
+            return List.of();
+        }
+        Set<String> failed = new LinkedHashSet<>();
+        for (String log : logs) {
+            if (log == null) {
+                continue;
+            }
+            Matcher m = FAILED_MODULE.matcher(log);
+            while (m.find()) {
+                failed.add(m.group(1));
+            }
+        }
+        if (failed.isEmpty()) {
+            return List.of();
+        }
+        try {
+            WorkspaceRef ws = WorkspaceRef.of(root.toString());
+            WorkspaceFiles files = Workspaces.files();
+            Map<String, Boolean> isModule = new HashMap<>();
+            Set<String> changed = new LinkedHashSet<>();
+            for (String file : changedFiles) {
+                boolean found = false;
+                String dir = file;
+                int slash;
+                while ((slash = dir.lastIndexOf('/')) > 0) {
+                    dir = dir.substring(0, slash);
+                    if (isModule.computeIfAbsent(dir, d -> pom(files, ws, d))) {
+                        String id = artifactId(files, ws, dir);
+                        if (id == null) {
+                            return List.of();
+                        }
+                        changed.add(id);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found && code(file)) {
+                    return List.of(); // a changed build file outside any module (the parent pom): can't tell
+                }
+            }
+            if (changed.isEmpty()) {
+                return List.of();
+            }
+            Map<String, Set<String>> chains = chains(root);
+            List<String> unrelated = new ArrayList<>();
+            for (String module : failed) {
+                Set<String> deps = chains.get(module);
+                if (deps == null) {
+                    return List.of();
+                }
+                if (changed.stream().anyMatch(deps::contains)) {
+                    return List.of(); // the failing module is one the change touched or depends on
+                }
+                if (!unrelated.contains(module)) {
+                    unrelated.add(module);
+                }
+            }
+            return unrelated;
+        } catch (IOException | IllegalArgumentException | javax.xml.parsers.ParserConfigurationException
+                 | org.xml.sax.SAXException e) {
+            return List.of(); // can't read the workspace: fix as before
+        }
+    }
 
     private static boolean pom(WorkspaceFiles files, WorkspaceRef ws, String dir) {
         try {

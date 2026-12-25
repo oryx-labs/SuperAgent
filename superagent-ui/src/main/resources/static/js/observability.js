@@ -471,28 +471,89 @@ async function obsLoadTraceFor(id) {
   }
 }
 
+/** A step kind in words (model, tool, queue …); the raw name when there is no translation. */
+function obsKindLabel(k) {
+  const key = "obs.kind." + String(k || "").toLowerCase();
+  return L(key) === key ? (k || "") : L(key);
+}
+
+/** A step's task step in words, as the task page names it. */
+function obsStepLabel(step) {
+  if (!step) return "";
+  const key = "hn.step." + step;
+  return L(key) === key ? step : L(key);
+}
+
 function obsRenderTrace(t, box = document.getElementById("obsTrace")) {
   const cost = t.summary && t.summary.costUsd != null ? Number(t.summary.costUsd)
     : (t.modelCalls || []).reduce((n, c) => n + Number(c.costUsd || 0), 0);
+  const spans = (t.spans || []).slice().sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
   const head = document.createElement("div");
   head.className = "obs-trace-head";
   head.append(obsCard(t.status, L("obs.status"), t.kind), obsCard(obsMs(t.durationMs), L("obs.duration")),
-    obsCard(obsMoney(cost), L("obs.cost")), obsCard(String((t.spans || []).length), L("obs.spans")));
+    obsCard(obsMoney(cost), L("obs.cost")), obsCard(String(spans.length), L("obs.spans")));
 
-  const spans = (t.spans || []).slice().sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
+  const parts = [head];
+  const hint = document.createElement("p");
+  hint.className = "obs-trace-hint";
+  hint.textContent = L("obs.xrayHint");
+  parts.push(hint);
+
+  // The top-level steps make the summary; steps inside a model call would count the same time twice.
+  const PRIMARY = ["queue", "schedule", "model", "human_wait", "deliver"];
+  const primary = spans.filter(s => !s.parentSpanId && PRIMARY.includes(String(s.kind || "").toLowerCase()));
+  const primaryMs = primary.reduce((n, s) => n + (s.durationMs || 0), 0);
+  const kinds = new Map();
+  primary.forEach(s => {
+    const k = String(s.kind || "").toLowerCase();
+    const a = kinds.get(k) || { kind: k, count: 0, ms: 0 };
+    a.count++;
+    a.ms += s.durationMs || 0;
+    kinds.set(k, a);
+  });
+  const ranked = [...kinds.values()].sort((a, b) => b.ms - a.ms);
+  if (spans.length) {
+    const errors = spans.filter(s => s.status === "error").length;
+    const summary = document.createElement("p");
+    summary.className = "obs-trace-summary";
+    const bits = ranked.filter(x => x.ms > 0).slice(0, 4).map(x => obsKindLabel(x.kind) + " " + obsMs(x.ms)
+      + (primaryMs > 0 ? "（" + Math.round(x.ms / primaryMs * 100) + "%）" : ""));
+    summary.textContent = L("obs.xraySummary", { n: spans.length, parts: bits.join(" · ") || "—" })
+      + (errors ? " " + L("obs.xrayErrors", { n: errors }) : "");
+    parts.push(summary);
+    if (ranked.length) {
+      const title = document.createElement("h3");
+      title.className = "obs-subtitle";
+      title.textContent = L("obs.xrayKinds");
+      parts.push(title, obsTableCard([L("obs.type"), L("obs.count"), L("obs.duration"), L("obs.share")],
+        ranked.map(x => [obsKindLabel(x.kind), String(x.count), obsMs(x.ms),
+          primaryMs > 0 ? Math.round(x.ms / primaryMs * 100) + "%" : "—"])));
+    }
+  }
+
+  // The timeline: each top-level step, with what happened inside it (starting the CLI, tools) indented under it.
+  const byId = new Map(spans.map(s => [s.id, s]));
+  const children = new Map();
+  spans.forEach(s => {
+    const parent = s.parentSpanId && byId.has(s.parentSpanId) ? s.parentSpanId : "";
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(s);
+  });
   const max = Math.max(1, ...spans.map(s => s.durationMs || 0));
   const timeline = document.createElement("div");
   timeline.className = "obs-timeline";
   if (!spans.length) {
     timeline.textContent = L("obs.traceEmpty");
   }
-  spans.forEach(s => {
+  const addRows = (list, depth) => list.forEach(s => {
     const row = document.createElement("div");
-    row.className = "obs-span";
+    row.className = "obs-span" + (depth ? " is-child" : "");
     const kind = document.createElement("span");
-    kind.textContent = s.kind;
+    kind.className = "obs-kind is-" + String(s.kind || "").toLowerCase();
+    kind.textContent = obsKindLabel(s.kind);
     const name = document.createElement("span");
-    name.textContent = s.name + (s.attempt > 1 ? " ×" + s.attempt : "");
+    const step = obsStepLabel(s.step);
+    name.textContent = (s.name || "") + (step && step !== s.name ? " · " + step : "") + (s.attempt > 1 ? " ×" + s.attempt : "");
     const bar = document.createElement("i");
     bar.className = "obs-bar";
     bar.style.width = Math.max(2, Math.round((s.durationMs || 0) / max * 100)) + "%";
@@ -503,9 +564,15 @@ function obsRenderTrace(t, box = document.getElementById("obsTrace")) {
     status.textContent = s.status;
     row.append(kind, name, bar, ms, status);
     timeline.appendChild(row);
+    const kids = children.get(s.id);
+    if (kids && kids.length) addRows(kids, depth + 1);
   });
+  if (spans.length) addRows(children.get("") || [], 0);
+  const tlTitle = document.createElement("h3");
+  tlTitle.className = "obs-subtitle";
+  tlTitle.textContent = L("obs.xrayTimeline");
+  parts.push(tlTitle, timeline);
 
-  const parts = [head, timeline];
   if (t.modelCalls && t.modelCalls.length) {
     const title = document.createElement("h3");
     title.className = "obs-subtitle";

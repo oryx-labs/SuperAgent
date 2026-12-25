@@ -104,6 +104,62 @@ public class WorkerRegistry implements AutoCloseable {
         };
     }
 
+    private volatile WorkerLink.EgressReports egressReports; // null in tests: refusals aren't recorded
+
+    /**
+     * Egress refusals a Worker reports become agent actions: the company is the run's (or an employee's own computer's),
+     * and when the run is a task turn its user, agent, task and session are filled in. Runs with no identifiable company
+     * are skipped (never recorded under the wrong tenant).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEgressReports(org.springframework.beans.factory.ObjectProvider<com.superagent.core.security.AgentActionRecorder> recorder,
+                           org.springframework.beans.factory.ObjectProvider<com.superagent.core.worker.WorkerStore> workers,
+                           org.springframework.beans.factory.ObjectProvider<com.superagent.core.task.TaskTurnRunStore> taskRuns,
+                           org.springframework.beans.factory.ObjectProvider<com.superagent.core.task.TaskStore> tasks,
+                           org.springframework.beans.factory.ObjectProvider<com.superagent.core.task.TaskAgentStore> taskAgents) {
+        this.egressReports = (worker, company, report) -> {
+            com.superagent.core.security.AgentActionRecorder r = recorder.getIfAvailable();
+            if (r == null) {
+                return;
+            }
+            String c = company;
+            com.superagent.core.worker.WorkerStore ws = workers.getIfAvailable();
+            if ((c == null || c.isBlank()) && ws != null) {
+                c = ws.find(worker).map(com.superagent.core.worker.Worker::companyId).orElse(null);
+            }
+            if (c == null || c.isBlank()) {
+                log.debug("egress refusal from Worker {} not recorded: company unknown (host {})", worker, report.host());
+                return;
+            }
+            String companyId = c;
+            com.superagent.core.tenant.TenantContext.run(companyId, () -> {
+                String userId = null, agentId = null, sessionId = null, taskId = null, runKind = null;
+                com.superagent.core.task.TaskTurnRunStore runs = taskRuns.getIfAvailable();
+                com.superagent.core.task.TaskTurnRun turn = runs == null || report.run() == null ? null
+                        : runs.findByKey(report.run()).orElse(null);
+                if (turn != null) {
+                    runKind = "task";
+                    taskId = turn.taskId();
+                    sessionId = turn.sessionId();
+                    com.superagent.core.task.TaskStore ts = tasks.getIfAvailable();
+                    if (ts != null) {
+                        userId = ts.findTask(taskId).map(com.superagent.core.task.Task::createdBy).orElse(null);
+                    }
+                    com.superagent.core.task.TaskAgentStore ta = taskAgents.getIfAvailable();
+                    if (ta != null) {
+                        agentId = ta.agentOf(taskId).orElse(null);
+                    }
+                }
+                String host = report.host() == null ? null
+                        : report.host().length() > 255 ? report.host().substring(0, 255) : report.host();
+                r.record(new com.superagent.core.security.AgentAction(java.util.UUID.randomUUID().toString(),
+                        Instant.now(), userId, agentId, runKind, sessionId, taskId, report.run(), "egress", "connect",
+                        com.superagent.core.security.AgentAction.WRITE, host,
+                        com.superagent.core.security.AgentAction.BLOCKED, "不在 Worker 的出网白名单内", null));
+            });
+        };
+    }
+
     private volatile com.superagent.core.process.RunAdoption adoption = key -> false; // tests: none wanted back
 
     /** Who says which runs of an earlier control plane are wanted back; looked up when a Worker says what it still has. */
@@ -121,6 +177,7 @@ public class WorkerRegistry implements AutoCloseable {
             WorkerLink link = new WorkerLink(worker);
             link.asks(asks);
             link.adoption(adoption);
+            link.egressReports(egressReports);
             return link;
         });
     }

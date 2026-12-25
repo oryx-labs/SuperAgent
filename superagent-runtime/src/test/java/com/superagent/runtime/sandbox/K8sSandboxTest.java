@@ -103,6 +103,44 @@ class K8sSandboxTest {
     }
 
     @Test
+    void startingRefusesUnlessTheDefaultDenyEgressPolicyIsApplied(@TempDir Path tmp) throws Exception {
+        Path data = tmp.resolve("data");
+        Path log = Files.createTempFile(Path.of("/tmp"), "sa-k8s-policy-", ".log");
+        Path policyFile = Files.createTempFile(Path.of("/tmp"), "sa-k8s-policy-", ".json");
+        Path fake = Path.of("/tmp", "sa-k8s-policy-kubectl-" + UUID.randomUUID() + ".sh");
+        Path refuse = Path.of("/tmp", "sa-k8s-policy-refuse-" + UUID.randomUUID() + ".sh");
+        try {
+            Files.writeString(fake, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\n"
+                    + "for a in \"$@\"; do if [ \"$a\" = \"apply\" ]; then cat > '" + policyFile + "'; break; fi; done\n"
+                    + "exit 0\n");
+            fake.toFile().setExecutable(true);
+            K8sSandbox box = new K8sSandbox(fake.toString(), data, "1000:1000", Map.of(), "sa-agents",
+                    "node-1", "runsc", "superagent-run:1");
+            box.ensureNetworkPolicy();
+            assertThat(Files.readString(log)).contains("-n sa-agents apply -f -");
+            JsonNode p = JSON.readTree(Files.readString(policyFile));
+            assertThat(p.path("kind").asText()).isEqualTo("NetworkPolicy");
+            assertThat(p.path("metadata").path("name").asText()).isEqualTo(K8sSandbox.NETWORK_POLICY);
+            assertThat(p.path("spec").path("policyTypes").get(0).asText()).isEqualTo("Egress");
+            assertThat(p.path("spec").path("egress")).isEmpty();
+            assertThat(p.path("spec").path("podSelector").path("matchLabels").path(K8sSandbox.MANAGED).asText())
+                    .isEqualTo("superagent");
+
+            Files.writeString(refuse, "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = \"apply\" ]; then exit 1; fi; done\nexit 0\n");
+            refuse.toFile().setExecutable(true);
+            K8sSandbox denied = new K8sSandbox(refuse.toString(), data, "1000:1000", Map.of(), "sa-agents",
+                    "node-1", null, null);
+            assertThatThrownBy(denied::ensureNetworkPolicy)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("NetworkPolicy");
+        } finally {
+            Files.deleteIfExists(fake);
+            Files.deleteIfExists(refuse);
+            Files.deleteIfExists(log);
+            Files.deleteIfExists(policyFile);
+        }
+    }
+
+    @Test
     void theRuntimeClassDecidesTheIsolationAndAnUnusableClusterRefusesToStart(@TempDir Path tmp) throws Exception {
         assertThat(K8sSandbox.isolationFor("runsc")).isEqualTo("gvisor");
         assertThat(K8sSandbox.isolationFor("gvisor")).isEqualTo("gvisor");

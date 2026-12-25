@@ -169,7 +169,7 @@ public class KnowledgeController {
             return ApiResponse.ok(dto(KnowledgeSearchSettings.DEFAULTS));
         }
         return ApiResponse.ok(dto(searchSettings.save(new KnowledgeSearchSettings.Settings(request.vectorMode(),
-                request.maxHits(), request.snippetChars(), request.maxPerRound()))));
+                request.maxHits(), request.snippetChars(), request.maxPerRound(), request.rerank()))));
     }
 
     private KnowledgeSearchSettings.Settings currentSettings() {
@@ -177,7 +177,8 @@ public class KnowledgeController {
     }
 
     private static KnowledgeSearchSettingsDto dto(KnowledgeSearchSettings.Settings s) {
-        return new KnowledgeSearchSettingsDto(s.vectorMode(), s.maxHits(), s.snippetChars(), s.maxPerRound());
+        return new KnowledgeSearchSettingsDto(s.vectorMode(), s.maxHits(), s.snippetChars(), s.maxPerRound(),
+                s.rerank());
     }
 
     /** External document spaces synced into the built-in base: what is synced, and how each space's last run went. */

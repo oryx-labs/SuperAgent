@@ -87,6 +87,13 @@ public class ModelCall {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCliKeyPolicy(CliKeyPolicy cliKeyPolicy) {
+        this.cliKeyPolicy = cliKeyPolicy;
+    }
+
+    private CliKeyPolicy cliKeyPolicy; // null in tests: no refusal
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setModelRunLeases(com.superagent.core.gateway.ModelRunLeaseService modelRunLeases) {
         this.modelRunLeases = modelRunLeases;
     }
@@ -198,6 +205,9 @@ public class ModelCall {
                 managed = managedRuns.open(cli, turnId, payer, model,
                         com.superagent.core.gateway.RunAttribution.of(paying));
                 runCredential = managed.credential();
+            }
+            if (cliKeyPolicy != null) {
+                cliKeyPolicy.check(cli, runCredential);
             }
             String managedRunId = managed != null && managed.managed() ? managed.credential().id() : null;
             com.superagent.core.usage.UsageContext recorded = paying == null ? null

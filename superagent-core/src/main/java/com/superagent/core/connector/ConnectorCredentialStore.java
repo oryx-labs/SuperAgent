@@ -16,4 +16,7 @@ public interface ConnectorCredentialStore {
     void delete(String connectorId, String owner);
 
     void deleteAll(String connectorId);
+
+    /** Removes every credential {@code owner} holds on any connector (a departure or a disabled account). */
+    void deleteByOwner(String owner);
 }

@@ -126,6 +126,9 @@ li{margin:3px 0}.rec{font-weight:600;color:#1a3fb8}
 <li>启停：管理员可以停用任意连接器；停用后员工页完全不显示，Agent 也拿不到它的工具。</li>
 </ul>
 
+<h3>3.6 哪些运行会挂连接器</h3>
+<p>普通 Agent 对话、SuperAgent 对话、任务、SuperAgent 后台轮（任务通知等）和项目 SuperAgent 指令队列，都会给运行挂上<b>发起人本人已授权</b>的连接器（各用各的凭据）；项目指令队列只有在可写时挂，SuperAgent 后台处理外部消息的轮次不挂连接器工具。Agent 的系统提示会列出已连接的连接器，以及尚未授权的连接器名称和原因：本人还没授权的，Agent 会引导去左侧「连接」页点「授权」；管理员还没配置应用的，提示联系管理员。系统提示只给状态，不含任何凭据。Runtime 侧 HTTP 和 stdio 两种连接器都支持：Claude 系直接传 MCP 配置，Grok ACP 和 Codex 系（Codex / DeepSeek / Qwen / Kimi / MiniMax / Gemini）都已转换到各自的配置格式，密钥通过进程环境或隔离的配置文件传递，不进入命令行参数。</p>
+
 <h2>四、员工视角（Resources → Connectors）</h2>
 <ul>
 <li>列表四列：连接器、类型、状态、操作。类型列显示「必须 / 可选」标签。</li>

@@ -93,4 +93,19 @@ class UserServicePhoneTest {
         assertThat(identities.deletedUsers).containsExactly("2");
         assertThat(users.findById("2")).isEmpty();
     }
+
+    @Test
+    void addingAUserNeedsAPhoneAndKeepsTheUsernameAndPasswordLogin() {
+        UserService creating = new UserService(users, new BCryptPasswordEncoder(4),
+                org.mockito.Mockito.mock(com.superagent.platform.tenant.QuotaService.class), identities);
+        assertThatThrownBy(() -> creating.create(new SaveUserRequest("cara", "Cara", List.of("USER"), true,
+                "Secret#1", null, null, null, null))).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("phone");
+        UserDto cara = creating.create(new SaveUserRequest("cara", "Cara", List.of("USER"), true, "Secret#1",
+                "138 0000 1234", null, null, null));
+        assertThat(cara.username()).isEqualTo("cara");
+        assertThat(cara.phone()).isEqualTo("+8613800001234");
+        assertThat(cara.source()).isEqualTo("local");
+        assertThat(users.findById(cara.id()).orElseThrow().passwordHash()).isNotBlank();
+    }
 }

@@ -26,6 +26,7 @@ public class WorkerKeys implements WorkerGateway {
     private final GatewayShadowUsage usage;
     private final GatewayLimiter limiter;
     private final Clock clock;
+    private StepBudgets budgets; // null in tests: no step budgets
 
     public WorkerKeys(ModelRunGrants grants, CredentialService credentials, GatewayShadowUsage usage,
                       GatewayLimiter limiter, Clock clock) {
@@ -34,6 +35,11 @@ public class WorkerKeys implements WorkerGateway {
         this.usage = usage;
         this.limiter = limiter;
         this.clock = clock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBudgets(StepBudgets budgets) {
+        this.budgets = budgets;
     }
 
     @Override
@@ -67,6 +73,9 @@ public class WorkerKeys implements WorkerGateway {
             throw new BadToken("运行令牌已结束");
         }
         return TenantContext.call(grant.companyId(), () -> {
+            if (budgets != null) {
+                budgets.check(grant);
+            }
             CredentialService.Choice choice;
             if (failed == null) {
                 choice = credentials.current(grant.cli());
@@ -86,7 +95,7 @@ public class WorkerKeys implements WorkerGateway {
                 limiter.acquire(grant.companyId(), grant.payerUserId(), callId);
             }
             return Optional.of(new Key(choice.id(), grant.cli(), ModelRunGrants.protocolFor(grant.cli()), grant.model(),
-                    upstream(grant.cli(), c.baseUrl()), c.apiKey(), c.bearer()));
+                    upstream(grant.cli(), c.baseUrl()), c.apiKey(), c.bearer(), grant.allowedModels()));
         });
     }
 

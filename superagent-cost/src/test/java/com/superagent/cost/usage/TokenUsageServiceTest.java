@@ -252,6 +252,57 @@ class TokenUsageServiceTest {
     }
 
     @Test
+    void taskUsageCountsARunOnceWhenGatewayShadowRowsAreAlsoStored() {
+        Instant at = Instant.parse("2026-12-23T11:10:00Z");
+        rows.add(new UsageRecord("cli1", at, "ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "qwen", "qwen3.8-max",
+                100, 20, 0, 0, 10, 0, 0, null, null, null, null, "spec", 0, 0, 0, "ok", "run-1"));
+        rows.add(new UsageRecord("g1", at.plusMillis(1), "ada", UsageContext.SOURCE_GATEWAY, "dev", "t1", null, "qwen",
+                "qwen3.8-max", 100, 20, 0, 0, 10, 0, 0, null, null, null, null, "spec", 0, 0, 0, null, "run-1"));
+
+        UsageDtos.Task task = service.forTask("t1");
+        assertThat(task.rows()).extracting(UsageDtos.Row::source).containsExactly("task");
+        assertThat(task.total().total()).isEqualTo(130);
+        assertThat(task.byStep()).singleElement().satisfies(step -> assertThat(step.total()).isEqualTo(130));
+
+        service.setGatewayReportForTest(() -> GatewayReportMode.GATEWAY_PRIMARY);
+        UsageDtos.Task gateway = service.forTask("t1");
+        assertThat(gateway.rows()).extracting(UsageDtos.Row::source).containsExactly("gateway");
+        assertThat(gateway.total().total()).isEqualTo(130);
+    }
+
+    @Test
+    void aTurnReportedPerModelCallIsOneRowOfItsStep() {
+        when(prices.price("qwen3.8-max")).thenReturn(Optional.of(new ModelPriceService.Price(1, 1, null, null, "x")));
+        Instant at = Instant.parse("2026-12-24T10:18:52Z");
+        for (int i = 1; i <= 3; i++) { // three model calls of one spec turn, each with the turn's running tool count
+            rows.add(new UsageRecord("s" + i, at.plusSeconds(i), "ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "qwen",
+                    "qwen3.8-max", 100, 0, 0, 0, 10, 0, 0, 0.01, null, "turn-1", null, "spec", 0, i, i * 1000L, "ok", null));
+        }
+        for (int i = 1; i <= 2; i++) { // a resolve turn on the cheaper model: its step carries the model's name
+            rows.add(new UsageRecord("r" + i, at.plusSeconds(10 + i), "ada", UsageContext.SOURCE_TASK, "dev", "t1", null,
+                    "qwen", "qwen3.8-max", 50, 0, 0, 0, 5, 0, 0, 0.02, null, "turn-2", null, "resolve · qwen3.8-max", 0,
+                    i * 4, i * 2000L, "ok", null));
+        }
+        rows.add(new UsageRecord("d1", at.plusSeconds(20), "ada", UsageContext.SOURCE_TASK, "dev", "t1", null, "claude",
+                "qwen3.8-max", 70, 0, 0, 0, 7, 0, 0, 0.5, null, "turn-3", null, "develop", 11, 17, 5000, "ok", null));
+
+        UsageDtos.Task task = service.forTask("t1");
+        assertThat(task.rows()).extracting(UsageDtos.Row::step).containsExactly("spec", "resolve", "develop");
+        assertThat(task.rows().get(0)).satisfies(r -> {
+            assertThat(r.requests()).isEqualTo(3);
+            assertThat(r.toolCalls()).isEqualTo(3);
+            assertThat(r.durationMs()).isEqualTo(3000);
+            assertThat(r.total()).isEqualTo(330);
+            assertThat(r.costUsd()).isCloseTo(0.03, within(1e-9));
+        });
+        assertThat(task.rows().get(2).requests()).isEqualTo(11); // a CLI that counts its own requests is taken as is
+        assertThat(task.byStep()).extracting(UsageDtos.Total::key, UsageDtos.Total::runs)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("spec", 1),
+                        org.assertj.core.groups.Tuple.tuple("resolve", 1), org.assertj.core.groups.Tuple.tuple("develop", 1));
+        assertThat(task.total().total()).isEqualTo(330 + 110 + 77);
+    }
+
+    @Test
     void historicalCliWithoutRunIdStillCounts() {
         rows.add(new UsageRecord("hist", Instant.parse("2026-11-01T10:00:00Z"), "ada", UsageContext.SOURCE_CHAT,
                 "dev", null, "old-session", "deepseek", "deepseek-chat", 10, 0, 0, 0, 0, 0, 0, null, null));

@@ -4,6 +4,7 @@ import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.memory.CompanyInsightDto;
 import com.superagent.api.memory.CompanyMemoryDto;
+import com.superagent.api.memory.MemoryExportDto;
 import com.superagent.core.memory.MemoryFact;
 import com.superagent.platform.memory.CompanyMemoryService;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -77,6 +79,20 @@ public class CompanyMemoryController {
         }
         memory.promote(auth.getName(), text);
         return ApiResponse.ok(view(auth.getName()));
+    }
+
+    @GetMapping(ApiPaths.COMPANY_MEMORY + "/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<MemoryExportDto> exportMemory(Authentication auth) {
+        return ApiResponse.ok(MemoryExportDto.from(memory.exportMemory(auth.getName())));
+    }
+
+    @PostMapping(ApiPaths.COMPANY_MEMORY + "/import")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<MemoryExportDto.ImportResult> importMemory(
+            @RequestParam(defaultValue = "merge") String mode, @RequestBody MemoryExportDto file,
+            Authentication auth) {
+        return ApiResponse.ok(MemoryExportDto.from(memory.importMemory(auth.getName(), mode, file.toFile())));
     }
 
     private CompanyMemoryDto view(String user) {

@@ -14,10 +14,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * What a sandboxed run sees, whatever confines it: its workspace, its company's CLI state, the system's programs.
- * Everything else — other companies' workspaces, the Worker's data and credential, the operator's home — isn't there
- * at all. The view is mounts in order (a later one hides what an earlier one put under it); bubblewrap and Docker each
- * make it their own way ({@link BwrapSandbox}, {@link DockerSandbox}).
+ * What a sandboxed run sees, whatever confines it: its workspace, its own session state and run directory, the
+ * system's programs. Everything else — other employees' sessions, other runs, the company's shared CLI configs, other
+ * companies' workspaces, the Worker's data and credential, the operator's home — isn't there at all. The view is
+ * mounts in order (a later one hides what an earlier one put under it); bubblewrap and Docker each make it their own
+ * way ({@link BwrapSandbox}, {@link DockerSandbox}).
  */
 final class RunView {
 
@@ -53,7 +54,7 @@ final class RunView {
             "/etc/alternatives", "/etc/java-17-openjdk", "/etc/java-21-openjdk", "/etc/mime.types", "/etc/gitconfig");
     /** Variables runners set to a CLI's own state directory: bound writable. */
     private static final List<String> STATE_DIRS = List.of("CLAUDE_CONFIG_DIR", "CODEX_HOME", "KIMI_CODE_HOME",
-            "MINIMAX_DATA_DIR", "GEMINI_CLI_HOME", "GROK_HOME");
+            "MINIMAX_DATA_DIR", "GEMINI_CLI_HOME", "GROK_HOME", "QODERCN_CONFIG_DIR");
     /**
      * Under a home, where the CLIs keep their own login and config, and the Maven repository: what a company that runs
      * as the operator (an employee's own computer, or the built-in company) keeps of the machine's home.
@@ -86,10 +87,9 @@ final class RunView {
         Path company = inCompany ? CliHomes.companyDir(null) : null;
         bindHome(args, env, company);
         tools(cmd, env).forEach(p -> roBind(args, p));
-        // The company's CLI state (sessions, configs, temp files with keys) and whatever state dir a runner named.
-        if (company != null) {
-            bind(args, company, company);
-        }
+        // Only the directories this run itself needs: its session state and its run directory, resolved by the
+        // launcher on this machine and passed in {@code writable}. The company's CLI state root as a whole is never
+        // mounted: other employees' sessions, other runs and shared configs stay out of the sandbox.
         STATE_DIRS.stream().map(env::get).filter(v -> v != null && v.startsWith("/")).map(Path::of)
                 .forEach(p -> bind(args, p, p));
         // The workspace, and the repository a git worktree there belongs to (a coding task commits into it).

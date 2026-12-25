@@ -69,6 +69,36 @@ public class DingTalkDocTools implements McpToolProvider {
     }
 
     @Override
+    public String system() {
+        return "dingtalk_doc";
+    }
+
+    @Override
+    public String access(String tool) {
+        return switch (tool) {
+            case "dingtalk_doc_spaces", "dingtalk_doc_list", "dingtalk_doc_read" ->
+                    com.superagent.core.security.AgentAction.READ;
+            default -> com.superagent.core.security.AgentAction.WRITE;
+        };
+    }
+
+    @Override
+    public String target(String tool, JsonNode args) {
+        for (String key : new String[]{"doc", "title", "folder"}) {
+            String v = args == null ? "" : args.path(key).asText("");
+            if (!v.isBlank()) {
+                return v.length() <= 255 ? v : v.substring(0, 255);
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public String credential() {
+        return com.superagent.core.security.AgentAction.PERSONAL;
+    }
+
+    @Override
     public List<ObjectNode> tools() {
         if (!integrations.ready(IntegrationService.DINGTALK)) {
             return List.of();

@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit;
  */
 public class LocalProcessLauncher implements ProcessLauncher {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LocalProcessLauncher.class);
+    private static volatile boolean warnedUnconfined;
+
     private final CliPaths cliPaths; // null: nothing to add to the search path
 
     public LocalProcessLauncher(CliPaths cliPaths) {
@@ -72,6 +75,10 @@ public class LocalProcessLauncher implements ProcessLauncher {
                 if (real.sandboxHome() != null) {
                     pb.environment().put("HOME", real.sandboxHome());
                 }
+                if (!com.superagent.runtime.sandbox.SkipPermissions.strong(real.isolation())
+                        || RunSandbox.egressOpen()) {
+                    pb.command(com.superagent.runtime.sandbox.SkipPermissions.strip(pb.command()));
+                }
                 stop = driver.confine(pb, real.sandbox(), real.sandboxMaxRuns());
             } else if (real.confined() && real.workdir() != null) {
                 Sandbox sandbox = real.isolation() == null
@@ -80,7 +87,34 @@ public class LocalProcessLauncher implements ProcessLauncher {
                     throw new IOException("this Worker cannot run a run with isolation " + real.isolation()
                             + " (it can: " + String.join(", ", RunSandbox.supported()) + ")");
                 }
-                stop = sandbox.confine(pb, real.workdir(), real.writable());
+                if (!sandbox.active()) {
+                    // Running without a driver is allowed only when the operator explicitly configured no sandbox
+                    // (off/none) AND the run did not ask for a specific isolation level: never a silent downgrade.
+                    boolean requestedNone = real.isolation() == null
+                            || com.superagent.core.worker.IsolationLevel.NONE.equals(real.isolation());
+                    if (!requestedNone || !RunSandbox.unconfinedAllowed()) {
+                        throw new IOException("this Worker has no sandbox driver: refusing a confined run (install "
+                                + "bubblewrap, or start the Worker with --sandbox docker)");
+                    }
+                    if (!warnedUnconfined) {
+                        warnedUnconfined = true;
+                        log.warn("sandbox is OFF (configured explicitly): confined runs execute without a sandbox");
+                    }
+                }
+                // Without CLI approvals a run needs a container-grade boundary and a closed egress; otherwise the
+                // flags that turn approvals off come out again and the CLI keeps its own (M7).
+                if (!com.superagent.runtime.sandbox.SkipPermissions.strong(sandbox.isolation())
+                        || RunSandbox.egressOpen()) {
+                    pb.command(com.superagent.runtime.sandbox.SkipPermissions.strip(pb.command()));
+                }
+                // What this run resolved for itself (its session state and run directory) is mounted; nothing else of
+                // the company's CLI state is (RunView).
+                java.util.List<String> writable = new java.util.ArrayList<>(real.writable());
+                staging.dirs().forEach(d -> writable.add(d.toString()));
+                try (com.superagent.runtime.sandbox.Sandbox.RunScope ignored =
+                             com.superagent.runtime.sandbox.Sandbox.withDomain(real.egressDomain())) {
+                    stop = sandbox.confine(pb, real.workdir(), writable);
+                }
             }
             Process process;
             try {
@@ -132,7 +166,7 @@ public class LocalProcessLauncher implements ProcessLauncher {
         return new LaunchSpec(argv, workdir, env, s.keepEnv(), s.unsetEnv(), s.inheritEnv(), s.findCli(), s.confined(),
                 s.writable(), s.stdout(), s.stdoutFile(), s.stderr(), s.tracked(), s.timeout(), s.company(), java.util.List.of(),
                 s.worker(), s.collect(), s.key(), s.companyKey(), s.isolation(), s.sandbox(), s.sandboxHome(),
-                s.sandboxMaxRuns());
+                s.sandboxMaxRuns(), s.platform());
     }
 
     /** What the spec's collect finds once it has ended, read in the run's own environment; asked for at most once. */

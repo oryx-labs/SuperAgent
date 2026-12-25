@@ -55,6 +55,82 @@ public final class DocumentText {
     public record Page(int number, String text) {
     }
 
+    /** A part of a document with where it sits: a slide, a page, a sheet, a Markdown chapter (null: the whole text). */
+    public record Section(String locator, String text) {
+    }
+
+    /**
+     * The text split where the document itself splits: a deck's slides, a PDF's pages, an Excel workbook's sheets,
+     * a Markdown file's chapters. A document without such boundaries comes back as one section without a locator.
+     */
+    public static List<Section> sections(Path file) throws IOException {
+        if (!readable(file)) {
+            return List.of();
+        }
+        return switch (extension(file)) {
+            case "pptx" -> nonEmpty(pages(file).stream()
+                    .map(p -> new Section("slide " + p.number(), p.text())).toList());
+            case "pdf" -> nonEmpty(pages(file).stream()
+                    .map(p -> new Section("第 " + p.number() + " 页", p.text())).toList());
+            case "xlsx" -> xlsxSections(file);
+            case "md" -> Files.size(file) > MAX_TEXT_BYTES ? List.of()
+                    : markdownSections(Files.readString(file, StandardCharsets.UTF_8));
+            default -> {
+                List<String> texts = pages(file).stream().map(Page::text).filter(t -> !t.isBlank()).toList();
+                yield texts.isEmpty() ? List.of() : List.of(new Section(null, String.join("\n", texts)));
+            }
+        };
+    }
+
+    private static List<Section> nonEmpty(List<Section> sections) {
+        return sections.stream().filter(s -> !s.text().isBlank()).toList();
+    }
+
+    private static final Pattern HEADING = Pattern.compile("^(#{1,6})[ \\t]+(.+?)[ \\t]*$");
+
+    /** Chapters by heading path; text before the first heading stays at the top of the first chapter. */
+    private static List<Section> markdownSections(String raw) {
+        String text = raw.replace("\r\n", "\n").replace('\r', '\n');
+        List<Section> out = new ArrayList<>();
+        StringBuilder preamble = new StringBuilder();
+        List<Integer> levels = new ArrayList<>();
+        List<String> titles = new ArrayList<>();
+        StringBuilder body = null;
+        String locator = null;
+        for (String line : text.split("\n", -1)) {
+            Matcher m = HEADING.matcher(line);
+            if (m.matches()) {
+                if (body != null) {
+                    out.add(new Section(locator, body.toString().strip()));
+                }
+                int level = m.group(1).length();
+                while (!levels.isEmpty() && levels.get(levels.size() - 1) >= level) {
+                    levels.remove(levels.size() - 1);
+                    titles.remove(titles.size() - 1);
+                }
+                levels.add(level);
+                String title = m.group(2).strip().replaceAll("\\s+#+$", "");
+                titles.add(title);
+                locator = "章节：" + String.join(" > ", titles);
+                body = new StringBuilder();
+                if (!preamble.isEmpty()) {
+                    body.append(preamble);
+                    preamble.setLength(0);
+                }
+                body.append(title);
+            } else if (body != null) {
+                body.append('\n').append(line);
+            } else {
+                preamble.append(line).append('\n');
+            }
+        }
+        if (body != null) {
+            out.add(new Section(locator, body.toString().strip()));
+            return out;
+        }
+        return List.of(new Section(null, raw));
+    }
+
     /** Whether {@link #pages} can read it. */
     public static boolean readable(Path file) {
         return List.of("pptx", "pdf", "docx", "xlsx", "html", "htm", "txt", "md", "csv", "srt", "vtt")
@@ -156,27 +232,47 @@ public final class DocumentText {
             DataFormatter formatter = new DataFormatter();
             FormulaEvaluator evaluator = book.getCreationHelper().createFormulaEvaluator();
             for (int i = 0; i < book.getNumberOfSheets(); i++) {
-                XSSFSheet sheet = book.getSheetAt(i);
-                StringBuilder sb = new StringBuilder();
-                for (Row row : sheet) {
-                    List<String> cells = new ArrayList<>();
-                    for (int c = 0; c < row.getLastCellNum(); c++) {
-                        Cell cell = row.getCell(c);
-                        cells.add(cell == null ? "" : formatter.formatCellValue(cell, evaluator).strip());
-                    }
-                    while (!cells.isEmpty() && cells.get(cells.size() - 1).isEmpty()) {
-                        cells.remove(cells.size() - 1);
-                    }
-                    if (!cells.isEmpty()) {
-                        sb.append(String.join("\t", cells)).append('\n');
-                    }
-                }
-                if (!sb.isEmpty()) {
-                    out.add(new Page(i + 1, cap(sb.toString().strip())));
+                String text = sheetText(book.getSheetAt(i), formatter, evaluator);
+                if (!text.isEmpty()) {
+                    out.add(new Page(i + 1, text));
                 }
             }
         }
         return out;
+    }
+
+    private static List<Section> xlsxSections(Path file) throws IOException {
+        List<Section> out = new ArrayList<>();
+        try (XSSFWorkbook book = new XSSFWorkbook(Files.newInputStream(file))) {
+            DataFormatter formatter = new DataFormatter();
+            FormulaEvaluator evaluator = book.getCreationHelper().createFormulaEvaluator();
+            for (int i = 0; i < book.getNumberOfSheets(); i++) {
+                XSSFSheet sheet = book.getSheetAt(i);
+                String text = sheetText(sheet, formatter, evaluator);
+                if (!text.isEmpty()) {
+                    out.add(new Section("工作表「" + sheet.getSheetName() + "」", text));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String sheetText(XSSFSheet sheet, DataFormatter formatter, FormulaEvaluator evaluator) {
+        StringBuilder sb = new StringBuilder();
+        for (Row row : sheet) {
+            List<String> cells = new ArrayList<>();
+            for (int c = 0; c < row.getLastCellNum(); c++) {
+                Cell cell = row.getCell(c);
+                cells.add(cell == null ? "" : formatter.formatCellValue(cell, evaluator).strip());
+            }
+            while (!cells.isEmpty() && cells.get(cells.size() - 1).isEmpty()) {
+                cells.remove(cells.size() - 1);
+            }
+            if (!cells.isEmpty()) {
+                sb.append(String.join("\t", cells)).append('\n');
+            }
+        }
+        return sb.isEmpty() ? "" : cap(sb.toString().strip());
     }
 
     private static List<Page> html(Path file) throws IOException {

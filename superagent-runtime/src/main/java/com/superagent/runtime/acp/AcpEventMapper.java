@@ -81,6 +81,15 @@ public final class AcpEventMapper {
     }
 
     /**
+     * Whether this update embeds usage under {@code _meta.usage} (Qwen Code's ACP sends it on each
+     * {@code agent_message_chunk}, once per model call).
+     */
+    public static boolean hasMetaUsage(JsonNode params) {
+        return params.path("update").path("_meta").path("usage").isObject()
+                || params.path("_meta").path("usage").isObject();
+    }
+
+    /**
      * The usage Grok reports for a finished turn. Empty when it reported none.
      *
      * <p>Two shapes reach us. The ACP {@code turn_completed} update carries the camelCase
@@ -92,8 +101,17 @@ public final class AcpEventMapper {
      */
     public static List<TokenUsage> mapUsage(JsonNode params, String model) {
         JsonNode usage = params.path("usage");
+        boolean meta = false;
         if (!usage.isObject()) {
             usage = params.path("update").path("usage");
+        }
+        if (!usage.isObject()) {
+            usage = params.path("update").path("_meta").path("usage");
+            meta = usage.isObject();
+        }
+        if (!usage.isObject()) {
+            usage = params.path("_meta").path("usage");
+            meta = usage.isObject();
         }
         if (!usage.isObject()) {
             return List.of();
@@ -105,6 +123,10 @@ public final class AcpEventMapper {
         long output = number(usage, "outputTokens", "output_tokens");
         long reasoning = number(usage, "reasoningTokens", "reasoning_tokens");
         long total = number(usage, "totalTokens", "total_tokens");
+        if (meta) {
+            // Qwen's usageMetadata (promptTokenCount) counts cached prompt tokens in inputTokens.
+            input = Math.max(0, input - cacheRead - cacheWrite);
+        }
         if (total > 0 && input + cacheRead + cacheWrite == 0) {
             // Only a total was given: everything beyond the output is prompt-side, uncached.
             input = Math.max(0, total - output);

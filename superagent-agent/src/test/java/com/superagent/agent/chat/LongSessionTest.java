@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * A conversation keeps going however long it gets: the model's CLI compacts it. It moves to a new session only on a
- * model switch, repeated failures, or a context the CLI couldn't compact.
+ * switch to another CLI (or a workspace that can't take runs), repeated failures, or a context the CLI couldn't compact.
  */
 class LongSessionTest {
 
@@ -57,8 +57,22 @@ class LongSessionTest {
     private final ChatStore store = mock(ChatStore.class);
     private final AgentLogService runLog = mock(AgentLogService.class);
     private boolean modelChanged;
+    private final com.superagent.platform.provider.ProviderService providers =
+            mock(com.superagent.platform.provider.ProviderService.class);
 
-    private final AgentMemoryService memory = new AgentMemoryService(null, store, null, null, null, null, null, null, List.of(),
+    private ChatService chatsWith(String... clis) {
+        List<com.superagent.core.chat.AgentRunner> rs = new ArrayList<>();
+        for (String cli : clis) {
+            var r = mock(com.superagent.core.chat.AgentRunner.class);
+            when(r.type()).thenReturn(AgentType.fromString(cli));
+            rs.add(r);
+        }
+        return new ChatService(store, null, mock(SettingsService.class), providers, null, null, null, memory, runLog, rs,
+                mock(com.superagent.runtime.mcp.McpGrants.class), null, null, "/tmp/sa-long-session", "", "Read", false, 1000,
+                false, "");
+    }
+
+    private final AgentMemoryService memory = new AgentMemoryService(null, store, null, null, null, null, null, null, null, List.of(),
             10, 2, 30, 3, "Asia/Shanghai", 10, 60000, runLog) {
         @Override public String lastModel(String agentId) { return "opus"; }
         @Override public boolean modelChanged(String agentId, String model) { return modelChanged; }
@@ -94,33 +108,62 @@ class LongSessionTest {
     }
 
     @Test
-    void switchingModelMovesAnUnusableOldWorkspaceToAWorker() {
+    void switchingModelOnTheSameCliKeepsTheSession() {
         modelChanged = true;
+        when(providers.cliFor("opus")).thenReturn(java.util.Optional.of("claude"));
+        when(providers.cliFor("sonnet")).thenReturn(java.util.Optional.of("claude"));
+        ChatService onClaude = chatsWith("claude");
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
+        when(placement.usable("/tmp/ws")).thenReturn(true);
+        onClaude.setPlacement(placement);
+
+        ChatSession same = TenantContext.call("A", () -> onClaude.sessionForTurn(agent, "sonnet"));
+        assertThat(same.id()).as("same CLI resumes the conversation on the new model").isEqualTo("old");
+        assertThat(same.model()).isEqualTo("sonnet");
+        assertThat(same.workspaceDir()).isEqualTo("/tmp/ws");
+        assertThat(sessions).hasSize(1);
+        org.mockito.Mockito.verify(store).updateSession(org.mockito.ArgumentMatchers.argThat(
+                s -> s != null && "old".equals(s.id()) && "sonnet".equals(s.model())));
+    }
+
+    @Test
+    void switchingModelOnTheSameCliMovesAnUnusableOldWorkspaceToAWorker() {
+        modelChanged = true;
+        when(providers.cliFor("opus")).thenReturn(java.util.Optional.of("claude"));
+        when(providers.cliFor("sonnet")).thenReturn(java.util.Optional.of("claude"));
+        ChatService onClaude = chatsWith("claude");
         var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
         when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
         when(placement.usable("/tmp/ws")).thenReturn(false);
         when(placement.place(org.mockito.ArgumentMatchers.eq("chats"), anyString(), org.mockito.ArgumentMatchers.isNull(),
                 any(), anyString())).thenReturn("worker:embedded:/new-workspace");
-        chat.setPlacement(placement);
+        onClaude.setPlacement(placement);
         messages.add(new ChatMessage("m1", "old", MessageRole.USER, "之前的讨论", Instant.now()));
 
-        ChatSession fresh = TenantContext.call("A", () -> chat.sessionForTurn(agent, "sonnet"));
+        ChatSession fresh = TenantContext.call("A", () -> onClaude.sessionForTurn(agent, "sonnet"));
         assertThat(fresh.workspaceDir()).isEqualTo("worker:embedded:/new-workspace");
-        assertThat(fresh.reason()).isEqualTo(ChatSession.MODEL_CHANGED);
+        assertThat(fresh.reason()).isEqualTo(ChatSession.MACHINE);
         assertThat(fresh.agentSessionId()).isNull();
         assertThat(store.listMessages("old")).extracting(ChatMessage::content).containsExactly("之前的讨论");
     }
 
     @Test
-    void switchingModelKeepsAUsableWorkerWorkspace() {
+    void switchingToAnotherCliStartsANewSession() {
         modelChanged = true;
+        when(providers.cliFor("opus")).thenReturn(java.util.Optional.of("claude"));
+        when(providers.cliFor("codex-mini")).thenReturn(java.util.Optional.of("codex"));
+        ChatService twoClis = chatsWith("claude", "codex");
         var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
         when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
         when(placement.usable("/tmp/ws")).thenReturn(true);
-        chat.setPlacement(placement);
-        ChatSession fresh = TenantContext.call("A", () -> chat.sessionForTurn(agent, "sonnet"));
+        twoClis.setPlacement(placement);
+
+        ChatSession fresh = TenantContext.call("A", () -> twoClis.sessionForTurn(agent, "codex-mini"));
+        assertThat(fresh.id()).isNotEqualTo("old");
+        assertThat(fresh.reason()).isEqualTo(ChatSession.MODEL_CHANGED);
+        assertThat(fresh.model()).isEqualTo("codex-mini");
         assertThat(fresh.workspaceDir()).isEqualTo("/tmp/ws");
-        org.mockito.Mockito.verify(placement, org.mockito.Mockito.never()).place(anyString(), anyString(), any(), any(), anyString());
     }
 
     /** Its workspace on this server (from before the Workers) or on a Worker that's gone: a new one, on a Worker. */

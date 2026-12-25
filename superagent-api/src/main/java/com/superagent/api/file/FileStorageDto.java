@@ -10,7 +10,12 @@ import java.util.Map;
  * never sent back, only whether one is {@code set}). {@code channels}: every place content has been kept — a kind
  * plus a fixed location; files remember theirs, so earlier channels stay readable.
  */
-public record FileStorageDto(String active, String activeType, List<Provider> providers, List<Channel> channels) {
+public record FileStorageDto(String active, String activeType, List<Provider> providers, List<Channel> channels,
+                             long storedBytes, long trashedBytes, int trashRetentionDays, Migration migration) {
+
+    public FileStorageDto(String active, String activeType, List<Provider> providers, List<Channel> channels) {
+        this(active, activeType, providers, channels, 0, 0, 30, null);
+    }
 
     public record Provider(String type, String label, List<Field> fields) {
     }
@@ -19,8 +24,21 @@ public record FileStorageDto(String active, String activeType, List<Provider> pr
                         boolean set, boolean locates) {
     }
 
-    /** {@code location}: the settings that say where (endpoint, bucket, prefix…); {@code files}: live files in it. */
+    /**
+     * {@code location}: the settings that say where (endpoint, bucket, prefix…); {@code files} / {@code bytes} are
+     * the live files in it, {@code trashFiles} / {@code trashBytes} the deleted ones still kept there.
+     * {@code removable}: it isn't the active or local channel and no file refers to it any more.
+     */
     public record Channel(String id, String type, Map<String, String> location, boolean active, long files,
-                          Instant createdAt) {
+                          Instant createdAt, long bytes, long trashFiles, long trashBytes, boolean removable) {
+        public Channel(String id, String type, Map<String, String> location, boolean active, long files,
+                       Instant createdAt) {
+            this(id, type, location, active, files, createdAt, 0, 0, 0, false);
+        }
+    }
+
+    /** One run of moving files from an earlier channel to the active one; {@code status}: running | done | failed. */
+    public record Migration(String id, String from, String to, String status, long total, long moved, long failed,
+                            String lastError, String startedBy, Instant startedAt, Instant finishedAt) {
     }
 }

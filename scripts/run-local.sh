@@ -54,6 +54,11 @@ if [ -f "$RUN_DIR/superagent.env" ]; then
   . "$RUN_DIR/superagent.env"
   set +a
 fi
+# macOS has no bubblewrap (and macOS Docker can't run the sandbox driver): under auto the Worker refuses confined
+# runs. For local development on macOS, start explicitly with SUPERAGENT_SANDBOX_MODE=off (runs go unconfined).
+if [ "$(uname -s)" = "Darwin" ] && [ -z "${SUPERAGENT_SANDBOX_MODE:-}" ]; then
+  echo "NOTE: no sandbox driver on macOS; set SUPERAGENT_SANDBOX_MODE=off to run agent tasks locally (unconfined)." >&2
+fi
 
 worker="$(ls -1t "$ROOT"/superagent-worker/target/superagent-worker-*-exec.jar 2>/dev/null | head -n 1 || true)"
 if [ -z "$worker" ]; then

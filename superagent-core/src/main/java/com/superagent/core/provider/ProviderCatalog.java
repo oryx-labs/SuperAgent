@@ -24,6 +24,8 @@ public final class ProviderCatalog {
 
     public static final String ANTHROPIC = "anthropic";
     public static final String OPENAI = "openai";
+    /** Gemini's native API ({@code /v1beta/models/*:generateContent}): proxied by the model gateway too. */
+    public static final String GEMINI = "gemini";
     public static final String OTHER = "other";
 
     /**
@@ -88,7 +90,8 @@ public final class ProviderCatalog {
                     List.of(), new Access(OTHER, null, "CODEBUDDY_API_KEY", "CODEBUDDY_BASE_URL")),
             // Gemini: MCP lives in <GEMINI_CLI_HOME>/.gemini/settings.json (no --mcp-config flag).
             npmEntry("gemini", "Gemini CLI", "gemini", true, "@google/gemini-cli", "20.0.0", false,
-                    List.of(), new Access(OTHER, null, "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL")),
+                    List.of(), new Access(GEMINI, "https://generativelanguage.googleapis.com", "GEMINI_API_KEY",
+                            "GOOGLE_GEMINI_BASE_URL")),
             // MiniMax Code: headless mcode exec; key via MCODE_PROVIDER_API_KEY into an isolated MINIMAX_DATA_DIR.
             npmEntry("minimax", "MiniMax Code", "mcode", true, "@minimax-ai/code", "22.19.0", false,
                     List.of(), new Access(OTHER, null, "MCODE_PROVIDER_API_KEY", "MCODE_API_BASE_URL")),

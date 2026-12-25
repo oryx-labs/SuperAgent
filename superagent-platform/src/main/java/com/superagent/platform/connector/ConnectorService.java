@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -240,8 +241,22 @@ public class ConnectorService {
         requireOwn(id);
         store.delete(id);
         credentials.deleteAll(id);
+        revokeGrants(existing);
         record(actor, "connector.delete", id, existing.name(), "deleted");
     }
+
+    /** Live MCP grants offering this connector's tools end at once (the connector proxy also checks on every call). */
+    private void revokeGrants(Connector c) {
+        if (grants != null) {
+            grants.revokeOffering(serverName(c));
+        }
+    }
+
+    private static String serverName(Connector c) {
+        return SERVER_ID.matcher(c.id()).matches() && !"superagent".equals(c.id())
+                ? c.id() : "c_" + c.id().replace("-", "").substring(0, Math.min(12, c.id().replace("-", "").length()));
+    }
+
 
     // --- an employee's own authorization ---
 
@@ -277,12 +292,26 @@ public class ConnectorService {
         return toDto(c, viewer, admin);
     }
 
+    /**
+     * A departure (or a disabled account) removes every personal credential the person held: nothing of theirs
+     * keeps a way into an outside system. The company's own credentials are untouched.
+     */
+    @org.springframework.context.event.EventListener
+    public void onLeft(com.superagent.core.tenant.EmployeeLeft left) {
+        com.superagent.core.tenant.TenantContext.run(left.companyId(), () -> {
+            credentials.deleteByOwner(left.userId());
+            record(com.superagent.core.audit.AuditRecorder.SYSTEM, "connector.credential.delete_all", "user",
+                    left.userId(), "employee left: personal credentials removed");
+        });
+    }
+
     public ConnectorDto revoke(String id, String viewer, boolean admin) {
         Connector c = require(id);
         if (!c.authMethod().personal()) {
             throw new IllegalArgumentException("Nothing to revoke for this connector");
         }
         credentials.delete(id, viewer);
+        revokeGrants(c);
         return toDto(c, viewer, admin);
     }
 
@@ -347,9 +376,102 @@ public class ConnectorService {
         return out;
     }
 
+    /**
+     * The connector proxies {@code owner}'s agents get (server name → connector id): each usable connector as one
+     * entry of the CLI's MCP config pointing at {@code /mcp/connector/<id>}, with the run's token and no external
+     * secret (docs/superagent-agent-security.html §5.3).
+     */
+    public List<String[]> proxyTargets(String owner) {
+        List<String[]> out = new ArrayList<>();
+        for (Connector c : store.listConnectors()) {
+            if (!OWN_TOOLS.contains(c.id())) {
+                specFor(c, owner, false).ifPresent(s -> out.add(new String[]{s.name(), c.id()}));
+            }
+        }
+        return out;
+    }
+
+    /** Whether {@code owner}'s calls for this connector go out with the company's shared token. */
+    public boolean usesSharedCredential(String id, String owner) {
+        return store.findConnector(id)
+                .map(c -> credentialOwner(c, owner, false).map(ConnectorCredential.COMPANY::equals).orElse(true))
+                .orElse(true);
+    }
+
     /** The MCP server {@code owner}'s agents would get for this connector; empty while it isn't usable for them. */
     public Optional<McpServerSpec> specFor(String id, String owner) {
         return store.findConnector(id).flatMap(c -> specFor(c, owner, false));
+    }
+
+    /** Connectors {@code owner}'s agents can use now, and enabled ones that still need their authorization. */
+    public record AgentConnectors(List<String> ready, List<AgentConnectors.Missing> unauthorized) {
+        /** {@code setUp} is false when an administrator hasn't configured the connector's app yet. */
+        public record Missing(String name, boolean setUp) {
+        }
+    }
+
+    public AgentConnectors agentConnectors(String owner) {
+        if (owner == null) {
+            return new AgentConnectors(List.of(), List.of());
+        }
+        List<String> ready = new ArrayList<>();
+        List<AgentConnectors.Missing> unauthorized = new ArrayList<>();
+        for (Connector c : store.listConnectors()) {
+            if (c.kind() != ConnectorKind.MCP) {
+                continue;
+            }
+            boolean followsTheApp = DINGTALK_TOOLS_ID.equals(c.id());
+            if (!followsTheApp && !c.enabled()) {
+                continue;
+            }
+            boolean usable = OWN_TOOLS.contains(c.id())
+                    ? integrations.ready(IntegrationService.FEISHU) && userToken(c.id(), owner).isPresent()
+                    : specFor(c, owner, false).isPresent();
+            if (usable) {
+                ready.add(c.name());
+            } else if (c.authMethod().personal()) {
+                unauthorized.add(new AgentConnectors.Missing(c.name(), setUp(c)));
+            }
+        }
+        return new AgentConnectors(List.copyOf(ready), List.copyOf(unauthorized));
+    }
+
+    /**
+     * The paragraph an agent's system prompt gets about its user's connectors: what works now and what the user still
+     * has to authorize (or an administrator has to set up). Null when there is nothing to say.
+     */
+    public String agentPrompt(String owner) {
+        return agentPrompt(owner, true);
+    }
+
+    /** {@code toolsAttached}: false for a round that carries no connector tools (e.g. untrusted channel input). */
+    public String agentPrompt(String owner, boolean toolsAttached) {
+        AgentConnectors facts = agentConnectors(owner);
+        if (facts.ready().isEmpty() && facts.unauthorized().isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder("## 用户的连接\n");
+        if (!facts.ready().isEmpty()) {
+            sb.append(toolsAttached ? "- 已连接，工具已挂在你的工具列表里，可直接使用：" : "- 已连接（本轮没有挂这些工具，不要调用）：")
+                    .append(names(facts.ready())).append("\n");
+        }
+        List<String> authorize = facts.unauthorized().stream().filter(m -> m.setUp()).map(AgentConnectors.Missing::name).toList();
+        List<String> admin = facts.unauthorized().stream().filter(m -> !m.setUp()).map(AgentConnectors.Missing::name).toList();
+        if (!authorize.isEmpty()) {
+            sb.append("- 还没授权：").append(names(authorize))
+                    .append("。用户要用到其中某个连接（查仓库、看文档等）时，告诉用户到左侧导航的「连接」页点对应连接的「授权」，")
+                    .append("授权后就能用；不要说已经连上，也不要改用别的方式绕过。\n");
+        }
+        if (!admin.isEmpty()) {
+            sb.append("- 暂未开通（需管理员先在系统设置里配置该应用）：").append(names(admin))
+                    .append("。用户要用到时，请用户联系管理员配置。\n");
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    private static String names(List<String> values) {
+        return values.stream().map(n -> n == null ? "" : n.replaceAll("[\\r\\n]+", " ").strip())
+                .filter(n -> !n.isEmpty()).distinct().collect(Collectors.joining("、"));
     }
 
     /**
@@ -478,8 +600,7 @@ public class ConnectorService {
     }
 
     private static McpServerSpec spec(Connector c, String token) {
-        String name = SERVER_ID.matcher(c.id()).matches() && !"superagent".equals(c.id())
-                ? c.id() : "c_" + c.id().replace("-", "").substring(0, Math.min(12, c.id().replace("-", "").length()));
+        String name = serverName(c);
         if (c.transport() == ConnectorTransport.STDIO) {
             List<String> parts = Arrays.stream(c.endpoint().strip().split("\\s+")).toList();
             Map<String, String> env = token != null && c.tokenEnv() != null ? Map.of(c.tokenEnv(), token) : Map.of();
@@ -645,6 +766,9 @@ public class ConnectorService {
         Connector next = new Connector(c.id(), c.name(), c.description(), c.kind(), c.authMethod(), enabled, c.transport(),
                 c.endpoint(), c.tokenEnv(), c.createdAt(), Instant.now(), c.category());
         store.save(next);
+        if (!enabled) {
+            revokeGrants(next);
+        }
         log.info("connector {} {}", id, enabled ? "enabled" : "disabled");
         record(viewer, enabled ? "connector.enable" : "connector.disable", next.id(), next.name(), "enabled=" + enabled);
         return toDto(next, viewer, true);

@@ -85,6 +85,23 @@ class ModelGatewayTest {
     }
 
     @Test
+    void aRequestBodyThatCarriesTheCompanysKeyOrTheRunTokenIsRefusedAndNeverReachesTheVendor() throws Exception {
+        FakeKeys.Lease run = keys.issue("claude", "claude-sonnet-4", gateway.address());
+        String leaking = "{\"model\":\"claude-sonnet-4\",\"max_tokens\":8,\"messages\":[{\"content\":\""
+                + KEY + "\"}]}";
+
+        HttpResponse<String> r = call(run, run.token(), leaking);
+
+        assertThat(r.statusCode()).isEqualTo(403);
+        assertThat(r.body()).contains("密钥");
+        assertThat(seen).isEmpty();
+        HttpResponse<String> withToken = call(run, run.token(), "{\"model\":\"claude-sonnet-4\",\"messages\":\""
+                + run.token() + "\"}");
+        assertThat(withToken.statusCode()).isEqualTo(403);
+        assertThat(seen).isEmpty();
+    }
+
+    @Test
     void anEndedRunAnUnknownTokenOrAnotherModelGetsNothingFromTheVendor() throws Exception {
         FakeKeys.Lease run = keys.issue("claude", "claude-sonnet-4", gateway.address());
         String body = "{\"model\":\"claude-sonnet-4\",\"max_tokens\":8}";

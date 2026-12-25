@@ -143,27 +143,26 @@ function renderHarnessVerify(h) {
     return;
   }
   const box = hnEl2("div", "hn-box");
-  [...h.rounds].reverse().forEach(r => {
-    const round = hnEl2("div", "hn-round");
-    const failed = r.checks.filter(c => c.exitCode !== 0);
-    // A command the shell couldn't start (2 / 126 / 127) is not a failing test: say so, in its own colour.
-    const broken = failed.length > 0 && failed.every(c => HN_NOT_RUN.includes(c.exitCode));
-    round.append(hnEl2("div", "hn-round__head " + (r.passed ? "is-ok" : broken ? "is-broken" : "is-bad"),
-      L(r.passed ? "hn.roundPassed" : broken ? "hn.roundBroken" : "hn.roundFailed",
-        { n: r.round, time: formatDateTime(r.at).slice(11, 16), failed: failed.length })));
-    r.checks.forEach(c => {
-      const row = hnEl2("div", "hn-check");
-      const cmd = hnEl2("code", null, c.command);
-      const notRun = c.exitCode !== 0 && HN_NOT_RUN.includes(c.exitCode);
-      const exit = hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : notRun ? "is-broken" : "is-bad"),
-        L(c.exitCode === 0 ? "hn.passed" : notRun ? "hn.exitNotRun" : "hn.exitFailed", { code: c.exitCode }));
-      row.append(cmd, exit, hnEl2("span", "hn-check__time", tmDuration(c.millis)));
-      round.appendChild(row);
-      if (c.exitCode !== 0 && c.logTail) round.appendChild(hnEl2("pre", "hn-log", c.logTail));
-    });
-    if (r.fix) round.appendChild(hnEl2("div", "hn-fix", L("hn.fixed", { what: r.fix })));
-    box.appendChild(round);
+  const r = h.rounds[h.rounds.length - 1]; // only the latest round is shown
+  const round = hnEl2("div", "hn-round");
+  const failed = r.checks.filter(c => c.exitCode !== 0);
+  // A command the shell couldn't start (2 / 126 / 127) is not a failing test: say so, in its own colour.
+  const broken = failed.length > 0 && failed.every(c => HN_NOT_RUN.includes(c.exitCode));
+  round.append(hnEl2("div", "hn-round__head " + (r.passed ? "is-ok" : broken ? "is-broken" : "is-bad"),
+    L(r.passed ? "hn.roundPassed" : broken ? "hn.roundBroken" : "hn.roundFailed",
+      { n: r.round, time: formatDateTime(r.at).slice(11, 16), failed: failed.length })));
+  r.checks.forEach(c => {
+    const row = hnEl2("div", "hn-check");
+    const cmd = hnEl2("code", null, c.command);
+    const notRun = c.exitCode !== 0 && HN_NOT_RUN.includes(c.exitCode);
+    const exit = hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : notRun ? "is-broken" : "is-bad"),
+      L(c.exitCode === 0 ? "hn.passed" : notRun ? "hn.exitNotRun" : "hn.exitFailed", { code: c.exitCode }));
+    row.append(cmd, exit, hnEl2("span", "hn-check__time", tmDuration(c.millis)));
+    round.appendChild(row);
+    if (c.exitCode !== 0 && c.logTail) round.appendChild(hnEl2("pre", "hn-log", c.logTail));
   });
+  if (r.fix) round.appendChild(hnEl2("div", "hn-fix", L("hn.fixed", { what: r.fix })));
+  box.appendChild(round);
   cdEl.verify.appendChild(box);
 }
 
@@ -174,7 +173,7 @@ function renderHarnessReview(h) {
   head.append(hnEl2("h3", null, L("hn.tabReview")), hnEl2("span", "hn-section__sum", L(reviews.length ? "hn.reviewHintLoop" : "hn.reviewHint")));
   cdEl.review.appendChild(head);
   if (reviews.length) {
-    cdEl.review.appendChild(hnRounds(reviews, "review"));
+    cdEl.review.appendChild(hnRounds(reviews, "review", true));
   } else if (!h.findings.length) {
     const reviewed = h.steps.some(s => s.key === "review" && s.status === "done");
     cdEl.review.append(hnEl2("p", "kb-empty", L(reviewed ? "hn.reviewClean" : "hn.noReview")));
@@ -233,13 +232,13 @@ function renderHarnessResolve(h) {
     if (r.model) top.append(hnEl2("span", "hn-model", r.model));
     if (r.verdict) top.append(hnEl2("span", "hn-verdict is-" + (r.verdict === "PASS" ? "ok" : "bad"), "VERDICT: " + r.verdict));
     round.appendChild(top);
-    const meta = hnEl2("div", "hn-check");
+    const meta = hnEl2("div", "hn-check hn-check--resolve-meta");
     meta.append(hnEl2("b", null, L(r.commit ? "hn.resolveCommit" : "hn.resolveAfter")),
       hnEl2("span", "hn-check__time", (r.commit ? r.commit + " · " : "") + L("hn.resolveFiles", { files: (r.files || []).join("、") })));
     round.appendChild(meta);
     if (r.summary) round.appendChild(hnEl2("div", "hn-fix", L("hn.resolveSummary", { what: r.summary })));
     (r.checks || []).forEach(c => {
-      const row = hnEl2("div", "hn-check");
+      const row = hnEl2("div", "hn-check hn-check--resolve");
       const key = HN_RESOLVE_CHECKS[c.name];
       row.append(hnEl2("span", "hn-exit " + (c.passed ? "is-ok" : "is-bad"), c.passed ? "✅" : "❌"),
         hnEl2("b", null, key ? L("hn.resolveCheck." + key) : c.name), hnEl2("span", "hn-check__time", c.detail || ""));

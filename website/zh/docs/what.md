@@ -71,10 +71,7 @@ OryxWork **不自己造 Agent**。Claude Code、Codex 这些官方 Agent 每周�
 
 ## 许可
 
-采用 [Apache License 2.0 + Commons Clause](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE)：
-
-- 个人和公司内部**免费用**，也可以改代码自己用。
-- **不能拿去卖**：不能转售，不能基于它做收费的托管服务，也不能卖改过的版本。
+采用 [Apache License 2.0](https://github.com/oryx-labs/SuperAgent/blob/main/LICENSE)。
 
 ## 接下来看
 

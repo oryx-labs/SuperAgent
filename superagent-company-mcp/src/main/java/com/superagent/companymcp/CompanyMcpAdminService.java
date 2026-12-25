@@ -824,7 +824,7 @@ public class CompanyMcpAdminService {
         }
     }
 
-    private static void validatedBaseUrl(String baseUrl, boolean allowPrivate) {
+    private static void validatedBaseUrl(String baseUrl) {
         URI uri;
         try {
             uri = new URI(baseUrl);
@@ -840,9 +840,6 @@ public class CompanyMcpAdminService {
         }
         if (!scheme.equals("http") && !scheme.equals("https")) {
             throw new IllegalArgumentException("系统地址需以 http:// 或 https:// 开头");
-        }
-        if (!allowPrivate && !scheme.equals("https")) {
-            throw new IllegalArgumentException("系统地址必须使用 https（或在配置里设置 allowPrivate）");
         }
         if (uri.getHost() == null || uri.getHost().isBlank()) {
             throw new IllegalArgumentException("系统地址里没有主机名");
@@ -919,7 +916,7 @@ public class CompanyMcpAdminService {
             }
             return;
         }
-        validatedBaseUrl(baseUrl, allowPrivate);
+        validatedBaseUrl(baseUrl);
     }
 
     /** The method / target rules of one protocol for an operation: HTTP paths, gRPC "/Service/Method", SQL templates. */

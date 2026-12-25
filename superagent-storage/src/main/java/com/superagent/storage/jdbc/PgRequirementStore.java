@@ -29,7 +29,7 @@ public class PgRequirementStore implements RequirementStore {
     }
 
     private static final String COLUMNS = "id, project_id, number, title, description, page_prd, priority, status, "
-            + "needs_you, needs_note, approved, origin, owner, created_by, created_at, updated_at, sort_order";
+            + "needs_you, needs_note, approved, origin, owner, created_by, created_at, updated_at, sort_order, parent_ref";
 
     private static final RowMapper<Requirement> ROW = (rs, i) -> new Requirement(rs.getString("id"),
             rs.getString("project_id"), RequirementSource.BUILTIN, String.valueOf(rs.getInt("number")), rs.getString("title"),
@@ -38,7 +38,7 @@ public class PgRequirementStore implements RequirementStore {
             RequirementPriority.valueOf(rs.getString("priority")), rs.getBoolean("approved"),
             RequirementOrigin.valueOf(rs.getString("origin")), rs.getString("owner"), rs.getString("created_by"), null,
             List.of(), PgTime.instant(rs, "created_at"), PgTime.instant(rs, "updated_at"),
-            rs.getInt("sort_order"));
+            rs.getInt("sort_order"), rs.getString("parent_ref"));
 
     @Override
     public List<Requirement> list(String scopeId) {
@@ -71,18 +71,18 @@ public class PgRequirementStore implements RequirementStore {
         int number = Integer.parseInt(r.key());
         Object[] values = {r.title(), r.description(), r.pagePrd(), r.priority().name(), r.status().name(),
                 r.needsYou() == null ? null : r.needsYou().name(), r.needsNote(), r.approved(), r.origin().name(),
-                r.owner(), r.createdBy(), r.sortOrder(), PgTime.ts(r.updatedAt())};
+                r.owner(), r.createdBy(), r.sortOrder(), r.parentRef(), PgTime.ts(r.updatedAt())};
         int updated = jdbc.update("UPDATE requirement SET title = ?, description = ?, page_prd = ?, priority = ?, status = ?,"
-                + " needs_you = ?, needs_note = ?, approved = ?, origin = ?, owner = ?, created_by = ?, sort_order = ?, updated_at = ?"
+                + " needs_you = ?, needs_note = ?, approved = ?, origin = ?, owner = ?, created_by = ?, sort_order = ?, parent_ref = ?, updated_at = ?"
                 + " WHERE company_id = ? AND id = ?", concat(values, company, r.id()));
         if (updated == 0) {
             jdbc.update("INSERT INTO requirement (company_id, id, project_id, scope_id, number, title, description, page_prd, priority,"
-                    + " status, needs_you, needs_note, approved, origin, owner, created_by, sort_order, deleted, created_at, updated_at)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?)",
+                    + " status, needs_you, needs_note, approved, origin, owner, created_by, sort_order, parent_ref, deleted, created_at, updated_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?, ?)",
                     company, r.id(), r.projectId(), RequirementSource.scopeOf(r.projectId()), number, r.title(), r.description(),
                     r.pagePrd(), r.priority().name(), r.status().name(),
                     r.needsYou() == null ? null : r.needsYou().name(), r.needsNote(), r.approved(), r.origin().name(),
-                    r.owner(), r.createdBy(), r.sortOrder(), PgTime.ts(r.createdAt()), PgTime.ts(r.updatedAt()));
+                    r.owner(), r.createdBy(), r.sortOrder(), r.parentRef(), PgTime.ts(r.createdAt()), PgTime.ts(r.updatedAt()));
         }
     }
 

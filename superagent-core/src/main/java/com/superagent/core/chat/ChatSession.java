@@ -57,6 +57,12 @@ public record ChatSession(
                 status, createdAt, Instant.now(), model, reason, cliRestarts);
     }
 
+    /** Returns a copy on {@code model} (another model on the same CLI keeps the conversation). */
+    public ChatSession withModel(String model) {
+        return new ChatSession(id, title, agentType, agentSessionId, workspaceDir, agentId,
+                status, createdAt, Instant.now(), model, reason, cliRestarts);
+    }
+
     /** Returns a copy with a new title and a refreshed {@code updatedAt}. */
     public ChatSession withTitle(String title) {
         return new ChatSession(id, title, agentType, agentSessionId, workspaceDir, agentId,

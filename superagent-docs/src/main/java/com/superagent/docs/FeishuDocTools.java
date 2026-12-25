@@ -61,6 +61,35 @@ public class FeishuDocTools implements McpToolProvider {
     }
 
     @Override
+    public String system() {
+        return "feishu_doc";
+    }
+
+    @Override
+    public String access(String tool) {
+        return switch (tool) {
+            case "feishu_doc_search", "feishu_doc_list", "feishu_doc_read" -> com.superagent.core.security.AgentAction.READ;
+            default -> com.superagent.core.security.AgentAction.WRITE;
+        };
+    }
+
+    @Override
+    public String target(String tool, JsonNode args) {
+        for (String key : new String[]{"doc", "title", "query", "folder"}) {
+            String v = args == null ? "" : args.path(key).asText("");
+            if (!v.isBlank()) {
+                return v.length() <= 255 ? v : v.substring(0, 255);
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public String credential() {
+        return com.superagent.core.security.AgentAction.PERSONAL;
+    }
+
+    @Override
     public List<ObjectNode> tools() {
         if (!integrations.ready(IntegrationService.FEISHU)) {
             return List.of();

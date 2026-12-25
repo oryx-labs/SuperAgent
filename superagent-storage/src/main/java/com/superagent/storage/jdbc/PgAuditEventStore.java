@@ -15,7 +15,7 @@ public class PgAuditEventStore implements AuditEventStore {
     private static final int MAX_SIZE = 200;
 
     private static final String COLUMNS = "id, actor, actor_name, actor_type, action, target_type, target_id, "
-            + "target_name, result, ip, user_agent, detail, created_at";
+            + "target_name, result, ip, user_agent, detail, created_at, agent_id";
 
     private final JdbcTemplate jdbc;
 
@@ -25,9 +25,10 @@ public class PgAuditEventStore implements AuditEventStore {
 
     @Override
     public void append(AuditEvent e) {
-        jdbc.update("INSERT INTO audit_event (company_id, " + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        jdbc.update("INSERT INTO audit_event (company_id, " + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 TenantSchema.company(), e.id(), e.actor(), e.actorName(), e.actorType(), e.action(), e.targetType(),
-                e.targetId(), e.targetName(), e.result(), e.ip(), clip(e.userAgent(), 512), e.detail(), time(e.createdAt()));
+                e.targetId(), e.targetName(), e.result(), e.ip(), clip(e.userAgent(), 512), e.detail(), time(e.createdAt()),
+                clip(e.agentId(), 64));
     }
 
     @Override
@@ -94,7 +95,7 @@ public class PgAuditEventStore implements AuditEventStore {
                 rs.getString("actor_type"), rs.getString("action"), rs.getString("target_type"),
                 rs.getString("target_id"), rs.getString("target_name"), rs.getString("result"),
                 rs.getString("ip"), rs.getString("user_agent"), rs.getString("detail"),
-                PgTime.instant(rs, "created_at"));
+                PgTime.instant(rs, "created_at"), rs.getString("agent_id"));
     }
 
     private static java.sql.Timestamp time(Instant i) {

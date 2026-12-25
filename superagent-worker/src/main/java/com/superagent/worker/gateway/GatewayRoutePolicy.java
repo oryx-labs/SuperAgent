@@ -23,6 +23,13 @@ public final class GatewayRoutePolicy {
             "/v1/chat/completions", "/v1/responses",
             "/chat/completions", "/responses");
 
+    /**
+     * Gemini's native API: the model is in the path, not the body
+     * ({@code /v1beta/models/<model>:generateContent}, {@code :streamGenerateContent}, {@code :countTokens}).
+     */
+    private static final java.util.regex.Pattern GEMINI_PATH = java.util.regex.Pattern.compile(
+            "^/v1beta/models/([^/:]+):(generateContent|streamGenerateContent|countTokens)$");
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private GatewayRoutePolicy() {
@@ -60,7 +67,14 @@ public final class GatewayRoutePolicy {
         return n;
     }
 
+    /** The shape before allowed model sets: the grant's own model only. */
     public static void assertAllowed(String protocol, String method, String suffix, String grantModel, byte[] body) {
+        assertAllowed(protocol, method, suffix, grantModel,
+                grantModel == null || grantModel.isBlank() ? java.util.Set.of() : java.util.Set.of(grantModel), body);
+    }
+
+    public static void assertAllowed(String protocol, String method, String suffix, String grantModel,
+                                     java.util.Set<String> allowedModels, byte[] body) {
         String path = normalizeSuffix(suffix);
         String m = method == null ? "POST" : method.toUpperCase(Locale.ROOT);
         if (!"POST".equals(m)) {
@@ -74,14 +88,44 @@ public final class GatewayRoutePolicy {
             if (!OPENAI_PATHS.contains(path)) {
                 throw new ForbiddenException("未授权的 OpenAI 路径: " + path);
             }
+        } else if (UpstreamProxy.PROTOCOL_GEMINI.equals(protocol)) {
+            if (!GEMINI_PATH.matcher(path).matches()) {
+                throw new ForbiddenException("未授权的 Gemini 路径: " + path);
+            }
         } else {
             throw new ForbiddenException("unknown protocol");
         }
-        if (grantModel != null && !grantModel.isBlank()) {
-            String reqModel = requestModel(body);
-            if (reqModel != null && !reqModel.isBlank() && !modelMatches(grantModel.strip(), reqModel.strip())) {
-                throw new ForbiddenException("请求模型与运行令牌不一致");
+        boolean any = allowedModels != null && !allowedModels.isEmpty();
+        if (any || (grantModel != null && !grantModel.isBlank())) {
+            String reqModel = UpstreamProxy.PROTOCOL_GEMINI.equals(protocol) ? geminiModel(path) : requestModel(body);
+            if (reqModel == null || reqModel.isBlank()) {
+                throw new ForbiddenException("请求没有指定模型"); // the token's set can't be checked without one
             }
+            java.util.Set<String> allowed = any ? allowedModels : java.util.Set.of(grantModel.strip());
+            boolean ok = false;
+            for (String allowedModel : allowed) {
+                if (allowedModel != null && !allowedModel.isBlank()
+                        && modelMatches(allowedModel.strip(), reqModel.strip())) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) {
+                throw new ForbiddenException("请求模型不在运行令牌允许的集合里");
+            }
+        }
+    }
+
+    /** The model named in a Gemini path, URL-decoded; null when the path isn't one. */
+    static String geminiModel(String path) {
+        java.util.regex.Matcher m = GEMINI_PATH.matcher(path == null ? "" : path);
+        if (!m.matches()) {
+            return null;
+        }
+        try {
+            return URLDecoder.decode(m.group(1), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return m.group(1);
         }
     }
 
@@ -121,7 +165,7 @@ public final class GatewayRoutePolicy {
                 }
             }
         }
-        return sameAnthropicFamily(g, r);
+        return false;
     }
 
     /** Grant and request are both Claude / Anthropic short-alias models (helper Haiku under a Sonnet grant). */

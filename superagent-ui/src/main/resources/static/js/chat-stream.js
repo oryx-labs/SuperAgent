@@ -198,6 +198,8 @@ function handleFrame(frame, handles) {
     case "tool_result": {
       const created = parseCreatedTask(ev.payload);
       if (created) appendTaskLink(handles, created);
+      const requirement = parseCreatedRequirement(ev.payload);
+      if (requirement) appendRequirementLink(handles, requirement);
       const saved = parseSavedFile(ev.payload);
       if (saved) fileCardsBox(handles.text.closest(".msg")).appendChild(fileCard(saved));
       break;
@@ -291,9 +293,35 @@ function appendTaskLink(handles, created) {
   handles.text.parentNode.appendChild(card);
 }
 
+// Only requirement_create results carry this tail, so other tool results stay out of the bubble.
+function parseCreatedRequirement(payload) {
+  if (!payload) return null;
+  const m = /已新建需求\s+([^「]+)「(.+?)」[^（]*（project:\s*([^,]*), key:\s*([^,）]+)(?:,\s*status:\s*([^,）]+))?(?:,\s*needs:\s*([^）]+))?）/.exec(payload);
+  return m ? { label: m[1].trim(), title: m[2], projectId: m[3].trim(), key: m[4].trim(),
+    status: (m[5] || "todo").trim(), needs: (m[6] || "").trim() } : null;
+}
+
+// Inline, clickable requirement card under the reply: jumps to the requirement's detail.
+function appendRequirementLink(handles, created) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "req-card";
+  card.title = L("chat.openRequirement");
+  const state = created.needs === "approve" ? "pending_approval" : (created.status || "todo");
+  const badge = document.createElement("span");
+  badge.className = "req-card__status req-card__status--" + state;
+  badge.textContent = L("rq.status." + state);
+  const title = document.createElement("span");
+  title.className = "req-card__title";
+  title.textContent = [created.label, created.title].filter(Boolean).join(" · "); // textContent → no XSS
+  card.append(badge, title);
+  card.addEventListener("click", () => rqOpenIn(created.projectId || null, created.key));
+  handles.text.parentNode.appendChild(card);
+}
+
 function setStreaming(on) {
   streaming = on;
-  el.input.disabled = on;
+  // While a reply streams the box stays editable (write the next message ahead); only sending waits for the reply.
   chatImages.setDisabled(on);
   setSendButtonStop(on);
 }

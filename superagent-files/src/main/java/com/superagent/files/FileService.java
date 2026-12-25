@@ -5,6 +5,7 @@ import com.superagent.core.agent.Agent;
 import com.superagent.core.agent.AgentMemberStore;
 import com.superagent.core.agent.AgentStatus;
 import com.superagent.core.agent.AgentStore;
+import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.chat.ImageAttachment;
 import com.superagent.core.file.FileAccess;
 import com.superagent.core.file.FileExtraText;
@@ -116,6 +117,12 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
 
     private com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex; // null in tests / without the knowledge module
     private List<FileExtraText> extraText = List.of(); // modules that read what the document reader cannot (media)
+    private AuditRecorder audit; // null in tests: nothing to record
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAudit(AuditRecorder audit) {
+        this.audit = audit;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setKnowledgeIndex(com.superagent.core.knowledge.KnowledgeIndex knowledgeIndex) {
@@ -394,13 +401,24 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
             String text = file.name();
             boolean fromContent = false;
             if (content != null) {
-                String extracted = DocumentText.readable(content) ? documentText(content) : "";
-                if (extracted.isBlank()) {
-                    extracted = extraText(file, content);
+                List<DocumentText.Section> sections = DocumentText.readable(content) ? DocumentText.sections(content)
+                        : List.of();
+                if (!sections.isEmpty() && (sections.size() > 1 || sections.get(0).locator() != null)) {
+                    knowledgeIndex.changedPieces("file", file.id(), file.name(), sections.stream()
+                                    .map(s -> new com.superagent.core.knowledge.KnowledgeIndex.Piece(s.locator(), s.text()))
+                                    .toList(), file.owner(), file.agentId(), null, file.updatedAt());
+                    return;
                 }
-                if (!extracted.isBlank()) {
-                    text = extracted;
-                    fromContent = true;
+                if (!sections.isEmpty()) {
+                    text = sections.get(0).text();
+                    fromContent = !text.isBlank();
+                }
+                if (!fromContent) {
+                    String extracted = extraText(file, content);
+                    if (!extracted.isBlank()) {
+                        text = extracted;
+                        fromContent = true;
+                    }
                 }
             }
             knowledgeIndex.changed("file", file.id(), file.name(), text, file.owner(), file.agentId(), null,
@@ -409,14 +427,6 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
             log.warn("cannot index file {} ({}): {}", file.id(), file.name(), e.getMessage());
             failed(file.id(), e.getMessage() == null ? e.toString() : e.getMessage());
         }
-    }
-
-    private static String documentText(Path content) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        for (DocumentText.Page page : DocumentText.pages(content)) {
-            sb.append(page.text()).append('\n');
-        }
-        return sb.toString();
     }
 
     /** Text from modules that read what the document reader cannot (audio, video, scans): the first that returns any. */
@@ -888,19 +898,111 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
         return get(id, user);
     }
 
-    /** The file drops out of every list and its content is removed from its store (a link has none). */
+    /** Moves the file to the trash: it leaves every list and the search index, its content waits there for a restore or the retention end. */
     public void delete(String id, String user) {
         WorkFile f = manageable(id, user);
+        if (f.deleted()) {
+            return;
+        }
+        store.save(f.markDeleted(Instant.now()));
+        if (knowledgeIndex != null) {
+            knowledgeIndex.removed("file", id);
+        }
+        record(user, "file.delete", f);
+    }
+
+    /** The trash: files of this company the user may see that were deleted, newest deletion first. */
+    public List<WorkFileDto> trash(String user) {
+        List<WorkFile> files = store.listDeleted().stream()
+                .filter(f -> access.relation(user, f) != null).toList();
+        Map<String, List<String>> refs = store.messages(files.stream().map(WorkFile::id).toList());
+        Map<String, String> placed = folders.placements(user);
+        Map<String, com.superagent.core.knowledge.KnowledgeSourceState> states = knowledgeStates(files);
+        return files.stream().map(f -> toDto(f, user, refs.getOrDefault(f.id(), List.of()), placed, states)).toList();
+    }
+
+    /** Takes a file out of the trash; it returns to the lists and its index. */
+    public WorkFileDto restore(String id, String user) {
+        WorkFile f = store.find(id).orElseThrow(() -> new WorkFileNotFoundException(id));
+        if (!f.deleted()) {
+            throw new IllegalArgumentException("这个文件不在回收站");
+        }
+        if (!trashManageable(f, user)) {
+            throw new WorkFileForbiddenException("只有发起人或 Agent 的所有者能恢复这个文件");
+        }
+        WorkFile restored = f.restored();
+        store.save(restored);
+        indexStored(restored);
+        record(user, "file.restore", restored);
+        return get(id, user);
+    }
+
+    /** Removes one trashed file for good: its content and its row. Only files already in the trash can be purged. */
+    public void purge(String id, String user) {
+        WorkFile f = store.find(id).orElseThrow(() -> new WorkFileNotFoundException(id));
+        if (!f.deleted()) {
+            throw new IllegalArgumentException("先把文件移到回收站，再彻底删除");
+        }
+        if (!trashManageable(f, user)) {
+            throw new WorkFileForbiddenException("只有发起人或 Agent 的所有者能彻底删除这个文件");
+        }
+        purgeOne(f, user);
+    }
+
+    /** Purges trashed files older than the company's retention; a retention of 0 keeps them for good. */
+    public int purgeExpired(Instant now) {
+        int days = storage.trashRetentionDays();
+        if (days <= 0) {
+            return 0;
+        }
+        Instant cutoff = now.minus(java.time.Duration.ofDays(days));
+        int purged = 0;
+        for (WorkFile f : store.listDeleted()) {
+            if (f.deletedAt() == null || !f.deletedAt().isBefore(cutoff)) {
+                continue;
+            }
+            try {
+                purgeOne(f, AuditRecorder.SYSTEM);
+                purged++;
+            } catch (RuntimeException e) {
+                log.warn("purging trashed file {} failed: {}", f.id(), e.getMessage());
+            }
+        }
+        return purged;
+    }
+
+    private void purgeOne(WorkFile f, String actor) {
         if (!WorkFile.LINK.equals(f.storage())) {
             try {
                 storage.store(f.storage()).delete(f.location());
             } catch (IOException e) {
-                throw new UncheckedIOException("Cannot delete the content of file " + id, e);
+                throw new UncheckedIOException("Cannot delete the content of file " + f.id(), e);
             }
         }
-        store.save(f.markDeleted());
         if (knowledgeIndex != null) {
-            knowledgeIndex.removed("file", id);
+            knowledgeIndex.removed("file", f.id());
+        }
+        store.remove(f.id());
+        record(actor, "file.purge", f);
+    }
+
+    /** Who may restore or purge a trashed file: its owner and the owner of its Agent (the manage default). */
+    private boolean trashManageable(WorkFile f, String user) {
+        if (f == null || user == null) {
+            return false;
+        }
+        if (user.equals(f.owner())) {
+            return true;
+        }
+        return f.agentId() != null && agents.find(f.agentId())
+                .filter(a -> a.status() != AgentStatus.DELETED)
+                .map(a -> user.equals(a.owner())).orElse(false);
+    }
+
+    private void record(String actor, String action, WorkFile f) {
+        if (audit != null) {
+            audit.record(actor == null || actor.isBlank() ? AuditRecorder.SYSTEM : actor, action, "file", f.id(),
+                    f.name(), "");
         }
     }
 
@@ -1041,7 +1143,7 @@ public class FileService implements com.superagent.core.file.FileContents, FileA
                 f.tags(), f.tagState(), WorkFile.LINK.equals(f.storage()) ? f.location() : null,
                 folderId == null || folderId.isEmpty() ? null : folderId,
                 state == null ? null : state.status().name().toLowerCase(Locale.ROOT),
-                state == null ? null : state.error());
+                state == null ? null : state.error(), f.deletedAt());
     }
 
     private String displayName(String userId) {

@@ -15,6 +15,10 @@ public enum AdvanceAction {
     ESCALATE(0),
     SPLIT(1),
     REASSIGN(1),
+    /** Put parallel tasks on one repository in order: one waits for the one before it. */
+    ORDER(1),
+    /** Propose a new scope for a stuck requirement; only the owner's confirmation applies it. */
+    CHANGE_SCOPE(2),
     REPORT(0),
     CLOSE(0);
 

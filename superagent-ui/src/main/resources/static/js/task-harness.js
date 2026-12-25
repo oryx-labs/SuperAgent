@@ -106,12 +106,6 @@ function renderHarnessPipe(h) {
     if (s.note) li.title = s.note;
     if (s.status === "done" && s.finishedAt) li.title = (s.note ? s.note + "\n" : "") + formatDateTime(s.finishedAt);
     li.append(top, meta);
-    if (s.note) {
-      // Each step says what it came to, right under its name: a run is read without hovering.
-      const note = hnEl2("span", "hn-step__note", s.note);
-      note.title = s.note;
-      li.appendChild(note);
-    }
     return li;
   }));
 }
@@ -166,11 +160,11 @@ function hnFindings(list) {
  * The rounds of one kind (review | accept), newest first: who looked, what it found and how the count moved since the
  * look before (of either kind), the developer's objections and the rulings on them; for acceptance, each criterion.
  */
-function hnRounds(all, kind) {
+function hnRounds(all, kind, onlyLast) {
   const box = hnEl2("div", "hn-box");
   const rows = [];
   all.forEach((r, i) => { if (r.kind === kind) rows.push({ r, before: i > 0 ? all[i - 1] : null }); });
-  rows.reverse().forEach(({ r, before }) => {
+  rows.slice(onlyLast ? -1 : 0).reverse().forEach(({ r, before }) => {
     const round = hnEl2("div", "hn-round hn-look");
     const top = hnEl2("div", "hn-round__head hn-look__head " + (r.passed ? "is-ok" : "is-bad"));
     top.append(hnEl2("span", null, L("hn.roundN", { n: r.round }) + " · " + L(r.passed ? "hn.lookPassed" : "hn.lookIssues", { n: r.blocking })));
@@ -301,7 +295,7 @@ function renderHarnessOutput(box, said, t) {
       const row = hnEl2("div", "hn-check");
       if (i === 0) row.style.borderTop = "0";
       row.append(hnEl2("code", null, c.command),
-        hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : "is-bad"), L(c.exitCode === 0 ? "hn.passed" : "hn.exitFailed", { code: c.exitCode })),
+        hnEl2("span", "hn-exit " + (c.exitCode === 0 ? "is-ok" : "is-bad"), L(c.exitCode === 0 ? "hn.passed" : "hn.exitFailed")),
         hnEl2("span", "hn-check__time", tmDuration(c.millis)));
       box2.appendChild(row);
     });

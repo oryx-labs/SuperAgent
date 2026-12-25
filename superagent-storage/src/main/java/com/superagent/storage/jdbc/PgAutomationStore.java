@@ -42,7 +42,8 @@ public class PgAutomationStore implements AutomationStore {
             emptyToNull(rs.getString("last_task_id")),
             PgTime.instant(rs, "created_at"),
             PgTime.instant(rs, "updated_at"),
-            emptyToNull(rs.getString("tier")));
+            emptyToNull(rs.getString("tier")),
+            rs.getBoolean("prompt_pending_confirm"));
 
     private final RowMapper<AutomationRun> runMapper = (rs, n) -> new AutomationRun(
             rs.getString("id"),
@@ -69,18 +70,21 @@ public class PgAutomationStore implements AutomationStore {
         jdbc.update("""
                 INSERT INTO automation (company_id, id, name, prompt, type, cron, run_at, timezone, model,
                   overlap_policy, enabled, source, owner, api_token_hash, next_run_at, last_run_at, last_task_id,
-                  created_at, updated_at, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  created_at, updated_at, tier, prompt_pending_confirm)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (company_id, id) DO UPDATE SET name = EXCLUDED.name, prompt = EXCLUDED.prompt,
                   type = EXCLUDED.type, cron = EXCLUDED.cron, run_at = EXCLUDED.run_at,
                   timezone = EXCLUDED.timezone, model = EXCLUDED.model, overlap_policy = EXCLUDED.overlap_policy,
                   enabled = EXCLUDED.enabled, source = EXCLUDED.source, owner = EXCLUDED.owner,
                   api_token_hash = EXCLUDED.api_token_hash, next_run_at = EXCLUDED.next_run_at,
                   last_run_at = EXCLUDED.last_run_at, last_task_id = EXCLUDED.last_task_id,
-                  updated_at = EXCLUDED.updated_at, tier = EXCLUDED.tier
+                  updated_at = EXCLUDED.updated_at, tier = EXCLUDED.tier,
+                  prompt_pending_confirm = EXCLUDED.prompt_pending_confirm
                 """, TenantSchema.company(), a.id(), a.name(), a.prompt(), a.type().name(), nn(a.cron()),
                 PgTime.ts(a.runAt()), a.timezone(), nn(a.model()), a.overlap().name(), a.enabled(), a.source(),
                 nn(a.owner()), nn(a.apiTokenHash()), PgTime.ts(a.nextRunAt()), PgTime.ts(a.lastRunAt()),
-                nn(a.lastTaskId()), PgTime.ts(a.createdAt()), PgTime.ts(a.updatedAt()), nn(a.tier()));
+                nn(a.lastTaskId()), PgTime.ts(a.createdAt()), PgTime.ts(a.updatedAt()), nn(a.tier()),
+                a.promptPendingConfirm());
         return a;
     }
 
