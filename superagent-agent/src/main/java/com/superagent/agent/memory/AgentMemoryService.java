@@ -113,6 +113,7 @@ public class AgentMemoryService implements TaskMemoryHook {
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
     void setAgentService(AgentService agentService) {
         this.agentService = agentService;
     }
