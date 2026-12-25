@@ -83,6 +83,8 @@ class ProjectSuperAgentServiceTest {
 
         @Override public AgentType type() { return AgentType.CLAUDE; }
 
+        @Override public boolean runsOnOwnSignIn() { return true; }
+
         @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation cancellation) {
             request.set(req);
             if (fail) {
@@ -234,6 +236,71 @@ class ProjectSuperAgentServiceTest {
         FakeRunner runner = new FakeRunner(false);
 
         service(runner).runRound("p1");
+
+        assertThat(runner.request.get()).isNull();
+        verify(commands, never()).markHandled(anyString(), anyList(), anyList());
+    }
+
+    /**
+     * A company where everyone works on their own computer, with no key of its own. As on a real installation: the
+     * choice for a CLI that may use a sign-in comes back empty, and the gateway, which serves that CLI, would refuse.
+     */
+    private ProjectSuperAgentService withNoCompanyKey(AgentRunner runner, com.superagent.core.worker.CliMachines machines) {
+        var credentials = mock(com.superagent.platform.provider.CredentialService.class);
+        when(credentials.current(anyString(), any()))
+                .thenReturn(new com.superagent.platform.provider.CredentialService.Choice(null));
+        var gateway = mock(com.superagent.platform.provider.ManagedRunFactory.class);
+        when(gateway.serves(anyString())).thenReturn(true);
+        ProjectSuperAgentService service = service(runner);
+        service.setCredentials(credentials);
+        service.setManagedRuns(gateway);
+        service.setMachines(machines);
+        return service;
+    }
+
+    @Test
+    void aCompanyWithNoModelRunsTheRoundOnTheProjectOwnersComputer(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        givenProject();
+        ProjectCommand c1 = new ProjectCommand("c1", "p1", "api", "cat", "补一条需求", "pending", null, now, null);
+        when(commands.pending("p1")).thenReturn(List.of(c1));
+        var machines = mock(com.superagent.core.worker.CliMachines.class);
+        when(machines.ownScratchFor("ada")).thenReturn(Optional.of(
+                new com.superagent.core.worker.CliMachines.Scratchspace(dir.toString(), "ada", List.of("claude"))));
+        var connectors = mock(com.superagent.platform.connector.ConnectorService.class);
+        when(connectors.mcpServersFor("ada")).thenReturn(List.of(new com.superagent.core.connector.McpServerSpec("github",
+                com.superagent.core.connector.ConnectorTransport.STDIO, null, java.util.Map.of(), "npx",
+                List.of("server-github"), java.util.Map.of())));
+        FakeRunner runner = new FakeRunner(false);
+        ProjectSuperAgentService service = withNoCompanyKey(runner, machines);
+        service.setConnectors(connectors);
+        service.setCliKeyPolicy(new com.superagent.platform.provider.CliKeyPolicy(
+                mock(com.superagent.core.settings.SystemSettingStore.class)));
+
+        service.runRound("p1");
+
+        // The owner's CLI on its own sign-in and default model, in a scratch directory there: nothing of the company's.
+        AgentRunRequest req = runner.request.get();
+        assertThat(req.localAccount()).isTrue();
+        assertThat(req.model()).isNull();
+        assertThat(req.credential()).isNull();
+        assertThat(req.agentSessionId()).isNull();
+        assertThat(req.workspaceDir()).contains(dir.toString()).doesNotContain("/ws");
+        assertThat(req.allowedTools()).contains("mcp__github"); // the owner's connectors come along
+        assertThat(dir).isEmptyDirectory(); // the scratch directory is gone after the round
+        verify(commands).markHandled("p1", List.of("c1"), List.of());
+        verify(chats, never()).updateSession(any()); // the cloud session's CLI session stays as it was
+    }
+
+    @Test
+    void withNoCompanyModelAndTheOwnersComputerOfflineTheCommandsWait() {
+        givenProject();
+        when(commands.pending("p1")).thenReturn(List.of(new ProjectCommand("c1", "p1", "api", "cat", "补一条需求",
+                "pending", null, now, null)));
+        var machines = mock(com.superagent.core.worker.CliMachines.class);
+        when(machines.ownScratchFor("ada")).thenReturn(Optional.empty());
+        FakeRunner runner = new FakeRunner(false);
+
+        withNoCompanyKey(runner, machines).runRound("p1");
 
         assertThat(runner.request.get()).isNull();
         verify(commands, never()).markHandled(anyString(), anyList(), anyList());

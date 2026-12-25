@@ -36,12 +36,14 @@ import com.superagent.platform.settings.SettingsService;
 import com.superagent.project.ProjectCommandService;
 import com.superagent.project.ProjectService;
 import com.superagent.runtime.mcp.McpGrants;
+import com.superagent.runtime.workspace.Scratch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -108,6 +110,14 @@ public class ProjectSuperAgentService {
     private ModelRunLeaseService modelRunLeases;
     private com.superagent.core.proxyconfirm.ProxyConfirmGate proxyConfirm; // null in tests: channel writes need it
     private com.superagent.platform.connector.ConnectorService connectors; // null in tests: no company connectors
+
+    private com.superagent.core.worker.CliMachines machines; // null in tests: nobody's own computer to run on
+
+    /** Whose own computer is online: where a round goes when the company has no model of its own. */
+    @Autowired(required = false)
+    void setMachines(com.superagent.core.worker.CliMachines machines) {
+        this.machines = machines;
+    }
 
     /** The owner's "代我确认" rules: whether a round may act on unverified channel messages. */
     @Autowired(required = false)
@@ -231,21 +241,33 @@ public class ProjectSuperAgentService {
         String owner = project.owner();
         ChatSession session = chatService.ensureDetachedSession(sessionId(projectId), "项目 SuperAgent · 指令队列",
                 owner, projectId);
-        List<String> usable = modelRouter == null ? List.of() : modelRouter.chatModels();
-        String model = usable.isEmpty() ? (settings == null ? null : settings.agentDefaultModel()) : usable.get(0);
-        AgentType type = model == null ? session.agentType()
-                : providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
-                .orElse(session.agentType());
+        Place place;
+        try {
+            place = placeOf(owner, session);
+        } catch (IOException offline) {
+            // No company model and the owner's computer isn't online: the commands wait for it.
+            log.debug("project {} command round waits for its owner's computer: {}", projectId, offline.getMessage());
+            retryAfter.put(projectId, Instant.now().plusMillis(RETRY_MILLIS));
+            return;
+        }
+        AgentType type = place.type();
+        String model = place.model();
+        Scratch own = place.own();
         AgentRunner runner = runners.get(type);
         if (runner == null) {
             log.warn("project {} command round: no runner for {}", projectId, type);
             retryAfter.put(projectId, Instant.now().plusMillis(300_000));
+            if (own != null) {
+                own.close();
+            }
             return;
         }
 
         String replyId = UUID.randomUUID().toString();
-        String agentSessionId = type == session.agentType() || session.agentSessionId() == null
-                ? session.agentSessionId() : session.id();
+        // On the owner's computer every round starts afresh: its scratch directory, and the CLI session in it, go after it.
+        String workspace = own != null ? own.workspace() : session.workspaceDir();
+        String agentSessionId = own != null ? null
+                : type == session.agentType() || session.agentSessionId() == null ? session.agentSessionId() : session.id();
         AtomicReference<String> captured = new AtomicReference<>(agentSessionId);
         StringBuilder text = new StringBuilder();
         AtomicReference<String> result = new AtomicReference<>();
@@ -273,13 +295,13 @@ public class ProjectSuperAgentService {
         allowed.addAll(com.superagent.platform.connector.ConnectorService.toolPatterns(connected));
         Set<String> tasksBefore = new java.util.HashSet<>(safeTaskIds(projectId));
         McpGrants.Grant grant = grants != null && grants.available()
-                ? grants.openChat(owner, lead.id(), session.id(), replyId, session.workspaceDir(), tools)
+                ? grants.openChat(owner, lead.id(), session.id(), replyId, workspace, tools)
                 : null;
         ManagedRun managed = null;
         try {
             String cli = type.cliName();
-            RunCredential runCredential = credentials == null ? null : credentials.current(cli, model).credential();
-            if (managedRuns != null) {
+            RunCredential runCredential = place.credential();
+            if (managedRuns != null && own == null) {
                 managed = managedRuns.open(cli, session.id(), owner, model,
                         RunAttribution.of(lead.id(), null, session.id(), null, null));
                 runCredential = managed.credential();
@@ -292,14 +314,16 @@ public class ProjectSuperAgentService {
             String connectorPrompt = connectors == null ? null : connectors.agentPrompt(owner, mayWrite);
             String systemPrompt = join(join(AgentCharacters.systemPrompt(lead), context), connectorPrompt);
             String agentMemory = memory == null ? null : memory.read(lead);
-            AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(),
+            AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, workspace,
                     prompt(project, batch, mayWrite), model, allowed, false,
                     grants == null ? null : grants.withConnectorProxies(grant == null ? null : grants.mcpConfig(grant),
                             grant, connectors == null || !mayWrite ? List.of() : connectors.proxyTargets(owner)), systemPrompt,
                     List.of(), agentMemory, runCredential);
             UsageContext used = new UsageContext(owner, UsageContext.SOURCE_BACKGROUND, lead.id(), null, session.id(),
                     cli, replyId, null, managedRunId);
-            runner.run(request, UsageRecorder.tap(usage, used, sink), new Cancellation());
+            // On the owner's computer: their CLI's own sign-in and default model, the usage under their name.
+            runner.run(own != null ? request.onLocalAccount() : request,
+                    UsageRecorder.tap(usage, own != null ? used.onLocalAccount() : used, sink), new Cancellation());
         } catch (RuntimeException e) {
             log.warn("project {} command round failed: {}", projectId, e.getMessage());
             error.set(e.getMessage() != null ? e.getMessage() : "round failed");
@@ -309,6 +333,9 @@ public class ProjectSuperAgentService {
             }
             if (grant != null) {
                 grants.close(grant);
+            }
+            if (own != null) {
+                own.close();
             }
         }
         if (error.get() != null && text.toString().isBlank()) {
@@ -320,11 +347,54 @@ public class ProjectSuperAgentService {
         if (reply != null && !reply.isBlank()) {
             chats.appendMessage(new ChatMessage(replyId, session.id(), MessageRole.ASSISTANT, reply, Instant.now()));
         }
-        chats.updateSession(session.withAgentType(type, captured.get()));
+        if (own == null) {
+            chats.updateSession(session.withAgentType(type, captured.get()));
+        }
         List<String> created = safeTaskIds(projectId).stream().filter(id -> !tasksBefore.contains(id)).toList();
         commands.markHandled(projectId, batch.stream().map(ProjectCommand::id).toList(), created);
         log.info("project {} command round handled {} command(s), created {} task(s)", projectId, batch.size(),
                 created.size());
+    }
+
+    /** Where a round runs: {@code own} is a scratch directory on the project owner's own computer (null: the company's). */
+    private record Place(AgentType type, String model, Scratch own, RunCredential credential) { }
+
+    /**
+     * On the company's model with its key; a company with none of its own (everyone works on their own computer) has
+     * the round on the project owner's computer, on a CLI signed in there. That computer offline: an IOException.
+     */
+    private Place placeOf(String owner, ChatSession session) throws IOException {
+        List<String> usable = modelRouter == null ? List.of() : modelRouter.chatModels();
+        String model = usable.isEmpty() ? (settings == null ? null : settings.agentDefaultModel()) : usable.get(0);
+        AgentType type = model == null ? session.agentType()
+                : providers.cliFor(model).map(AgentType::fromString).filter(runners::containsKey)
+                .orElse(session.agentType());
+        if (credentials == null) {
+            return new Place(type, model, null, null);
+        }
+        try {
+            RunCredential credential = credentials.current(type.cliName(), model).credential();
+            if (companyRuns(type.cliName(), credential)) {
+                return new Place(type, model, null, credential);
+            }
+        } catch (CredentialService.NoCompanyKeyException none) {
+            // the owner's computer, below
+        }
+        Scratch own = Scratch.openOnTheirComputer(machines, java.util.Collections.singletonList(owner),
+                "project-commands-", cli -> AgentRunner.onOwnSignIn(runners, cli));
+        return new Place(AgentType.fromString(own.cli()), null, own, null);
+    }
+
+    /**
+     * Whether the company itself can run {@code cli}. No key isn't an error everywhere: for a CLI that may use a
+     * sign-in the choice comes back empty, and the gateway, which takes a company key only, refuses the run later.
+     */
+    private boolean companyRuns(String cli, RunCredential credential) {
+        boolean keyed = credential != null && credential.apiKey() != null && !credential.apiKey().isBlank();
+        if (managedRuns != null && managedRuns.serves(cli)) {
+            return keyed;
+        }
+        return keyed || providers.canAuthenticate(cli);
     }
 
     /**
