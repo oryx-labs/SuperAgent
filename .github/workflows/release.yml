@@ -105,8 +105,16 @@ jobs:
           docker exec ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 -d template1 \
             -c "CREATE EXTENSION IF NOT EXISTS vector"
 
+      - name: Cache embedding model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/superagent-models
+          key: ${{ runner.os }}-embedding-model-${{ hashFiles('superagent-server/pom.xml') }}
+
       - name: Build, test and package
-        run: mvn -B -ntp clean install -PreleaseTgz
+        env:
+          EMBEDDING_MODEL_URL: ${{ vars.EMBEDDING_MODEL_URL }}
+        run: mvn -B -ntp clean install -PreleaseTgz ${EMBEDDING_MODEL_URL:+-Dembedding.model.url="$EMBEDDING_MODEL_URL"}
 
       - name: Checksum
         id: dist
@@ -158,7 +166,10 @@ jobs:
           target: app
           platforms: ${{ env.PUBLISH == 'true' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: ${{ env.PUBLISH == 'true' }}
-          build-args: CLI_REFRESH=${{ steps.version.outputs.date }}
+          build-args: |
+            CLI_REFRESH=${{ steps.version.outputs.date }}
+            RELEASE_TGZ=dist/superagent-${{ steps.version.outputs.version }}.tar.gz
+            EMBEDDING_MODEL_URL=${{ vars.EMBEDDING_MODEL_URL }}
           tags: |
             ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
             ${{ steps.version.outputs.prerelease == 'false' && format('{0}:latest', steps.version.outputs.image) || '' }}
