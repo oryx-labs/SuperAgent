@@ -9,4 +9,5 @@ docs/
 .idea/
 .vscode/
 *.tar.gz
+!dist/*.tar.gz
 *.log

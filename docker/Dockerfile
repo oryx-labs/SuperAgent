@@ -1,9 +1,12 @@
+# syntax=docker/dockerfile:1
 # SuperAgent image, in three stages:
 #   cli-base  Java 21 + Node.js 24 + the coding-agent CLIs SuperAgent drives (published on its own as
 #             ghcr.io/oryx-labs/superagent-base, for anyone who wants the CLIs without the server)
-#   build     the release tarball (mvn -PreleaseTgz), built once on the build machine's own architecture
+#   build     the release tarball (mvn -PreleaseTgz), or an already built one unpacked as-is when
+#             RELEASE_TGZ names it in the context; built once on the build machine's own architecture
 #   app       cli-base + the unpacked release
 # Build from the repository root:  docker build -f docker/Dockerfile -t superagent .
+# Build args: RELEASE_TGZ=dist/superagent-<version>.tar.gz skips Maven; EMBEDDING_MODEL_URL sets -Dembedding.model.url.
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG JRE_IMAGE=eclipse-temurin:21-jre
@@ -56,11 +59,20 @@ WORKDIR /home/superagent
 # ---------------------------------------------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${MAVEN_IMAGE} AS build
 WORKDIR /src
+ARG RELEASE_TGZ=
+ARG EMBEDDING_MODEL_URL=
 COPY . .
 # The jar is the same on every architecture: build it once, natively. Tests run in CI, not here.
+# RELEASE_TGZ (a path in the context): unpack that tarball instead of running Maven.
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -q -PreleaseTgz -DskipTests clean package \
- && mkdir /dist && tar -xzf superagent-server/target/superagent-*.tar.gz -C /dist --strip-components=1
+    if [ -n "$RELEASE_TGZ" ] && [ -f "$RELEASE_TGZ" ]; then \
+      mkdir -p /dist && tar -xzf "$RELEASE_TGZ" -C /dist --strip-components=1; \
+    else \
+      set --; \
+      if [ -n "$EMBEDDING_MODEL_URL" ]; then set -- "-Dembedding.model.url=$EMBEDDING_MODEL_URL"; fi; \
+      mvn -B -q -PreleaseTgz "$@" -DskipTests clean package \
+      && mkdir -p /dist && tar -xzf superagent-server/target/superagent-*.tar.gz -C /dist --strip-components=1; \
+    fi
 
 # ---------------------------------------------------------------------------------------------------------------
 FROM cli-base AS app
