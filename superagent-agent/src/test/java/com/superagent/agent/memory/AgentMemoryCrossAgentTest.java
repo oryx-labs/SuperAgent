@@ -10,9 +10,12 @@ import com.superagent.core.knowledge.KnowledgeHit;
 import com.superagent.core.knowledge.KnowledgeSearch;
 import com.superagent.core.knowledge.KnowledgeSearchQuery;
 import com.superagent.core.knowledge.KnowledgeSearchResult;
+import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.memory.MemoryFact;
 import com.superagent.core.memory.MemoryScope;
 import com.superagent.core.memory.MemorySourceAccess;
+import com.superagent.core.tenant.TenantContext;
+import com.superagent.platform.memory.UserMemoryService;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -20,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -141,6 +145,65 @@ class AgentMemoryCrossAgentTest {
         when(chats.listSessionsByAgent(any())).thenReturn(List.of());
 
         assertThat(svc.searchAcrossAgents(sa, "alice", "重复事实", 10)).hasSize(1);
+    }
+
+    // ── user memory ────────────────────────────────────────────────────────────
+
+    @Test
+    void userFactsAreFoundForTheirOwnerOnlyAndLabelledAsPersonal() {
+        var svc = service();
+        svc.setUserMemory(new UserMemoryService(store, store, store));
+        TenantContext.run("acme", () -> {
+            store.save(new MemoryFact(UUID.randomUUID().toString(), MemoryScope.USER, "alice", "用户偏好",
+                    "喜欢深色主题", MemoryFact.Status.ACTIVE, null, 1.0, true, "alice", null, T, T, null, 0));
+            store.save(new MemoryFact(UUID.randomUUID().toString(), MemoryScope.USER, "bob", "用户偏好",
+                    "bob 喜欢深色主题", MemoryFact.Status.ACTIVE, null, 1.0, true, "bob", null, T, T, null, 0));
+            when(agentService.visibleTo("alice")).thenReturn(List.of(bob));
+
+            List<KnowledgeHit> hits = svc.searchAcrossAgents(sa, "alice", "深色主题", 10);
+            assertThat(hits).extracting(KnowledgeHit::snippet).containsExactly("喜欢深色主题");
+            assertThat(hits).extracting(KnowledgeHit::title).containsExactly("人的记忆");
+        });
+    }
+
+    @Test
+    void onlyTheSuperAgentWritesUserFactsAndNoAgentCanForgetThem() {
+        var svc = service();
+        svc.setUserMemory(new UserMemoryService(store, store, store));
+        TenantContext.run("acme", () -> {
+            assertThatThrownBy(() -> svc.addUserFact(bob, "alice", "用户偏好", "喜欢深色主题", "chat:s1"))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("只有 SuperAgent");
+
+            MemoryFact fact = svc.addUserFact(sa, "alice", "用户偏好", "喜欢深色主题", "chat:s1");
+            assertThat(fact.scope()).isEqualTo(MemoryScope.USER);
+            assertThat(fact.scopeId()).isEqualTo("alice");
+            assertThat(fact.sourceRef()).isEqualTo("chat:s1");
+            assertThat(store.list(MemoryScope.USER, "alice", true)).extracting(MemoryFact::id).containsExactly(fact.id());
+
+            List<KnowledgeHit> hits = svc.search(bob, "alice", "深色主题", 10);
+            assertThat(hits).extracting(KnowledgeHit::snippet).containsExactly("喜欢深色主题");
+            assertThat(hits).extracting(KnowledgeHit::title).containsExactly("人的记忆");
+
+            assertThatThrownBy(() -> svc.deleteByPerson(sa, "alice", fact.id()))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("只能由本人");
+            assertThat(store.list(MemoryScope.USER, "alice", true)).hasSize(1);
+        });
+    }
+
+    @Test
+    void userMemoryExportImportsIntoAnAgentsMemory() {
+        var svc = service();
+        TenantContext.run("acme", () -> {
+            var userMemory = new UserMemoryService(store, store, store);
+            userMemory.add("alice", "用户偏好", "喜欢深色主题");
+            var file = userMemory.exportMemory("alice");
+            assertThat(file.version()).isEqualTo(1);
+            assertThat(file.source().scope()).isEqualTo("USER");
+
+            var result = svc.importMemory(sa, "alice", "merge", file);
+            assertThat(result.added()).isEqualTo(1);
+            assertThat(store.list(MemoryScope.AGENT, "sa1", true)).extracting(MemoryFact::text).contains("喜欢深色主题");
+        });
     }
 
     // ── agentsOverview ─────────────────────────────────────────────────────────

@@ -139,7 +139,7 @@ public class SsoController {
     /** The session is the same one a password sign-in makes: same principal, same device entry, same audit. */
     private void signIn(HttpServletRequest request, HttpServletResponse response, String companyId, User user,
                         String provider) throws IOException {
-        TenantUser principal = TenantUser.of(user, companyId, companies);
+        TenantUser principal = TenantUser.of(user, companyId);
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();

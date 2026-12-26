@@ -66,7 +66,6 @@ class OrganizationServiceTest {
         assertThat(password).isPresent();
         User admin = TenantContext.call(Company.DEFAULT_ID, () -> userStore.findByUsername(Company.DEFAULT_ID)).orElseThrow();
         assertThat(admin.roles()).contains("ADMIN");
-        assertThat(companies.get(Company.DEFAULT_ID).ownerUserId()).as("the operator's admin owns it").isEqualTo(admin.id());
         assertThat(encoder.matches(password.get(), admin.passwordHash())).isTrue();
         assertThat(orgs.ensureOperator()).as("only when it has nobody").isEmpty();
 
@@ -91,7 +90,6 @@ class OrganizationServiceTest {
         User admin = TenantContext.call("okg", () -> userStore.findByUsername("okg")).orElseThrow();
         assertThat(admin.isAdmin()).isTrue();
         assertThat(admin.mustChangePassword()).isTrue();
-        assertThat(companies.get("okg").ownerUserId()).as("the registering admin owns the company").isEqualTo(admin.id());
         assertThat(encoder.matches(r.password(), admin.passwordHash())).isTrue(); // only the hash is kept
 
         // Both names are required; taken, reserved and malformed English names are refused.
@@ -108,5 +106,58 @@ class OrganizationServiceTest {
         assertThatThrownBy(() -> closed.register("新公司", "newco")).isInstanceOf(OrganizationService.RegistrationClosedException.class);
         assertThat(companies).doesNotContainKey("newco");
 
+    }
+
+    @Test
+    void theInitAdminIsCreatedOnceAndNeverReset() {
+        OrganizationService orgs = service();
+        assertThat(orgs.ensureInitAdmin("oryxwork", "oryxwork")).isTrue();
+        assertThat(companies).containsOnlyKeys("oryxwork");
+        User admin = TenantContext.call("oryxwork", () -> userStore.findByUsername("oryxwork")).orElseThrow();
+        assertThat(admin.isAdmin()).isTrue();
+        assertThat(admin.roles()).contains("ADMIN");
+        assertThat(encoder.matches("oryxwork", admin.passwordHash())).isTrue();
+
+        // The person changes their password; the next start must not reset it or duplicate anything.
+        String changed = encoder.encode("a-new-password");
+        TenantContext.run("oryxwork", () -> userStore.save(new User(admin.id(), admin.username(), admin.displayName(),
+                admin.roles(), admin.enabled(), changed, admin.phone(), admin.externalId(), admin.source(),
+                admin.createdAt(), admin.updatedAt(), false, admin.managerUserId(), admin.leftAt(), admin.email())));
+        assertThat(orgs.ensureInitAdmin("oryxwork", "oryxwork")).isFalse();
+        User after = TenantContext.call("oryxwork", () -> userStore.findByUsername("oryxwork")).orElseThrow();
+        assertThat(after.id()).isEqualTo(admin.id());
+        assertThat(after.passwordHash()).isEqualTo(changed);
+        assertThat(encoder.matches("oryxwork", after.passwordHash())).isFalse();
+        assertThat(TenantContext.call("oryxwork", () -> userStore.listUsers())).hasSize(1);
+        assertThat(companies).containsOnlyKeys("oryxwork");
+    }
+
+    @Test
+    void theInitAdminUsesTheConfiguredNameAndPasswordAndSkipsInvalidOnes() {
+        OrganizationService orgs = service();
+        assertThat(orgs.ensureInitAdmin("acme-boss", "s3cret-pass")).isTrue();
+        assertThat(companies).containsOnlyKeys("acme-boss");
+        User admin = TenantContext.call("acme-boss", () -> userStore.findByUsername("acme-boss")).orElseThrow();
+        assertThat(admin.isAdmin()).isTrue();
+        assertThat(encoder.matches("s3cret-pass", admin.passwordHash())).isTrue();
+
+        // Invalid (uppercase, too short, empty) or reserved names are skipped: nothing is created.
+        assertThat(orgs.ensureInitAdmin("OryxWork", "pw")).isFalse();
+        assertThat(orgs.ensureInitAdmin("ab", "pw")).isFalse();
+        assertThat(orgs.ensureInitAdmin("superagent", "pw")).isFalse();
+        assertThat(orgs.ensureInitAdmin("admin", "pw")).isFalse();
+        assertThat(orgs.ensureInitAdmin("", "pw")).isFalse();
+        assertThat(companies).containsOnlyKeys("acme-boss");
+        assertThat(TenantContext.call("acme-boss", () -> userStore.listUsers())).hasSize(1);
+    }
+
+    @Test
+    void theInitAdminIsAddedToAnExistingCompanyWithoutOne() {
+        OrganizationService orgs = service();
+        java.time.Instant now = java.time.Instant.now();
+        companies.put("acme", new Company("acme", "Acme", true, null, now, now));
+        assertThat(orgs.ensureInitAdmin("acme", "pw")).isTrue();
+        User admin = TenantContext.call("acme", () -> userStore.findByUsername("acme")).orElseThrow();
+        assertThat(admin.isAdmin()).isTrue();
     }
 }

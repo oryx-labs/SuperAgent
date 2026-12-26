@@ -134,7 +134,7 @@ class ClusterForwardTest {
         CompanyStore companyStore = mock(CompanyStore.class);
         when(companyStore.find("acme")).thenReturn(Optional.of(new Company("acme", "Acme", true, null, Instant.now(),
                 Instant.now())));
-        ClusterPeerFilter filter = new ClusterPeerFilter(SECRET, users, new CompanyService(companyStore, e -> { }));
+        ClusterPeerFilter filter = new ClusterPeerFilter(SECRET, users);
 
         AtomicReference<Object> principal = new AtomicReference<>();
         jakarta.servlet.FilterChain capture = (req, res) ->

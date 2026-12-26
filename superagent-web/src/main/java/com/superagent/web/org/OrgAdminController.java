@@ -5,7 +5,6 @@ import com.superagent.api.ApiResponse;
 import com.superagent.api.org.OrgDepartmentDto;
 import com.superagent.api.org.OrgMemberDto;
 import com.superagent.api.org.OrgOverviewDto;
-import com.superagent.api.org.OrgOwnerDto;
 import com.superagent.api.org.OrgPendingMemberDto;
 import com.superagent.api.org.OrgRequests;
 import com.superagent.api.org.OrgSuiteDto;
@@ -16,7 +15,6 @@ import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
 import com.superagent.platform.org.OrgSyncConflictService;
-import com.superagent.platform.tenant.OwnershipService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -46,16 +44,14 @@ public class OrgAdminController {
     private final OrgSyncConflictService conflicts;
     private final OrgSuiteService suite;
     private final OrgSyncService sync;
-    private final OwnershipService ownership;
 
     public OrgAdminController(OrgService org, OrgPendingService pending, OrgSyncConflictService conflicts,
-                              OrgSuiteService suite, OrgSyncService sync, OwnershipService ownership) {
+                              OrgSuiteService suite, OrgSyncService sync) {
         this.org = org;
         this.pending = pending;
         this.conflicts = conflicts;
         this.suite = suite;
         this.sync = sync;
-        this.ownership = ownership;
     }
 
     @GetMapping
@@ -137,17 +133,6 @@ public class OrgAdminController {
     @PostMapping("/sync")
     public ApiResponse<OrgSyncRun> runSync() {
         return ApiResponse.ok(sync.sync());
-    }
-
-    @GetMapping("/owner")
-    public ApiResponse<OrgOwnerDto> owner(Authentication authentication) {
-        return ApiResponse.ok(ownership.current(actor(authentication)));
-    }
-
-    @PutMapping("/owner")
-    public ApiResponse<Void> transferOwner(@RequestBody OrgRequests.TransferOwner request, Authentication authentication) {
-        ownership.transfer(actor(authentication), request.userId());
-        return ApiResponse.empty();
     }
 
     private static String actor(Authentication authentication) {

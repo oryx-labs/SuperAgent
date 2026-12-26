@@ -1,13 +1,15 @@
 name: CI
 
-# Every pull request and every push to main: build all modules and run the tests.
+# Every pull request (main and dev-*) and every push to main: full build with PostgreSQL, a fast test group that
+# needs no database, the UI script syntax check and a smoke start of the packaged server jar.
 on:
   push:
     branches: [main]
     paths-ignore: ['website/**', 'docs/**', '**/*.md']
   pull_request:
-    branches: [main]
+    branches: [main, 'dev-*']
     paths-ignore: ['website/**', 'docs/**', '**/*.md']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,11 +18,15 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # Modules whose tests need no PostgreSQL (no PgTestDb): tested without the database service, in a few minutes.
+  FAST_MODULES: superagent-core,superagent-api,superagent-plugin-api,superagent-worker-protocol,superagent-permission,superagent-runtime,superagent-company-mcp,superagent-cost,superagent-embedding,superagent-worker,superagent-worker-remote,superagent-worker-hub,superagent-worker-tck,superagent-plugins/coding,superagent-plugins/complex,superagent-plugins/writing
+
 jobs:
   build:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # The tests run on a real PostgreSQL (PgTestDb): at 127.0.0.1:5432, with pgvector.
     services:
       postgres:
@@ -53,4 +59,82 @@ jobs:
         with:
           name: surefire-reports
           path: '**/target/surefire-reports/'
+          retention-days: 7
+
+  tests-fast:
+    name: Fast tests (no PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # Install the fast modules and what they depend on without tests first: -am would otherwise run the
+      # database-backed tests of the modules below them (superagent-storage) as well.
+      - name: Install fast modules and dependencies
+        run: mvn -B -ntp -pl "$FAST_MODULES" -am install -Dmaven.test.skip=true
+      - name: Test fast modules
+        run: mvn -B -ntp -pl "$FAST_MODULES" test
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports-fast
+          path: '**/target/surefire-reports/'
+          retention-days: 7
+
+  ui-js:
+    name: UI script syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - name: node --check every UI script
+        run: |
+          status=0
+          for f in superagent-ui/src/main/resources/static/js/*.js; do
+            if ! node --check "$f"; then
+              echo "::error file=$f::node --check failed: syntax error in $f"
+              status=1
+            fi
+          done
+          exit $status
+
+  smoke:
+    name: Smoke (packaged jar)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Package server
+        run: mvn -B -ntp -pl superagent-server,superagent-worker -am package -DskipTests
+      - name: Start server and wait for /api/v1/meta
+        run: bash scripts/ci/smoke.sh
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+      - name: Smoke logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-logs
+          path: smoke-logs/
           retention-days: 7

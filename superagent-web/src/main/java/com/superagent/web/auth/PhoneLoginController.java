@@ -101,7 +101,7 @@ public class PhoneLoginController {
                     PhoneLoginService.METHOD_PHONE, hasMfa ? MfaChallenges.VERIFY : MfaChallenges.ENROLL);
             return ApiResponse.ok(hasMfa ? Map.of("mfaRequired", true) : Map.of("mfaEnrollRequired", true));
         }
-        TenantUser principal = TenantUser.of(u, account.companyId(), companies);
+        TenantUser principal = TenantUser.of(u, account.companyId());
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();

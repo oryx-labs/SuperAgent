@@ -121,8 +121,10 @@
       <section class="cmcp-confirm" id="cmcpConfirmDock" hidden></section>
       <form class="composer" id="composer">
         <div class="image-tray" id="chatImageTray" hidden></div>
+        <div class="composer__ghost" id="composerGhost" aria-hidden="true" hidden></div>
         <textarea class="composer__input" id="composerInput" rows="1"
                   data-i18n-ph="chat.composer" aria-label="Message"></textarea>
+        <div class="composer__suggest-hint" id="composerSuggestHint" role="status" hidden></div>
         <div class="composer__row">
           <button class="attach-btn" type="button" id="chatAttachBtn" data-i18n-title="img.attach" aria-label="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
           <input type="file" id="chatImageInput" multiple hidden />
@@ -632,6 +634,13 @@
             <a class="nav__item nav__item--sub" href="#observability" data-view="observability"><span data-i18n="nav.observability">Observability</span></a>
           </div>
         </div>
+        <div class="nav__group" data-group="audit" data-section="manage">
+          <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.audit">Audit</span><span class="nav__caret" aria-hidden="true"></span></button>
+          <div class="nav__group-items">
+            <a class="nav__item nav__item--sub" href="#audit/signins" data-view="audit"><span data-i18n="nav.auditSignins">Sign-ins</span></a>
+            <a class="nav__item nav__item--sub" href="#audit/mcp" data-view="audit" id="navAuditMcp"><span data-i18n="nav.auditMcp">MCP calls</span></a>
+          </div>
+        </div>
         <div class="nav__group" data-group="users" data-section="manage">
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.users">Users</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
@@ -653,10 +662,9 @@
           <button type="button" class="nav__group-label" aria-expanded="true"><span class="nav__dot"></span><span data-i18n="nav.clusterGroup">Cluster configuration</span><span class="nav__caret" aria-hidden="true"></span></button>
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#cluster" data-view="cluster"><span data-i18n="nav.settingsCluster">Cluster info</span></a>
-            <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.workerList">Worker list</span></a>
+            <a class="nav__item nav__item--sub" href="#workers" data-view="workers"><span data-i18n="nav.workerInfo">Worker info</span></a>
             <a class="nav__item nav__item--sub" href="#worker-tokens" data-view="worker-tokens" id="navWorkerTokens" hidden><span data-i18n="nav.workerTokens">Registration tokens</span></a>
-            <a class="nav__item nav__item--sub" href="#worker-settings" data-view="worker-settings"><span data-i18n="nav.workerSettings">Worker settings</span></a>
-            <a class="nav__item nav__item--sub" href="#sandboxes" data-view="sandboxes"><span data-i18n="nav.sandboxes">Sandboxes</span></a>
+            <a class="nav__item nav__item--sub" href="#sandboxes" data-view="sandboxes"><span data-i18n="nav.sandboxInfo">Sandbox info</span></a>
           </div>
         </div>
         <div class="nav__group" data-group="companymcp" data-section="ops">
@@ -672,17 +680,18 @@
           <div class="nav__group-items">
             <a class="nav__item nav__item--sub" href="#settings" data-view="settings"><span data-i18n="nav.settingsBasic">Company</span></a>
             <a class="nav__item nav__item--sub" href="#login-config" data-view="login-config"><span data-i18n="nav.settingsLogin">Login settings</span></a>
+            <a class="nav__item nav__item--sub" href="#sms-provider" data-view="sms-provider"><span data-i18n="nav.smsProvider">SMS provider</span></a>
             <a class="nav__item nav__item--sub" href="#permission" data-view="permission"><span data-i18n="nav.permission">Permissions</span></a>
             <a class="nav__item nav__item--sub" href="#quota-settings" data-view="quota-settings"><span data-i18n="nav.quotaSettings">Quota &amp; billing</span></a>
             <a class="nav__item nav__item--sub" href="#chat-tasks" data-view="chat-tasks"><span data-i18n="nav.chatTasks">Conversations &amp; tasks</span></a>
             <a class="nav__item nav__item--sub" href="#inbox-settings" data-view="inbox-settings"><span data-i18n="nav.inboxSettings">Inbox</span></a>
             <a class="nav__item nav__item--sub" href="#alerts" data-view="alerts"><span data-i18n="nav.alerts">Alerts &amp; notifications</span></a>
             <a class="nav__item nav__item--sub" href="#knowledge-bases" data-view="knowledge-bases"><span data-i18n="nav.knowledgeBases">Knowledge bases</span></a>
-            <a class="nav__item nav__item--sub" href="#company-memory" data-view="company-memory"><span data-i18n="nav.companyMemory">Company memory</span></a>
             <a class="nav__item nav__item--sub" href="#office-suites" data-view="office-suites"><span data-i18n="nav.officeSuites">Office suites</span></a>
             <a class="nav__item nav__item--sub" href="#integrations" data-view="integrations"><span data-i18n="nav.settingsIntegrations">Integrations</span></a>
             <a class="nav__item nav__item--sub" href="#req-source" data-view="req-source"><span data-i18n="nav.reqSource">Requirement space</span></a>
             <a class="nav__item nav__item--sub" href="#file-storage" data-view="file-storage"><span data-i18n="nav.settingsFileStorage">File storage</span></a>
+            <a class="nav__item nav__item--sub" href="#api-tokens" data-view="api-tokens"><span data-i18n="nav.apiTokens">API tokens</span></a>
           </div>
         </div>
       </nav>
@@ -700,7 +709,7 @@
           <p class="admin__sub" id="usSub" data-i18n="us.sub">What your chats and tasks used.</p>
         </div>
         <div class="fl-toolbar">
-          <button type="button" class="btn btn--sm" id="usExport" data-i18n="us.export" data-i18n-title="us.exportHint">Export CSV</button>
+          <button type="button" class="btn btn--ghost" id="usExport" data-i18n="us.export" data-i18n-title="us.exportHint">Export CSV</button>
           <select id="usPeriod" aria-label="Period">
             <option value="month" selected data-i18n="us.month">This month</option>
             <option value="1" data-i18n="us.today">Today</option>
@@ -769,6 +778,7 @@
       <div class="model-tabs page-tabs settings-tabs" id="acTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-ac-tab="account" role="tab" aria-selected="true" data-i18n="account.tabAccount">Account</button>
         <button type="button" class="model-tab" data-ac-tab="security" role="tab" aria-selected="false" data-i18n="account.tabSecurity">Security</button>
+        <button type="button" class="model-tab" data-ac-tab="memory" role="tab" aria-selected="false" data-i18n="account.tabMemory">Memory</button>
         <button type="button" class="model-tab" data-ac-tab="proxy" role="tab" aria-selected="false" data-i18n="pc.title">Confirm for me</button>
       </div>
       <div class="admin__body settings-body account-page">
@@ -784,6 +794,11 @@
                 <p class="field-hint" data-i18n="account.avatarHint">PNG, JPEG, GIF or WebP. It's cropped to a square.</p>
               </div>
             </div>
+          </section>
+          <section class="settings-card" id="acSuggestSection">
+            <h3 class="settings-card__title" data-i18n="account.suggest">Input prediction</h3>
+            <label class="check-field"><input type="checkbox" id="acSuggestEnabled" data-toggle /><span class="field__label" data-i18n="account.suggestLabel">Predict my next reply in the chat box</span></label>
+            <p class="field-hint" data-i18n="account.suggestHint">Off by default. After a reply ends, a grey suggestion of your next message appears in an empty box; press Tab to accept it. Predictions use the cheapest model and are never saved.</p>
           </section>
           <form class="settings-card" id="acPasswordForm">
             <h3 class="settings-card__title" data-i18n="account.password">Password</h3>
@@ -802,13 +817,6 @@
           </form>
         </div>
         <div class="account-panel" data-ac-panel="security" hidden>
-          <section class="settings-card" id="acTokensSection">
-            <h3 class="settings-card__title" data-i18n="account.tokens">Access tokens</h3>
-            <p class="field-hint" data-i18n="account.tokensHint">For scripts and MCP clients. The secret is shown once; anyone holding it acts as you until it expires or you revoke it.</p>
-            <div class="token-list" id="acTokenList"></div>
-            <p class="field-hint kb-modal__error" id="acTokenError" hidden></p>
-            <div class="account-actions"><button class="btn" type="button" id="acTokenCreate" data-i18n="account.createToken">Create token</button></div>
-          </section>
           <section class="settings-card" id="acSessionsSection">
             <h3 class="settings-card__title" data-i18n="account.sessions">Signed-in devices</h3>
             <p class="field-hint" data-i18n="account.sessionsHint">Sign out a device you don't recognise; changing your password signs out all of them.</p>
@@ -843,6 +851,28 @@
                 <input type="text" id="acMfaDisableCode" inputmode="numeric" maxlength="10" /></label>
               <div class="account-actions"><button type="button" class="btn" id="acMfaDisableConfirm" data-i18n="account.mfaDisable">Turn off</button></div>
             </div>
+          </section>
+        </div>
+        <div class="account-panel" data-ac-panel="memory" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="umem.title">人的记忆</h3>
+            <p class="field-hint" data-i18n="umem.hint">只有你本人或你的 SuperAgent 才能写；你的 Agent 可以通过 memory_search 读到这里。</p>
+            <div class="mem-facts" id="umemFacts"></div>
+            <div id="umemActions" class="account-actions">
+              <button type="button" class="btn" id="umemAdd" data-i18n="umem.add">添加一条记忆</button>
+              <button type="button" class="btn btn--ghost" id="umemExport" data-i18n="umem.export">导出</button>
+              <button type="button" class="btn btn--ghost" id="umemImport" data-i18n="umem.import">导入</button>
+            </div>
+            <form id="umemForm" hidden>
+              <label class="field"><span data-i18n="mem.category">类别</span>
+                <input type="text" id="umemCategory" maxlength="36" data-i18n-ph="mem.categoryPh" /></label>
+              <label class="field"><span data-i18n="mem.text">内容</span>
+                <textarea id="umemText" rows="3" maxlength="500" data-i18n-ph="mem.textPh"></textarea></label>
+              <div class="account-actions">
+                <button type="submit" class="btn btn--primary" data-i18n="common.save">保存</button>
+                <button type="button" class="btn btn--ghost" id="umemCancel" data-i18n="common.cancel">取消</button>
+              </div>
+            </form>
           </section>
         </div>
         <div class="account-panel" data-ac-panel="proxy" hidden>
@@ -925,7 +955,8 @@
           <label class="field"><span data-i18n="ua.agentFilter">Agent</span><select id="uaAgent"><option value="" data-i18n="ua.allAgents">All agents</option></select></label>
           <label class="field"><span data-i18n="ua.userFilter">Person</span><select id="uaUser"><option value="" data-i18n="ua.allPeople">Everyone</option></select></label>
           <label class="field"><span data-i18n="ua.modelFilter">Model</span><select id="uaModel"><option value="" data-i18n="ua.allModels">All models</option></select></label>
-          <button type="button" class="btn" id="uaExport" data-i18n="ua.export">Export CSV</button>
+          <button type="button" class="btn btn--primary" id="uaSearch" data-i18n="common.search">Search</button>
+          <button type="button" class="btn btn--ghost" id="uaExport" data-i18n="ua.export">Export CSV</button>
         </div>
       </div>
       <div class="admin__body">
@@ -991,6 +1022,7 @@
             <option value="blocked" data-i18n="sa.ocBlocked">Blocked</option>
             <option value="confirmed" data-i18n="sa.ocConfirmed">Confirmed for me</option>
           </select></label>
+          <button type="button" class="btn btn--primary" id="saSearch" data-i18n="common.search">Search</button>
         </div>
       </div>
       <div class="admin__body">
@@ -1044,7 +1076,8 @@
               </select></label>
             <label class="field" id="auditActorField"><span data-i18n="au.filterActor">Person</span>
               <input type="search" id="auditActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
-            <button type="button" class="btn btn--sm" id="auditExport" data-i18n="au.export">Export CSV</button>
+            <button type="button" class="btn btn--sm btn--primary" id="auditSearch" data-i18n="common.search">Search</button>
+            <button type="button" class="btn btn--ghost" id="auditExport" data-i18n="au.export">Export CSV</button>
           </div>
           <div class="us-scroll">
             <table class="ctable">
@@ -1079,6 +1112,96 @@
       </aside>
     </section>
 
+
+    <!-- Audit: sign-ins and MCP calls, one sub-page each (#audit/signins, #audit/mcp); filters sit in the head row. -->
+    <section class="admin" data-pane="audit" aria-label="Audit" hidden>
+      <div data-audit-panel="signins">
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins and MCP calls in this company.</p>
+          </div>
+          <div class="ua-filters">
+            <label class="field"><span data-i18n="au.filterTime">Time</span>
+              <select id="auditSigninPeriod">
+                <option value="" data-i18n="au.timeAll">All time</option>
+                <option value="1" data-i18n="au.time1">Last day</option>
+                <option value="7" data-i18n="au.time7">Last week</option>
+                <option value="30" data-i18n="au.time30">Last month</option>
+                <option value="90" data-i18n="au.time90">Last 3 months</option>
+              </select></label>
+            <label class="field" id="auditSigninActorField"><span data-i18n="au.filterActor">Person</span>
+              <input type="search" id="auditSigninActor" data-i18n-ph="au.actorPh" autocomplete="off" /></label>
+            <button type="button" class="btn btn--primary" id="auditSigninSearch" data-i18n="common.search">Search</button>
+            <button type="button" class="btn btn--ghost" id="auditSigninExport" data-i18n="au.export">Export CSV</button>
+          </div>
+        </div>
+        <div class="admin__body">
+          <div class="us-scroll">
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="au.colTime">Time</th><th data-i18n="au.colActor">Person</th>
+                  <th data-i18n="auditPage.colMethod">Method</th><th data-i18n="au.colResult">Result</th>
+                  <th data-i18n="au.colIp">IP</th><th data-i18n="auditPage.colDetail">Detail</th></tr>
+              </thead>
+              <tbody id="auditSigninRows"></tbody>
+            </table>
+          </div>
+          <p class="admin__empty" id="auditSigninEmpty" data-i18n="auditPage.signinEmpty" hidden>No sign-ins match these filters.</p>
+          <div class="pager" id="auditSigninPager" hidden>
+            <span class="pager__info" id="auditSigninPagerInfo"></span>
+            <button class="btn pager__btn" type="button" id="auditSigninPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="auditSigninNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+      </div>
+      <div data-audit-panel="mcp" hidden>
+        <div class="admin__head">
+          <div>
+            <h2 class="admin__title" data-i18n="auditPage.title">Audit</h2>
+            <p class="admin__sub" data-i18n="auditPage.sub">Sign-ins and MCP calls in this company.</p>
+          </div>
+          <div class="ua-filters">
+            <label class="field"><span data-i18n="au.filterTime">Time</span>
+              <select id="auditMcpPeriod">
+                <option value="" data-i18n="au.timeAll">All time</option>
+                <option value="1" data-i18n="au.time1">Last day</option>
+                <option value="7" data-i18n="au.time7">Last week</option>
+                <option value="30" data-i18n="au.time30">Last month</option>
+                <option value="90" data-i18n="au.time90">Last 3 months</option>
+              </select></label>
+            <label class="field"><span data-i18n="cmcp.colTool">Tool</span>
+              <input type="search" id="auditMcpTool" autocomplete="off" /></label>
+            <label class="field"><span data-i18n="cmcp.colStatus">Status</span>
+              <select id="auditMcpStatus">
+                <option value="" data-i18n="cmcp.allStatuses">All</option>
+                <option value="ok">ok</option><option value="denied">denied</option><option value="error">error</option>
+              </select></label>
+            <label class="field"><span data-i18n="au.filterActor">Person</span>
+              <input type="search" id="auditMcpUser" data-i18n-ph="auditPage.userPh" autocomplete="off" /></label>
+            <button type="button" class="btn btn--primary" id="auditMcpSearch" data-i18n="common.search">Search</button>
+          </div>
+        </div>
+        <div class="admin__body">
+          <div class="us-scroll">
+            <table class="ctable">
+              <thead><tr><th data-i18n="cmcp.colTime">Time</th><th data-i18n="cmcp.colTool">Tool</th>
+                <th data-i18n="cmcp.colUser">Person</th><th data-i18n="cmcp.colRun">Context</th>
+                <th data-i18n="cmcp.colResult">Result</th><th data-i18n="cmcp.colConfirmed">Confirmed by</th>
+                <th data-i18n="cmcp.colDuration">Duration (ms)</th>
+                <th data-i18n="cmcp.colParams">Arguments</th><th data-i18n="cmcp.colReason">Reason</th></tr></thead>
+              <tbody id="auditMcpRows"></tbody>
+            </table>
+          </div>
+          <p class="admin__empty" id="auditMcpEmpty" data-i18n="auditPage.mcpEmpty" hidden>No MCP calls match these filters.</p>
+          <div class="pager" id="auditMcpPager" hidden>
+            <span class="pager__info" id="auditMcpPagerInfo"></span>
+            <button class="btn pager__btn" type="button" id="auditMcpPrev" aria-label="Previous page">‹</button>
+            <button class="btn pager__btn" type="button" id="auditMcpNext" aria-label="Next page">›</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section class="admin" data-pane="users" aria-label="Users" hidden>
       <div class="admin__head">
@@ -1475,6 +1598,42 @@
       </form>
     </div>
 
+    <!-- Issuing an open API token: name, the user it acts as, an optional expiry. The secret is shown once next. -->
+    <div class="modal" id="aptModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <form class="modal__card" id="aptForm">
+        <h3 class="modal__title" data-i18n="apt.addTitle">New API token</h3>
+        <label class="field"><span data-i18n="apt.fName">Name</span>
+          <input type="text" id="aptName" maxlength="128" required /></label>
+        <label class="field"><span data-i18n="apt.fUser">Bound user</span>
+          <select id="aptUser" required></select></label>
+        <label class="field"><span data-i18n="apt.fExpires">Expires at (optional)</span>
+          <input type="datetime-local" id="aptExpires" /></label>
+        <p class="field-hint" data-i18n="apt.fExpiresHint">Leave empty to never expire. The token stops working at once when revoked or when its user is disabled.</p>
+        <p class="field-hint kb-modal__error" id="aptError" hidden></p>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn--primary" data-i18n="apt.create">Create token</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- The newly issued token's secret: shown this once, with a copy button; closing clears it. -->
+    <div class="modal" id="aptSecretModal" hidden>
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__card">
+        <h3 class="modal__title" data-i18n="apt.secretTitle">Copy the token now — it won't be shown again</h3>
+        <p class="field-hint" data-i18n="apt.secretHint">Only a hash is stored. Anyone holding it acts as the bound user until it expires or is revoked.</p>
+        <div class="token-row token-row--secret">
+          <input type="text" readonly id="aptSecretValue" class="token-row__secret" />
+          <button type="button" class="btn" id="aptSecretCopy" data-i18n="apt.copy">Copy</button>
+        </div>
+        <div class="modal__actions">
+          <button type="button" class="btn btn--primary" data-close data-i18n="apt.done">Done</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Company-wide settings for outside systems (the GitHub OAuth app, the Feishu app). -->
     <!-- Where Files keeps content: pick a store, fill in its settings, test, save. -->
     <section class="admin" data-pane="file-storage" aria-label="File storage" hidden>
@@ -1511,6 +1670,33 @@
           </div>
           <p class="fs-result" id="fsTrashResult" hidden></p>
         </div>
+      </div>
+    </section>
+
+    <!-- Open API tokens: long-lived credentials for outside callers, acting as the user each is bound to. -->
+    <section class="admin" data-pane="api-tokens" aria-label="API tokens" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="apt.title">Token management</h2>
+          <p class="admin__sub" data-i18n="apt.sub">Tokens let outside systems call the API as the user they are bound to: send one as Authorization: Bearer …, X-Api-Token, or ?token= for downloads and streams. The secret is shown once; only its hash is kept.</p>
+        </div>
+        <button type="button" class="btn btn--primary" id="aptAdd" data-i18n="apt.add">New token</button>
+      </div>
+      <div class="admin__body">
+        <table class="ctable">
+          <thead><tr>
+            <th data-i18n="apt.colName">Name</th>
+            <th data-i18n="apt.colPrefix">Token prefix</th>
+            <th data-i18n="apt.colUser">Bound user</th>
+            <th data-i18n="apt.colStatus">Status</th>
+            <th data-i18n="apt.colCreated">Created</th>
+            <th data-i18n="apt.colLastUsed">Last used</th>
+            <th data-i18n="apt.colExpires">Expires</th>
+            <th class="ctable__actions-col" data-i18n="apikeys.colActions">Actions</th>
+          </tr></thead>
+          <tbody id="aptRows"></tbody>
+        </table>
+        <p class="admin__empty" id="aptEmpty" data-i18n="apt.empty" hidden>No tokens yet. Create one so an outside system can call the API as a user.</p>
       </div>
     </section>
 
@@ -1645,22 +1831,75 @@
       </div>
     </section>
 
+    <!-- Worker info: the platform's Workers (list) and the company's rules for them (settings tabs). -->
     <section class="admin" data-pane="workers" aria-label="Workers" hidden>
       <div class="admin__head">
         <div>
           <h2 class="admin__title"><span data-i18n="wk.title">Workers</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip"><span data-i18n="wk.sub">The platform's machines agents run on. A Worker connects out to here, so one on an office network works too.</span> <span data-i18n="wk.publicHint">A Worker on another machine reaches this server at the public address in Settings → Basic (e.g. https://superagent.example.com): fill it in first, or its agents can't use the platform's tools.</span></span></span></h2>
         </div>
       </div>
+      <div class="model-tabs page-tabs settings-tabs" id="workerTabs" role="tablist">
+        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-worker-tab="list" data-i18n="wk.tabList">Worker list</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-worker-tab="settings" data-i18n="wk.tabSettings">Worker settings</button>
+      </div>
       <div class="admin__body wk-body">
-        <div id="wkManage" hidden>
-          <table class="ctable">
-            <thead>
-              <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
-                <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
-            </thead>
-            <tbody id="wkRows"></tbody>
-          </table>
-          <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
+        <div data-worker-panel="list">
+          <div id="wkManage" hidden>
+            <table class="ctable">
+              <thead>
+                <tr><th data-i18n="wk.colName">Name</th><th data-i18n="wk.colStatus">Status</th><th data-i18n="wk.colMachine">Machine</th>
+                  <th data-i18n="wk.colSeen">Last seen</th><th class="ctable__actions-col"></th></tr>
+              </thead>
+              <tbody id="wkRows"></tbody>
+            </table>
+            <p class="kb-empty" id="wkEmpty" data-i18n="wk.empty" hidden>No Workers yet: everything runs on this server.</p>
+          </div>
+        </div>
+        <div data-worker-panel="settings" hidden>
+          <div class="settings-form wk-basic">
+            <section class="settings-card" id="wkBasic">
+              <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
+              <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
+              <label class="check-field"><input type="checkbox" id="wkPersonalWorkers" /><span class="field__label"><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</span></span></span></label>
+              <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
+                <input type="number" id="wkPersonalWait" min="0" max="10080" step="10" /></label>
+              <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
+                <select id="wkPersonalDefault">
+                  <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
+                  <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
+                </select></label>
+              <label class="check-field"><input type="checkbox" id="wkPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
+              </div>
+            </section>
+            <section class="settings-card" id="wkIsolation">
+              <h3 class="settings-card__title"><span data-i18n="wk.isolationTitle">Isolation level</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.isolationHint">What keeps a run apart from this machine and other companies: none (plain process), bwrap, docker, gvisor, microvm. Each machine reports what it can run; the expected level decides what runs get. A run is never quietly downgraded: a machine that can't run the expected level takes no runs until the level is changed or a capable machine joins.</span></span></h3>
+              <div class="field-row">
+                <label class="field" id="wkIsolationDefaultRow"><span data-i18n="wk.isolationDefault">Default level expected of Workers</span>
+                  <select id="wkIsolationDefault">
+                    <option value="" data-i18n="wk.isolationUnsetDefault">Not set (each Worker runs at its own default)</option>
+                    <option value="none">none</option>
+                    <option value="bwrap">bwrap</option>
+                    <option value="docker">docker</option>
+                    <option value="gvisor">gvisor</option>
+                    <option value="microvm">microvm</option>
+                  </select></label>
+                <label class="field"><span data-i18n="wk.isolationMin">Company minimum level</span>
+                  <select id="wkIsolationMin">
+                    <option value="" data-i18n="wk.isolationUnset">Not set</option>
+                    <option value="none">none</option>
+                    <option value="bwrap">bwrap</option>
+                    <option value="docker">docker</option>
+                    <option value="gvisor">gvisor</option>
+                    <option value="microvm">microvm</option>
+                  </select></label>
+              </div>
+              <div class="wk-created__actions">
+                <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </section>
@@ -1697,84 +1936,54 @@
       </div>
     </section>
 
-    <!-- A Worker's model CLIs as it reported them: installed, each version, the models it can list. -->
-    <div class="modal" id="wkCliModal" hidden>
-      <div class="modal__backdrop" data-close></div>
-      <div class="modal__card wk-cli-modal" role="dialog" aria-modal="true">
-        <h3 class="modal__title" id="wkCliTitle">CLI</h3>
-        <table class="ctable">
-          <thead>
-            <tr><th data-i18n="models.colName">CLI</th><th data-i18n="models.colVersion">Version</th><th data-i18n="wk.cliModels">Models</th></tr>
-          </thead>
-          <tbody id="wkCliRows"></tbody>
-        </table>
-        <p class="admin__empty" id="wkCliEmpty" data-i18n="wk.cliEmpty" hidden>This Worker reported no CLI.</p>
-        <div class="modal__actions">
-          <button type="button" class="btn btn--ghost" data-close data-i18n="common.close">Close</button>
+    <!-- A Worker's model CLIs as it reported them: installed, each version beside the latest published one. -->
+    <div class="drawer" id="wkCliDrawer" hidden>
+      <div class="drawer__backdrop" data-close></div>
+      <div class="drawer__panel wk-cli-drawer">
+        <div class="drawer__head">
+          <button type="button" class="drawer__close" data-close aria-label="Close">×</button>
+          <h3 class="drawer__title" id="wkCliTitle">CLI</h3>
+        </div>
+        <div class="drawer__body">
+          <table class="ctable wk-cli-table">
+            <thead>
+              <tr><th data-i18n="models.colName">CLI</th><th data-i18n="wk.cliCurrent">Current version</th><th data-i18n="wk.cliLatest">Latest version</th></tr>
+            </thead>
+            <tbody id="wkCliRows"></tbody>
+          </table>
+          <p class="admin__empty" id="wkCliEmpty" data-i18n="wk.cliEmpty" hidden>This Worker reported no CLI.</p>
         </div>
       </div>
     </div>
 
-    <section class="admin" data-pane="worker-settings" aria-label="Worker settings" hidden>
+    <!-- Sandbox info: the company's persistent sandboxes (list) and their settings (settings tab). -->
+    <section class="admin" data-pane="sandboxes" aria-label="Sandboxes" hidden>
       <div class="admin__head">
         <div>
-          <h2 class="admin__title" data-i18n="nav.workerSettings">Worker settings</h2>
+          <h2 class="admin__title"><span data-i18n="nav.sandboxes">Sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="sb.sub">Each employee and each project has a sandbox at strong isolation levels: it keeps its workspace, files and CLI sessions, starts on first use and stops when idle.</span></span></h2>
         </div>
       </div>
-      <div class="model-tabs page-tabs settings-tabs" id="workerSettingsTabs" role="tablist">
-        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-wk-tab="basic" data-i18n="wk.basicTitle">Basic configuration</button>
-        <button type="button" class="model-tab" role="tab" aria-selected="false" data-wk-tab="isolation" data-i18n="wk.isolationTitle">Isolation level</button>
-        <button type="button" class="model-tab" role="tab" aria-selected="false" data-wk-tab="sandbox" data-i18n="wk.sandboxTitle">Persistent sandboxes</button>
+      <div class="model-tabs page-tabs settings-tabs" id="sandboxTabs" role="tablist">
+        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-sandbox-tab="list" data-i18n="sb.tabList">Sandbox list</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-sandbox-tab="settings" data-i18n="sb.tabSettings">Sandbox settings</button>
       </div>
       <div class="admin__body wk-body">
-        <div class="settings-form wk-basic">
-          <div data-wk-panel="basic">
-            <section class="settings-card" id="wkBasic">
-              <h3 class="settings-card__title"><span data-i18n="wk.basicTitle">Basic configuration</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.basicSub">Which machines take work: this server's own Worker, and employees' own computers.</span></span></h3>
-              <label class="check-field"><input type="checkbox" id="wkLocalWorker" /><span class="field__label"><span data-i18n="settings.localOn">Run work on this server's own Worker (on by default)</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.localHint">On: a single-machine install runs everything here, repositories on its disk included, with no setup. Off: only Workers registered from other machines take work.</span></span></span></label>
-              <label class="check-field"><input type="checkbox" id="wkPersonalWorkers" /><span class="field__label"><span data-i18n="settings.personalOn">Let employees connect their own computers for their agents to work on</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.personalHint">Off by default. On their own computer an agent can reach what the employee can (it isn't isolated); only that employee's own work goes there.</span></span></span></label>
-              <label class="field"><span data-i18n="settings.personalWait">When an employee's computer is offline, their tasks wait this many minutes, then run in the cloud (0: wait for it; each employee may set their own)</span>
-                <input type="number" id="wkPersonalWait" min="0" max="10080" step="10" /></label>
-              <label class="field"><span data-i18n="settings.personalDefault">Where employees' work runs until they choose for an agent</span>
-                <select id="wkPersonalDefault">
-                  <option value="cloud" data-i18n="settings.personalDefaultCloud">In the cloud (the company's Workers and Keys)</option>
-                  <option value="my_computer" data-i18n="settings.personalDefaultMine">On each employee's own computer (their own CLI sign-in)</option>
-                </select></label>
-              <label class="check-field"><input type="checkbox" id="wkPersonalCompanyPays" /><span data-i18n="settings.personalCompanyPays">Count what runs on employees' computers (on the CLI accounts signed in there) as the company's spend: priced by tokens like the cloud, and counted against quotas and budgets</span></label>
-              <div class="wk-created__actions">
-                <button type="button" class="btn btn--primary" id="wkBasicSave" data-i18n="common.save">Save</button>
-              </div>
-            </section>
+        <div data-sandbox-panel="list">
+          <div class="sb-list-bar">
+            <button type="button" class="btn btn--ghost" id="sbRefresh" data-i18n="common.refresh">Refresh</button>
           </div>
-          <div data-wk-panel="isolation" hidden>
-            <section class="settings-card" id="wkIsolation">
-              <h3 class="settings-card__title"><span data-i18n="wk.isolationTitle">Isolation level</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.isolationHint">What keeps a run apart from this machine and other companies: none (plain process), bwrap, docker, gvisor, microvm. Each machine reports what it can run; the expected level decides what runs get. A run is never quietly downgraded: a machine that can't run the expected level takes no runs until the level is changed or a capable machine joins.</span></span></h3>
-              <div class="field-row">
-                <label class="field" id="wkIsolationDefaultRow"><span data-i18n="wk.isolationDefault">Default level expected of Workers</span>
-                  <select id="wkIsolationDefault">
-                    <option value="" data-i18n="wk.isolationUnsetDefault">Not set (each Worker runs at its own default)</option>
-                    <option value="none">none</option>
-                    <option value="bwrap">bwrap</option>
-                    <option value="docker">docker</option>
-                    <option value="gvisor">gvisor</option>
-                    <option value="microvm">microvm</option>
-                  </select></label>
-                <label class="field"><span data-i18n="wk.isolationMin">Company minimum level</span>
-                  <select id="wkIsolationMin">
-                    <option value="" data-i18n="wk.isolationUnset">Not set</option>
-                    <option value="none">none</option>
-                    <option value="bwrap">bwrap</option>
-                    <option value="docker">docker</option>
-                    <option value="gvisor">gvisor</option>
-                    <option value="microvm">microvm</option>
-                  </select></label>
-              </div>
-              <div class="wk-created__actions">
-                <button type="button" class="btn btn--primary" id="wkIsolationSave" data-i18n="wk.isolationSave">Save</button>
-              </div>
-            </section>
-          </div>
-          <div data-wk-panel="sandbox" hidden>
+          <table class="ctable">
+            <thead>
+              <tr><th data-i18n="sb.colKind">Kind</th><th data-i18n="sb.colOwner">Owner</th><th data-i18n="sb.colWorker">Worker</th>
+                <th data-i18n="sb.colStatus">Status</th><th data-i18n="sb.colLastUsed">Last used</th>
+                <th data-i18n="sb.colUsage">Running time / cost</th><th class="ctable__actions-col"></th></tr>
+            </thead>
+            <tbody id="sbRows"></tbody>
+          </table>
+          <p class="kb-empty" id="sbEmpty" data-i18n="sb.empty" hidden>No sandboxes yet.</p>
+        </div>
+        <div data-sandbox-panel="settings" hidden>
+          <div class="settings-form wk-basic">
             <section class="settings-card" id="wkSandbox">
               <h3 class="settings-card__title"><span data-i18n="wk.sandboxTitle">Persistent sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="wk.sandboxHint">At strong isolation levels (docker, gvisor, microvm) each employee gets one sandbox and each project gets one. Your chats and tasks run in your own sandbox, a project's work in the project's: it keeps its workspace, files and sessions between runs, starts on first use and is stopped when idle. Weaker levels (none, bwrap) run in a fresh workspace each time and don't use sandboxes.</span></span></h3>
               <div class="field-row">
@@ -1807,28 +2016,6 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="sandboxes" aria-label="Sandboxes" hidden>
-      <div class="admin__head">
-        <div>
-          <h2 class="admin__title"><span data-i18n="nav.sandboxes">Sandboxes</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="sb.sub">Each employee and each project has a sandbox at strong isolation levels: it keeps its workspace, files and CLI sessions, starts on first use and stops when idle.</span></span></h2>
-        </div>
-        <div>
-          <button type="button" class="btn btn--ghost" id="sbRefresh" data-i18n="common.refresh">Refresh</button>
-        </div>
-      </div>
-      <div class="admin__body wk-body">
-        <table class="ctable">
-          <thead>
-            <tr><th data-i18n="sb.colKind">Kind</th><th data-i18n="sb.colOwner">Owner</th><th data-i18n="sb.colWorker">Worker</th>
-              <th data-i18n="sb.colStatus">Status</th><th data-i18n="sb.colLastUsed">Last used</th>
-              <th data-i18n="sb.colUsage">Running time / cost</th><th class="ctable__actions-col"></th></tr>
-          </thead>
-          <tbody id="sbRows"></tbody>
-        </table>
-        <p class="kb-empty" id="sbEmpty" data-i18n="sb.empty" hidden>No sandboxes yet.</p>
-      </div>
-    </section>
-
     <!-- The cluster: this deployment's nodes, cluster-wide leases, and draining this router (docs/prd/superagent-cluster.html). -->
     <section class="admin" data-pane="cluster" aria-label="Cluster info" hidden>
       <div class="admin__head">
@@ -1837,7 +2024,6 @@
         </div>
       </div>
       <div class="admin__body">
-        <p class="field-hint" id="clStatus"></p>
         <div class="table-wrap">
           <table class="ctable">
             <thead>
@@ -1852,47 +2038,90 @@
       </div>
     </section>
 
-    <!-- My computer: the employee's own computers as personal Workers (v0.4 §7). A binding code is shown once, inside the
-         lines that go into the Worker's config; only its hash is kept. -->
+    <!-- My computer: the employee's own computers as personal Workers (v0.4 §7) and the long-lived tokens that
+         connect them. A token is shown once, when made; only its hash is kept. -->
     <section class="admin" data-pane="computers" aria-label="My computer" hidden>
       <div class="admin__head">
         <div>
           <h2 class="admin__title" data-i18n="mc.title">My computer</h2>
           <p class="admin__sub" data-i18n="mc.sub">Connect your own computer and your agents can work on it: with its repositories, its network and the CLIs you are signed in to there. Only your own work goes to it.</p>
         </div>
-        <button class="btn btn--primary" id="mcAdd" type="button" data-i18n="mc.add" hidden>Connect a computer</button>
+      </div>
+      <div class="model-tabs page-tabs settings-tabs" id="mcTabs" role="tablist">
+        <button type="button" class="model-tab is-active" role="tab" aria-selected="true" data-mc-tab="settings" data-i18n="mc.tabSettings">Settings</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-mc-tab="workers" data-i18n="mc.tabWorkers">Worker list</button>
+        <button type="button" class="model-tab" role="tab" aria-selected="false" data-mc-tab="guide" data-i18n="mc.tabGuide">Setup guide</button>
       </div>
       <div class="admin__body wk-body">
-        <p class="wk-hint" id="mcOff" data-i18n="mc.off" hidden>Your company hasn't turned on personal computers yet: ask an admin (System settings → Company).</p>
-        <p class="wk-hint" id="mcLocal" hidden></p>
-        <div class="wk-created mc-connect" id="mcCreated" hidden>
-          <b data-i18n="mc.createdTitle">Connect this computer</b>
-          <ol class="mc-steps">
-            <li data-i18n="mc.stepJava">It needs Java 21 or later: run java -version to check.</li>
-            <li><span data-i18n="mc.stepDownload">Download the Worker program into your Downloads folder:</span>
-              <a class="btn" id="mcDownload" href="/api/v1/my-computers/worker.jar" download data-i18n="mc.download">Download superagent-worker.jar</a>
-              <span class="wk-hint" id="mcNoProgram" data-i18n="mc.noProgram" hidden>This server has no Worker program to download: ask an admin.</span></li>
-            <li><span data-i18n="mc.stepDirs">Folders your agents may use on it (your code), optional:</span>
-              <div class="field-row"><input type="text" id="mcDirs" placeholder="/Users/you/code" />
-                <select id="mcOs"><option value="unix">macOS / Linux</option><option value="windows">Windows (PowerShell)</option></select></div>
-              <label class="check-field" id="mcAutoRow" hidden><input type="checkbox" id="mcAuto" checked />
-                <span data-i18n="mc.autostart">Connect by itself when I sign in to Windows, in the background (no window to keep open)</span></label></li>
-            <li><span data-i18n="mc.stepRun">In a terminal, run this line (keep the window open: closing it takes the computer offline):</span>
-              <pre class="wk-cmd" id="mcCmd"></pre>
-              <p id="mcExpires"></p></li>
-          </ol>
-          <p class="wk-hint" data-i18n="mc.later">Next time, the same line without SUPERAGENT_WORKER_TOKEN: the computer keeps its own credential.</p>
-          <div class="wk-created__actions">
-            <button type="button" class="btn" id="mcCopy" data-i18n="wk.copy">Copy</button>
-            <button type="button" class="btn btn--primary" id="mcDone" data-i18n="mc.connected">Done</button>
+        <p class="wk-hint" id="mcOff" data-i18n="mc.off" hidden>Your company hasn't turned on personal computers yet: ask an admin (System settings → Workers).</p>
+
+        <div data-mc-panel="settings" class="mc-settings">
+          <p class="wk-hint" id="mcLocal" hidden></p>
+          <section class="mc-tokens">
+            <div class="mc-tokens__head">
+              <div>
+                <h3 class="mc-tokens__title" data-i18n="mc.tokensTitle">Worker tokens</h3>
+                <p class="mc-tokens__hint" data-i18n="mc.tokensHint">Long-lived tokens for connecting your own computers. A token works for more than one computer; only a fingerprint of it is kept, and it's shown once when made.</p>
+              </div>
+              <button type="button" class="btn btn--primary" id="mcTokenAdd" data-i18n="mc.tokenAdd" hidden>New token</button>
+            </div>
+            <div class="wk-created" id="mcTokenNew" hidden>
+              <b data-i18n="mc.tokenNewTitle">Token made: copy it now</b>
+              <p data-i18n="mc.tokenNewSub">It isn't shown again (only a fingerprint is kept). The Setup guide's command already includes it.</p>
+              <pre class="wk-cmd" id="mcTokenValue"></pre>
+              <div class="wk-created__actions">
+                <button type="button" class="btn" id="mcTokenCopy" data-i18n="wk.copy">Copy</button>
+                <button type="button" class="btn btn--primary" id="mcTokenDone" data-i18n="wk.done">Saved it</button>
+              </div>
+            </div>
+            <table class="ctable" id="mcTokenTable" hidden>
+              <thead>
+                <tr><th data-i18n="mc.colTokenName">Name</th><th data-i18n="mc.colTokenCreated">Created</th>
+                  <th data-i18n="mc.colTokenUsed">Last used</th><th class="ctable__actions-col"></th></tr>
+              </thead>
+              <tbody id="mcTokenRows"></tbody>
+            </table>
+            <p class="kb-empty" id="mcTokensEmpty" data-i18n="mc.tokensEmpty" hidden>No token yet: make one, then follow the Setup guide to connect a computer.</p>
+          </section>
+          <div class="field mc-wait" id="mcWaitRow" hidden>
+            <span data-i18n="mc.wait">When my computer is offline, my tasks wait this many minutes, then run in the cloud (0: wait for it; empty: the company's)</span>
+            <div class="field-row"><input type="number" id="mcWait" min="0" max="10080" step="10" />
+              <button type="button" class="btn" id="mcWaitSave" data-i18n="common.save">Save</button></div>
           </div>
         </div>
-        <div class="mc-list" id="mcTable"><div class="mc-list__items" id="mcRows"></div></div>
-        <p class="kb-empty" id="mcEmpty" data-i18n="mc.empty" hidden>No computer connected yet.</p>
-        <div class="field mc-wait" id="mcWaitRow" hidden>
-          <span data-i18n="mc.wait">When my computer is offline, my tasks wait this many minutes, then run in the cloud (0: wait for it; empty: the company's)</span>
-          <div class="field-row"><input type="number" id="mcWait" min="0" max="10080" step="10" />
-            <button type="button" class="btn" id="mcWaitSave" data-i18n="common.save">Save</button></div>
+
+        <div data-mc-panel="workers" hidden>
+          <div class="mc-list" id="mcTable"><div class="mc-list__items" id="mcRows"></div></div>
+          <p class="kb-empty" id="mcEmpty" data-i18n="mc.empty" hidden>No computer connected yet.</p>
+        </div>
+
+        <div data-mc-panel="guide" hidden>
+          <div class="wk-created mc-connect" id="mcCreated">
+            <b data-i18n="mc.createdTitle">Connect this computer</b>
+            <ol class="mc-steps">
+              <li data-i18n="mc.stepJava">It needs Java 21 or later: run java -version in a terminal to check (none: install Temurin 21 from adoptium.net, or brew install openjdk@21 on a Mac).</li>
+              <li><span data-i18n="mc.stepDownload">Download the Worker program into your Downloads folder:</span>
+                <a class="btn" id="mcDownload" href="/api/v1/my-computers/worker.jar" download data-i18n="mc.download">Download superagent-worker.jar</a>
+                <span class="wk-hint" id="mcNoProgram" data-i18n="mc.noProgram" hidden>This server has no Worker program to download (it wasn't deployed from the release package): ask an admin.</span></li>
+              <li><span data-i18n="mc.stepDirs">Folders your agents may use on this computer (your code), optional; several separated by : (Windows: ;)</span>
+                <div class="field-row"><input type="text" id="mcDirs" placeholder="/Users/you/code" />
+                  <select id="mcOs"><option value="unix">macOS / Linux</option><option value="windows">Windows (PowerShell)</option></select></div>
+                <label class="check-field" id="mcAutoRow" hidden><input type="checkbox" id="mcAuto" checked />
+                  <span data-i18n="mc.autostart">Connect by itself when I sign in to Windows, in the background (no window to keep open)</span></label></li>
+              <li><span data-i18n="mc.stepToken">A Worker token (make one here; the command below includes it):</span>
+                <div class="mc-token-pick">
+                  <span class="mc-token-state" id="mcTokenState"></span>
+                  <button type="button" class="btn" id="mcGuideTokenNew" data-i18n="mc.tokenAdd" hidden>New token</button>
+                </div>
+                <p class="wk-hint" data-i18n="mc.tokenReuse">A token works for more than one computer: the same command connects a second one.</p></li>
+              <li><span data-i18n="mc.stepRun">In a terminal, run this line. Keep the window open: closing it takes the computer offline (on Windows with "connect by itself" ticked, close it once it has run). It shows on the Worker list tab once connected.</span>
+                <pre class="wk-cmd" id="mcCmd"></pre></li>
+            </ol>
+            <p class="wk-hint" data-i18n="mc.later">Next time, the same line without SUPERAGENT_WORKER_TOKEN: the computer keeps its own credential (in ~/.superagent-worker).</p>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--primary" id="mcCopy" data-i18n="mc.copyCmd">Copy command</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -2412,8 +2641,6 @@
           <button type="button" class="model-tab is-active" role="tab" aria-selected="true"
                   data-login-tab="methods" data-i18n="lc.tabMethods">Sign-in methods</button>
           <button type="button" class="model-tab" role="tab" aria-selected="false"
-                  data-login-tab="sms" data-i18n="lc.tabSms">SMS</button>
-          <button type="button" class="model-tab" role="tab" aria-selected="false"
                   data-login-tab="codes" data-i18n="lc.tabCodes">Code limits</button>
         </div>
         <form class="settings-form" id="loginConfigForm">
@@ -2433,21 +2660,6 @@
             <p class="field-hint" data-i18n="lc.methodsHint">At least one sign-in method must stay enabled so people aren't locked out.</p>
           </section>
           </div>
-          <div class="login-panel" data-login-panel="sms" hidden>
-          <section class="settings-card">
-            <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
-            <div class="field-row">
-              <label class="field"><span data-i18n="lc.smsProvider">Active SMS provider</span>
-                <select id="lcSmsProvider"></select></label>
-              <label class="field"><span data-i18n="lc.signName">SMS signature</span>
-                <input type="text" id="lcSignName" maxlength="64" data-i18n-ph="lc.signNamePh" autocomplete="off" /></label>
-              <label class="field"><span data-i18n="lc.templateCode">Template code</span>
-                <input type="text" id="lcTemplateCode" maxlength="64" data-i18n-ph="lc.templateCodePh" autocomplete="off" /></label>
-            </div>
-            <div id="lcCredFields" class="field-row"></div>
-            <p class="field-hint" id="lcCredHint"></p>
-          </section>
-          </div>
           <div class="login-panel" data-login-panel="codes" hidden>
           <section class="settings-card">
             <h3 class="settings-card__title" data-i18n="lc.secRules">Verification code limits</h3>
@@ -2465,6 +2677,37 @@
           <div class="settings-actions">
             <button type="submit" class="btn btn--primary" id="lcSaveBtn" data-i18n="common.save">Save</button>
             <span class="settings-status" id="lcStatus"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="admin" data-pane="sms-provider" aria-label="SMS provider" hidden>
+      <div class="admin__head">
+        <div>
+          <h2 class="admin__title" data-i18n="sms.title">SMS provider</h2>
+          <p class="admin__sub" data-i18n="sms.sub">The SMS service the company uses to send sign-in verification codes.</p>
+        </div>
+      </div>
+      <div class="admin__body settings-body">
+        <form class="settings-form" id="smsProviderForm">
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="lc.secSms">SMS provider &amp; template</h3>
+            <div class="field-row">
+              <label class="field"><span data-i18n="lc.smsProvider">Active SMS provider</span>
+                <select id="smsProviderSelect"></select></label>
+              <label class="field"><span data-i18n="lc.signName">SMS signature</span>
+                <input type="text" id="smsSignName" maxlength="64" data-i18n-ph="lc.signNamePh" autocomplete="off" /></label>
+              <label class="field"><span data-i18n="lc.templateCode">Template code</span>
+                <input type="text" id="smsTemplateCode" maxlength="64" data-i18n-ph="lc.templateCodePh" autocomplete="off" /></label>
+            </div>
+            <div id="smsCredFields" class="field-row"></div>
+            <p class="field-hint" id="smsCredHint"></p>
+          </section>
+          <p class="field-hint kb-modal__error" id="smsError" hidden></p>
+          <div class="settings-actions">
+            <button type="submit" class="btn btn--primary" id="smsSaveBtn" data-i18n="common.save">Save</button>
+            <span class="settings-status" id="smsStatus"></span>
           </div>
         </form>
       </div>
@@ -2735,8 +2978,8 @@
       </div>
       <div class="model-tabs page-tabs settings-tabs" id="companyTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-company-tab="profile" data-i18n="settings.companyTabProfile">Basic info</button>
-        <button type="button" class="model-tab" data-company-tab="owner" data-i18n="settings.companyTabOwner">Owner</button>
-        <button type="button" class="model-tab" data-company-tab="status" data-i18n="settings.companyTabStatus">Status</button>
+        <button type="button" class="model-tab" data-company-tab="quota" data-i18n="settings.companyTabQuota">Quotas</button>
+        <button type="button" class="model-tab" data-company-tab="memory" data-i18n="settings.companyTabMemory">Company memory</button>
       </div>
       <div class="admin__body settings-body">
         <form class="settings-form" id="companyForm">
@@ -2769,24 +3012,51 @@
               <span class="settings-form__status" id="sfStatus" role="status"></span>
             </div>
           </div>
-          <div data-company-panel="owner" hidden>
-  <section class="settings-card" id="sfOwnerCard">
-                <h3 class="settings-card__title"><span data-i18n="settings.ownerTitle">Company owner</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.ownerHint">The owner is the company's super administrator: only they can grant administrators and transfer ownership. The owner cannot be disabled, deleted or demoted; transfer it instead.</span></span></h3>
-                <p class="field-hint" id="sfOwnerName"></p>
-                <div id="sfOwnerTransfer" hidden>
-                  <label class="field"><span data-i18n="settings.ownerNew">New owner</span>
-                    <select id="sfOwnerSelect"></select></label>
-                  <button type="button" class="btn btn--sm" id="sfOwnerTransferBtn" data-i18n="settings.ownerTransfer">Transfer ownership</button>
+          <div data-company-panel="quota" hidden>
+  <section class="settings-card" id="sfQuotaCard">
+                <h3 class="settings-card__title"><span data-i18n="settings.quotaTitle">Company quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.quotaHint">The company's own limits; 0 means unlimited. Accounts: how many people the company may have. Running tasks: how many tasks may run at once. Model tokens: the month's token budget for all runs.</span></span></h3>
+                <div class="field-row">
+                  <label class="field"><span data-i18n="settings.quotaUsers">Accounts</span>
+                    <input type="number" id="sfQuotaUsers" min="0" step="1" /></label>
+                  <label class="field"><span data-i18n="settings.quotaTasks">Tasks running at once</span>
+                    <input type="number" id="sfQuotaTasks" min="0" step="1" /></label>
+                  <label class="field"><span data-i18n="settings.quotaTokens">Model tokens per month</span>
+                    <input type="number" id="sfQuotaTokens" min="0" step="1" /></label>
+                </div>
+                <p class="field-hint" id="sfQuotaUsage"></p>
+                <div class="wk-created__actions">
+                  <button type="button" class="btn btn--sm btn--primary" id="sfQuotaSave" data-i18n="common.save">Save</button>
                 </div>
               </section>
           </div>
-          <div data-company-panel="status" hidden>
-  <section class="settings-card" id="sfStatusCard">
-                <h3 class="settings-card__title"><span data-i18n="settings.statusTitle">Company status and quotas</span><span class="tip" tabindex="0" role="button" aria-label="?">?<span class="tip__bubble" role="tooltip" data-i18n="settings.statusHint">Set by the platform system and shown here read-only: accounts, running tasks and the month's model tokens.</span></span></h3>
-                <dl class="suite-panel__fields" id="sfStatusList"></dl>
-              </section>
-          </div>
         </form>
+        <div data-company-panel="memory" hidden>
+          <section class="settings-card">
+            <h3 class="settings-card__title" data-i18n="cmem.title">Company memory</h3>
+            <p class="admin__sub" data-i18n="cmem.sub">What every agent of the company is told at the start of each new conversation: conventions, terms, standing decisions. Only administrators change it; every member's agents read it.</p>
+            <p class="kn-hit__meta" id="cmemMeta"></p>
+            <section class="cmem-insights" id="cmemInsights" hidden>
+              <h4 class="mem-cat__title" data-i18n="cmem.insightsTitle">Across agents and projects</h4>
+              <p class="admin__sub" data-i18n="cmem.insightsSub">Facts several agents or projects learned on their own. Adopting one makes it company memory, for every agent.</p>
+              <ul class="task-memory__list" id="cmemInsightList"></ul>
+            </section>
+            <div class="mem-facts" id="cmemFacts"></div>
+            <form class="mem-form" id="cmemForm" hidden>
+              <input id="cmemCategory" maxlength="36" data-i18n-ph="cmem.categoryPh" />
+              <textarea id="cmemText" rows="3" maxlength="500" data-i18n-ph="cmem.factPh"></textarea>
+              <div class="modal__actions">
+                <span class="mem-form__spacer"></span>
+                <button type="button" class="btn btn--ghost" id="cmemCancel" data-i18n="common.cancel">Cancel</button>
+                <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
+              </div>
+            </form>
+            <div class="wk-created__actions">
+              <button type="button" class="btn btn--ghost" id="cmemExport" data-i18n="cmem.export">Export company memory</button>
+              <button type="button" class="btn btn--ghost" id="cmemImport" data-i18n="cmem.import">Import company memory</button>
+              <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
+            </div>
+          </section>
+        </div>
       </div>
     </section>
 
@@ -2933,11 +3203,11 @@
         <div><h2 class="admin__title" data-i18n="settings.sectionGateway">Model gateway</h2></div>
       </div>
       <div class="model-tabs page-tabs settings-tabs" id="gatewayTabs" role="tablist">
-        <button type="button" class="model-tab is-active" data-gw-tab="settings" data-i18n="settings.gatewayTabSettings">Gateway configuration</button>
-        <button type="button" class="model-tab" data-gw-tab="keys" data-i18n="settings.gatewayTabKeys">Internal gateway keys</button>
+        <button type="button" class="model-tab is-active" data-gw-tab="keys" data-i18n="settings.gatewayTabKeys">Internal gateway keys</button>
+        <button type="button" class="model-tab" data-gw-tab="settings" data-i18n="settings.gatewayTabSettings">Gateway configuration</button>
       </div>
       <div class="admin__body settings-body">
-        <div data-gw-panel="settings">
+        <div data-gw-panel="settings" hidden>
   <section class="settings-card">
                 <h3 class="settings-card__title" data-i18n="settings.sectionGateway">Model gateway</h3>
                 <p class="field-hint" data-i18n="settings.gatewayHint">Every Worker model call goes through the model gateway with a short run token; the company's API key stays on the control plane. Configure the upstream address and key on the Models page.</p>
@@ -2961,10 +3231,8 @@
                 </div>
               </section>
         </div>
-        <div data-gw-panel="keys" hidden>
+        <div data-gw-panel="keys">
   <section class="settings-card">
-                <h3 class="settings-card__title" data-i18n="settings.sectionGatewayKeys">Internal gateway keys</h3>
-                <p class="field-hint" data-i18n="settings.gatewayKeysHint">One key per person (company + user), issued automatically the first time a run is dispatched for them; only its hash is stored. Rotating or revoking ends that person's running tokens too.</p>
                 <div id="sfGatewayKeys"></div>
                 <p class="field-hint" id="sfGatewayKeySecret" hidden></p>
               </section>
@@ -2979,7 +3247,7 @@
       <div class="model-tabs page-tabs settings-tabs" id="quotaTabs" role="tablist">
         <button type="button" class="model-tab is-active" data-quota-tab="default" data-i18n="quota.tabDefault">Per-person quota</button>
         <button type="button" class="model-tab" data-quota-tab="currency" data-i18n="quota.tabCurrency">Display currency & rate</button>
-        <button type="button" class="model-tab" data-quota-tab="credits" data-i18n="quota.tabCredits">Credits</button>
+        <button type="button" class="model-tab" data-quota-tab="credits" data-i18n="quota.tabCredits">Qoder credit price</button>
       </div>
       <div class="admin__body settings-body">
         <div data-quota-panel="default">
@@ -3009,7 +3277,7 @@
         </div>
         <div data-quota-panel="credits" hidden>
           <section class="settings-card">
-            <h3 class="settings-card__title" data-i18n="quota.tabCredits">Credits</h3>
+            <h3 class="settings-card__title" data-i18n="quota.tabCredits">Qoder credit price</h3>
                           <label class="field"><span data-i18n="settings.qoderCredit">Qoder CN: CNY per credit</span>
                             <input type="number" id="sfQoderCredit" min="0" step="0.0001" data-i18n-ph="settings.qoderCreditPh" /></label>
                           <p class="field-hint" data-i18n="settings.qoderCreditHint">Qoder CN bills in credits, not tokens: its runs count as credits × this price, turned into USD at the CNY rate above. Empty: credits are recorded with no amount.</p>
@@ -3156,38 +3424,6 @@
       </div>
     </section>
 
-    <section class="admin" data-pane="company-memory" aria-label="Company memory" hidden>
-      <div class="admin__head">
-        <div><h2 class="admin__title" data-i18n="cmem.title">Company memory</h2></div>
-      </div>
-      <div class="admin__body">
-        <section class="settings-card">
-          <h3 class="settings-card__title" data-i18n="cmem.title">Company memory</h3>
-          <p class="admin__sub" data-i18n="cmem.sub">What every agent of the company is told at the start of each new conversation: conventions, terms, standing decisions. Only administrators change it; every member's agents read it.</p>
-          <p class="kn-hit__meta" id="cmemMeta"></p>
-          <section class="cmem-insights" id="cmemInsights" hidden>
-            <h4 class="mem-cat__title" data-i18n="cmem.insightsTitle">Across agents and projects</h4>
-            <p class="admin__sub" data-i18n="cmem.insightsSub">Facts several agents or projects learned on their own. Adopting one makes it company memory, for every agent.</p>
-            <ul class="task-memory__list" id="cmemInsightList"></ul>
-          </section>
-          <div class="mem-facts" id="cmemFacts"></div>
-          <form class="mem-form" id="cmemForm" hidden>
-            <input id="cmemCategory" maxlength="36" data-i18n-ph="cmem.categoryPh" />
-            <textarea id="cmemText" rows="3" maxlength="500" data-i18n-ph="cmem.factPh"></textarea>
-            <div class="modal__actions">
-              <span class="mem-form__spacer"></span>
-              <button type="button" class="btn btn--ghost" id="cmemCancel" data-i18n="common.cancel">Cancel</button>
-              <button type="submit" class="btn btn--primary" data-i18n="common.save">Save</button>
-            </div>
-          </form>
-          <div class="wk-created__actions">
-            <button type="button" class="btn btn--ghost" id="cmemExport" data-i18n="cmem.export">Export company memory</button>
-            <button type="button" class="btn btn--ghost" id="cmemImport" data-i18n="cmem.import">Import company memory</button>
-            <button type="button" class="btn btn--primary" id="cmemAdd" data-i18n="cmem.add">Add a fact</button>
-          </div>
-        </section>
-      </div>
-    </section>
 
     <section class="admin" data-pane="alerts" aria-label="Alerts & notifications" hidden>
       <div class="admin__head">
@@ -4460,6 +4696,7 @@
   <script src="/js/org.js"></script>
   <script src="/js/views.js"></script>
   <script src="/js/audit.js"></script>
+  <script src="/js/audit-module.js"></script>
   <script src="/js/inbox.js"></script>
   <script src="/js/skills.js"></script>
   <script src="/js/worktypes.js"></script>
@@ -4470,15 +4707,18 @@
   <script src="/js/task-harness.js"></script>
   <script src="/js/timing.js"></script>
   <script src="/js/auth.js"></script>
+  <script src="/js/chat-suggest.js"></script>
   <script src="/js/models.js"></script>
   <script src="/js/settings.js"></script>
   <script src="/js/login-config.js"></script>
+  <script src="/js/sms-provider.js"></script>
   <script src="/js/requirement-source.js"></script>
   <script src="/js/model-prices.js"></script>
   <script src="/js/api-keys.js"></script>
   <script src="/js/integrations.js"></script>
   <script src="/js/office-suites.js"></script>
   <script src="/js/file-storage.js"></script>
+  <script src="/js/api-tokens.js"></script>
   <script src="/js/permission.js"></script>
   <script src="/js/company-mcp.js"></script>
   <script src="/js/company-mcp-confirm.js"></script>

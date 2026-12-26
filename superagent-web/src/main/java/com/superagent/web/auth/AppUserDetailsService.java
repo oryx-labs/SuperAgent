@@ -70,25 +70,13 @@ public class AppUserDetailsService implements UserDetailsService {
             // non-local account (phone / SSO / WeChat): cannot sign in with a password
             throw new UsernameNotFoundException("User has no password login: " + username);
         }
-        return TenantUser.of(u, company, companies);
+        return TenantUser.of(u, company);
     }
 
     /** Maps bare role names to Spring authorities, always including ROLE_USER. */
     static String[] authorities(Set<String> roles) {
-        return authorities(roles, false);
-    }
-
-    /**
-     * The owners of a company are also its administrators ({@code ROLE_OWNER} and {@code ROLE_ADMIN}), whatever their
-     * stored roles say: ownership is a company attribute, not a role that editing can grant or take away.
-     */
-    static String[] authorities(Set<String> roles, boolean owner) {
         Set<String> out = new LinkedHashSet<>();
         out.add("ROLE_USER");
-        if (owner) {
-            out.add("ROLE_ADMIN");
-            out.add("ROLE_OWNER");
-        }
         if (roles != null) {
             roles.forEach(r -> out.add(r.startsWith("ROLE_") ? r : "ROLE_" + r));
         }

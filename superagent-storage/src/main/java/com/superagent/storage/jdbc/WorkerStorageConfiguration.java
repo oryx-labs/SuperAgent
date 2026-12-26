@@ -16,8 +16,9 @@ public class WorkerStorageConfiguration {
     }
 
     @Bean
-    com.superagent.core.worker.WorkerBindingStore pgWorkerBindingStore(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
-        return new JdbcWorkerBindingStore(jdbc);
+    com.superagent.core.worker.PersonalWorkerTokenStore pgPersonalWorkerTokenStore(
+            @Qualifier("pgJdbcTemplate") JdbcTemplate jdbc) {
+        return new JdbcPersonalWorkerTokenStore(jdbc);
     }
 
     @Bean

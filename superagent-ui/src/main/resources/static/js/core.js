@@ -41,6 +41,13 @@ const api = {
   listAgents: () => fetch("/api/v1/agents").then(r => r.json()),
   agentHistory: id => fetch("/api/v1/agents/" + id + "/history").then(r => r.json()),
   chatModels: () => fetch("/api/v1/chat-models").then(r => r.json()),
+  chatSuggest: (body, signal) => fetch("/api/v1/chat/suggest", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
+  }).then(r => { if (!r.ok) throw new Error("suggest failed"); return r.json(); }),
+  chatSuggestEnabled: () => fetch("/api/v1/chat/suggest/enabled").then(r => r.json()),
+  chatSuggestEnabledSave: enabled => fetch("/api/v1/chat/suggest/enabled", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+  }).then(r => { if (!r.ok) throw new Error("suggest setting failed"); return r.json(); }),
   agentModel: id => fetch("/api/v1/agents/" + id + "/model").then(r => r.json()),
   superState: () => fetch("/api/v1/superagent").then(r => r.json()),
   superBackground: () => fetch("/api/v1/superagent/background?limit=300").then(kbJson),
@@ -79,6 +86,8 @@ const el = {
   emptyState: document.getElementById("emptyState"),
   composer: document.getElementById("composer"),
   input: document.getElementById("composerInput"),
+  ghost: document.getElementById("composerGhost"),
+  suggestHint: document.getElementById("composerSuggestHint"),
   newChatBtn: document.getElementById("newChatBtn"),
   sendBtn: document.getElementById("sendBtn"),
 };

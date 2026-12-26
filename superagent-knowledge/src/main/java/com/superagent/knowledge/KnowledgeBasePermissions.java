@@ -86,7 +86,7 @@ public class KnowledgeBasePermissions {
             return subject.roles().isEmpty() ? DefaultPolicy.Outcome.DENY : DefaultPolicy.Outcome.ALLOW;
         }
         if (MANAGE.equals(action)) {
-            return subject.roles().contains("ADMIN") || subject.roles().contains("OWNER")
+            return subject.roles().contains("ADMIN")
                     ? DefaultPolicy.Outcome.ALLOW : DefaultPolicy.Outcome.DENY;
         }
         return DefaultPolicy.Outcome.DENY;

@@ -498,6 +498,15 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
         return memory.addTaskFact(agent, taskId, user, category, text, sourceRef);
     }
 
+    /**
+     * The SuperAgent writes a fact into {@code user}'s personal memory on their behalf.
+     * Only a SuperAgent may do this; a regular agent calling this would be a logic error.
+     */
+    public com.superagent.core.memory.MemoryFact writeUserMemory(Agent agent, String user, String category,
+                                                                  String text, String sourceRef) {
+        return memory.addUserFact(agent, user, category, text, sourceRef);
+    }
+
     /** Only the owner may edit the agent's memory. */
     public AgentMemoryDto addFact(String id, String user, String category, String text) {
         Agent agent = require(id, user);
@@ -548,6 +557,7 @@ public class AgentService implements com.superagent.core.project.ProjectLeads {
     }
 
     private com.superagent.core.project.ProjectAccess projects; // null in tests: no projects
+
     /** The model its conversation runs on (the default, or the strongest that can run); null when none can. */
     public String model(String id, String user) {
         try {

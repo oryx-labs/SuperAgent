@@ -451,7 +451,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>首次登录改密、管理员重置密码</td><td><span class="st st-done">已实现</span></td><td><code>mustChangePassword</code> / <code>PasswordChangeFilter</code></td></tr>
         <tr><td>密码策略（长度 / 复杂度）、登录失败限流与锁定</td><td><span class="st st-done">已实现</span></td><td><code>PasswordPolicy</code>：至少 8 位且同时包含字母和数字，改密、短信重置、邀请接受、管理员建号 / 重置统一校验；<code>LoginAttempts</code>：15 分钟内失败 5 次锁 15 分钟；短信验证码沿用原有次数与锁定限制</td></tr>
         <tr><td>MFA</td><td><span class="st st-done">已实现</span></td><td>TOTP 两步验证：账号页用身份验证器绑定、一次性恢复码；密码 / 手机验证码 / SSO 通过后统一要求第二因子（<code>MfaLoginController</code>，5 分钟内有效）。失败按公司 + 人服务端累计（10 分钟内 5 次锁 10 分钟，重开登录不清零），确认与关闭同样受限；记录已接受的 TOTP 步长，拒绝重放。secret 用 <code>SecretCipher</code> 加密、恢复码只存哈希。可按人自助开启，也可在公司登录配置里要求所有人开启（未绑定者在下次登录时先完成绑定，不会被锁在外面）；没有短信/推送因子；限次保存在进程内存（与当前会话一致，多实例需共享存储）</td></tr>
-        <tr><td>令牌范围、过期与吊销</td><td><span class="st st-done">已实现</span></td><td><code>api_token</code>：个人访问令牌（范围、过期、哈希、最后使用、吊销、离职自动吊销），账号页可签发与吊销；Worker 与自动化仍用各自的哈希令牌</td></tr>
+        <tr><td>令牌范围、过期与吊销</td><td><span class="st st-done">已实现</span></td><td><code>api_access_token</code>：开放 API 令牌（管理员在「Token 管理」签发，绑定公司 + 用户，哈希存储、可设过期、可吊销；<code>ApiTokenFilter</code> 鉴权，用户被禁用或离职即失效）；个人访问令牌（原 <code>api_token</code>）已移除；Worker 与自动化仍用各自的哈希令牌</td></tr>
         <tr class="grp"><td colspan="3">组织架构</td></tr>
         <tr><td>部门树、一人多部门、主部门、职务、负责人</td><td><span class="st st-done">已实现</span></td><td><code>org_department</code> / <code>org_member</code></td></tr>
         <tr><td>AUTO / MANUAL、AUTO 只读、立即同步</td><td><span class="st st-done">已实现</span></td><td><code>OrgService</code> / <code>OrgSuiteService</code></td></tr>
@@ -664,7 +664,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><code>invitation</code></td><td>邀请：手机号/外部身份、令牌哈希、过期、接受时间、邀请人</td><td>唯一 (token_hash)；索引 (company, created_at)；新增</td></tr>
         <tr><td><code>audit_event</code></td><td>统一审计事件</td><td>索引 (company, created_at) / (company, action)；已实现</td></tr>
         <tr><td><code>session</code></td><td>会话：用户、创建、最后活跃、过期、吊销、IP、UA</td><td>规划中，当前为内存会话</td></tr>
-        <tr><td><code>api_token</code></td><td>令牌：类型、范围、公司、用户/Agent、过期、哈希、最后使用、吊销</td><td>唯一 (company, token_hash)；已实现（个人访问令牌，见第 3 节）</td></tr>
+        <tr><td><code>api_access_token</code></td><td>开放 API 令牌：公司、名称、绑定用户、过期、哈希、前缀、最后使用、吊销</td><td>平台库 <code>api_access_token</code>，唯一 (token_hash)；管理端 Token 管理签发与吊销；个人访问令牌 <code>api_token</code> 已移除</td></tr>
       </tbody>
     </table></div>
     <div class="stack-text prose">
@@ -706,7 +706,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <thead><tr><th>主题</th><th>已落地内容</th></tr></thead>
       <tbody>
         <tr><td>租户与公司</td><td>公司隔离与 fail-closed 存储、配额与用量只读展示、OWNER 作为公司属性、管理员授予 / 撤销限制、所有权转让、公司信息页、停用公司禁止登录</td></tr>
-        <tr><td>身份与认证</td><td>密码 / 手机验证码 / 企业微信 / 飞书 / 钉钉 / OIDC 登录、强制 SSO、MFA（TOTP，支持公司级强制）、短信找回密码、登录失败锁定、邀请（一次性链接）、会话与设备（列表 / 下线 / 改密与离职吊销）、统一 <code>api_token</code> 个人令牌</td></tr>
+        <tr><td>身份与认证</td><td>密码 / 手机验证码 / 企业微信 / 飞书 / 钉钉 / OIDC 登录、强制 SSO、MFA（TOTP，支持公司级强制）、短信找回密码、登录失败锁定、邀请（一次性链接）、会话与设备（列表 / 下线 / 改密与离职吊销）、开放 API 令牌（<code>api_access_token</code>，管理端签发）</td></tr>
         <tr><td>组织架构</td><td>部门树与一人多部门、定时全量同步、Webhook 增量（签名与幂等）、外部 id / 手机号 / 邮箱匹配、待处理与批量激活、冲突检测与处理、失败退避重试、离职交接、AUTO / MANUAL 切换提示、同步历史</td></tr>
         <tr><td>权限、隔离与审计</td><td>管理员路径拦截、资源级归属判断、存储 / 后台线程 / 路径隔离测试、统一审计（覆盖、CSV / JSON 导出、保留期）、项目部门可见性、guest 基础访问范围</td></tr>
       </tbody>
@@ -756,7 +756,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td><b>邀请与开通</b></td><td>原文只写「管理员邀请成员」，没有邀请机制；现在只能管理员建号并手填密码</td><td>邀请链接/短信两种；有效期与一次性令牌；接受页设密码或首次 SSO 绑定；邀请未接受前不建号；邀请与接受都入审计</td></tr>
         <tr><td><b>密码找回与登录保护</b></td><td>只有管理员重置密码，员工忘记密码没有自助路径；密码登录也没有防爆破</td><td>手机验证码找回（与登录同一个短信通道）；重置令牌有效期；连续失败次数与临时锁定；失败原因只记审计，不向客户端泄露账号是否存在</td></tr>
         <tr><td><b>会话管理</b></td><td>原文要求「停用/改密/离职即吊销」，但没有会话模型；现在会话在内存，无法强制下线</td><td><code>session</code> 表：id、company、user、创建/最后活跃/过期、吊销时间、IP、UA；「我的登录设备」可强制下线；停用、改密、离职、所有权转让时吊销；SSO 登出传播（SLO）作为后续</td></tr>
-        <tr><td><b>令牌模型细化</b></td><td>原文要求令牌绑定公司 + 范围 + 过期 + 可吊销，但没有统一的 <code>api_token</code></td><td>统一表：类型（MCP / 自动化 / Worker / 网关）、公司、用户或 Agent、范围、过期、哈希、最后使用、吊销；签发与吊销接口；密钥只显一次；吊销入审计</td></tr>
+        <tr><td><b>令牌模型细化</b></td><td>原文要求令牌绑定公司 + 范围 + 过期 + 可吊销，但没有统一的令牌表</td><td>开放 API 令牌 <code>api_access_token</code>：公司、绑定用户、名称、过期、哈希、前缀、最后使用、吊销；管理端 Token 管理签发与吊销；密钥只显一次；吊销入审计；个人访问令牌（原 <code>api_token</code>）已移除</td></tr>
         <tr><td><b>组织同步冲突处理</b></td><td>原文有「冲突列表」，没有冲突模型和处理动作</td><td><code>org_sync_conflict</code>：类型（同名不同手机号 / 部门对不上 / 上级不在公司）、外部数据、建议动作、状态；管理员选择「采用外部 / 保留本地 / 绑定到已有账号」；处理结果入审计</td></tr>
         <tr><td><b>增量同步与重试</b></td><td>原文把 Webhook 增量列为后续，但没定协议；全量每小时对大规模通讯录不现实</td><td>事件：成员加入/离开/调部门/改上级；签名校验、幂等键（事件 id + 时间）；失败重试与退避；连续失败告警；全量作为兜底</td></tr>
         <tr><td><b>离职交接联动</b></td><td>手工停用有 <code>EmployeeLeft</code> 与交接记录；同步导致的离职直接停用账号，不触发交接</td><td>同步停用也发布 <code>EmployeeLeft</code>；资产（Agent / 任务 / 文件 / 记忆）接收人默认直属上级，没有上级时公司管理员兜底；交接记录可查、入审计；同时吊销会话与令牌</td></tr>

@@ -34,8 +34,7 @@ class SsoServiceTest {
             new SsoService(List.of(client), new FakeIdentities(), new FakeUsers(), new FakeCompanies());
 
     SsoServiceTest() {
-        companies.put("acme", new Company("acme", "Acme", true, null, null, null, null, "owner",
-                Instant.now(), Instant.now()));
+        companies.put("acme", new Company("acme", "Acme", true, null, Instant.now(), Instant.now()));
         users.put("u1", new User("u1", "ada", "Ada", Set.of("USER"), true, null, null, null, UserSource.LOCAL,
                 Instant.now(), Instant.now()));
     }

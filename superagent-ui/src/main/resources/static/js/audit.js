@@ -16,6 +16,7 @@ const auEl = {
   pagerInfo: document.getElementById("auditPagerInfo"),
   prev: document.getElementById("auditPrev"),
   next: document.getElementById("auditNext"),
+  searchBtn: document.getElementById("auditSearch"),
   exportBtn: document.getElementById("auditExport"),
 };
 
@@ -113,10 +114,9 @@ function renderAuditChrome() {
 if (auEl.action) {
   auEl.action.addEventListener("change", () => { auditPageNo = 1; loadAudit(); });
   auEl.period.addEventListener("change", () => { auditPageNo = 1; loadAudit(); });
-  let actorTimer = null;
-  auEl.actor.addEventListener("input", () => {
-    clearTimeout(actorTimer);
-    actorTimer = setTimeout(() => { auditPageNo = 1; loadAudit(); }, 300);
+  auEl.searchBtn.addEventListener("click", () => { auditPageNo = 1; loadAudit(); });
+  auEl.actor.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); auditPageNo = 1; loadAudit(); }
   });
   auEl.prev.addEventListener("click", () => { auditPageNo--; loadAudit(); });
   auEl.next.addEventListener("click", () => { auditPageNo++; loadAudit(); });

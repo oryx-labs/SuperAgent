@@ -321,6 +321,7 @@ function appendRequirementLink(handles, created) {
 
 function setStreaming(on) {
   streaming = on;
+  if (on && typeof chatSuggestClear === "function") chatSuggestClear();
   // While a reply streams the box stays editable (write the next message ahead); only sending waits for the reply.
   chatImages.setDisabled(on);
   setSendButtonStop(on);
@@ -376,6 +377,7 @@ function quickReplyButton(reply, onClick) {
 }
 
 function attachQuickReplies() {
+  if (typeof chatSuggestOnIdle === "function") chatSuggestOnIdle();
   el.messages.querySelectorAll(".quick-replies").forEach(x => x.remove());
   const all = el.messages.querySelectorAll(".msg");
   const last = all[all.length - 1];

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 
 /**
  * v0.4 §7: this Worker on an employee's own computer. Which it is, is decided here, not by the control plane: it was
- * bound with a binding code (marked in its data directory then). Such a Worker keeps runs and workspace calls to its
+ * started with an employee's personal Worker token (marked in its data directory then). Such a Worker keeps runs and workspace calls to its
  * workspaces and the directories its owner allows ({@code SUPERAGENT_ALLOWED_DIRS}, separated like PATH), whatever it
  * is asked; and says in its heartbeat whether the computer is idle (no keyboard or mouse use for
  * {@code SUPERAGENT_IDLE_MINUTES}, default 10, and on mains power), where it can tell (macOS, Linux with X11).
@@ -23,18 +23,18 @@ import java.util.regex.Pattern;
 final class PersonalMachine {
 
     private static final Logger log = LoggerFactory.getLogger(PersonalMachine.class);
-    static final String BINDING_PREFIX = "lwb_";
+    static final String PERSONAL_TOKEN_PREFIX = "lwp_";
     private static final Pattern HID_IDLE = Pattern.compile("\"HIDIdleTime\"\\s*=\\s*(\\d+)");
 
     private PersonalMachine() {
     }
 
-    /** Whether this is an employee's own computer: bound with a binding code now ({@code token}), or before. */
+    /** Whether this is an employee's own computer: started with a personal Worker token now ({@code token}), or before. */
     static boolean personal(Path dataDir, String token) throws IOException {
         Path mark = dataDir.resolve("personal");
-        if (token != null && token.strip().startsWith(BINDING_PREFIX) && !Files.exists(mark)) {
+        if (token != null && token.strip().startsWith(PERSONAL_TOKEN_PREFIX) && !Files.exists(mark)) {
             Files.createDirectories(dataDir);
-            Files.writeString(mark, "bound with a binding code: runs stay in the workspaces and the allowed directories\n");
+            Files.writeString(mark, "an employee's own computer: runs stay in the workspaces and the allowed directories\n");
         }
         return Files.exists(mark);
     }

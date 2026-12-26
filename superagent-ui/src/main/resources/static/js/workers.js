@@ -73,8 +73,7 @@ const wkSandbox = {
 
 async function loadWkSandbox() {
   try {
-    const res = await api.wkSandbox();
-    const s = (res && res.data) || {};
+    const s = (await api.wkSandbox()) || {};
     wkSandbox.idleStop.value = s.idleStopMinutes ?? "";
     wkSandbox.autoDestroy.checked = !!s.autoDestroy;
     wkSandbox.destroyDays.value = s.destroyAfterDays ?? "";
@@ -99,8 +98,7 @@ if (wkSandbox.save) {
         maxRuns: Number(wkSandbox.maxRuns.value),
         costPerHour: Number(wkSandbox.cost.value),
       };
-      const res = await api.wkSaveSandbox(body);
-      if (!res || !res.data) throw new Error((res && res.message) || "no data");
+      await api.wkSaveSandbox(body);
       await loadWkSandbox();
       showToast(L("settings.saved"));
     } catch (e) {
@@ -120,8 +118,7 @@ const wkBasic = {
 
 async function loadWkIsolation(manages) {
   try {
-    const res = await api.wkIsolation();
-    const s = (res && res.data) || {};
+    const s = (await api.wkIsolation()) || {};
     wkIsolation.defRow.hidden = !manages;
     wkIsolation.def.value = s.defaultLevel || "";
     wkIsolation.min.value = s.companyMin || "";
@@ -133,8 +130,7 @@ if (wkIsolation.save) {
     try {
       const body = { companyMin: wkIsolation.min.value };
       if (!wkIsolation.defRow.hidden) body.defaultLevel = wkIsolation.def.value;
-      const res = await api.wkSaveIsolation(body);
-      const s = (res && res.data) || {};
+      const s = (await api.wkSaveIsolation(body)) || {};
       wkIsolation.def.value = s.defaultLevel || "";
       wkIsolation.min.value = s.companyMin || "";
       showToast(L("settings.saved"));
@@ -181,7 +177,6 @@ async function loadWorkerSettings() {
   } catch (e) {
     showToast(e.message, true);
   }
-  await loadWkSandbox();
 }
 
 function wkSetAccess(manages) {
@@ -352,39 +347,71 @@ async function wkChange(fn, reload) {
 // ---------- a Worker's CLIs ----------
 
 const wkCli = {
-  modal: document.getElementById("wkCliModal"),
+  drawer: document.getElementById("wkCliDrawer"),
   title: document.getElementById("wkCliTitle"),
   rows: document.getElementById("wkCliRows"),
   empty: document.getElementById("wkCliEmpty"),
 };
+let wkCliLatest = null; // cli → latest published version, asked once per page load
 
-/** What the Worker reported installed: each CLI, its version, and the models it can list. */
-function openWorkerCli(w) {
+/** What the Worker reported installed: each CLI, its version, beside the latest published one. */
+async function openWorkerCli(w) {
   const info = wkInfo(w);
   const clis = (Array.isArray(info.clis) ? info.clis : []).filter(c => c !== "git");
   const versions = info.cliVersions && typeof info.cliVersions === "object" ? info.cliVersions : {};
-  const models = info.models && typeof info.models === "object" ? info.models : {};
   wkCli.title.textContent = L("wk.cliTitle", { name: w.name });
+  wkCli.empty.hidden = clis.length > 0;
+  wkCli.drawer.hidden = false;
+  renderWorkerCli(clis, versions, wkCliLatest || {});
+  if (!wkCliLatest) {
+    try {
+      wkCliLatest = (await kbJson(await fetch("/api/v1/workers/cli-latest"))) || {};
+    } catch (e) {
+      wkCliLatest = {};
+    }
+    if (!wkCli.drawer.hidden) renderWorkerCli(clis, versions, wkCliLatest);
+  }
+}
+
+function renderWorkerCli(clis, versions, latest) {
   wkCli.rows.replaceChildren(...clis.map(c => {
     const tr = document.createElement("tr");
     const name = document.createElement("td");
     const code = document.createElement("code");
     code.textContent = c;
     name.appendChild(code);
-    const ver = document.createElement("td");
-    ver.textContent = versions[c] || "—";
-    const mods = document.createElement("td");
-    const list = Array.isArray(models[c]) ? models[c] : [];
-    mods.textContent = list.length ? list.join(", ") : "—";
-    tr.append(name, ver, mods);
+    const cur = document.createElement("td");
+    cur.textContent = versions[c] || "—";
+    const last = document.createElement("td");
+    const newest = latest[c];
+    last.textContent = newest || "—";
+    if (newest && versions[c] && wkNewer(newest, versions[c])) {
+      last.classList.add("wk-cli-outdated");
+      last.textContent = newest;
+      const tag = document.createElement("span");
+      tag.className = "wk-cli-new";
+      tag.textContent = L("wk.cliUpdate");
+      last.appendChild(tag);
+    }
+    tr.append(name, cur, last);
     return tr;
   }));
-  wkCli.empty.hidden = clis.length > 0;
-  wkCli.modal.hidden = false;
 }
-function closeWorkerCli() { wkCli.modal.hidden = true; }
-wkCli.modal?.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeWorkerCli));
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !wkCli.modal.hidden) closeWorkerCli(); });
+
+/** Whether published {@code latest} is a newer dotted-number version than the installed {@code current}. */
+function wkNewer(latest, current) {
+  const a = String(latest).split(".").map(Number);
+  const b = String(current).split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+function closeWorkerCli() { wkCli.drawer.hidden = true; }
+wkCli.drawer?.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeWorkerCli));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !wkCli.drawer.hidden) closeWorkerCli(); });
 
 function wkButton(key, onClick, danger) {
   const btn = document.createElement("button");
@@ -522,15 +549,15 @@ wkEl.done.addEventListener("click", () => {
 
 Object.assign(api, {
   mcList: () => fetch("/api/v1/my-computers"),
-  mcNewCode: () => kbPost("/api/v1/my-computers/binding-code", {}),
+  mcTokens: () => fetch("/api/v1/my-computers/tokens"),
+  mcNewToken: body => kbPost("/api/v1/my-computers/tokens", body),
+  mcDeleteToken: id => fetch("/api/v1/my-computers/tokens/" + encodeURIComponent(id),
+    { method: "DELETE" }).then(kbJson),
   mcRemove: id => fetch("/api/v1/my-computers/" + encodeURIComponent(id), { method: "DELETE" }),
 });
 
 const mcEl = {
-  add: document.getElementById("mcAdd"),
   off: document.getElementById("mcOff"),
-  created: document.getElementById("mcCreated"),
-  expires: document.getElementById("mcExpires"),
   cmd: document.getElementById("mcCmd"),
   download: document.getElementById("mcDownload"),
   noProgram: document.getElementById("mcNoProgram"),
@@ -539,16 +566,32 @@ const mcEl = {
   auto: document.getElementById("mcAuto"),
   autoRow: document.getElementById("mcAutoRow"),
   copy: document.getElementById("mcCopy"),
-  done: document.getElementById("mcDone"),
   table: document.getElementById("mcTable"),
   rows: document.getElementById("mcRows"),
   empty: document.getElementById("mcEmpty"),
+  tokenAdd: document.getElementById("mcTokenAdd"),
+  tokenNew: document.getElementById("mcTokenNew"),
+  tokenValue: document.getElementById("mcTokenValue"),
+  tokenCopy: document.getElementById("mcTokenCopy"),
+  tokenDone: document.getElementById("mcTokenDone"),
+  tokenTable: document.getElementById("mcTokenTable"),
+  tokenRows: document.getElementById("mcTokenRows"),
+  tokensEmpty: document.getElementById("mcTokensEmpty"),
+  guideTokenNew: document.getElementById("mcGuideTokenNew"),
+  tokenState: document.getElementById("mcTokenState"),
 };
+
+let mcOptions = {};
+let mcWanted = [];
+let mcDownloadable = false;
+let mcControlUrl = location.origin;
+let mcCode = null; // the token made in this page view: the Setup guide command includes it
+let mcCodeId = null;
+let mcShownTokenId = null; // the token in Settings' "copy it now" panel
 
 async function loadMyComputers() {
   try {
     const d = await kbJson(await api.mcList());
-    mcEl.add.hidden = !d.allowed;
     mcEl.off.hidden = d.allowed;
     const local = document.getElementById("mcLocal");
     if (local) {
@@ -565,16 +608,16 @@ async function loadMyComputers() {
     mcControlUrl = d.controlUrl || location.origin;
     mcEl.rows.replaceChildren(...mine.map(mcCard));
     showMcWait(d);
+    mcEl.tokenAdd.hidden = !d.allowed;
+    mcEl.guideTokenNew.hidden = !d.allowed;
+    mcEl.download.hidden = !d.allowed || !mcDownloadable;
+    mcEl.noProgram.hidden = !d.allowed || mcDownloadable;
+    mcShowCommand();
+    loadMcTokens();
   } catch (e) {
     showToast(e.message, true);
   }
 }
-
-let mcOptions = {};
-let mcWanted = [];
-let mcDownloadable = false;
-let mcControlUrl = location.origin;
-let mcCode = null;
 
 /** What the computer lacks of what runs need (the company's CLIs, git), each with how to install it. */
 function mcMissing(w) {
@@ -602,9 +645,10 @@ function mcMissing(w) {
 /** The one line that starts the Worker on the employee's computer, for its system. */
 function mcCommand() {
   const dirs = mcEl.dirs.value.trim();
+  const token = mcCode || L("mc.tokenPlaceholder");
   if (mcEl.os.value === "windows") {
     return "cd $HOME\\Downloads; "
-      + (mcCode ? "$env:SUPERAGENT_WORKER_TOKEN=\"" + mcCode + "\"; " : "")
+      + "$env:SUPERAGENT_WORKER_TOKEN=\"" + token + "\"; "
       + (dirs ? "$env:SUPERAGENT_ALLOWED_DIRS=\"" + dirs.replace(/"/g, "") + "\"; " : "")
       + "$env:SUPERAGENT_CONTROL_URL=\"" + mcControlUrl + "\"; "
       + "java -jar superagent-worker.jar --data-dir \"$HOME\\.superagent-worker\""
@@ -613,7 +657,7 @@ function mcCommand() {
   }
   const q = s => "'" + s.replace(/'/g, "'\\''") + "'";
   return "cd ~/Downloads && "
-    + (mcCode ? "SUPERAGENT_WORKER_TOKEN=" + mcCode + " " : "")
+    + "SUPERAGENT_WORKER_TOKEN=" + token + " "
     + (dirs ? "SUPERAGENT_ALLOWED_DIRS=" + q(dirs) + " " : "")
     + "SUPERAGENT_CONTROL_URL=" + q(mcControlUrl) + " "
     + "java -jar superagent-worker.jar --data-dir ~/.superagent-worker";
@@ -622,10 +666,108 @@ function mcCommand() {
 function mcShowCommand() {
   mcEl.autoRow.hidden = mcEl.os.value !== "windows";
   mcEl.cmd.textContent = mcCommand();
+  if (mcEl.tokenState) mcEl.tokenState.textContent = L(mcCode ? "mc.tokenStateReady" : "mc.tokenStateNone");
 }
 mcEl.auto.addEventListener("change", mcShowCommand);
 mcEl.dirs.addEventListener("input", mcShowCommand);
 mcEl.os.addEventListener("change", mcShowCommand);
+mcEl.os.value = /win/i.test(navigator.platform || navigator.userAgent) ? "windows" : "unix";
+mcShowCommand();
+
+mcEl.copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(mcEl.cmd.textContent);
+    showToast(L("wk.copied"));
+  } catch (e) {
+    showToast(L("wk.copyFailed"), true);
+  }
+});
+
+/** The employee's long-lived Worker tokens: never the tokens themselves, only what was made when. */
+async function loadMcTokens() {
+  try {
+    const list = (await kbJson(await api.mcTokens())) || [];
+    mcEl.tokenTable.hidden = list.length === 0;
+    mcEl.tokensEmpty.hidden = list.length > 0;
+    mcEl.tokenRows.replaceChildren(...list.map(mcTokenRow));
+  } catch (e) { /* keep what is shown */ }
+}
+
+function mcTokenRow(t) {
+  const tr = document.createElement("tr");
+  const name = mcNode("td");
+  name.appendChild(mcNode("b", "", t.name));
+  const created = mcNode("td", "", t.createdAt ? formatDateTime(t.createdAt) : "—");
+  const used = mcNode("td", "", t.lastUsedAt ? relativeTime(t.lastUsedAt) : L("wk.neverUsed"));
+  const actions = mcNode("td", "ctable__actions-col");
+  const acts = mcNode("div", "cell-actions");
+  const del = mcNode("button", "link-btn link-btn--danger", L("wk.delete"));
+  del.type = "button";
+  del.addEventListener("click", () => mcDeleteToken(t));
+  acts.appendChild(del);
+  actions.appendChild(acts);
+  tr.append(name, created, used, actions);
+  return tr;
+}
+
+function mcNewToken() {
+  kbOpenModal({
+    title: L("mc.tokenAddTitle"), submit: L("wk.create"), message: L("mc.tokenAddMsg"),
+    name: "", nameLabel: L("mc.tokenName"),
+    action: async () => {
+      const made = await api.mcNewToken({ name: kel.nameInput.value.trim() });
+      mcTokenMade(made);
+    },
+  });
+}
+
+/** The one time a token is seen: in the Settings panel, and already in the Setup guide's command. */
+function mcTokenMade(made) {
+  mcCode = made.token;
+  mcCodeId = made.id;
+  mcShownTokenId = made.id;
+  mcEl.tokenValue.textContent = made.token;
+  mcEl.tokenNew.hidden = false;
+  mcShowCommand();
+  loadMcTokens();
+}
+
+function mcDeleteToken(t) {
+  kbOpenModal({
+    title: L("mc.deleteTokenTitle", { name: t.name }), submit: L("wk.delete"), danger: true,
+    message: L("mc.deleteTokenMsg"),
+    action: async () => {
+      await api.mcDeleteToken(t.id);
+      if (mcShownTokenId === t.id) {
+        mcShownTokenId = null;
+        mcEl.tokenValue.textContent = "";
+        mcEl.tokenNew.hidden = true;
+      }
+      if (mcCodeId === t.id) {
+        mcCode = null;
+        mcCodeId = null;
+        mcShowCommand();
+      }
+      loadMcTokens();
+    },
+  });
+}
+
+mcEl.tokenAdd.addEventListener("click", mcNewToken);
+mcEl.guideTokenNew.addEventListener("click", mcNewToken);
+mcEl.tokenCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(mcEl.tokenValue.textContent);
+    showToast(L("wk.copied"));
+  } catch (e) {
+    showToast(L("wk.copyFailed"), true);
+  }
+});
+mcEl.tokenDone.addEventListener("click", () => {
+  mcShownTokenId = null;
+  mcEl.tokenValue.textContent = "";
+  mcEl.tokenNew.hidden = true;
+});
 
 /** One of my computers as a card: who and how it is up top, what it has and my settings for it below. */
 function mcCard(w) {
@@ -687,37 +829,6 @@ function mcTools(w, info) {
   if (missing) sec.appendChild(missing);
   return sec;
 }
-
-mcEl.add.addEventListener("click", async () => {
-  try {
-    const made = await api.mcNewCode();
-    mcCode = made.code;
-    mcEl.os.value = /win/i.test(navigator.platform || navigator.userAgent) ? "windows" : "unix";
-    mcEl.download.hidden = !mcDownloadable;
-    mcEl.noProgram.hidden = mcDownloadable;
-    mcShowCommand();
-    mcEl.expires.textContent = L("mc.expires", { time: new Date(made.expiresAt).toLocaleTimeString() });
-    mcEl.created.hidden = false;
-  } catch (e) {
-    showToast(e.message, true);
-  }
-});
-
-mcEl.copy.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(mcEl.cmd.textContent);
-    showToast(L("wk.copied"));
-  } catch (e) {
-    showToast(L("wk.copyFailed"), true);
-  }
-});
-
-mcEl.done.addEventListener("click", () => {
-  mcCode = null;
-  mcEl.cmd.textContent = ""; // gone from the page as well
-  mcEl.created.hidden = true;
-  loadMyComputers();
-});
 
 // ---------- Where I run an agent: the cloud or my own computer (v0.4 §7) ----------
 

@@ -939,11 +939,12 @@ async function loadCompanyMcpCallsPage() {
 }
 
 async function cmcpLoadCalls() {
-  const params = { limit: "200" };
+  const params = { size: "200" };
   if (cmcpEl.callTool.value.trim()) params.tool = cmcpEl.callTool.value.trim();
   if (cmcpEl.callStatus.value) params.status = cmcpEl.callStatus.value;
   try {
-    cmcpState.calls = (await api.cmcpCalls(params)) || [];
+    const res = await api.cmcpCalls(params);
+    cmcpState.calls = (res && res.items) || [];
   } catch (e) {
     showToast(e.message, true);
     cmcpState.calls = [];

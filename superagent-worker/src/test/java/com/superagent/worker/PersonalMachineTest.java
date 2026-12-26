@@ -23,8 +23,8 @@ class PersonalMachineTest {
     @Test
     void itKnowsItIsSomeonesOwnFromItsBindingNotFromTheControlPlane(@TempDir Path data) throws Exception {
         assertThat(PersonalMachine.personal(data, "lwr_platform-token")).isFalse();
-        assertThat(PersonalMachine.personal(data, "lwb_binding-code")).isTrue();
-        assertThat(PersonalMachine.personal(data, null)).as("remembered after the code is used").isTrue();
+        assertThat(PersonalMachine.personal(data, "lwp_personal-token")).isTrue();
+        assertThat(PersonalMachine.personal(data, null)).as("remembered once the token has started it").isTrue();
         assertThat(PersonalMachine.allowedDirs("/a" + File.pathSeparator + " " + File.pathSeparator + "/b/../c"))
                 .containsExactly(Path.of("/a"), Path.of("/c"));
         assertThat(PersonalMachine.idleAfter(null)).isEqualTo(Duration.ofMinutes(10));

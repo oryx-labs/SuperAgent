@@ -31,6 +31,8 @@ public record UsageContext(String user, String source, String agentId, String ta
 
     public static final String SOURCE_TASK = "task";
     public static final String SOURCE_CHAT = "chat";
+    /** Composer next-reply prediction: a short, best-effort model call. */
+    public static final String SOURCE_CHAT_SUGGEST = "chat_suggest";
     public static final String SOURCE_SUPERAGENT = "superagent";
     public static final String SOURCE_BACKGROUND = "superagent_background";
     public static final String SOURCE_MODEL_CHOICE = "model_choice";

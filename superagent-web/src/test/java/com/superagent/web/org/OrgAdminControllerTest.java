@@ -2,7 +2,6 @@ package com.superagent.web.org;
 
 import com.superagent.api.org.OrgMemberDto;
 import com.superagent.api.org.OrgOverviewDto;
-import com.superagent.api.org.OrgOwnerDto;
 import com.superagent.api.org.OrgPendingMemberDto;
 import com.superagent.api.org.OrgRequests;
 import com.superagent.api.org.OrgSuiteDto;
@@ -13,7 +12,6 @@ import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
 import com.superagent.platform.org.OrgSyncConflictService;
-import com.superagent.platform.tenant.OwnershipService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -41,7 +39,6 @@ class OrgAdminControllerTest {
     private final OrgSyncConflictService conflicts = mock(OrgSyncConflictService.class);
     private final OrgSuiteService suite = mock(OrgSuiteService.class);
     private final OrgSyncService sync = mock(OrgSyncService.class);
-    private final OwnershipService ownership = mock(OwnershipService.class);
     private MockMvc mvc;
 
     private static UsernamePasswordAuthenticationToken auth(String user) {
@@ -51,7 +48,7 @@ class OrgAdminControllerTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders.standaloneSetup(
-                new OrgAdminController(org, pending, conflicts, suite, sync, ownership)).build();
+                new OrgAdminController(org, pending, conflicts, suite, sync)).build();
     }
 
     @Test
@@ -89,16 +86,13 @@ class OrgAdminControllerTest {
     }
 
     @Test
-    void suiteOwnerAndSyncHistoryAreServed() throws Exception {
+    void suiteAndSyncHistoryAreServed() throws Exception {
         when(suite.get()).thenReturn(new OrgSuiteDto("feishu", true));
-        when(ownership.current("admin-1")).thenReturn(new OrgOwnerDto("u-1", "Ada", false));
         when(sync.recent(10)).thenReturn(List.of(new OrgSyncRun("r-1", "feishu",
                 Instant.parse("2026-01-02T03:04:05Z"), Instant.parse("2026-01-02T03:04:09Z"), "ok", 3, 2, 1, 0, null)));
 
         mvc.perform(get("/api/v1/org/suite")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.provider").value("feishu"));
-        mvc.perform(get("/api/v1/org/owner").principal(auth("admin-1"))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("Ada"));
         mvc.perform(get("/api/v1/org/sync/runs?limit=10")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].added").value(2));
     }

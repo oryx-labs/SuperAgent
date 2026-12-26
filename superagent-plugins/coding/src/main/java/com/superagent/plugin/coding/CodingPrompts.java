@@ -94,21 +94,6 @@ final class CodingPrompts {
                 + (written.isEmpty() ? "" : "\n上一次的输出：\n" + written + "\n");
     }
 
-    /**
-     * Whether a reply says something beyond "yes"/"go ahead": an approval alone cannot fill in a missing spec, but
-     * anything else (even a bare "不") is the person's word and is passed on to the model.
-     */
-    static boolean contentful(String reply) {
-        if (reply == null || bare(reply).isEmpty()) {
-            return false;
-        }
-        if (!approves(reply)) {
-            return true;
-        }
-        String left = bare(reply).replaceAll(YES, " ").replaceAll(YES_FILLER, " ");
-        return left.codePoints().filter(c -> !Character.isWhitespace(c)).count() >= 6;
-    }
-
     /** How much of a failing command's output goes back to a model: the end is where it says what broke. */
     static final int LOG_CHARS = 1500;
 
@@ -766,6 +751,45 @@ final class CodingPrompts {
                 || asks(r) || r.matches("(?s).*(为什么|怎么回事|why\\b).*");
     }
 
+    /**
+     * The user's message at a step that waits on them: the agent answers in words and, when the message changes the
+     * flow, calls the coding_* tools (the harness applies what it called; no tool call leaves the step waiting).
+     */
+    static String reply(String title, String stepKey, String stepName, String waiting, String reply,
+                        com.superagent.plugin.coding.CodingState s, String branches) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("你在一个编码任务的【").append(stepName).append("】这一步，任务正停下来等用户回复。\n\n");
+        sb.append("任务：").append(title).append("\n");
+        if (waiting != null && !waiting.isBlank()) {
+            sb.append("\n这一步停下来时问用户的是：\n").append(waiting).append("\n");
+        }
+        sb.append("\n用户的回复：\n").append(reply).append("\n");
+        sb.append("""
+
+                怎么处理：
+                - 先用一两句话直接回答用户（平台会把你的回答发给他）。
+                - 如果用户的话是要改变流程，就调用下面的工具，不要只在文字里说：
+                  - coding_continue(hint?)：让这一步继续。不给 hint：规格=确认规格；验证=再试一轮；审查=接受当前结果直接交付；解决冲突=继续；交付=执行交付；开发=继续开发。给了 hint：把 hint 当作补充或修改意见交给这一步。
+                  - coding_skip_step(step, reason?)：跳过还没完成的 verify 或 review 步骤。
+                  - coding_deliver(target?)：现在就交付（跳过还没做的验证和审查，合并进 target，默认当前目标分支）。
+                  - coding_set_verify_commands(commands)：换掉验证命令。
+                  - coding_wait(question)：这一步继续等用户回复，question 会显示给用户。
+                - 不调用任何工具：任务保持等用户回复，不会往下走。
+                """);
+        if (s != null) {
+            if (s.verifyCommands != null && !s.verifyCommands.isEmpty()) {
+                sb.append("\n当前验证命令：\n- ").append(String.join("\n- ", s.verifyCommands)).append("\n");
+            }
+            if (branches != null && !branches.isBlank()) {
+                sb.append("\n本地已有分支：").append(branches).append("\n");
+            }
+            if (s.deliveryBranch() != null && !s.deliveryBranch().isBlank()) {
+                sb.append("当前交付目标分支：").append(s.deliveryBranch()).append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
     /** A reply at delivery that says to deliver, in so many words or with an instruction how. */
     static boolean goesOn(String reply) {
         return !holds(reply) && (approves(reply) || reply.matches("(?s).*(继续|合并|交付|推送|解决|为准|保留|覆盖|重试|再试|确认|同意).*"));
@@ -789,88 +813,6 @@ final class CodingPrompts {
         }
         String r = bare(reply);
         return r.matches("(确认|继续|同意|可以|没问题|开始|好的|好|ok|okay|approve|yes|lgtm|交付|合并|重试|再试|吧|了)+");
-    }
-
-    /**
-     * The delivery stop, as a turn in the developer's own conversation: it answers the user in its own words, then
-     * names the action in one line. The platform performs the merge; this only decides what to do and where.
-     */
-    static String deliveryChat(String base, String branch, String branches, String pending, String reply) {
-        return """
-                你在一个编码任务的【交付】这一步：工作已经做完，停在这里等用户拍板。
-                你的工作分支是 %s，任务开始时在 %s。本地已有分支：%s。
-
-                上次停在这里时，任务问的是：
-                %s
-
-                用户刚回复：
-                %s
-
-                先用一两句自然的话回复用户，说明你理解他要什么。如果他让你先改代码，就先照做，改完再回复。
-                最后另起一行，只写下一步要做的事：
-                - 要合并/交付：ACTION: MERGE <分支>（只能从上面的本地分支里选；用户点名了哪个分支就用他的，
-                  不要用默认值覆盖；他没点名才用 %s）
-                - 先不合并、只是提问或要先改：ACTION: HOLD
-
-                不要 push，也不要自己合并：平台会照这一行执行。
-                """.formatted(branch, base, branches,
-                pending == null || pending.isBlank() ? "（没有）" : pending, reply, base);
-    }
-
-    /** Where the developer said to deliver ("MERGE <branch>"), or "HOLD"; null when it wrote no action line. */
-    static String actionOf(String text) {
-        if (text == null) {
-            return null;
-        }
-        Matcher m = ACTION.matcher(text);
-        String last = null;
-        while (m.find()) {
-            last = m.group(1).strip();
-        }
-        return last;
-    }
-
-    /** The developer's reply without the ACTION line: what the user reads. */
-    static String withoutAction(String text) {
-        return text == null ? "" : ACTION.matcher(text).replaceAll("").strip();
-    }
-
-    /** Last line only, so an example or a quote earlier in the reply can't be taken for the decision. */
-    private static final Pattern ACTION = Pattern.compile("(?m)^\\s*ACTION:\\s*(MERGE(?:\\s+[^\\s`]+)?|HOLD)\\s*$");
-
-    /**
-     * A terse, unambiguous confirmation ("继续", "确认", "直接合并到 dev-9"): the platform can act without spending a
-     * model turn. Anything with a question, a negation, or extra instruction returns null and goes to the session.
-     */
-    static String quickDelivery(String reply) {
-        if (reply == null) {
-            return null;
-        }
-        String r = reply.strip().replaceAll("[。！!]+$", "").strip();
-        if (r.isEmpty() || r.contains("?") || r.contains("？") || r.contains("吗") || r.contains("呢")
-                || r.matches(".*(不|别|勿|先等|等一下|暂时).*")) {
-            return null;
-        }
-        Matcher merge = Pattern.compile("^(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
-        if (merge.matches()) {
-            return "MERGE" + (merge.group(1) == null || merge.group(1).isBlank() ? "" : " " + merge.group(1).strip());
-        }
-        Matcher yesMerge = Pattern.compile(
-                "^(?:继续|确认|好的?|可以|行)[，, ]*(?:直接)?(?:合并|合入)(?:到|进)?\\s*([^\\s，,。]+)?$").matcher(r);
-        if (yesMerge.matches()) {
-            return "MERGE" + (yesMerge.group(1) == null || yesMerge.group(1).isBlank() ? "" : " " + yesMerge.group(1).strip());
-        }
-        if (r.matches("(?:确认|继续|好的)[，, ]*(?:按原目标|按原分支|按原方案)(?:继续|合并|交付)?")) {
-            return "MERGE";
-        }
-        if (r.equalsIgnoreCase("Confirmed. Go ahead as you proposed")
-                || r.equalsIgnoreCase("Confirmed. Go ahead as you proposed.")) {
-            return "MERGE";
-        }
-        if (r.matches("(继续|确认|好的?|可以|行|ok|okay|交付)([，, ]*(继续|确认|合并|交付))?")) {
-            return "MERGE";
-        }
-        return null;
     }
 
     /** The short turn after the develop tool budget ran out: write now, stop exploring. */

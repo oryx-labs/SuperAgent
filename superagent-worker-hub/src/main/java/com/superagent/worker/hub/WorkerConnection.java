@@ -122,10 +122,6 @@ public final class WorkerConnection implements Channel.Receiver {
         }
         String credential = null;
         if (caller.registering()) {
-            if (!service.claim(caller)) {
-                refuse(Message.ErrorCode.revoked, "this binding code was used already: make a new one on the My computer page");
-                return;
-            }
             WorkerService.Registered created = service.register(r.worker(), info, version, caller);
             worker = created.worker();
             credential = created.credential();

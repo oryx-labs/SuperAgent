@@ -39,10 +39,17 @@ public class SettingsController {
         this.companyStatus = companyStatus;
     }
 
-    /** The company's state and limits, read-only: the platform system owns them. */
+    /** The company's state, quotas and current usage. */
     @GetMapping(ApiPaths.SETTINGS + "/company-status")
     public ApiResponse<com.superagent.api.settings.CompanyStatusDto> companyStatus() {
         return ApiResponse.ok(companyStatus.status());
+    }
+
+    /** The company's own quota limits, set by its administrators: 0 means unlimited. */
+    @PutMapping(ApiPaths.SETTINGS + "/company-quota")
+    public ApiResponse<com.superagent.api.settings.CompanyStatusDto> updateCompanyQuota(
+            @RequestBody com.superagent.api.settings.CompanyQuotaRequest request, Authentication authentication) {
+        return ApiResponse.ok(companyStatus.update(request, actor(authentication)));
     }
 
     @GetMapping(ApiPaths.SETTINGS)

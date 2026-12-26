@@ -500,6 +500,21 @@ public class SkillService {
         settings.put(SEEDED, "true");
     }
 
+    private static final String RETIRED_SEEDED = "skill.retired.seeded";
+
+    /** Built-ins earlier versions seeded that are no longer shipped: removed once, where nobody has edited them. */
+    private static final Set<String> RETIRED = Set.of("证据与引用规范", "技术调研", "技术方案", "公众号文章", "通用长文");
+
+    @EventListener(CompanyStarted.class)
+    void retireDroppedBuiltInsOnce() {
+        if (settings.all().containsKey(RETIRED_SEEDED)) {
+            return;
+        }
+        live().filter(s -> ownerOf(s) == null && "system".equals(s.updatedBy()) && RETIRED.contains(s.name().strip()))
+                .forEach(s -> store.save(s.withDeleted("system")));
+        settings.put(RETIRED_SEEDED, "true");
+    }
+
     /** The writing genre packs and shared standards, once per company, also for one that already had the examples. */
     @EventListener(CompanyStarted.class)
     void seedGenresOnce() {

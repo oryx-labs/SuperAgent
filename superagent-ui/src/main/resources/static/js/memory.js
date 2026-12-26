@@ -18,6 +18,16 @@ Object.assign(api, {
   exportAgentMemory: id => fetch("/api/v1/agents/" + encodeURIComponent(id) + "/memory/export").then(kbJson),
   importAgentMemory: (id, mode, file) => kbPost(
     "/api/v1/agents/" + encodeURIComponent(id) + "/memory/import?mode=" + encodeURIComponent(mode), file),
+  userMemory: () => fetch("/api/v1/account/memory").then(kbJson),
+  addUserMemoryFact: body => kbPost("/api/v1/account/memory/facts", body),
+  updateUserMemoryFact: (factId, body) => fetch(
+    "/api/v1/account/memory/facts/" + encodeURIComponent(factId),
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(kbJson),
+  deleteUserMemoryFact: factId => fetch(
+    "/api/v1/account/memory/facts/" + encodeURIComponent(factId),
+    { method: "DELETE" }).then(kbJson),
+  exportUserMemory: () => fetch("/api/v1/account/memory/export").then(kbJson),
+  importUserMemory: (mode, file) => kbPost("/api/v1/account/memory/import?mode=" + encodeURIComponent(mode), file),
 });
 
 const memEl = {
@@ -356,4 +366,136 @@ memImportEl.confirm.addEventListener("click", async () => {
   } finally {
     memImportEl.confirm.disabled = false;
   }
+});
+
+// ---------- user (personal) memory — account pane ----------
+let umemState = null;
+let umemEditing = null;
+
+async function umemLoad() {
+  try { umemState = await api.userMemory(); } catch (e) { showToast(e.message, true); return; }
+  umemRender();
+}
+
+function umemRender() {
+  const s = umemState || { facts: [] };
+  const facts = s.facts || [];
+  const container = document.getElementById("umemFacts");
+  container.innerHTML = "";
+  if (!facts.length) {
+    const p = document.createElement("p");
+    p.className = "kb-empty";
+    p.textContent = L("umem.empty");
+    const first = document.createElement("button");
+    first.type = "button";
+    first.className = "link-btn";
+    first.textContent = L("umem.emptyAdd");
+    first.addEventListener("click", () => umemForm(null));
+    p.append(" ", first);
+    container.appendChild(p);
+    return;
+  }
+  const groups = new Map();
+  facts.forEach(f => {
+    const key = f.category || L("mem.other");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  });
+  groups.forEach((list, category) => {
+    const box = document.createElement("section");
+    box.className = "mem-cat";
+    const h = document.createElement("h4");
+    h.className = "mem-cat__title";
+    h.textContent = category;
+    box.appendChild(h);
+    const ul = document.createElement("ul");
+    ul.className = "mem-cat__list";
+    list.forEach(f => ul.appendChild(umemFactRow(f)));
+    box.appendChild(ul);
+    container.appendChild(box);
+  });
+}
+
+function umemFactRow(f) {
+  const li = document.createElement("li");
+  li.className = "mem-fact";
+  const text = document.createElement("p");
+  text.className = "mem-fact__text";
+  text.textContent = f.text;
+  const meta = document.createElement("span");
+  meta.className = "mem-fact__meta";
+  meta.textContent = [f.useCount ? L("mem.used", { n: f.useCount }) : "", f.updatedAt ? formatDateTime(f.updatedAt) : ""]
+    .filter(Boolean).join(" · ");
+  const actions = document.createElement("span");
+  actions.className = "mem-fact__actions";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "link-btn";
+  edit.textContent = L("common.edit");
+  edit.addEventListener("click", () => umemForm(f));
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "link-btn link-btn--danger";
+  del.textContent = L("common.delete");
+  del.addEventListener("click", () => umemDelete(f));
+  actions.append(edit, del);
+  li.append(text, meta, actions);
+  return li;
+}
+
+function umemForm(fact) {
+  umemEditing = fact || null;
+  document.getElementById("umemCategory").value = fact ? fact.category : "";
+  document.getElementById("umemText").value = fact ? fact.text : "";
+  document.getElementById("umemForm").hidden = false;
+  document.getElementById("umemActions").hidden = true;
+  document.getElementById("umemText").focus();
+}
+
+function umemCloseForm() {
+  umemEditing = null;
+  document.getElementById("umemForm").hidden = true;
+  document.getElementById("umemActions").hidden = false;
+}
+
+async function umemSave(e) {
+  e.preventDefault();
+  const body = {
+    category: document.getElementById("umemCategory").value.trim(),
+    text: document.getElementById("umemText").value.trim(),
+  };
+  try {
+    umemState = umemEditing
+      ? await api.updateUserMemoryFact(umemEditing.id, body)
+      : await api.addUserMemoryFact(body);
+  } catch (err) { showToast(err.message, true); return; }
+  umemEditing = null;
+  document.getElementById("umemForm").hidden = true;
+  document.getElementById("umemActions").hidden = false;
+  showToast(L("umem.saved"), false);
+  umemRender();
+}
+
+async function umemDelete(fact) {
+  if (!window.confirm(L("mem.deleteConfirm", { text: fact.text }))) return;
+  try { umemState = await api.deleteUserMemoryFact(fact.id); } catch (e) { showToast(e.message, true); return; }
+  showToast(L("umem.deleted"), false);
+  umemRender();
+}
+
+document.getElementById("umemAdd").addEventListener("click", () => umemForm(null));
+document.getElementById("umemCancel").addEventListener("click", umemCloseForm);
+document.getElementById("umemForm").addEventListener("submit", umemSave);
+document.getElementById("umemExport").addEventListener("click", async () => {
+  let file;
+  try { file = await api.exportUserMemory(); } catch (e) { showToast(e.message, true); return; }
+  memDownload("user-memory-" + memDate() + ".json", file);
+  showToast(L("mem.exportDone", { facts: (file.facts || []).length, digests: 0 }), false);
+});
+document.getElementById("umemImport").addEventListener("click", () => {
+  memOpenImport(async (mode, data) => {
+    const result = await api.importUserMemory(mode, data);
+    memImportDone(result);
+    await umemLoad();
+  });
 });

@@ -3,7 +3,9 @@ package com.superagent.web.worker;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
 import com.superagent.api.settings.PersonalWorkerSettingsDto;
-import com.superagent.api.worker.BindingCodeDto;
+import com.superagent.api.worker.NewPersonalWorkerTokenDto;
+import com.superagent.api.worker.PersonalWorkerTokenDto;
+import com.superagent.api.worker.PersonalWorkerTokenRequest;
 import com.superagent.api.worker.MyComputersDto;
 import com.superagent.worker.hub.PersonalWorkerSettings;
 import com.superagent.worker.hub.WorkerRegistry;
@@ -113,11 +115,25 @@ public class MyComputersController {
         return own.isPresent() ? own.getAsInt() : null;
     }
 
-    /** A binding code for one more of the employee's computers. */
-    @PostMapping(ApiPaths.MY_COMPUTERS + "/binding-code")
-    public ApiResponse<BindingCodeDto> bindingCode(Authentication auth) {
-        WorkerService.BindingCode c = workers.newBindingCode(auth.getName());
-        return ApiResponse.ok(new BindingCodeDto(c.code(), c.expiresAt()));
+    /** The employee's long-lived tokens for connecting their own computers: never the tokens themselves. */
+    @GetMapping(ApiPaths.MY_COMPUTERS + "/tokens")
+    public ApiResponse<List<PersonalWorkerTokenDto>> tokens(Authentication auth) {
+        return ApiResponse.ok(workers.personalTokens(auth.getName()).stream()
+                .map(t -> new PersonalWorkerTokenDto(t.id(), t.name(), t.createdAt(), t.lastUsedAt())).toList());
+    }
+
+    /** A new long-lived token for the employee's own computers, shown this once. */
+    @PostMapping(ApiPaths.MY_COMPUTERS + "/tokens")
+    public ApiResponse<NewPersonalWorkerTokenDto> newToken(@RequestBody PersonalWorkerTokenRequest request, Authentication auth) {
+        WorkerService.NewPersonalToken t = workers.newPersonalToken(auth.getName(), request.name());
+        return ApiResponse.ok(new NewPersonalWorkerTokenDto(t.token().id(), t.token().name(), t.secret()));
+    }
+
+    /** Gone: computers registered with it keep their credentials and stay in the list. */
+    @DeleteMapping(ApiPaths.MY_COMPUTERS + "/tokens/{id}")
+    public ApiResponse<Void> deleteToken(@PathVariable String id, Authentication auth) {
+        workers.deletePersonalToken(auth.getName(), id);
+        return ApiResponse.ok(null);
     }
 
     @DeleteMapping(ApiPaths.MY_COMPUTERS + "/{id}")

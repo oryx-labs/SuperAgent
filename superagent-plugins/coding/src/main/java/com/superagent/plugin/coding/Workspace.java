@@ -503,6 +503,9 @@ final class Workspace {
 
     /** The local branches delivery may land in, for the developer to choose from (and the user to see). */
     String localBranches(CodingState s) {
+        if (s.repoRoot == null || s.repoRoot.isBlank()) {
+            return "";
+        }
         List<String> names = git.text(Path.of(s.repoRoot), "for-each-ref", "--format=%(refname:short)", "refs/heads")
                 .lines().map(String::strip).filter(n -> !n.isBlank()).sorted().toList();
         return String.join("、", names);
@@ -535,8 +538,10 @@ final class Workspace {
             boolean rebased = false;
             if (!tip.equals(s.baseSha)) {
                 commitAll(s, LEFTOVERS);
+                // --onto with the task's base: only this task's own commits are replayed. A plain `rebase target` also
+                // replays every commit the base branch has that target doesn't (e.g. delivering to another branch).
                 Git.Result rebase = git.git(dir, 600, Map.of(), "-c", "user.name=" + AGENT_NAME, "-c",
-                        "user.email=" + AGENT_EMAIL, "rebase", target);
+                        "user.email=" + AGENT_EMAIL, "rebase", "--onto", tip, s.baseSha);
                 if (!rebase.ok()) {
                     List<String> conflicts = unmerged(dir);
                     git.git(dir, "rebase", "--abort");
@@ -631,7 +636,12 @@ final class Workspace {
      */
     Conflict startRebase(CodingState s) {
         if (rebasing(s)) {
-            return conflict(s);
+            if (!stopsOnBaseCommit(s)) {
+                return conflict(s);
+            }
+            // A rebase under way that is stopped on one of the base branch's own commits replays those too (a plain
+            // `git rebase <tip>` started before --onto was used): undo it and start over with only this task's commits.
+            rollbackRebase(s);
         }
         String tip = git.text(Path.of(s.repoRoot), "rev-parse", s.deliveryBranch());
         if (tip.equals(s.baseSha)) {
@@ -644,8 +654,11 @@ final class Workspace {
         }
         commitAll(s, LEFTOVERS);
         squash(s);
+        // --onto with the task's base: only the squashed task commit is replayed. A plain `rebase tip` also replays
+        // every commit the base branch has that the delivery branch doesn't (dev-19 onto dev-20: dozens of commits,
+        // each of them conflicting), not what "merge this task into that branch" means.
         Git.Result rebase = git.git(Path.of(s.dir), 600, Map.of(), "-c", "user.name=" + AGENT_NAME, "-c",
-                "user.email=" + AGENT_EMAIL, "rebase", tip);
+                "user.email=" + AGENT_EMAIL, "rebase", "--onto", tip, s.baseSha);
         if (rebase.ok()) {
             finishRebase(s);
             return null;
@@ -655,6 +668,14 @@ final class Workspace {
             throw new Git.GitException("rebase", rebase.output());
         }
         return conflict(s);
+    }
+
+    /** The commit the rebase under way is stopped on is one from before the task's base: it replays base commits. */
+    private boolean stopsOnBaseCommit(CodingState s) {
+        Path dir = Path.of(s.dir);
+        Git.Result head = git.git(dir, "rev-parse", "--verify", "--quiet", "REBASE_HEAD");
+        return head.ok() && !head.out().isBlank()
+                && git.git(dir, "merge-base", "--is-ancestor", head.out().strip(), s.baseSha).ok();
     }
 
     private void squash(CodingState s) {

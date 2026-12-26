@@ -81,11 +81,6 @@ Object.assign(api, {
   changePassword: (current, next) => fetch("/api/v1/account/password", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ current, next }),
   }).then(r => r.json()),
-  listTokens: () => fetch("/api/v1/account/tokens").then(r => r.json()),
-  createToken: body => fetch("/api/v1/account/tokens", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }).then(r => r.json()),
-  revokeToken: id => fetch("/api/v1/account/tokens/" + id, { method: "DELETE" }).then(r => r.json()),
   listSessions: () => fetch("/api/v1/account/sessions").then(r => r.json()),
   revokeSession: id => fetch("/api/v1/account/sessions/" + encodeURIComponent(id),
     { method: "DELETE" }).then(r => r.json()),
@@ -144,6 +139,7 @@ const acel = {
   avatar: document.getElementById("acAvatar"),
   input: document.getElementById("acAvatarInput"),
   remove: document.getElementById("acAvatarRemove"),
+  suggest: document.getElementById("acSuggestEnabled"),
   form: document.getElementById("acPasswordForm"),
   none: document.getElementById("acPasswordNone"),
   fields: document.getElementById("acPasswordFields"),
@@ -151,9 +147,6 @@ const acel = {
   next: document.getElementById("acNext"),
   confirm: document.getElementById("acConfirm"),
   error: document.getElementById("acError"),
-  tokenList: document.getElementById("acTokenList"),
-  tokenCreate: document.getElementById("acTokenCreate"),
-  tokenError: document.getElementById("acTokenError"),
   sessionList: document.getElementById("acSessionList"),
   revokeOthers: document.getElementById("acRevokeOthers"),
   mfaStatus: document.getElementById("acMfaStatus"),
@@ -185,8 +178,13 @@ function fillAccountPage(forced) {
   acel.none.textContent = L("account.passwordNone");
   [acel.current, acel.next, acel.confirm].forEach(i => { i.value = ""; });
   acel.error.hidden = true;
-  acel.tokenError.hidden = true;
-  loadAccountTokens();
+  if (acel.suggest) {
+    api.chatSuggestEnabled().then(res => {
+      const on = !!(res && res.code === "ok" && res.data && res.data.enabled);
+      acel.suggest.checked = on;
+      if (typeof chatSuggestSetEnabled === "function") chatSuggestSetEnabled(on);
+    }).catch(() => {});
+  }
   loadAccountSessions();
   loadMfa();
 }
@@ -254,79 +252,6 @@ acel.revokeOthers.addEventListener("click", async () => {
   await loadAccountSessions();
 });
 
-async function loadAccountTokens() {
-  const res = await api.listTokens().catch(() => null);
-  acel.tokenList.replaceChildren(...(((res && res.data) || []).map(accountTokenRow)));
-}
-
-function accountTokenRow(t) {
-  const row = document.createElement("div");
-  row.className = "token-row";
-  const what = document.createElement("span");
-  what.className = "token-row__what";
-  what.textContent = L("account.tokenLine", {
-    scopes: (t.scopes || []).join(" · "),
-    created: new Date(t.createdAt).toLocaleDateString(),
-    expires: t.expiresAt ? new Date(t.expiresAt).toLocaleDateString() : L("account.tokenNever"),
-    last: t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString() : L("account.tokenUnused"),
-  });
-  row.appendChild(what);
-  if (t.revokedAt) {
-    const state = document.createElement("span");
-    state.className = "token-row__state";
-    state.textContent = L("account.tokenRevoked");
-    row.appendChild(state);
-  } else {
-    const revoke = document.createElement("button");
-    revoke.type = "button";
-    revoke.className = "link-btn link-btn--danger";
-    revoke.textContent = L("account.revoke");
-    revoke.addEventListener("click", async () => {
-      await api.revokeToken(t.id).catch(() => null);
-      await loadAccountTokens();
-    });
-    row.appendChild(revoke);
-  }
-  return row;
-}
-
-/** The secret exists only here: shown once, with a copy button, until the next reload. */
-function showTokenSecret(secret) {
-  const row = document.createElement("div");
-  row.className = "token-row token-row--secret";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.readOnly = true;
-  input.value = secret;
-  input.className = "token-row__secret";
-  const copy = document.createElement("button");
-  copy.type = "button";
-  copy.className = "btn btn--sm";
-  copy.textContent = L("account.copy");
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(secret);
-      copy.textContent = L("account.copied");
-    } catch (e) {
-      input.select();
-    }
-  });
-  row.append(input, copy);
-  acel.tokenList.prepend(row);
-}
-
-acel.tokenCreate.addEventListener("click", async () => {
-  acel.tokenError.hidden = true;
-  const res = await api.createToken({ scopes: ["mcp"], expiresInDays: 90 }).catch(() => null);
-  if (!res || !res.data) {
-    acel.tokenError.textContent = L("account.tokenFailed");
-    acel.tokenError.hidden = false;
-    return;
-  }
-  await loadAccountTokens();
-  showTokenSecret(res.data.token);
-});
-
 function renderAccountAvatar() {
   const me = currentMe;
   paintAvatar(acel.avatar, me.id, me.displayName || me.username, me.avatarVersion);
@@ -364,6 +289,7 @@ function showAccountTab(tab) {
   if (!acel.tabs) return;
   showPageTab("acTabs", "data-ac-tab", "data-ac-panel", "account", tab);
   if (tab === "proxy") renderProxyConfirmPanel(document.getElementById("acProxyBody"), "");
+  if (tab === "memory") umemLoad();
 }
 acel.tabs.addEventListener("click", e => {
   const b = e.target.closest("[data-ac-tab]");
@@ -397,6 +323,20 @@ acel.remove.addEventListener("click", async () => {
   if (!res || res.code !== "ok") { showToast((res && res.message) || L("account.avatarFailed"), true); return; }
   avatarChanged(null);
 });
+if (acel.suggest) {
+  acel.suggest.addEventListener("change", async () => {
+    const want = acel.suggest.checked;
+    try {
+      const res = await api.chatSuggestEnabledSave(want);
+      if (!res || res.code !== "ok" || !res.data) throw new Error("save failed");
+      const on = !!res.data.enabled;
+      acel.suggest.checked = on;
+      if (typeof chatSuggestSetEnabled === "function") chatSuggestSetEnabled(on);
+    } catch (e) {
+      acel.suggest.checked = !want;
+    }
+  });
+}
 acel.form.addEventListener("submit", async e => {
   e.preventDefault();
   const fail = msg => { acel.error.textContent = msg; acel.error.hidden = false; };
@@ -885,12 +825,16 @@ ivel.form.addEventListener("submit", async e => {
 });
 
 // ---- two-step verification (authenticator app) ----
+let mfaRequired = false; // the company requires everyone to have it: it can't be turned off here
 async function loadMfa() {
   const res = await api.getMfa().catch(() => null);
-  const status = (res && res.data) || { enabled: false, pending: false };
-  acel.mfaStatus.textContent = L(status.enabled ? "account.mfaOn" : "account.mfaOff");
+  const status = (res && res.data) || { enabled: false, pending: false, required: false };
+  mfaRequired = !!status.required;
+  acel.mfaStatus.textContent = L(status.enabled
+    ? (mfaRequired ? "account.mfaOnRequired" : "account.mfaOn")
+    : (mfaRequired ? "account.mfaOffRequired" : "account.mfaOff"));
   acel.mfaEnable.hidden = status.enabled;
-  acel.mfaDisable.hidden = !status.enabled;
+  acel.mfaDisable.hidden = !status.enabled || mfaRequired;
   acel.mfaSetup.hidden = true;
   acel.mfaDisableRow.hidden = true;
   acel.mfaError.hidden = true;
@@ -940,9 +884,9 @@ acel.mfaConfirm.addEventListener("click", async () => {
     return row;
   })));
   acel.mfaRecovery.hidden = false;
-  acel.mfaStatus.textContent = L("account.mfaOn");
+  acel.mfaStatus.textContent = L(mfaRequired ? "account.mfaOnRequired" : "account.mfaOn");
   acel.mfaEnable.hidden = true;
-  acel.mfaDisable.hidden = false;
+  acel.mfaDisable.hidden = mfaRequired;
 });
 
 acel.mfaDisable.addEventListener("click", () => {

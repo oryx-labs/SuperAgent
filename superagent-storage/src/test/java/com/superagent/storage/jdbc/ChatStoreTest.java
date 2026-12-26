@@ -44,6 +44,18 @@ class ChatStoreTest {
     }
 
     @Test
+    void aNulInCliOutputIsDroppedInsteadOfFailingTheWrite() {
+        PgChatStore store = new PgChatStore(PgTestDb.fresh("chat"));
+        Instant now = Instant.now();
+        store.createSession(new ChatSession("s1", "t", AgentType.CLAUDE, null, "/w", "a1", SessionStatus.ACTIVE, now, now));
+        store.appendMessage(new ChatMessage("m1", "s1", MessageRole.ASSISTANT, "a\0b", now, null));
+        store.appendEvent(new AgentEvent("s1", "m1", 1, AgentEventType.TOOL_RESULT, "{\"out\":\"x\0y\"}", now));
+
+        assertThat(store.listMessages("s1")).extracting(ChatMessage::content).containsExactly("ab");
+        assertThat(store.listEvents("s1")).extracting(AgentEvent::payload).containsExactly("{\"out\":\"xy\"}");
+    }
+
+    @Test
     void aSessionKeepsItsModelReasonAndRestarts() {
         PgChatStore store = new PgChatStore(PgTestDb.fresh("chat"));
         Instant now = Instant.now();

@@ -38,10 +38,8 @@ public class WorkerService {
     private static final SecureRandom RANDOM = new SecureRandom();
     static final String CREDENTIAL = "lwk_";
     static final String REGISTRATION = "lwr_";
-    /** An employee's binding code, for their own computer (v0.4 §7). */
-    static final String BINDING = "lwb_";
-    /** How long a binding code works. */
-    static final java.time.Duration BINDING_LIFE = java.time.Duration.ofMinutes(15);
+    /** An employee's long-lived token for their own computers (v0.4 §7). */
+    static final String PERSONAL = "lwp_";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final WorkerStore store;
@@ -91,17 +89,12 @@ public class WorkerService {
 
     /**
      * Who connects: a Worker by its credential, or (none yet) a new one with a registration token ({@code token}: which
-     * one it is using), or an employee's computer with their binding code ({@code bindingHash}, {@code binding}: whose
-     * it becomes).
+     * one it is using), or an employee's computer with their long-lived token ({@code personal}: whose it becomes).
      */
-    public record Caller(Worker known, String bindingHash, com.superagent.core.worker.WorkerBindingStore.Binding binding,
+    public record Caller(Worker known, com.superagent.core.worker.PersonalWorkerToken personal,
                          String registrationToken) {
         public Caller(Worker known) {
-            this(known, null, null, null);
-        }
-
-        public Caller(String bindingHash, com.superagent.core.worker.WorkerBindingStore.Binding binding) {
-            this(null, bindingHash, binding, null);
+            this(known, null, null);
         }
 
         public boolean registering() {
@@ -109,31 +102,52 @@ public class WorkerService {
         }
     }
 
-    private com.superagent.core.worker.WorkerBindingStore bindings; // null in tests: no personal Workers
+    private com.superagent.core.worker.PersonalWorkerTokenStore tokens; // null in tests: no personal Workers
     private PersonalWorkerSettings personal;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setPersonal(com.superagent.core.worker.WorkerBindingStore bindings, PersonalWorkerSettings personal) {
-        this.bindings = bindings;
+    void setPersonal(com.superagent.core.worker.PersonalWorkerTokenStore tokens, PersonalWorkerSettings personal) {
+        this.tokens = tokens;
         this.personal = personal;
     }
 
-    /** A binding code and until when it works: shown to the employee once; only its hash is kept. */
-    public record BindingCode(String code, Instant expiresAt) {
+    /** A personal Worker token as its owner sees it: never the token itself. */
+    public record PersonalTokenView(String id, String name, Instant createdAt, Instant lastUsedAt) {
+        static PersonalTokenView of(com.superagent.core.worker.PersonalWorkerToken t) {
+            return new PersonalTokenView(t.id(), t.name(), t.createdAt(), t.lastUsedAt());
+        }
+    }
+
+    /** A new personal Worker token, and its plaintext: the only time it's seen (only its hash is kept). */
+    public record NewPersonalToken(PersonalTokenView token, String secret) {
+    }
+
+    /** Employee {@code userId}'s personal Worker tokens in this company. */
+    public List<PersonalTokenView> personalTokens(String userId) {
+        return tokens == null ? List.of() : tokens.list(userId).stream().map(PersonalTokenView::of).toList();
     }
 
     /**
-     * A new binding code for employee {@code userId}'s own computer to register with as their personal Worker; refused
-     * while the company doesn't allow personal Workers.
+     * A new long-lived token for employee {@code userId}'s own computers; refused while the company doesn't allow
+     * personal Workers. It works for more than one computer and until deleted.
      */
-    public BindingCode newBindingCode(String userId) {
-        if (bindings == null || personal == null || !personal.allowed()) {
+    public NewPersonalToken newPersonalToken(String userId, String name) {
+        if (tokens == null || personal == null || !personal.allowed()) {
             throw new ForbiddenException("公司还没有允许员工接入自己的电脑（管理员在 系统设置 → 公司 里开启）");
         }
-        String code = secret(BINDING);
-        Instant until = Instant.now().plus(BINDING_LIFE);
-        bindings.add(hash(code), userId, until);
-        return new BindingCode(code, until);
+        String secret = secret(PERSONAL);
+        Instant now = Instant.now();
+        com.superagent.core.worker.PersonalWorkerToken t = new com.superagent.core.worker.PersonalWorkerToken(
+                UUID.randomUUID().toString(), TenantContext.require(), userId, tokenName(name), hash(secret), now, null);
+        tokens.add(t);
+        return new NewPersonalToken(PersonalTokenView.of(t), secret);
+    }
+
+    /** Employee {@code userId} deletes one of their tokens: computers registered with it keep their credentials. */
+    public void deletePersonalToken(String userId, String id) {
+        if (tokens == null || !tokens.delete(id, userId)) {
+            throw new NotFoundException("没有这个令牌：" + id);
+        }
     }
 
     /** Employee {@code userId}'s own computers in this company. */
@@ -219,14 +233,12 @@ public class WorkerService {
         }
     }
 
-    /** An employee left (v0.4 §7: disabled or deleted): their computers no longer connect. */
+    /** An employee left (v0.4 §7: disabled or deleted): their computers and tokens no longer connect. */
     public void revokeOwnedBy(String companyId, String userId) {
         store.ownedBy(companyId, userId).stream().filter(w -> w.state() != Worker.State.REVOKED).forEach(w -> revokeNow(w.id()));
-    }
-
-    /** Uses up the binding code a computer registers with: false when another used it first. */
-    boolean claim(Caller caller) {
-        return caller.bindingHash() == null || (bindings != null && bindings.take(caller.bindingHash()));
+        if (tokens != null) {
+            TenantContext.run(companyId, () -> tokens.deleteAll(companyId, userId));
+        }
     }
 
     /** A Worker just registered, and its credential: the only time it's seen; only its hash is kept. */
@@ -244,20 +256,19 @@ public class WorkerService {
         if (secret.startsWith(CREDENTIAL)) {
             return store.byCredentialHash(hash(secret)).filter(w -> w.state() != Worker.State.REVOKED).map(Caller::new);
         }
-        if (secret.startsWith(BINDING)) {
-            if (bindings == null) {
+        if (secret.startsWith(PERSONAL)) {
+            if (tokens == null) {
                 return Optional.empty();
             }
-            String h = hash(secret);
-            return bindings.find(h, Instant.now())
-                    .filter(b -> personal != null && TenantContext.call(b.companyId(), personal::allowed))
-                    .map(b -> new Caller(h, b));
+            return tokens.findByHash(hash(secret))
+                    .filter(t -> personal != null && TenantContext.call(t.companyId(), personal::allowed))
+                    .map(t -> new Caller(null, t, null));
         }
         if (secret.startsWith(REGISTRATION)) {
             byte[] given = hash(secret).getBytes(StandardCharsets.US_ASCII);
             return TenantContext.call(Company.DEFAULT_ID, () -> store.enabledRegistrationTokenByHash(hash(secret)))
                     .filter(t -> MessageDigest.isEqual(t.tokenHash().getBytes(StandardCharsets.US_ASCII), given))
-                    .map(t -> new Caller(null, null, null, t.id()));
+                    .map(t -> new Caller(null, null, t.id()));
         }
         return Optional.empty();
     }
@@ -448,18 +459,22 @@ public class WorkerService {
         return register(name, info, version, new Caller(null));
     }
 
-    /** {@link #register(String, Map, String)} as {@code caller}: with a binding code, the employee's personal Worker. */
+    /** {@link #register(String, Map, String)} as {@code caller}: with a personal token, the employee's personal Worker. */
     Registered register(String name, Map<String, Object> info, String version, Caller caller) {
         String credential = secret(CREDENTIAL);
         Instant now = Instant.now();
-        var b = caller.binding();
-        Worker w = new Worker(UUID.randomUUID().toString(), b == null ? Worker.Kind.SHARED : Worker.Kind.PERSONAL, name(name),
+        var t = caller.personal();
+        Worker w = new Worker(UUID.randomUUID().toString(), t == null ? Worker.Kind.SHARED : Worker.Kind.PERSONAL, name(name),
                 isolation(info), capacity(info), Worker.State.ONLINE, version, json(info), now, now,
-                b == null ? null : b.companyId(), b == null ? null : b.userId());
+                t == null ? null : t.companyId(), t == null ? null : t.userId());
         store.create(w, hash(credential));
         if (caller.registrationToken() != null) {
             // The token is needed once per machine; the page shows when each was last used.
             TenantContext.run(Company.DEFAULT_ID, () -> store.registrationTokenUsed(caller.registrationToken(), now));
+        }
+        if (t != null) {
+            // The same token connects more than one computer; the page shows when it was last used.
+            TenantContext.run(t.companyId(), () -> tokens.used(t.id(), now));
         }
         return new Registered(w, credential);
     }

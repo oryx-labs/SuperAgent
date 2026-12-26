@@ -628,7 +628,11 @@
   fetch("/api/v1/orgs/registration").then(r => r.json()).then(d => {
     const open = !!(d && d.data && d.data.open);
     regFoot.hidden = !open;
-    if (open && window.location.hash === "#register") show("register");
+    if (open) {
+      if (window.location.hash === "#register") show("register");
+    } else if (window.location.hash === "#register") {
+      document.getElementById("regClosed").hidden = false;
+    }
   }).catch(() => { /* leave it hidden */ });
   regShort.addEventListener("input", () => { regShort.value = regShort.value.toLowerCase(); });
 

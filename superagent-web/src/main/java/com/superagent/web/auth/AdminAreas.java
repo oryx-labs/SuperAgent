@@ -24,14 +24,14 @@ public class AdminAreas {
 
     /** Areas outside {@code /api/v1/admin/}; those inside are named by their first path segment. */
     static final List<String> KNOWN = List.of("users", "org", "settings", "providers", "connectors", "workers",
-            "api-keys", "model-prices", "integrations", "file-storage", "cluster", "usage", "handover", "channels",
-            "requirement-source", "channel-chat-bindings", "company-mcp");
+            "api-keys", "api-tokens", "model-prices", "integrations", "file-storage", "cluster", "usage", "handover",
+            "channels", "requirement-source", "channel-chat-bindings", "company-mcp");
 
     @Bean
     ResourceType adminAreaResourceType() {
         return new ResourceType(TYPE, Set.of(READ, WRITE), Set.of(), RelationResolver.NONE,
                 (subject, action, resource, relation, context) ->
-                        subject.roles().contains("ADMIN") || subject.roles().contains("OWNER")
+                        subject.roles().contains("ADMIN")
                                 ? DefaultPolicy.Outcome.ALLOW : DefaultPolicy.Outcome.DENY,
                 KNOWN);
     }

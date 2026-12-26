@@ -51,8 +51,8 @@ public class CodingHarness implements TaskHarness {
     static final String INTAKE = "intake", WORKSPACE = "workspace", SPEC = "spec", DEVELOP = "develop",
             VERIFY = "verify", REVIEW = "review", ACCEPT = "accept", RESOLVE = "resolve", DELIVER = "deliver";
     static final String RESOLVE_REVIEW = "resolve-review";
-    /** The turn at the delivery stop where the developer answers the user and names the action (merge where / hold). */
-    static final String DELIVERY_CHAT = "交付确认";
+    /** The turn that answers the user's message at a step that waits on them, and changes the flow with the coding_* tools. */
+    static final String REPLY = "回复";
     static final int FIX_ROUNDS = 3, RESOLVE_ROUNDS = 2;
     /** Spec entries that may come back without a checkable spec before a person is asked instead of the model again. */
     static final int SPEC_ENTRIES = 2;
@@ -312,16 +312,24 @@ public class CodingHarness implements TaskHarness {
                 if (!step.key.equals(INTAKE) && !step.key.equals(WORKSPACE)) {
                     carryOnElsewhereIfGone(run, ws, s);
                 }
+                if (answer != null) {
+                    // The user's message goes to the agent: it answers in words and changes the flow through the
+                    // coding_* tools (continue, skip a step, deliver now, …).
+                    if (!agentReply(run, step, ws, answer)) {
+                        return;
+                    }
+                    continue;
+                }
                 switch (step.key) {
-                    case INTAKE -> intake(run, step, ws, answer);
+                    case INTAKE -> intake(run, step, ws);
                     case WORKSPACE -> workspace(run, step, ws);
-                    case SPEC -> spec(run, step, answer);
-                    case DEVELOP -> develop(run, step, ws, answer);
-                    case VERIFY -> verify(run, step, ws, answer);
-                    case REVIEW -> review(run, step, ws, answer);
+                    case SPEC -> spec(run, step);
+                    case DEVELOP -> develop(run, step, ws);
+                    case VERIFY -> verify(run, step, ws);
+                    case REVIEW -> review(run, step, ws);
                     case ACCEPT -> run.done(step, "验收已并入审查"); // a task started before the two were merged
-                    case RESOLVE -> resolve(run, step, ws, answer);
-                    case DELIVER -> deliver(run, step, ws, answer);
+                    case RESOLVE -> resolve(run, step, ws);
+                    case DELIVER -> deliver(run, step, ws);
                     default -> throw new IllegalStateException("Unknown step " + step.key);
                 }
             } catch (IllegalArgumentException e) {
@@ -424,11 +432,13 @@ public class CodingHarness implements TaskHarness {
 
     // --- steps ---
 
-    private void intake(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    private void intake(HarnessRun run, HarnessState.Step step, Workspace ws) {
         CodingState s = st(run);
+        Flow flow = Flow.take(s);
+        String answer = flow.hint();
         // Neither the task nor its requirement says what to do: the agent could only guess, so ask the person instead.
         if (blank(effectiveBrief(run)) == null && blank(requirement(run)) == null) {
-            if (blank(answer) == null || CodingPrompts.approves(answer)) {
+            if (blank(answer) == null) {
                 run.waitFor(step, "这个任务没有说明要做什么（也没有关联需求），平台不会让 Agent 猜。"
                         + "\n\n👉 下一步：回复要做成什么、怎样算做完");
                 return;
@@ -488,19 +498,19 @@ public class CodingHarness implements TaskHarness {
         run.done(step, "分支 " + s.branch + " · 工作区 " + Machines.abs(dir) + (s.machine == null ? "" : "（在 Worker 上）"));
     }
 
-    private void spec(HarnessRun run, HarnessState.Step step, String answer) {
+    private void spec(HarnessRun run, HarnessState.Step step) {
         CodingState s = st(run);
-        if (answer != null && s.spec != null && CodingPrompts.approves(answer)) {
+        Flow flow = Flow.take(s);
+        String answer = flow.hint();
+        if (flow.go() && s.spec != null && (answer == null || answer.isBlank())) {
             s.specApproved = true;
             run.note("规格已确认，开始开发");
             run.done(step, "已确认");
             return;
         }
-        boolean content = answer != null && CodingPrompts.contentful(answer);
+        boolean content = answer != null && !answer.isBlank();
         if (content) {
             s.specEntries = 0; // a person is steering again: count afresh
-        } else if (answer != null) {
-            run.note("回复里没有补充内容（「" + firstLine(answer) + "」），按缺少的格式重来");
         }
         if (s.specEntries >= SPEC_ENTRIES) {
             // The model has failed the format check twice: another go would repeat it, so ask the person instead.
@@ -581,11 +591,13 @@ public class CodingHarness implements TaskHarness {
         }
     }
 
-    private void develop(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    private void develop(HarnessRun run, HarnessState.Step step, Workspace ws) {
         CodingState s = st(run);
+        Flow flow = Flow.take(s);
+        String answer = flow.hint();
         // The platform's own work can fail after the model's turn is done (the commit); a retry then redoes only that,
         // not the turn and its tokens.
-        boolean platformOnly = s.platformPending != null && (answer == null || CodingPrompts.approves(answer));
+        boolean platformOnly = s.platformPending != null && (answer == null || answer.isBlank());
         String lastFailure = step.status == Status.FAILED ? step.note : null;
         run.begin(step);
         String text;
@@ -593,7 +605,7 @@ public class CodingHarness implements TaskHarness {
             run.note("开发的内容上次已经写完，这次只重做平台的" + s.platformPending + "，不让模型重做");
             text = s.handoff == null ? "" : s.handoff;
         } else {
-            String extra = answer == null || CodingPrompts.approves(answer) ? "" : "\n用户的补充（照这个做）：\n" + answer + "\n";
+            String extra = answer == null || answer.isBlank() ? "" : "\n用户的补充（照这个做）：\n" + answer + "\n";
             // Before any model call: a workspace that cannot be written would burn a whole turn to end in "nothing changed".
             String unwritable = ws.probeWrite(s);
             if (unwritable != null) {
@@ -696,8 +708,10 @@ public class CodingHarness implements TaskHarness {
         return text;
     }
 
-    private void verify(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    private void verify(HarnessRun run, HarnessState.Step step, Workspace ws) {
         CodingState s = st(run);
+        Flow flow = Flow.take(s);
+        String hint = flow.hint();
         // A task that planned its commands before the platform learned to tell commands from prose still stores the
         // prose; read them again the way a plan is read now, so an old task heals without anyone retyping them.
         List<String> clean = VerifyCommands.reactorTests(CodingPrompts.commands(s.verifyCommands), Path.of(s.dir));
@@ -714,12 +728,11 @@ public class CodingHarness implements TaskHarness {
                     com.superagent.core.advancement.WaitKind.BLOCKED, null);
             return;
         }
-        String hint = answer != null && !CodingPrompts.approves(answer) ? answer : null;
-        if (answer != null) {
+        if (flow.go()) {
             s.fixBudget = FIX_ROUNDS; // the user asked for more rounds
             s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
-        CodingState.Round previousFailure = answer != null && "CHECK_EXHAUSTED".equals(s.waitKind)
+        CodingState.Round previousFailure = flow.go() && "CHECK_EXHAUSTED".equals(s.waitKind)
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
         if (previousFailure != null && previousFailure.passed()) previousFailure = null;
         verifyChecks(run, step, ws, hint, previousFailure, true);
@@ -746,7 +759,7 @@ public class CodingHarness implements TaskHarness {
                 s.fixBudget = 0;
                 // BLOCKED, not CHECK_EXHAUSTED: another round would run the same broken command; only a person can mend it.
                 run.waitFor(step, "验证命令跑不起来：" + broken + "\n\n多半是命令写错了（引号没配对，或者把说明文字当成了命令）。"
-                        + "改一下验证命令再继续。\n\n👉 下一步：回复正确的验证命令",
+                        + "改一下验证命令再继续；如果这条命令在本机就是跑不了，回复「直接交付」跳过验证和审查直接交付。\n\n👉 下一步：回复正确的验证命令",
                         com.superagent.core.advancement.WaitKind.BLOCKED, null);
                 return false;
             }
@@ -754,7 +767,7 @@ public class CodingHarness implements TaskHarness {
             if (unchanged != null) {
                 // The fix changed nothing the check can see: another round would run the same command to the same end.
                 run.waitFor(step, "验证第 " + round.round() + " 轮和上一轮的失败完全一样（" + unchanged + "），修复没有改变结果，先停下来。"
-                        + "\n\n👉 下一步：补充提示（比如换个思路、放小范围），或者「继续」再试",
+                        + "\n\n👉 下一步：补充提示（比如换个思路、放小范围），或者「继续」再试；本地跑不了验证可以回复「直接交付」跳过验证和审查直接交付",
                         com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
                 return false;
             }
@@ -774,7 +787,8 @@ public class CodingHarness implements TaskHarness {
             }
             if (s.fixBudget <= 0) {
                 run.waitFor(step, "验证连续 " + FIX_ROUNDS + " 轮没有通过（最后失败的是 " + failing(round)
-                        + "）。可以补充提示，或者停止任务。\n\n👉 下一步：回复「继续」再修 " + FIX_ROUNDS + " 轮",
+                        + "）。可以补充提示，或者停止任务；本地跑不了验证可以回复「直接交付」跳过验证和审查直接交付。"
+                        + "\n\n👉 下一步：回复「继续」再修 " + FIX_ROUNDS + " 轮",
                         com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
                 return false;
             }
@@ -837,10 +851,11 @@ public class CodingHarness implements TaskHarness {
         }
     }
 
-    private void review(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    private void review(HarnessRun run, HarnessState.Step step, Workspace ws) {
         CodingState s = st(run);
-        if (answer != null) {
-            afterStop(run, step, ws, answer);
+        Flow flow = Flow.take(s);
+        if (flow.go()) {
+            afterStop(run, step, ws, flow.hint());
             return;
         }
         run.begin(step);
@@ -992,9 +1007,10 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** The user answered a stop: deliver as it is, or send their words (or just another go) back to the developer. */
-    private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    /** The user's word at a stopped review: no hint accepts the result and goes on to delivery, a hint reworks. */
+    private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String hint) {
         CodingState s = st(run);
-        if (CodingPrompts.approves(answer) && !answer.contains("继续")) {
+        if (hint == null || hint.isBlank()) {
             run.note("你确认可以交付，剩下的问题不再修");
             s.stopReason = null;
             for (String key : List.of(REVIEW, ACCEPT)) {
@@ -1011,7 +1027,7 @@ public class CodingHarness implements TaskHarness {
         if (left.isEmpty()) {
             left = s.findings.stream().filter(HarnessState.Finding::blocking).toList(); // a task from before the loop
         }
-        fix(run, ws, left, "审查", CodingPrompts.approves(answer) ? null : answer);
+        fix(run, ws, left, "审查", hint);
     }
 
     /** What went back to the developer last: the bug-level issues of the last round that didn't pass. */
@@ -1152,20 +1168,22 @@ public class CodingHarness implements TaskHarness {
      * ({@code mergeState} MERGED): a task sent back (REJECTED) goes to the developer first, and a reply alone never
      * takes the place of that decision.
      */
-    private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) throws IOException {
+    private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws) throws IOException {
         CodingState s = st(run);
+        Flow flow = Flow.take(s);
         if (humanMerge(run)) {
             MergeState decided = run.task().mergeState();
-            if (decided == MergeState.REJECTED && answer != null) {
-                redo(run, step, ws, blank(run.task().mergeNote()) == null ? answer : run.task().mergeNote());
+            if (decided == MergeState.REJECTED && flow.go()) {
+                redo(run, step, ws, blank(run.task().mergeNote()) == null
+                        ? (flow.hint() == null || flow.hint().isBlank() ? "评审退回了交付" : flow.hint())
+                        : run.task().mergeNote());
                 return;
             }
             if (decided != MergeState.MERGED) {
-                // A reply here is not that person's yes; saying so again is news, so it is asked again.
+                // Only that person's yes on the platform merges; a message here is not it.
                 s.mergeAskSha = ws.head(s); // the commit the person is asked to approve (M3)
                 s.mergeAskTarget = s.deliveryBranch();
-                run.waitFor(step, mergeAsk(s) + (answer == null ? "" : "\n\n你刚才的回复不算确认：要由评审人确认后才能交付。"),
-                        com.superagent.core.advancement.WaitKind.MERGE_APPROVAL, null);
+                run.waitFor(step, mergeAsk(s), com.superagent.core.advancement.WaitKind.MERGE_APPROVAL, null);
                 return;
             }
             String now = ws.head(s);
@@ -1180,47 +1198,13 @@ public class CodingHarness implements TaskHarness {
                 return;
             }
         }
-        if (answer != null) {
-            // A terse, unambiguous confirmation doesn't need a model turn; anything else goes to the developer,
-            // which answers in its own words and names the action. The platform still performs the merge.
-            String spoken;
-            String action;
-            String quick = CodingPrompts.quickDelivery(answer);
-            if (quick != null) {
-                spoken = "";
-                action = quick;
-                run.note("按你的明确指令交付：" + firstLine(answer));
-            } else {
-                HarnessHost.Turn said = run.workOn(null,
-                        CodingPrompts.deliveryChat(s.baseBranch, s.branch, ws.localBranches(s), step.note, answer),
-                        s.conversation, !s.conversationStarted, DELIVERY_CHAT);
-                s.conversationStarted = true;
-                spoken = CodingPrompts.withoutAction(said.text());
-                action = said.cancelled() ? null : CodingPrompts.actionOf(said.text());
-            }
-            if (action == null || action.equals("HOLD")) {
-                run.waitFor(step, spoken.isBlank() ? "没有合并：没有看出你要交付。" : spoken);
-                return;
-            }
-            String target = action.length() > "MERGE".length() ? action.substring("MERGE".length()).strip() : "";
-            if (target.isBlank()) {
-                target = s.baseBranch;
-            }
-            if (target.equals(s.branch) || !ws.hasBranch(s, target)) {
-                run.waitFor(step, "本地没有可合并进的 " + target + "。可用分支：" + ws.localBranches(s)
-                        + (spoken.isBlank() ? "" : "\n\n" + spoken));
-                return;
-            }
-            s.deliveryTarget = target;
-            if (!spoken.isBlank()) {
-                run.tell(spoken); // what the developer says to the user
-            }
-            if (!CodingPrompts.bareApproval(answer)) {
-                s.conflictHint = answer; // their word on the conflicts
-            }
+        if (flow.go()) {
             s.resolveTimes = 0; // the user said go on: the count starts over
+            if (flow.hint() != null && !flow.hint().isBlank()) {
+                s.conflictHint = flow.hint(); // their word on the conflicts
+            }
         }
-        if (answer == null && s.delivery.equals("merge") && s.mode.equals("local")) {
+        if (!flow.go() && s.delivery.equals("merge") && s.mode.equals("local")) {
             boolean clear = !s.criteria.isEmpty() && s.criteria.stream().allMatch(HarnessState.Criterion::met)
                     && !s.reviews.isEmpty() && s.reviews.get(s.reviews.size() - 1).passed();
             var d = run.host().proxyDecide(run.task(), com.superagent.core.proxyconfirm.ConfirmType.MERGE_LOCAL,
@@ -1424,11 +1408,6 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** A reply that isn't a go-ahead touches nothing: what it would have done can't be taken back. */
-    private static void notGoingOn(HarnessRun run, HarnessState.Step step, String answer) {
-        String base = st(run).deliveryBranch();
-        run.waitFor(step, "没有合并，也没有改动 " + base + "：你的回复（「" + firstLine(answer) + "」）没有说要继续。"
-                + "\n\n👉 下一步：回复「继续」，或说明怎么处理（比如：继续，以 " + base + " 为准）");
-    }
 
     // --- resolving conflicts ---
 
@@ -1463,14 +1442,11 @@ public class CodingHarness implements TaskHarness {
      * checks the result. A go that doesn't pass goes back with the reason, {@link #RESOLVE_ROUNDS} at most per commit;
      * then, or when the two sides contradict each other, the rebase is undone and the user decides.
      */
-    private void resolve(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+    private void resolve(HarnessRun run, HarnessState.Step step, Workspace ws) {
         CodingState s = st(run);
-        if (answer != null && CodingPrompts.holds(answer)) {
-            notGoingOn(run, step, answer); // "先别合并" / a question: nothing is resolved on it
-            return;
-        }
-        if (answer != null && !CodingPrompts.bareApproval(answer)) {
-            s.conflictHint = answer;
+        Flow flow = Flow.take(s);
+        if (flow.hint() != null && !flow.hint().isBlank()) {
+            s.conflictHint = flow.hint();
         }
         String title = run.task().title();
         run.begin(step, "解决冲突 · 第 " + (s.conflicts.size() + 1) + " 轮");
@@ -1856,6 +1832,135 @@ public class CodingHarness implements TaskHarness {
         run.save();
     }
 
+    /** What the agent decided about a waiting step from the user's message: go on, and with what hint. */
+    private record Flow(boolean go, String hint) {
+        /** Reads the decision and clears it: it is used once. */
+        static Flow take(CodingState s) {
+            Flow f = new Flow(s.flowGo, s.flowHint);
+            s.flowGo = false;
+            s.flowHint = null;
+            return f;
+        }
+    }
+
+    /**
+     * The user's message at a step that waits on them goes to the agent: it answers in words, and when the message
+     * changes the flow (confirm, retry, skip a step, deliver now…) it calls the coding_* tools. False: the run settled
+     * (stopped, or waiting again); true: the flow changed and the loop goes on with it.
+     */
+    private boolean agentReply(HarnessRun run, HarnessState.Step step, Workspace ws, String reply) {
+        CodingState s = st(run);
+        if (s.conversation == null) {
+            s.conversation = UUID.randomUUID().toString();
+            s.conversationStarted = false;
+        }
+        Map<String, String> before = run.host().notes(run.task());
+        String prompt = CodingPrompts.reply(run.task().title(), step.key, step.name, step.note, reply, s, ws.localBranches(s));
+        HarnessHost.Turn turn = run.workOn(null, prompt, s.conversation, !s.conversationStarted, REPLY);
+        s.conversationStarted = true;
+        if (turn.cancelled()) {
+            run.stopped(step);
+            return false;
+        }
+        String said = turn.text() == null ? "" : turn.text().strip();
+        if (!said.isBlank()) {
+            run.tell(said);
+        }
+        return applyFlow(run, step, ws, s, before, run.host().notes(run.task()));
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** The flow note the agent wrote during the turn that just ended (null: none, or unchanged since {@code before}). */
+    private static com.fasterxml.jackson.databind.JsonNode freshFlow(Map<String, String> after, Map<String, String> before,
+                                                                     String note) {
+        String v = after.get(note);
+        if (v == null || v.isBlank() || v.equals(before.get(note))) {
+            return null;
+        }
+        try {
+            return JSON.readTree(v);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Applies what the agent asked for through the coding_* tools: the verify commands, skipped steps, the delivery
+     * target, the waiting step going on, or waiting again. False: the run is settled (waiting on a question, the new
+     * one or the same one).
+     */
+    private boolean applyFlow(HarnessRun run, HarnessState.Step step, Workspace ws, CodingState s,
+                              Map<String, String> before, Map<String, String> after) {
+        boolean changed = false;
+        com.fasterxml.jackson.databind.JsonNode verify = freshFlow(after, before, CodingFlowMcpTools.VERIFY_NOTE);
+        if (verify != null) {
+            List<String> cmds = new ArrayList<>();
+            verify.path("commands").forEach(c -> {
+                if (!c.asText().isBlank()) {
+                    cmds.add(c.asText().strip());
+                }
+            });
+            if (!cmds.isEmpty()) {
+                s.verifyCommands = cmds;
+                run.note("按你的要求改了验证命令：" + String.join("；", cmds));
+                changed = true;
+            }
+        }
+        com.fasterxml.jackson.databind.JsonNode skip = freshFlow(after, before, CodingFlowMcpTools.SKIP_NOTE);
+        if (skip != null) {
+            String key = skip.path("step").asText("");
+            String reason = skip.path("reason").asText("");
+            HarnessState.Step target = s.steps.stream()
+                    .filter(st -> st.key.equals(key) && st.status != Status.DONE).findFirst().orElse(null);
+            if (target != null && (key.equals(VERIFY) || key.equals(REVIEW))) {
+                run.note("按你的要求跳过「" + target.name + "」" + (reason.isBlank() ? "" : "：" + reason));
+                run.done(target, "按你的要求跳过" + (reason.isBlank() ? "" : "：" + reason));
+                changed = true;
+            } else if (target == null) {
+                run.tell("「" + key + "」已经完成，不用跳过。");
+            }
+        }
+        com.fasterxml.jackson.databind.JsonNode deliver = freshFlow(after, before, CodingFlowMcpTools.DELIVER_NOTE);
+        if (deliver != null) {
+            String target = deliver.path("target").asText("").strip();
+            if (!target.isBlank() && (target.equals(s.branch) || !ws.hasBranch(s, target))) {
+                run.tell("本地没有可合并进的 " + target + "。可用分支：" + ws.localBranches(s));
+            } else {
+                if (!target.isBlank()) {
+                    s.deliveryTarget = target;
+                }
+                for (String key : List.of(VERIFY, REVIEW)) {
+                    s.steps.stream().filter(st -> st.key.equals(key) && st.status != Status.DONE)
+                            .forEach(st -> run.done(st, "按你的要求直接交付"));
+                }
+                changed = true;
+            }
+        }
+        com.fasterxml.jackson.databind.JsonNode cont = freshFlow(after, before, CodingFlowMcpTools.CONTINUE_NOTE);
+        if (cont != null) {
+            String hint = cont.path("hint").asText("");
+            s.flowHint = hint.isBlank() ? null : hint.strip();
+            changed = true;
+        }
+        com.fasterxml.jackson.databind.JsonNode wait = freshFlow(after, before, CodingFlowMcpTools.WAIT_NOTE);
+        if (wait != null) {
+            String q = wait.path("question").asText("");
+            if (!q.isBlank()) {
+                run.waitFor(step, q, com.superagent.core.advancement.WaitKind.BLOCKED, null);
+                return false;
+            }
+        }
+        if (!changed) {
+            // The agent only answered the user: the task still waits on the same question, without asking again.
+            run.stayWaiting(step);
+            return false;
+        }
+        s.flowGo = true;
+        run.save();
+        return true;
+    }
+
     /** What the agent has handed in under {@code note} so far (null: nothing). */
     private static String handedIn(HarnessRun run, String note) {
         return run.host().notes(run.task()).get(note);
@@ -1872,7 +1977,9 @@ public class CodingHarness implements TaskHarness {
 
     @Override
     public List<String> taskTools() {
-        return CodingSubmitMcpTools.TOOLS;
+        List<String> all = new ArrayList<>(CodingSubmitMcpTools.TOOLS);
+        all.addAll(CodingFlowMcpTools.TOOLS);
+        return all;
     }
 
     private HarnessHost.Turn specTurn(HarnessRun run, HarnessHost.Model plan, String prompt) {

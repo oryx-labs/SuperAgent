@@ -74,7 +74,7 @@ public final class WorkerMain {
                 : clusterNode ? WorkerCredential.of("cluster:" + nodeId() + ":" + clusterSecret.strip())
                 : WorkerCredential.load(o.dataDir().resolve("credential"), System.getenv("SUPERAGENT_WORKER_TOKEN"));
         RunSandbox.start(o.sandbox(), o.dataDir());
-        // An employee's own computer (bound with a binding code): runs stay where its owner allows, and it says when idle.
+        // An employee's own computer (started with their personal Worker token): runs stay where its owner allows, and it says when idle.
         boolean personal = given == null && PersonalMachine.personal(o.dataDir(), System.getenv("SUPERAGENT_WORKER_TOKEN"));
         // ...and runs on the account its CLIs are signed in to there, never a company's (v0.4 §7): the machine's own logins.
         new CliHomes(o.dataDir().resolve("cli-home").toString(), o.cliLoginAllCompanies() || personal);

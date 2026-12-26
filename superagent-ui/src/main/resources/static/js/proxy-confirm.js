@@ -10,7 +10,6 @@ Object.assign(api, {
   }).then(kbJson),
   proxyRuleInherit: projectId => fetch("/api/v1/proxy-confirm/rule?projectId=" + encodeURIComponent(projectId), { method: "DELETE" }).then(kbJson),
   proxyRevoke: id => kbPost("/api/v1/proxy-confirm/records/" + id + "/revoke", {}),
-  advancementRuns: limit => fetch("/api/v1/advancement/runs?limit=" + (limit || 30)).then(kbJson),
   advancementStop: () => kbPost("/api/v1/advancement/stop", {}),
 });
 
@@ -121,7 +120,7 @@ async function renderProxyConfirmPanel(box, projectId) {
   }
 }
 
-/** Stop-all and the records behind "confirm for me": the two things this panel should be able to do. */
+/** Stop all automated advancement at once; where each decision is recorded lives on the to-do page. */
 function advancementTools(box) {
   const wrap = document.createElement("div");
   wrap.className = "pc-advance";
@@ -141,46 +140,5 @@ function advancementTools(box) {
   hint.className = "settings-form__hint";
   hint.textContent = L("pc.stopAllHint");
   wrap.append(stop, hint);
-
-  const details = document.createElement("details");
-  details.className = "pc-runs";
-  const summary = document.createElement("summary");
-  summary.textContent = L("pc.runs");
-  const list = document.createElement("div");
-  list.className = "pc-runs__list";
-  details.append(summary, list);
-  details.addEventListener("toggle", async () => {
-    if (!details.open) return;
-    list.textContent = "…";
-    let rows;
-    try { rows = await api.advancementRuns(30); } catch (e) { list.textContent = e.message; return; }
-    list.replaceChildren(...(rows.length ? rows.map(runRow) : [emptyRuns()]));
-  });
-  wrap.append(details);
   return wrap;
 }
-
-function emptyRuns() {
-  const p = document.createElement("p");
-  p.className = "settings-form__hint";
-  p.textContent = L("pc.runsEmpty");
-  return p;
-}
-
-function runRow(r) {
-  const row = document.createElement("div");
-  row.className = "pc-run";
-  const time = document.createElement("span");
-  time.className = "pc-run__time";
-  time.textContent = r.at ? new Date(r.at).toLocaleString() : "";
-  const what = document.createElement("span");
-  what.className = "pc-run__what";
-  what.textContent = L("pc.run.type." + r.type) + " · " + L("pc.run.action." + r.action)
-      + (r.waitKind ? "（" + L("pc.run.kind." + r.waitKind) + "）" : "");
-  const reason = document.createElement("p");
-  reason.className = "pc-run__reason";
-  reason.textContent = r.reason || "";
-  row.append(time, what, reason);
-  return row;
-}
-

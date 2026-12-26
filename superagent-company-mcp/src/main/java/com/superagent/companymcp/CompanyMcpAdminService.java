@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.api.companymcp.CompanyMcpDtos;
 import com.superagent.core.audit.AuditRecorder;
 import com.superagent.core.companymcp.CompanyMcpCall;
+import com.superagent.core.companymcp.CompanyMcpCallPage;
+import com.superagent.core.companymcp.CompanyMcpCallQuery;
 import com.superagent.core.companymcp.CompanyMcpCallStore;
 import com.superagent.core.companymcp.CompanyMcpCredentialStore;
 import com.superagent.core.companymcp.CompanyMcpSystemTestStore;
@@ -782,6 +784,11 @@ public class CompanyMcpAdminService {
 
     public List<CompanyMcpCall> calls(String systemId, String tool, String userId, String status, int limit) {
         return calls.list(systemId, tool, userId, status, limit <= 0 ? 100 : limit);
+    }
+
+    /** One page of the call log, newest first, narrowed by any filter and a time window. */
+    public CompanyMcpCallPage queryCalls(CompanyMcpCallQuery q) {
+        return calls.query(q);
     }
 
     // --- validation helpers ---

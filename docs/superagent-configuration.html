@@ -143,7 +143,9 @@ li{margin:3px 0}
 <div class="table-wrap"><table>
 <thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td><code>superagent.registration.enabled</code></td><td><code>SUPERAGENT_REGISTRATION_ENABLED</code></td><td>true</td><td>登录页是否允许自助注册组织；建完公司后可以关掉</td></tr>
+<tr><td><code>superagent.registration.enabled</code></td><td><code>SUPERAGENT_REGISTRATION_ENABLED</code></td><td>true</td><td>登录页是否允许自助注册组织；建完公司后可以关掉（只在启动时读取）</td></tr>
+<tr><td><code>superagent.init.admin-username</code></td><td><code>SUPERAGENT_INIT_ADMIN_USERNAME</code></td><td><code>oryxwork</code></td><td>首次启动时自动创建的初始管理员（组织名和用户名都是它）；已存在则不创建、不改密码；非法或保留词跳过并打一条警告。只在启动时读取，没有运行时修改接口</td></tr>
+<tr><td><code>superagent.init.admin-password</code></td><td><code>SUPERAGENT_INIT_ADMIN_PASSWORD</code></td><td><code>oryxwork</code></td><td>上述初始管理员的初始密码；登录后应尽快修改，之后重启不会被重置。只在启动时读取</td></tr>
 <tr><td><code>superagent.operator.password-file</code></td><td><code>SUPERAGENT_OPERATOR_PASSWORD_FILE</code></td><td><code>./data/operator-admin-password</code></td><td>平台运营方（内置公司 <code>superagent</code>，管理 Worker）的管理员初始密码写在这里，只有服务用户可读；登录后改密并删除文件</td></tr>
 <tr><td><code>superagent.tenant.quota.max-users</code></td><td><code>SUPERAGENT_QUOTA_MAX_USERS</code></td><td>0（不限）</td><td>每家公司的默认上限；公司表里的上限覆盖它</td></tr>
 <tr><td><code>superagent.tenant.quota.max-running-tasks</code></td><td><code>SUPERAGENT_QUOTA_MAX_RUNNING_TASKS</code></td><td>0（不限）</td><td>同上</td></tr>

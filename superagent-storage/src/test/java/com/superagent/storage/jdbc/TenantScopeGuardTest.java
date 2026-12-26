@@ -21,12 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TenantScopeGuardTest {
 
     /**
-     * The platform's own, in {@code platform/V2}: no company policy, because the caller has no session. The cluster's
-     * nodes and leases ({@code platform/V4}) are the deployment's, not a company's; the OAuth / SSO handshake states
-     * ({@code platform/V5}) are read by a callback that arrives signed out and learns its company from the row.
+     * The platform's own, in {@code platform/V2}, {@code V5} and {@code V7}: no company policy, because the caller
+     * has no session. The cluster's nodes and leases ({@code platform/V4}) are the deployment's, not a company's; the
+     * OAuth / SSO handshake states ({@code platform/V5}) are read by a callback that arrives signed out and learns its
+     * company from the row; the open API tokens ({@code platform/V7}) are found by hash before the company is known.
      */
     private static final Set<String> PLATFORM = Set.of("company", "verification_code", "worker",
-            "worker_registration_token", "notification_inbound_token", "cluster_node", "cluster_lease", "oauth_state");
+            "worker_registration_token", "notification_inbound_token", "cluster_node", "cluster_lease", "oauth_state",
+            "api_access_token");
 
     private static final Pattern DDL = Pattern.compile("CREATE TABLE (\\w+)\\s*\\((.*?)\\n\\);", Pattern.DOTALL);
 

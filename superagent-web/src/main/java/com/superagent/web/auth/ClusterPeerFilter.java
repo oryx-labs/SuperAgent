@@ -2,7 +2,6 @@ package com.superagent.web.auth;
 
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.UserStore;
-import com.superagent.platform.tenant.CompanyService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,12 +22,10 @@ class ClusterPeerFilter extends OncePerRequestFilter {
 
     private final String secret;
     private final UserStore users;
-    private final CompanyService companies;
 
-    ClusterPeerFilter(String secret, UserStore users, CompanyService companies) {
+    ClusterPeerFilter(String secret, UserStore users) {
         this.secret = secret;
         this.users = users;
-        this.companies = companies;
     }
 
     @Override
@@ -50,7 +47,7 @@ class ClusterPeerFilter extends OncePerRequestFilter {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
-        TenantUser principal = TenantContext.call(company, () -> TenantUser.of(user.get(), company, companies));
+        TenantUser principal = TenantContext.call(company, () -> TenantUser.of(user.get(), company));
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null,
                 principal.getAuthorities()));

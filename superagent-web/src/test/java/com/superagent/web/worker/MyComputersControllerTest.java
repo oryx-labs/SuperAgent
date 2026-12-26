@@ -16,11 +16,15 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -57,6 +61,39 @@ class MyComputersControllerTest {
         MockMvc none = mvc(personal, new WorkerProgram(""), providers, settings);
         none.perform(get("/api/v1/my-computers/worker.jar").principal(bob)).andExpect(status().isNotFound());
         none.perform(get("/api/v1/my-computers").principal(bob)).andExpect(jsonPath("$.data.downloadable").value(false));
+    }
+
+    /** Long-lived personal Worker tokens: made, listed without the secret, and deleted, always as the signed-in employee. */
+    @Test
+    void anEmployeeMakesListsAndDeletesTheirOwnWorkerTokens() throws Exception {
+        PersonalWorkerSettings personal = mock(PersonalWorkerSettings.class);
+        ProviderService providers = mock(ProviderService.class);
+        SettingsService settings = mock(SettingsService.class);
+        WorkerService workers = mock(WorkerService.class);
+        WorkerRegistry registry = mock(WorkerRegistry.class);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new MyComputersController(workers, registry, personal,
+                        new WorkerController(workers, registry, null), new WorkerProgram(""), providers, settings))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var bob = new UsernamePasswordAuthenticationToken("bob", null, List.of());
+        Instant now = Instant.now();
+        when(workers.personalTokens("bob")).thenReturn(List.of(
+                new WorkerService.PersonalTokenView("t1", "laptop", now, null)));
+        when(workers.newPersonalToken("bob", "desk")).thenReturn(new WorkerService.NewPersonalToken(
+                new WorkerService.PersonalTokenView("t2", "desk", now, null), "lwp_secret"));
+
+        mvc.perform(get("/api/v1/my-computers/tokens").principal(bob))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("t1"))
+                .andExpect(jsonPath("$.data[0].name").value("laptop"))
+                .andExpect(jsonPath("$.data[0].lastUsedAt").doesNotExist());
+        mvc.perform(post("/api/v1/my-computers/tokens").principal(bob)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"name\":\"desk\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value("t2"))
+                .andExpect(jsonPath("$.data.token").value("lwp_secret"));
+        mvc.perform(delete("/api/v1/my-computers/tokens/t1").principal(bob)).andExpect(status().isOk());
+        verify(workers).newPersonalToken("bob", "desk");
+        verify(workers).deletePersonalToken("bob", "t1");
     }
 
     private static MockMvc mvc(PersonalWorkerSettings personal, WorkerProgram program, ProviderService providers,

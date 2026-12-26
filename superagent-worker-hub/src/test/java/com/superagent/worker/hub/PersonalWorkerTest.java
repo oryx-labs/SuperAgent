@@ -6,7 +6,8 @@ import com.superagent.core.error.NotFoundException;
 import com.superagent.core.settings.SystemSettingStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.worker.Worker;
-import com.superagent.core.worker.WorkerBindingStore;
+import com.superagent.core.worker.PersonalWorkerToken;
+import com.superagent.core.worker.PersonalWorkerTokenStore;
 import com.superagent.runtime.process.LocalProcessLauncher;
 import com.superagent.runtime.workspace.LocalWorkspaceFiles;
 import com.superagent.worker.WorkerSession;
@@ -29,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 /**
- * v0.4 §4, §7: an employee binds their own computer with a one-time code their company allows; it becomes their
+ * v0.4 §4, §7: an employee connects their own computer with a long-lived token their company allows; it becomes their
  * personal Worker, takes nothing from the platform's pool, and stops when they remove it or leave.
  */
 class PersonalWorkerTest {
@@ -45,13 +46,36 @@ class PersonalWorkerTest {
             settingRows.computeIfAbsent(TenantContext.require(), k -> new ConcurrentHashMap<>()).put(key, value);
         }
     };
-    private final WorkerBindingStore bindings = new WorkerBindingStore() {
-        private final Map<String, Binding> rows = new ConcurrentHashMap<>();
-        @Override public void add(String h, String user, Instant until) { rows.put(h, new Binding(TenantContext.require(), user, until)); }
-        @Override public Optional<Binding> find(String h, Instant now) {
-            return Optional.ofNullable(rows.get(h)).filter(b -> !b.expiresAt().isBefore(now));
+    private final PersonalWorkerTokenStore tokens = new PersonalWorkerTokenStore() {
+        private final Map<String, PersonalWorkerToken> rows = new ConcurrentHashMap<>();
+        @Override public void add(PersonalWorkerToken t) {
+            rows.put(t.id(), new PersonalWorkerToken(t.id(), TenantContext.require(), t.userId(), t.name(), t.tokenHash(),
+                    t.createdAt(), t.lastUsedAt()));
         }
-        @Override public boolean take(String h) { return rows.remove(h) != null; }
+        @Override public Optional<PersonalWorkerToken> findByHash(String h) {
+            return rows.values().stream().filter(t -> t.tokenHash().equals(h)).findFirst();
+        }
+        @Override public List<PersonalWorkerToken> list(String user) {
+            return rows.values().stream()
+                    .filter(t -> t.userId().equals(user) && t.companyId().equals(TenantContext.require()))
+                    .sorted(java.util.Comparator.comparing(PersonalWorkerToken::createdAt).reversed()).toList();
+        }
+        @Override public Optional<PersonalWorkerToken> find(String id, String user) {
+            return Optional.ofNullable(rows.get(id))
+                    .filter(t -> t.userId().equals(user) && t.companyId().equals(TenantContext.require()));
+        }
+        @Override public void used(String id, Instant at) {
+            PersonalWorkerToken t = rows.get(id);
+            if (t != null) rows.put(id, new PersonalWorkerToken(t.id(), t.companyId(), t.userId(), t.name(), t.tokenHash(),
+                    t.createdAt(), at));
+        }
+        @Override public boolean delete(String id, String user) {
+            return rows.values().removeIf(t -> t.id().equals(id) && t.userId().equals(user)
+                    && t.companyId().equals(TenantContext.require()));
+        }
+        @Override public void deleteAll(String company, String user) {
+            rows.values().removeIf(t -> t.userId().equals(user) && t.companyId().equals(company));
+        }
     };
 
     /** A computer connects with {@code secret} and registers; its id once registered. */
@@ -86,27 +110,27 @@ class PersonalWorkerTest {
         try (WorkerRegistry registry = new WorkerRegistry()) {
             WorkerService service = new WorkerService(store, registry);
             PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
-            service.setPersonal(bindings, personal);
+            service.setPersonal(tokens, personal);
             WorkspacePlacement placement = new WorkspacePlacement(store, registry);
 
             TenantContext.run(company, () -> {
                 personal.setAllowed(false);
-                assertThatThrownBy(() -> service.newBindingCode("ada"))
+                assertThatThrownBy(() -> service.newPersonalToken("ada", "mac"))
                         .as("a company that turned it off").isInstanceOf(ForbiddenException.class);
             });
-            WorkerService.BindingCode code = TenantContext.call(company, () -> {
+            WorkerService.NewPersonalToken token = TenantContext.call(company, () -> {
                 personal.setAllowed(true);
-                return service.newBindingCode("ada");
+                return service.newPersonalToken("ada", "mac");
             });
-            assertThat(code.code()).startsWith(WorkerService.BINDING);
-            assertThat(code.expiresAt()).isAfter(Instant.now().plus(Duration.ofMinutes(14)));
+            assertThat(token.secret()).startsWith(WorkerService.PERSONAL);
+            assertThat(token.token().name()).isEqualTo("mac");
 
-            String id = connect(registry, service, code.code(), base);
+            String id = connect(registry, service, token.secret(), base);
             Worker mine = store.find(id).orElseThrow();
             assertThat(mine.kind()).isEqualTo(Worker.Kind.PERSONAL);
             assertThat(mine.companyId()).isEqualTo(company);
             assertThat(mine.ownerId()).isEqualTo("ada");
-            assertThat(service.authenticate(code.code())).as("a code binds one computer").isEmpty();
+            assertThat(service.authenticate(token.secret())).as("long-lived: still works").isPresent();
 
             TenantContext.run(company, () -> {
                 assertThat(service.mine("ada")).extracting(Worker::id).containsExactly(id);
@@ -119,11 +143,43 @@ class PersonalWorkerTest {
             service.revokeOwnedBy(company, "ada");
             assertThat(store.find(id).orElseThrow().state()).isEqualTo(Worker.State.REVOKED);
             assertThat(registry.online()).doesNotContain(id);
+            assertThat(service.authenticate(token.secret())).as("their tokens go with them").isEmpty();
 
-            // Turned off: a code made before no longer binds.
-            WorkerService.BindingCode late = TenantContext.call(company, () -> service.newBindingCode("ada"));
+            // Turned off: a token made before no longer connects a computer.
+            WorkerService.NewPersonalToken late = TenantContext.call(company, () -> service.newPersonalToken("ada", "late"));
             TenantContext.run(company, () -> personal.setAllowed(false));
-            assertThat(service.authenticate(late.code())).isEmpty();
+            assertThat(service.authenticate(late.secret())).isEmpty();
+        }
+    }
+
+    /** A personal token is long-lived, connects more than one computer, and only its owner may delete it. */
+    @Test
+    void aPersonalTokenConnectsMoreThanOneComputerAndOnlyItsOwnerDeletesIt(@TempDir Path base) {
+        try (WorkerRegistry registry = new WorkerRegistry()) {
+            WorkerService service = new WorkerService(store, registry);
+            PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
+            service.setPersonal(tokens, personal);
+            TenantContext.run(company, () -> personal.setAllowed(true));
+            WorkerService.NewPersonalToken token = TenantContext.call(company, () -> service.newPersonalToken("ada", "work laptop"));
+
+            String first = connect(registry, service, token.secret(), base.resolve("one"));
+            assertThat(service.authenticate(token.secret())).as("still valid after one computer registered").isPresent();
+            String second = connect(registry, service, token.secret(), base.resolve("two"));
+            TenantContext.run(company, () -> {
+                assertThat(service.personalTokens("ada")).singleElement().satisfies(t -> {
+                    assertThat(t.name()).isEqualTo("work laptop");
+                    assertThat(t.lastUsedAt()).isNotNull();
+                });
+                assertThat(service.mine("ada")).extracting(Worker::id).containsExactlyInAnyOrder(first, second);
+                assertThat(service.personalTokens("bob")).isEmpty();
+                assertThatThrownBy(() -> service.deletePersonalToken("bob", token.token().id()))
+                        .isInstanceOf(NotFoundException.class);
+                service.deletePersonalToken("ada", token.token().id());
+                assertThat(service.personalTokens("ada")).isEmpty();
+            });
+            assertThat(service.authenticate(token.secret())).as("deleted: no new computer connects").isEmpty();
+            assertThat(store.find(first).orElseThrow().state()).as("registered computers keep working")
+                    .isNotEqualTo(Worker.State.REVOKED);
         }
     }
 
@@ -137,7 +193,7 @@ class PersonalWorkerTest {
         try (WorkerRegistry registry = new WorkerRegistry()) {
             WorkerService service = new WorkerService(store, registry);
             PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
-            service.setPersonal(bindings, personal);
+            service.setPersonal(tokens, personal);
             WorkspacePlacement placement = new WorkspacePlacement(store, registry);
             placement.setPersonal(personal);
             Map<String, String> preferred = new ConcurrentHashMap<>();
@@ -147,10 +203,10 @@ class PersonalWorkerTest {
             });
             String adaCode = TenantContext.call(company, () -> {
                 personal.setAllowed(true);
-                return service.newBindingCode("ada").code();
+                return service.newPersonalToken("ada", "ada").secret();
             });
             String ada = connect(registry, service, adaCode, base.resolve("ada"));
-            String bob = connect(registry, service, TenantContext.call(company, () -> service.newBindingCode("bob").code()), base.resolve("bob"));
+            String bob = connect(registry, service, TenantContext.call(company, () -> service.newPersonalToken("bob", "bob").secret()), base.resolve("bob"));
             String mine = com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER;
 
             TenantContext.run(company, () -> {
@@ -227,7 +283,7 @@ class PersonalWorkerTest {
         try (WorkerRegistry registry = new WorkerRegistry()) {
             WorkerService service = new WorkerService(store, registry);
             PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
-            service.setPersonal(bindings, personal);
+            service.setPersonal(tokens, personal);
             WorkspacePlacement placement = new WorkspacePlacement(store, registry);
             placement.setPersonal(personal);
             TenantContext.run(company, () -> personal.setAllowed(true));
@@ -243,7 +299,7 @@ class PersonalWorkerTest {
                 return ws;
             });
 
-            String ada = connect(registry, service, TenantContext.call(company, () -> service.newBindingCode("ada").code()),
+            String ada = connect(registry, service, TenantContext.call(company, () -> service.newPersonalToken("ada", "ada").secret()),
                     base.resolve("ada"));
             TenantContext.run(company, () -> {
                 assertThat(placement.theirComputerOnline("ada")).isTrue();
@@ -320,12 +376,12 @@ class PersonalWorkerTest {
         try (WorkerRegistry registry = new WorkerRegistry()) {
             WorkerService service = new WorkerService(store, registry);
             PersonalWorkerSettings personal = new PersonalWorkerSettings(settings);
-            service.setPersonal(bindings, personal);
+            service.setPersonal(tokens, personal);
             WorkspacePlacement placement = new WorkspacePlacement(store, registry);
             placement.setPersonal(personal);
             String code = TenantContext.call(company, () -> {
                 personal.setAllowed(true);
-                return service.newBindingCode("ada").code();
+                return service.newPersonalToken("ada", "ada").secret();
             });
             String ada = connect(registry, service, code, base);
             String mine = com.superagent.core.worker.WorkerPreferenceStore.MY_COMPUTER;

@@ -1,7 +1,5 @@
 package com.superagent.handover;
 
-import com.superagent.core.tenant.Company;
-import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
@@ -20,20 +18,16 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** A departure hands the person's work to their manager, or to the owner when they had none. */
+/** A departure hands the person's work to their direct manager. */
 class DirectoryDepartureHandoverTest {
 
     private final Map<String, User> users = new LinkedHashMap<>();
-    private final Map<String, Company> companies = new LinkedHashMap<>();
     private final List<String> handedOver = new ArrayList<>();
     private DirectoryDepartureHandover listener;
 
     @BeforeEach
     void setUp() {
         TenantContext.set("acme");
-        companies.put("acme", new Company("acme", "Acme", true, null, null, null, null, "owner",
-                Instant.now(), Instant.now()));
-        users.put("owner", user("owner", null, null));
         users.put("manager", user("manager", null, null));
         HandoverService handover = new HandoverService(null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null) {
@@ -43,7 +37,7 @@ class DirectoryDepartureHandoverTest {
                 return null;
             }
         };
-        listener = new DirectoryDepartureHandover(handover, new FakeUsers(), new FakeCompanies());
+        listener = new DirectoryDepartureHandover(handover, new FakeUsers());
     }
 
     @AfterEach
@@ -59,10 +53,10 @@ class DirectoryDepartureHandoverTest {
     }
 
     @Test
-    void fallsBackToTheOwnerWithoutAManager() {
+    void nothingIsHandedOverWithoutAManager() {
         users.put("gone", user("gone", Instant.now(), null));
         listener.transfer("gone");
-        assertThat(handedOver).containsExactly("gone->owner");
+        assertThat(handedOver).isEmpty();
     }
 
     @Test
@@ -95,11 +89,5 @@ class DirectoryDepartureHandoverTest {
         @Override public Optional<User> findByExternalId(String externalId) { return Optional.empty(); }
         @Override public User save(User user) { users.put(user.id(), user); return user; }
         @Override public void delete(String id) { users.remove(id); }
-    }
-
-    private final class FakeCompanies implements CompanyStore {
-        @Override public List<Company> list() { return List.copyOf(companies.values()); }
-        @Override public Optional<Company> find(String id) { return Optional.ofNullable(companies.get(id)); }
-        @Override public Company save(Company c) { companies.put(c.id(), c); return c; }
     }
 }

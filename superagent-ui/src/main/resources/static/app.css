@@ -804,6 +804,7 @@ img { max-width: 100%; }
 
 /* ---------- Composer ---------- */
 .composer {
+  position: relative;
   flex: 0 0 auto;
   margin: 0 20px 20px;
   border: 1px solid var(--line-strong);
@@ -812,6 +813,34 @@ img { max-width: 100%; }
   background: var(--paper);
 }
 .composer:focus-within { border-color: var(--ink); }
+/* Ghost suggestion sits under the empty input, same box metrics so the text lines up. */
+.composer__ghost {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  padding: 2px 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--muted-2);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+  box-sizing: border-box;
+  z-index: 1;
+}
+.composer__ghost[hidden] { display: none; }
+.composer.has-ghost .composer__input::placeholder { color: transparent; }
+.composer__ghost-typed { visibility: hidden; }
+.composer__suggest-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.composer__suggest-hint[hidden] { display: none; }
 .composer__input {
   width: 100%; border: 0; outline: none; background: none;
   font-size: 13px; color: var(--ink); padding: 2px 0 10px;
@@ -3993,7 +4022,6 @@ body.is-resizing-threads { cursor: col-resize; user-select: none; }
    across the bottom; confirm-for-me is one wide card. */
 .account-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .account-panel[hidden] { display: none; }
-.account-panel[data-ac-panel="security"] #acMfaSection { grid-column: 1 / -1; }
 .account-panel[data-ac-panel="proxy"] { grid-template-columns: minmax(0, 1fr); }
 .proxy-confirm--page { display: flex; flex-direction: column; gap: 16px; border: 0; background: transparent; padding: 0; margin: 0; }
 .pc-page__sub { margin: 0; }
@@ -4007,7 +4035,6 @@ body.is-resizing-threads { cursor: col-resize; user-select: none; }
 .account-panel .settings-card { min-width: 0; }
 @media (max-width: 980px) {
   .account-panel { grid-template-columns: minmax(0, 1fr); }
-  .account-panel[data-ac-panel="security"] #acMfaSection { grid-column: auto; }
 }
 .account-page .settings-card .field-hint { margin: 0; }
 .account-page .settings-card .account-avatar__actions .field-hint { margin: 0; }
@@ -4818,7 +4845,17 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 .mc-input--num { width: 96px; }
 .mc-dirs { display: flex; flex-direction: column; gap: 4px; padding-top: 5px; }
 .mc-dirs code { font-size: 11.5px; overflow-wrap: break-word; }
+.sb-list-bar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.mc-tokens { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: 16px 18px;
+  display: flex; flex-direction: column; gap: 12px; }
+.mc-tokens__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mc-tokens__title { margin: 0 0 2px; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.mc-tokens__hint { margin: 0; font-size: 12px; color: var(--muted); max-width: 640px; line-height: 1.55; }
+.mc-settings { display: flex; flex-direction: column; gap: 14px; }
+.mc-token-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mc-token-state { font-size: 12px; color: var(--muted); }
 .mc-wait { margin-top: 18px; }
+.mc-settings .mc-wait { margin-top: 0; }
 .mc-wait .field-row { flex-direction: row; align-items: center; }
 .mc-wait input { width: 200px; }
 
@@ -4960,6 +4997,10 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 .org-modal__title { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
 
 /* Audit log: the filters sit above the table, one row; the object cell may carry a name and a code. */
+/* Audit module: one sub-page at a time (sign-ins / MCP calls), filters in the head row beside the title. */
+[data-pane="audit"] > [data-audit-panel] { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+[data-pane="audit"] > [data-audit-panel][hidden] { display: none; }
+[data-pane="audit"] .admin__body { padding: 20px 28px 36px; }
 .audit-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 12px 0 4px; }
 .audit-filters .field { min-width: 180px; flex: 0 1 220px; }
 .audit-target { display: flex; flex-direction: column; gap: 1px; }
@@ -5006,13 +5047,6 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 /* Advancement: stop-all and the records beside the "confirm for me" rule */
 .pc-advance { display: grid; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pc-advance > .btn { justify-self: start; }
-.pc-runs summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
-.pc-runs__list { display: grid; gap: 8px; margin-top: 8px; max-height: 280px; overflow: auto; }
-.pc-run { display: grid; gap: 2px; padding-top: 8px; border-top: 1px solid var(--line); }
-.pc-run:first-child { border-top: 0; padding-top: 0; }
-.pc-run__time { color: var(--muted); font-size: 11.5px; }
-.pc-run__what { font-size: 13px; font-weight: 600; }
-.pc-run__reason { margin: 0; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; }
 
 /* Observability: overview cards, tables and the task timeline. */
 [data-pane="observability"] .admin__body { padding: 20px 28px 36px; background: var(--panel); }
@@ -5193,9 +5227,15 @@ a.user-menu__item.is-active { font-weight: 600; background: var(--panel); }
 .switch:disabled { opacity: .5; cursor: default; }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
 
-/* A Worker's CLIs dialog: wide enough for a CLI's model list. */
-.wk-cli-modal { width: min(720px, calc(100vw - 32px)); }
-.wk-cli-modal .ctable td { vertical-align: top; }
+/* A Worker's CLIs drawer: the installed version beside the latest published one. */
+.wk-cli-drawer { width: min(440px, 100vw); }
+.wk-cli-table td { vertical-align: middle; }
+.wk-cli-table td code { font-size: 12px; color: var(--ink); }
+.wk-cli-table td.wk-cli-outdated { color: var(--accent); font-weight: 600; }
+.wk-cli-new {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; font-size: 10.5px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft, #eef2ff); border-radius: 999px;
+}
 
 /* System Settings → Permissions */
 .perm-rule-bar { display: flex; align-items: flex-end; justify-content: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }

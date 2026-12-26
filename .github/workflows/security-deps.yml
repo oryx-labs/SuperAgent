@@ -1,0 +1,67 @@
+name: Security - dependencies
+
+# Trivy filesystem scan of the Maven dependencies (pom.xml files): every pull request (main and dev-*), weekly, and
+# on demand. Report mode: findings go to the SARIF/JSON artifacts, the job never fails on them.
+on:
+  pull_request:
+    branches: [main, 'dev-*']
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: security-deps-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trivy-deps:
+    name: Trivy dependency scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scan Maven dependencies (SARIF)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-deps.sarif
+          exit-code: '0'
+          ignore-unfixed: true
+      - name: Scan Maven dependencies (JSON)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: json
+          output: trivy-deps.json
+          exit-code: '0'
+          ignore-unfixed: true
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('trivy-deps.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-deps.sarif
+          category: trivy-deps
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-deps-reports
+          path: |
+            trivy-deps.sarif
+            trivy-deps.json
+          if-no-files-found: ignore
+          retention-days: 7
