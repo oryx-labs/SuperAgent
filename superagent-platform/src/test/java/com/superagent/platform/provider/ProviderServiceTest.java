@@ -438,6 +438,23 @@ class ProviderServiceTest {
     }
 
     @Test
+    void codeBuddyKeepsItsWholeBuiltInCatalogue() {
+        InMemoryStore store = new InMemoryStore();
+        FakeFetcher fetcher = new FakeFetcher();
+        fetcher.models = List.of(
+                new ProviderModelDto("auto", null, List.of(), null, "none", null, true),
+                new ProviderModelDto("glm-5.2", null, List.of(), null, "none", null, true),
+                new ProviderModelDto("deepseek-v4-flash", null, List.of(), null, "none", null, true));
+        ProviderService service = service(store, new FakeProbe(true, true), fetcher);
+        String id = service.add("codebuddy").id();
+
+        ProviderDto fetched = service.refreshModelsNow(id);
+        // CodeBuddy's catalogue is its own even though glm / deepseek are other vendors' ids: not filtered out.
+        assertThat(fetched.models()).extracting(ProviderModelDto::id)
+                .containsExactly("auto", "glm-5.2", "deepseek-v4-flash");
+    }
+
+    @Test
     void inferenceCheckIsRecordedPerModelAndSurvivesAListRefresh() {
         InMemoryStore store = new InMemoryStore();
         FakeFetcher fetcher = new FakeFetcher();

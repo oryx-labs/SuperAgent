@@ -530,6 +530,11 @@ public class ProviderService {
      * (e.g. deepseek-r1 asked over the Anthropic Messages API answers "MESSAGES_API not supported").
      */
     private static List<ProviderModelDto> ownModels(String cli, List<ProviderModelDto> models) {
+        // CodeBuddy is a multi-vendor harness: its catalogue (glm / kimi / minimax / deepseek …) is entirely its own,
+        // even though those ids are owned by other vendor CLIs elsewhere on the Models page.
+        if ("codebuddy".equals(cli)) {
+            return models;
+        }
         return models.stream().filter(m -> {
             String native_ = com.superagent.platform.apikey.ApiKeyService.nativeCli(m.id());
             return native_.equals(cli) || "opencode".equals(native_);

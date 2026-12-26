@@ -68,7 +68,7 @@ class SmallCallRoutingTest {
             }
         });
         vendor.start();
-        when(credentials.current("claude")).thenReturn(new CredentialService.Choice(
+        when(credentials.current("claude", "claude-sonnet-4")).thenReturn(new CredentialService.Choice(
                 new RunCredential("k1", "http://127.0.0.1:" + vendor.getAddress().getPort(), "sk-company", false)));
 
         ObjectProvider<UsageRecorder> usageProvider = mock(ObjectProvider.class);

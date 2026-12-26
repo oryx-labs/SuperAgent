@@ -53,6 +53,17 @@ class CliKeyPolicyTest {
     }
 
     @Test
+    void anExplicitlyConfiguredCodeBuddyPoolKeyIsAllowed() {
+        Store store = new Store();
+        CliKeyPolicy policy = new CliKeyPolicy(store);
+        RunCredential pooled = new RunCredential("pool:cb-1", null, "sk-codebuddy", false);
+        assertThatCode(() -> policy.check("codebuddy", pooled)).doesNotThrowAnyException();
+        // A non-pooled key for CodeBuddy is still refused.
+        assertThatThrownBy(() -> policy.check("codebuddy", key("sk-company")))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
     void theCompanyCanAllowIt() {
         Store store = new Store();
         store.put(SettingsService.ALLOW_CLI_COMPANY_KEY, "true");

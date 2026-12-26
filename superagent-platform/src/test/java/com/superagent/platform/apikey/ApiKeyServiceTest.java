@@ -101,6 +101,49 @@ class ApiKeyServiceTest {
         } finally { server.stop(0); }
     }
 
+    @Test
+    void aModelRunPicksTheKeyThatListsTheModelNotJustTheFirstPoolEntry() throws Exception {
+        var first = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        first.createContext("/ds/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"deepseek-flash\"},{\"id\":\"deepseek-v4-pro\"}]}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        first.start();
+        var second = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        second.createContext("/ap/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"Qwen3.5-Plus\"},{\"id\":\"DeepSeek-V4-Pro\"}]}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        second.start();
+        try {
+            ApiKeyService keys = new ApiKeyService(new Store(), new SecretCipher(null, tmp.resolve("model-routing.key").toString()));
+            keys.useGuard(new EgressGuard(List.of("127.0.0.1")));
+            var deepseekKey = keys.create(new ApiKeyDto.Save("deepseek", "http://127.0.0.1:" + first.getAddress().getPort() + "/ds/v1",
+                    null, "sk-ds", false, true));
+            var aipingKey = keys.create(new ApiKeyDto.Save("aiping.cn", "http://127.0.0.1:" + second.getAddress().getPort() + "/ap/v1",
+                    null, "sk-ap", false, true));
+            awaitModels(keys, deepseekKey.id());
+            awaitModels(keys, aipingKey.id());
+
+            // Without a model the pool keeps its order: the DeepSeek key comes first.
+            assertThat(keys.poolCredential("qwen").orElseThrow().credential().apiKey()).isEqualTo("sk-ds");
+            // A Qwen model pins the aiping.cn key, which is the one whose list has it (case-insensitively too).
+            assertThat(keys.poolCredential("qwen", "Qwen3.5-Plus").orElseThrow().credential().apiKey()).isEqualTo("sk-ap");
+            assertThat(keys.poolCredential("qwen", "qwen3.5-plus").orElseThrow().credential().apiKey()).isEqualTo("sk-ap");
+            // A DeepSeek model stays on the DeepSeek key even when another key also lists it.
+            assertThat(keys.poolCredential("qwen", "deepseek-flash").orElseThrow().credential().apiKey()).isEqualTo("sk-ds");
+            // A model no key lists has no model-specific match; the caller falls back to the pool order itself.
+            assertThat(keys.poolCredential("qwen", "no-such-model")).isEmpty();
+        } finally {
+            first.stop(0);
+            second.stop(0);
+        }
+    }
+
     private static void awaitModels(ApiKeyService keys, String id) throws InterruptedException {
         for (int i = 0; i < 300 && keys.modelsChecking(id); i++) Thread.sleep(10);
         // The background pass may not have started yet right after the call: wait until the record answers.
@@ -160,6 +203,66 @@ class ApiKeyServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void aCodeBuddyKeyIsKeptSeparateAndServedOnlyToCodeBuddy() throws Exception {
+        ApiKeyService keys = new ApiKeyService(new Store(),
+                new SecretCipher(null, tmp.resolve("cb.key").toString()));
+        keys.create(new ApiKeyDto.Save("generic", "https://relay.example/v1", "https://relay.example/anthropic",
+                "sk-generic", false, true));
+        var cb = keys.create(new ApiKeyDto.Save("CodeBuddy", null, null, "sk-codebuddy", false, true,
+                "codebuddy", "https://cb.example/v1"));
+
+        assertThat(cb.cliTarget()).isEqualTo("codebuddy");
+        assertThat(cb.codebuddyBaseUrl()).isEqualTo("https://cb.example/v1");
+        assertThat(cb.openaiBaseUrl()).isNull();
+
+        // CodeBuddy gets its own key and base URL; generic CLIs never see it.
+        var served = keys.poolCredential("codebuddy").orElseThrow();
+        assertThat(served.credential().apiKey()).isEqualTo("sk-codebuddy");
+        assertThat(served.credential().baseUrl()).isEqualTo("https://cb.example/v1");
+        assertThat(served.credential().id()).isEqualTo("pool:" + cb.id());
+        assertThat(keys.poolCredential("claude").orElseThrow().credential().apiKey()).isEqualTo("sk-generic");
+        assertThat(keys.poolCredential("kimi").orElseThrow().credential().apiKey()).isEqualTo("sk-generic");
+        assertThat(keys.poolCredential("gemini")).isEmpty();
+
+        // Test and check don't need an HTTP /models endpoint for CodeBuddy.
+        assertThat(keys.test(new ApiKeyDto.Save("x", null, null, "sk-new", false, true,
+                "codebuddy", "https://cb.example")).ok()).isTrue();
+        assertThat(keys.checkNow(cb.id()).status()).isEqualTo("ok");
+        assertThat(keys.hasHealthyPoolCredential("codebuddy")).isTrue();
+
+        // The key's models are its built-in catalogue (recorded, no /models call), so the key page and the Models
+        // page can pick them and name this key as their source.
+        for (int i = 0; i < 500 && keys.models(cb.id()).isEmpty(); i++) Thread.sleep(10);
+        assertThat(keys.models(cb.id())).extracting(ApiKeyDto.Discovered::id)
+                .contains("auto", "glm-5.2", "deepseek-v4-flash", "deepseek-v4-pro");
+        assertThat(keys.models(cb.id())).allSatisfy(m -> {
+            assertThat(m.cli()).isEqualTo("codebuddy");
+            assertThat(m.status()).isEqualTo("ok");
+            assertThat(m.keyName()).isEqualTo("CodeBuddy");
+        });
+        assertThat(keys.discover()).extracting(ApiKeyDto.Discovered::id)
+                .contains("glm-5.2", "deepseek-v4-flash");
+        assertThat(keys.modelCounts().get(cb.id()))
+                .isEqualTo((long) com.superagent.platform.provider.ProviderModelFetcher.CODEBUDDY_MODELS.size());
+    }
+
+    @Test
+    void checkAllRestoresCodeBuddyModelsMissingFromAnOlderKeyRow() throws Exception {
+        Store rows = new Store();
+        SecretCipher cipher = new SecretCipher(null, tmp.resolve("cb-old.key").toString());
+        rows.save(new ApiKey("cb-old", "CodeBuddy", null, null, cipher.encrypt("sk-old"),
+                false, true, 1, ApiKey.UNKNOWN, null, null, java.time.Instant.now(), java.time.Instant.now(),
+                "codebuddy", null));
+        ApiKeyService keys = new ApiKeyService(rows, cipher);
+
+        keys.checkAll(); // the periodic credential sweep
+
+        for (int i = 0; i < 500 && keys.models("cb-old").isEmpty(); i++) Thread.sleep(10);
+        assertThat(keys.models("cb-old")).extracting(ApiKeyDto.Discovered::id).contains("auto", "glm-5.2");
+        assertThat(rows.find("cb-old").orElseThrow().status()).isEqualTo(ApiKey.OK);
     }
 
     @Test

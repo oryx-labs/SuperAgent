@@ -1430,6 +1430,7 @@
         <table class="ctable">
           <thead><tr>
             <th data-i18n="apikeys.colPriority">Priority</th><th data-i18n="apikeys.colName">Name</th>
+            <th data-i18n="apikeys.colTarget">Purpose</th>
             <th data-i18n="apikeys.colOpenai">OpenAI endpoint</th><th data-i18n="apikeys.colAnthropic">Anthropic endpoint</th>
             <th data-i18n="apikeys.colKey">Key</th><th data-i18n="apikeys.colModels">Available models</th><th data-i18n="apikeys.colStatus">Status</th>
             <th class="ctable__actions-col" data-i18n="apikeys.colActions">Actions</th>
@@ -1583,10 +1584,19 @@
       <form class="modal__card" id="akForm">
         <h3 class="modal__title" id="akModalTitle" data-i18n="apikeys.addTitle">Add API key</h3>
         <label class="field"><span data-i18n="apikeys.fName">Name</span><input type="text" id="akName" maxlength="100" /></label>
-        <label class="field"><span data-i18n="apikeys.fOpenai">OpenAI-compatible endpoint</span><input type="url" id="akOpenai" placeholder="https://…/v1" /></label>
-        <label class="field"><span data-i18n="apikeys.fAnthropic">Anthropic-compatible endpoint</span><input type="url" id="akAnthropic" placeholder="https://…/anthropic" /></label>
+        <label class="field"><span data-i18n="apikeys.fTarget">Purpose</span>
+          <select id="akTarget">
+            <option value="" data-i18n="apikeys.targetGeneric">Shared (OpenAI / Anthropic CLIs)</option>
+            <option value="codebuddy" data-i18n="apikeys.targetCodeBuddy">CodeBuddy CLI (Tencent)</option>
+          </select>
+        </label>
+        <div id="akGenericFields">
+          <label class="field"><span data-i18n="apikeys.fOpenai">OpenAI-compatible endpoint</span><input type="url" id="akOpenai" placeholder="https://…/v1" /></label>
+          <label class="field"><span data-i18n="apikeys.fAnthropic">Anthropic-compatible endpoint</span><input type="url" id="akAnthropic" placeholder="https://…/anthropic" /></label>
+        </div>
+        <label class="field" id="akCodebuddyBaseField" hidden><span data-i18n="apikeys.fCodebuddyBase">CodeBuddy service address (optional)</span><input type="url" id="akCodebuddyBase" placeholder="https://…" /></label>
         <label class="field" id="akKeyField"><span data-i18n="apikeys.fKey">API key</span><input type="password" id="akKey" autocomplete="off" /></label>
-        <label class="check-field"><input type="checkbox" id="akBearer" /><span data-i18n="apikeys.fBearer">Send the key as a Bearer token on the Anthropic endpoint</span></label>
+        <label class="check-field" id="akBearerField"><input type="checkbox" id="akBearer" /><span data-i18n="apikeys.fBearer">Send the key as a Bearer token on the Anthropic endpoint</span></label>
         <p class="field-hint ak-test" id="akTestResult" hidden></p>
         <p class="field-hint kb-modal__error" id="akError" hidden></p>
         <div class="modal__actions">

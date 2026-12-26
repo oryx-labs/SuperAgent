@@ -10,10 +10,16 @@ import java.util.List;
  */
 public record ApiKeyDto(String id, String name, String openaiBaseUrl, String anthropicBaseUrl, String keyHint,
                         boolean anthropicBearer, boolean enabled, int priority, String status, String lastError,
-                        Instant checkedAt) {
+                        Instant checkedAt, String cliTarget, String codebuddyBaseUrl) {
 
     public record Save(String name, String openaiBaseUrl, String anthropicBaseUrl, String apiKey,
-                       Boolean anthropicBearer, Boolean enabled) {
+                       Boolean anthropicBearer, Boolean enabled, String cliTarget, String codebuddyBaseUrl) {
+
+        /** Generic pool key; existing callers need no change. */
+        public Save(String name, String openaiBaseUrl, String anthropicBaseUrl, String apiKey,
+                    Boolean anthropicBearer, Boolean enabled) {
+            this(name, openaiBaseUrl, anthropicBaseUrl, apiKey, anthropicBearer, enabled, null, null);
+        }
     }
 
     public record SetEnabled(boolean enabled) {
