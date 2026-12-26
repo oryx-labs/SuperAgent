@@ -1,6 +1,8 @@
 package com.superagent.storage.jdbc;
 
 import com.superagent.core.companymcp.CompanyMcpCall;
+import com.superagent.core.companymcp.CompanyMcpCallPage;
+import com.superagent.core.companymcp.CompanyMcpCallQuery;
 import com.superagent.core.companymcp.CompanyMcpCallStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -61,6 +63,47 @@ public class PgCompanyMcpCallStore implements CompanyMcpCallStore {
         sql.append(" ORDER BY created_at DESC, id DESC LIMIT ?");
         args.add(Math.max(1, Math.min(limit, 500)));
         return jdbc.query(sql.toString(), mapper, args.toArray());
+    }
+
+    @Override
+    public CompanyMcpCallPage query(CompanyMcpCallQuery q) {
+        StringBuilder where = new StringBuilder(" WHERE company_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(TenantSchema.company());
+        if (q.systemId() != null && !q.systemId().isBlank()) {
+            where.append(" AND system_id = ?");
+            args.add(q.systemId());
+        }
+        if (q.tool() != null && !q.tool().isBlank()) {
+            where.append(" AND tool = ?");
+            args.add(q.tool());
+        }
+        if (q.userId() != null && !q.userId().isBlank()) {
+            where.append(" AND user_id = ?");
+            args.add(q.userId());
+        }
+        if (q.status() != null && !q.status().isBlank()) {
+            where.append(" AND status = ?");
+            args.add(q.status());
+        }
+        if (q.from() != null) {
+            where.append(" AND created_at >= ?");
+            args.add(PgTime.ts(q.from()));
+        }
+        if (q.to() != null) {
+            where.append(" AND created_at < ?");
+            args.add(PgTime.ts(q.to()));
+        }
+        int size = Math.max(1, Math.min(q.size(), 200));
+        int page = Math.max(1, q.page());
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM company_mcp_call" + where, Long.class, args.toArray());
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(size);
+        pageArgs.add((long) (page - 1) * size);
+        List<CompanyMcpCall> items = jdbc.query("SELECT * FROM company_mcp_call" + where
+                        + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                mapper, pageArgs.toArray());
+        return new CompanyMcpCallPage(items, total == null ? 0 : total, page, size);
     }
 
     @Override

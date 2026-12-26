@@ -95,6 +95,8 @@ public final class ApiPaths {
     public static final String AUTH_LOGIN_OPTIONS = AUTH + "/login-options";
     /** The signed-in user's own account (avatar, password). */
     public static final String ACCOUNT = V1 + "/account";
+    /** The signed-in user's personal memory: facts only they (or their SuperAgent) write; every agent may read. */
+    public static final String ACCOUNT_MEMORY = ACCOUNT + "/memory";
 
     /** Registering an organization (open to anyone, before signing in). */
     public static final String ORGS = V1 + "/orgs";
@@ -136,8 +138,13 @@ public final class ApiPaths {
     /** What each model that can run costs (admins). */
     public static final String ADMIN_MODEL_PRICES = V1 + "/admin/model-prices";
     public static final String ADMIN_API_KEYS = V1 + "/admin/api-keys";
+    /** Open API tokens for external callers (admin): list, issue, revoke. */
+    public static final String ADMIN_API_TOKENS = V1 + "/admin/api-tokens";
     /** The models a chat may be switched to, for every signed-in user. */
     public static final String CHAT_MODELS = V1 + "/chat-models";
+
+    /** Next-reply prediction for the composer (ghost text); never stored. */
+    public static final String CHAT_SUGGEST = V1 + "/chat/suggest";
 
     /** Model-vendor CLIs (claude, codex, ...) the runtime can call. */
     public static final String PROVIDERS = V1 + "/providers";

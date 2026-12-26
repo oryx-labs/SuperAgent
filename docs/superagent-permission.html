@@ -375,7 +375,7 @@ PermissionService.check(request)                      ← 权限模块（唯一�
 <h3>13.1 一个平台用户 = 一个 Subject</h3>
 <ul>
 <li>所有登录方式（账号密码、手机验证码、企业微信 / 飞书 / 钉钉 SSO、自有 OIDC、邀请激活）最终都落到同一个平台 <code>user.id</code>；<code>user_identity</code> 记的各渠道外部身份（企微 userid、飞书 open_id、钉钉 userid、OIDC sub）都指向它。权限判定的主体永远是 <code>user.id</code>，不按登录方式分叉：手机号登录和 SSO 登录是同一个人、同一套权限。</li>
-<li>对话 / 任务 / SuperAgent 运行通过 <code>McpGrants</code> 等带发起人 <code>user.id</code>；个人令牌 <code>api_token</code> 解析为签发它的用户；后台运行没有登录会话，Subject 仍是发起人。</li>
+<li>对话 / 任务 / SuperAgent 运行通过 <code>McpGrants</code> 等带发起人 <code>user.id</code>；开放 API 令牌 <code>api_access_token</code> 解析为绑定的用户；后台运行没有登录会话，Subject 仍是发起人。</li>
 <li>登录失败、未绑定 SSO、被停用、强制 SSO 拒绝等发生在认证层，不产生 Subject；权限模块只接收认证通过后的身份。</li>
 </ul>
 

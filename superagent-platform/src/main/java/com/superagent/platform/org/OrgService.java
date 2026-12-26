@@ -64,11 +64,6 @@ public class OrgService implements OrgDirectory {
         this.audit = audit;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setCompanies(com.superagent.core.tenant.CompanyStore companies) {
-        this.companies = companies;
-    }
-
     private org.springframework.context.ApplicationEventPublisher events; // null in tests: nobody told
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -234,12 +229,11 @@ public class OrgService implements OrgDirectory {
         return updateMember(userId, request, null);
     }
 
-    /** {@code actor}: who is doing it; only the owner may change another administrator's placement or roles. */
+    /** {@code actor}: who is doing it, for the audit trail. */
     public OrgMemberDto updateMember(String userId, OrgRequests.SaveMember request, String actor) {
         requireWritable();
         User user = users.findById(userId).orElseThrow(() -> new NotFoundException("User not found: " + userId));
         Set<String> nextRoles = request.roles() != null ? new LinkedHashSet<>(request.roles()) : user.roles();
-        requireCanManage(actor, user, nextRoles);
         Map<String, Department> departments = new HashMap<>();
         store.departments().forEach(d -> departments.put(d.id(), d));
 
@@ -287,7 +281,6 @@ public class OrgService implements OrgDirectory {
                 roles.add("USER");
             }
             if (!roles.equals(updated.roles())) {
-                requireOwnerKeepsAdmin(updated, roles);
                 requireAnAdminLeft(updated, roles);
                 auditRoles(actor, updated, roles);
                 updated = updated.withRoles(roles);
@@ -433,17 +426,12 @@ public class OrgService implements OrgDirectory {
     }
 
     private void requireAnAdminLeft(User user, Set<String> newRoles) {
-        boolean wasAdmin = isAdminOrOwner(user);
-        boolean stillAdmin = newRoles.contains("ADMIN") || isOwner(user.id());
+        boolean wasAdmin = user.isAdmin();
+        boolean stillAdmin = newRoles.contains("ADMIN");
         if (wasAdmin && !stillAdmin && users.listUsers().stream()
-                .noneMatch(u -> !u.id().equals(user.id()) && isAdminOrOwner(u))) {
+                .noneMatch(u -> !u.id().equals(user.id()) && u.isAdmin())) {
             throw new ConflictException("The company needs at least one administrator");
         }
-    }
-
-    /** Administrators by role, and the company's owner whatever their stored roles say. */
-    private boolean isAdminOrOwner(User user) {
-        return user.isAdmin() || isOwner(user.id());
     }
 
     private void auditRoles(String actor, User before, Set<String> nextRoles) {
@@ -452,39 +440,6 @@ public class OrgService implements OrgDirectory {
         }
         audit.record(actor, "user.roles", "user", before.id(), label(before),
                 "roles " + before.roles() + " → " + nextRoles);
-    }
-
-    /** The owner is a company attribute: no role edit can take its administrator rights away; only transfer does. */
-    private void requireOwnerKeepsAdmin(User user, Set<String> newRoles) {
-        if (newRoles.contains("ADMIN") || !isOwner(user.id())) {
-            return;
-        }
-        throw new ConflictException("公司所有者不能取消管理员角色，请先转让所有权");
-    }
-
-    /** Only the owner grants or takes away ADMIN; an administrator may edit members, not other administrators. */
-    private void requireCanManage(String actor, User target, Set<String> nextRoles) {
-        if (companies == null || actor == null || isOwner(actor)) {
-            return;
-        }
-        String owner = TenantContext.current().flatMap(companies::find)
-                .map(c -> c.ownerUserId()).orElse(null);
-        if (owner != null && owner.equals(target.id())) {
-            throw new ConflictException("只有公司所有者可以修改公司所有者");
-        }
-        if (target.isAdmin() && !target.id().equals(actor)) {
-            throw new ConflictException("只有公司所有者可以修改其他管理员");
-        }
-        boolean granting = nextRoles != null && nextRoles.contains("ADMIN") && !target.isAdmin();
-        boolean revoking = target.isAdmin() && (nextRoles == null || !nextRoles.contains("ADMIN"));
-        if (granting || revoking) {
-            throw new ConflictException("只有公司所有者可以授予或撤销管理员");
-        }
-    }
-
-    private boolean isOwner(String userId) {
-        return companies != null && TenantContext.current().flatMap(companies::find)
-                .map(c -> userId.equals(c.ownerUserId())).orElse(false);
     }
 
     private String manager(String managerUserId) {

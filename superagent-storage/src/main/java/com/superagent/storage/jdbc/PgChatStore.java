@@ -199,7 +199,8 @@ public class PgChatStore implements ChatStore {
         return value == null || value.isEmpty() ? null : value;
     }
 
+    /** Also drops NUL: CLI output can carry it (a tool reading a binary file) and PostgreSQL text refuses it. */
     private static String nn(String value) {
-        return value == null ? "" : value;
+        return value == null ? "" : value.indexOf('\0') < 0 ? value : value.replace("\0", "");
     }
 }

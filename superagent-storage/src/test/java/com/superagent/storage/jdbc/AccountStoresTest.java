@@ -5,7 +5,6 @@ import com.superagent.core.audit.AuditQuery;
 import com.superagent.core.invitation.Invitation;
 import com.superagent.core.mfa.MfaSetting;
 import com.superagent.core.tenant.TenantContext;
-import com.superagent.core.token.ApiToken;
 import com.superagent.core.verification.VerificationCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,7 +49,7 @@ class AccountStoresTest {
     }
 
     @Test
-    void mfaApiTokensAndInvitationsStayInTheirCompany() {
+    void mfaAndInvitationsStayInTheirCompany() {
         PgMfaStore mfa = new PgMfaStore(db);
         mfa.save(new MfaSetting("u1", "enc", false, List.of("a", "b"), now, null, null));
         mfa.save(new MfaSetting("u1", "enc", true, List.of("a"), now, now, 42L));
@@ -61,15 +60,6 @@ class AccountStoresTest {
         });
         mfa.save(new MfaSetting("u2", "enc", false, List.of(), now, null, null));
         assertThat(mfa.find("u2")).hasValueSatisfying(m -> assertThat(m.lastCounter()).isNull());
-
-        PgApiTokenStore tokens = new PgApiTokenStore(db);
-        tokens.save(new ApiToken("t1", "hash-1", "personal", "u1", null, List.of("chat"), now, "u1", null, null, null));
-        tokens.touch("t1", now.plusSeconds(5));
-        assertThat(tokens.findByHash("hash-1")).hasValueSatisfying(t -> {
-            assertThat(t.lastUsedAt()).isEqualTo(now.plusSeconds(5));
-            assertThat(t.scopes()).containsExactly("chat");
-        });
-        assertThat(tokens.listByUser("u1")).hasSize(1);
 
         PgInvitationStore invitations = new PgInvitationStore(db);
         invitations.save(new Invitation("i1", "inv-hash", "bob", "Bob", null, List.of("USER"), "u1", now,
@@ -82,7 +72,6 @@ class AccountStoresTest {
 
         TenantContext.run(InCompany.OTHER, () -> {
             assertThat(mfa.find("u1")).isEmpty();
-            assertThat(tokens.findByHash("hash-1")).isEmpty();
             assertThat(invitations.listOpen(now)).isEmpty();
             // The link itself is opened before sign-in, so it is found from anywhere, with its own company.
             assertThat(invitations.findByHashGlobal("inv-hash")).hasValueSatisfying(

@@ -277,8 +277,17 @@ bindPageTabs("quotaTabs", "data-quota-tab", "data-quota-panel", "quota-settings"
 bindPageTabs("chatTasksTabs", "data-ct-tab", "data-ct-panel", "chat-tasks");
 bindPageTabs("inboxTabs", "data-inbox-tab", "data-inbox-panel", "inbox-settings");
 bindPageTabs("alertsTabs", "data-alert-tab", "data-alert-panel", "alerts");
-bindPageTabs("workerSettingsTabs", "data-wk-tab", "data-wk-panel", "worker-settings");
-function showSettingsTab(tab) { showPageTab("companyTabs", "data-company-tab", "data-company-panel", "settings", tab); }
+bindPageTabs("workerTabs", "data-worker-tab", "data-worker-panel", "workers");
+bindPageTabs("sandboxTabs", "data-sandbox-tab", "data-sandbox-panel", "sandboxes");
+bindPageTabs("mcTabs", "data-mc-tab", "data-mc-panel", "computers");
+function showSettingsTab(tab) {
+  showPageTab("companyTabs", "data-company-tab", "data-company-panel", "settings", tab);
+  if (tab === "memory") loadCompanyMemoryPage();
+}
+document.getElementById("companyTabs")?.addEventListener("click", e => {
+  const b = e.target.closest("[data-company-tab]");
+  if (b && b.getAttribute("data-company-tab") === "memory") loadCompanyMemoryPage();
+});
 function showModelSettingsTab(tab) {
   showPageTab("modelSettingsTabs", "data-model-tab", "data-model-panel", "model-settings", tab);
   if (tab === "capability" && typeof mpRenderCapabilities === "function") mpRenderCapabilities();
@@ -293,7 +302,7 @@ async function loadSystemSettings() {
   try { const res = await api.getSettings(); systemSettings = (res && res.data) || {}; } catch (e) { systemSettings = {}; }
 }
 
-// ---------- company page: name, logo, public address (+ owner and status, read-only) ----------
+// ---------- company page: name, logo, public address, quota, company memory ----------
 async function loadCompanyPage() {
   sel.status.textContent = "";
   await loadSystemSettings();
@@ -303,8 +312,7 @@ async function loadCompanyPage() {
   if (sel.companyTimezone) sel.companyTimezone.value = systemSettings.companyTimezone || "";
   if (sel.allowCliCompanyKey) sel.allowCliCompanyKey.checked = !!systemSettings.allowCliCompanyKey;
   refreshLogo();
-  loadOwnerCard();
-  loadCompanyStatus();
+  loadCompanyQuota();
 }
 
 // ---------- model settings page: chat models, task models, voice transcription, the gateway ----------
@@ -674,7 +682,7 @@ async function patchSettings(patch) {
   return systemSettings;
 }
 
-// Company profile (name, short name, public address). Logo, owner and status save themselves.
+// Company profile (name, short name, public address). Logo and quota save themselves.
 sel.form.addEventListener("submit", async e => {
   e.preventDefault();
   sel.status.textContent = "";
@@ -1139,66 +1147,39 @@ async function loadOrgSuite() {
   } catch (e) { /* not an administrator: the card stays as it is */ }
 }
 
-// Company owner card: who it is, and — for the owner — transferring it (only they see the controls).
-async function loadOwnerCard() {
-  const name = document.getElementById("sfOwnerName");
-  const box = document.getElementById("sfOwnerTransfer");
-  const select = document.getElementById("sfOwnerSelect");
-  try {
-    const [owner, members] = await Promise.all([suiteCall("/owner"), suiteCall("/members")]);
-    const o = owner || {};
-    name.textContent = o.userId ? L("settings.ownerIs", { name: o.name || "—" }) : L("settings.ownerNone");
-    box.hidden = !o.mine;
-    const list = (members || []).filter(m => m.userId !== o.userId && m.enabled && !m.leftAt);
-    select.replaceChildren(...list.map(m => new Option(m.displayName || m.username, m.userId)));
-  } catch (e) {
-    name.textContent = L("settings.ownerNone");
-    box.hidden = true;
-  }
-}
-
-async function transferOwner() {
-  const select = document.getElementById("sfOwnerSelect");
-  const id = select.value;
-  if (!id) return;
-  const name = select.options[select.selectedIndex].textContent;
-  if (!window.confirm(L("settings.ownerConfirm1", { name }))) return;
-  if (!window.confirm(L("settings.ownerConfirm2", { name }))) return;
-  try {
-    await suiteCall("/owner", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: id }),
-    });
-    showToast(L("settings.ownerDone"), false);
-    await loadOwnerCard();
-  } catch (e) {
-    showToast(e.message, true);
-  }
-}
-document.getElementById("sfOwnerTransferBtn").addEventListener("click", transferOwner);
-
-// Company status card: state and limits, read-only (the platform system owns them).
-async function loadCompanyStatus() {
-  const list = document.getElementById("sfStatusList");
+// Company quota card: the company's own limits, set by its administrators (0 = unlimited).
+async function loadCompanyQuota() {
   try {
     const res = await fetch("/api/v1/settings/company-status").then(r => r.json());
     const s = res && res.data;
     if (!s) return;
-    const pair = (used, max) => used + " / " + (max > 0 ? max : L("settings.statusUnlimited"));
-    const rows = [
-      [L("settings.statusState"), s.enabled ? L("settings.statusActive") : L("settings.statusDisabled")],
-      [L("settings.statusUsers"), pair(s.users, s.maxUsers)],
-      [L("settings.statusTasks"), pair(s.runningTasks, s.maxRunningTasks)],
-      [L("settings.statusTokens"), pair(s.tokensThisMonth, s.monthlyTokens)],
-    ];
-    list.replaceChildren(...rows.flatMap(([k, v]) => {
-      const dt = document.createElement("dt");
-      dt.textContent = k;
-      const dd = document.createElement("dd");
-      dd.textContent = v;
-      return [dt, dd];
-    }));
-  } catch (e) { /* not an administrator: the card stays empty */ }
+    document.getElementById("sfQuotaUsers").value = s.maxUsers;
+    document.getElementById("sfQuotaTasks").value = s.maxRunningTasks;
+    document.getElementById("sfQuotaTokens").value = s.monthlyTokens;
+    document.getElementById("sfQuotaUsage").textContent = L("settings.quotaUsage", {
+      accounts: s.users, tasks: s.runningTasks, tokens: s.tokensThisMonth.toLocaleString(),
+    });
+  } catch (e) { /* not an administrator: the card stays as it is */ }
 }
+
+document.getElementById("sfQuotaSave")?.addEventListener("click", async () => {
+  const btn = document.getElementById("sfQuotaSave");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/v1/settings/company-quota", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        maxUsers: Number(document.getElementById("sfQuotaUsers").value || 0),
+        maxRunningTasks: Number(document.getElementById("sfQuotaTasks").value || 0),
+        monthlyTokens: Number(document.getElementById("sfQuotaTokens").value || 0),
+      }),
+    }).then(r => r.json());
+    if (!res || !res.data) throw new Error((res && res.message) || "no data");
+    showToast(L("common.saved"));
+    await loadCompanyQuota();
+  } catch (e) { showToast(e.message, true); }
+  finally { btn.disabled = false; }
+});
 
 function renderOrgSuite(suite, org) {
   document.getElementById("sfSuite").value = suite.provider || "";

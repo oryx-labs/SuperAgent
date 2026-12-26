@@ -8,8 +8,6 @@ import com.superagent.core.org.Department;
 import com.superagent.core.org.DepartmentMember;
 import com.superagent.core.org.OrgStore;
 import com.superagent.core.settings.SystemSettingStore;
-import com.superagent.core.tenant.Company;
-import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserSource;
@@ -109,47 +107,33 @@ class OrgServiceTest {
     }
 
     @Test
-    void onlyTheOwnerGrantsOrRevokesAdministrators() {
-        org.setCompanies(companyStore("alice"));
+    void administratorsManageAdministratorsButTheCompanyKeepsOne() {
         String dept = org.createDepartment(new OrgRequests.SaveDepartment("技术中心", null, null, null)).id();
         users.save(new User("carol", "carol", "Carol", Set.of("ADMIN"), true, null, null, null, UserSource.LOCAL,
-                Instant.now(), Instant.now()));
-        users.save(new User("dave", "dave", "Dave", Set.of("ADMIN"), true, null, null, null, UserSource.LOCAL,
                 Instant.now(), Instant.now()));
         users.save(new User("erin", "erin", "Erin", Set.of("USER"), true, null, null, null, UserSource.LOCAL,
                 Instant.now(), Instant.now()));
 
-        // alice owns the company: granting an administrator is hers
-        org.updateMember("bob", new OrgRequests.SaveMember(List.of(dept), dept, null, null, List.of("ADMIN")), "alice");
+        // any administrator grants the role and edits another administrator
+        org.updateMember("bob", new OrgRequests.SaveMember(List.of(dept), dept, null, null, List.of("ADMIN")), "carol");
         assertThat(users.findById("bob").orElseThrow().roles()).contains("ADMIN");
+        org.updateMember("alice", new OrgRequests.SaveMember(List.of(dept), dept, "负责人", null, null), "carol");
+        assertThat(users.findById("alice").orElseThrow().managerUserId()).isNull();
+        org.updateMember("bob", new OrgRequests.SaveMember(List.of(dept), dept, null, null, List.of("USER")), "carol");
+        assertThat(users.findById("bob").orElseThrow().roles()).doesNotContain("ADMIN");
 
-        // carol is an administrator, not the owner: she cannot revoke, touch another administrator or the owner
-        assertThatThrownBy(() -> org.updateMember("bob",
+        // an administrator can step down while another remains; the last one cannot
+        org.updateMember("alice", new OrgRequests.SaveMember(List.of(dept), dept, null, null, List.of("USER")), "carol");
+        assertThat(users.findById("alice").orElseThrow().roles()).doesNotContain("ADMIN");
+        assertThatThrownBy(() -> org.updateMember("carol",
                 new OrgRequests.SaveMember(List.of(dept), dept, null, null, List.of("USER")), "carol"))
-                .isInstanceOf(ConflictException.class).hasMessageContaining("只有公司所有者");
-        assertThatThrownBy(() -> org.updateMember("dave",
-                new OrgRequests.SaveMember(List.of(dept), dept, "架构师", null, null), "carol"))
-                .isInstanceOf(ConflictException.class);
-        assertThatThrownBy(() -> org.updateMember("alice",
-                new OrgRequests.SaveMember(List.of(dept), dept, null, null, null), "carol"))
-                .isInstanceOf(ConflictException.class);
+                .isInstanceOf(ConflictException.class).hasMessageContaining("administrator");
 
-        // she can still edit an ordinary member's placement
+        // ordinary members are managed as before
         org.updateMember("erin", new OrgRequests.SaveMember(List.of(dept), dept, "工程师", null, null), "carol");
     }
 
     // ---- in-memory stores ----
-
-    private static CompanyStore companyStore(String owner) {
-        Company company = new Company("acme", "Acme", true, null, null, null, null, owner, Instant.now(), Instant.now());
-        return new CompanyStore() {
-            @Override public List<Company> list() { return List.of(company); }
-            @Override public Optional<Company> find(String id) {
-                return "acme".equals(id) ? Optional.of(company) : Optional.empty();
-            }
-            @Override public Company save(Company c) { return c; }
-        };
-    }
 
     private static final class FakeOrg implements OrgStore {
         final Map<String, Department> rows = new LinkedHashMap<>();

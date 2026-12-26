@@ -1114,6 +1114,7 @@ document.getElementById("uaPeopleGroup").addEventListener("click", e => {
 });
 document.getElementById("uaDetailPrev").addEventListener("click", () => { if (uaState.page > 1) { uaState.page--; uaLoadDetail(); } });
 document.getElementById("uaDetailNext").addEventListener("click", () => { uaState.page++; uaLoadDetail(); });
+document.getElementById("uaSearch").addEventListener("click", () => { uaReload(); });
 document.getElementById("uaExport").addEventListener("click", () => {
   window.location = "/api/v1/admin/usage/export?" + uaParams();
 });
@@ -1130,6 +1131,7 @@ document.getElementById("uaExport").addEventListener("click", () => {
     saReload();
   });
 });
+document.getElementById("saSearch").addEventListener("click", () => { secState.page = 1; saReload(); });
 document.getElementById("saTabs").addEventListener("click", e => {
   const b = e.target.closest("[data-sa-tab]");
   if (b) { secState.page = 1; showSaTab(b.dataset.saTab); }

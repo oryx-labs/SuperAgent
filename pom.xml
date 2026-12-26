@@ -76,6 +76,8 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <!-- Spring Boot's 42.7.7 is refused by the company Maven mirror; 42.7.12 is the same line, newer. -->
     <postgresql.version>42.7.12</postgresql.version>
+    <jacoco.version>0.8.12</jacoco.version>
+    <enforcer.version>3.6.3</enforcer.version>
   </properties>
 
   <dependencyManagement>
@@ -335,6 +337,69 @@
             </configurationParameters>
           </properties>
         </configuration>
+      </plugin>
+      <!--
+        Build requirements run on every Maven invocation (validate phase): Java 21+, Maven 3.9+, no duplicate
+        dependency declarations in a pom. Dependency convergence is reported but never fails the build.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>${enforcer.version}</version>
+        <executions>
+          <execution>
+            <id>enforce-build-requirements</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <!-- The compiler release is 21; newer JDKs are allowed. -->
+                <requireJavaVersion>
+                  <version>[21,)</version>
+                </requireJavaVersion>
+                <requireMavenVersion>
+                  <version>[3.9,)</version>
+                </requireMavenVersion>
+                <banDuplicatePomDependencyVersions/>
+              </rules>
+            </configuration>
+          </execution>
+          <execution>
+            <id>enforce-dependency-convergence</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <dependencyConvergence/>
+              </rules>
+              <fail>false</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- Unit test coverage: target/jacoco.exec while tests run, target/site/jacoco/ (XML + HTML) after. -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco.version}</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <phase>initialize</phase>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>test</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

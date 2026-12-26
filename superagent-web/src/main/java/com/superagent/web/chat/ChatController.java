@@ -1,8 +1,13 @@
 package com.superagent.web.chat;
 
 import com.superagent.agent.chat.ChatService;
+import com.superagent.agent.chat.ChatSuggestPrefs;
+import com.superagent.agent.chat.ChatSuggestService;
 import com.superagent.api.ApiPaths;
 import com.superagent.api.ApiResponse;
+import com.superagent.api.chat.ChatSuggestDto;
+import com.superagent.api.chat.ChatSuggestRequest;
+import com.superagent.api.chat.ChatSuggestSettingDto;
 import com.superagent.api.chat.CreateSessionRequest;
 import com.superagent.api.chat.EditMessageRequest;
 import com.superagent.api.chat.LiveTurnDto;
@@ -35,10 +40,15 @@ public class ChatController {
 
     private final ChatService chatService;
     private final ImageAttachmentStore images;
+    private final ChatSuggestService suggestService;
+    private final ChatSuggestPrefs suggestPrefs;
 
-    public ChatController(ChatService chatService, ImageAttachmentStore images) {
+    public ChatController(ChatService chatService, ImageAttachmentStore images,
+                          ChatSuggestService suggestService, ChatSuggestPrefs suggestPrefs) {
         this.chatService = chatService;
         this.images = images;
+        this.suggestService = suggestService;
+        this.suggestPrefs = suggestPrefs;
     }
 
     @PostMapping(ApiPaths.SESSIONS)
@@ -128,5 +138,30 @@ public class ChatController {
         chatService.requireAccess(id, auth.getName());
         chatService.editMessage(id, messageId, request.content());
         return ApiResponse.empty();
+    }
+
+    /** Predicts the user's next reply after the latest assistant message (ghost text); never stored. */
+    @PostMapping(ApiPaths.CHAT_SUGGEST)
+    public ApiResponse<ChatSuggestDto> suggest(@RequestBody(required = false) ChatSuggestRequest request,
+                                               Authentication auth) {
+        if (request == null || request.sessionId() == null || request.sessionId().isBlank()) {
+            throw new IllegalArgumentException("sessionId 不能为空");
+        }
+        String user = auth.getName();
+        chatService.requireAccess(request.sessionId(), user);
+        return ApiResponse.ok(new ChatSuggestDto(suggestService.suggest(request.sessionId(), request.prefix(), user)));
+    }
+
+    @GetMapping(ApiPaths.CHAT_SUGGEST + "/enabled")
+    public ApiResponse<ChatSuggestSettingDto> suggestEnabled(Authentication auth) {
+        return ApiResponse.ok(new ChatSuggestSettingDto(suggestPrefs.enabled(auth.getName())));
+    }
+
+    @PutMapping(ApiPaths.CHAT_SUGGEST + "/enabled")
+    public ApiResponse<ChatSuggestSettingDto> saveSuggestEnabled(@RequestBody(required = false) ChatSuggestSettingDto request,
+                                                                 Authentication auth) {
+        boolean enabled = request != null && request.enabled();
+        suggestPrefs.setEnabled(auth.getName(), enabled);
+        return ApiResponse.ok(new ChatSuggestSettingDto(suggestPrefs.enabled(auth.getName())));
     }
 }

@@ -251,16 +251,38 @@ public class CompanyMcpController {
         return ApiResponse.ok(invoker.debug(id, args, auth.getName(), confirm));
     }
 
+    /** One page of the call log, newest first; any filter and the time window are optional. */
     @GetMapping(ApiPaths.ADMIN_COMPANY_MCP + "/calls")
-    public ApiResponse<List<CompanyMcpDtos.Call>> calls(@RequestParam(required = false) String systemId,
-                                                        @RequestParam(required = false) String tool,
-                                                        @RequestParam(required = false) String userId,
-                                                        @RequestParam(required = false) String status,
-                                                        @RequestParam(defaultValue = "100") int limit,
-                                                        Authentication auth) {
+    public ApiResponse<CompanyMcpDtos.CallPage> calls(@RequestParam(required = false) String systemId,
+                                                      @RequestParam(required = false) String tool,
+                                                      @RequestParam(required = false) String userId,
+                                                      @RequestParam(required = false) String status,
+                                                      @RequestParam(required = false) String from,
+                                                      @RequestParam(required = false) String to,
+                                                      @RequestParam(defaultValue = "1") int page,
+                                                      @RequestParam(defaultValue = "50") int size,
+                                                      Authentication auth) {
         PermissionController.requireAdmin(auth);
-        return ApiResponse.ok(admin.calls(systemId, tool, userId, status, limit).stream()
-                .map(CompanyMcpController::call).toList());
+        var result = admin.queryCalls(new com.superagent.core.companymcp.CompanyMcpCallQuery(
+                blank(systemId), blank(tool), blank(userId), blank(status), instant(from), instant(to), page, size));
+        return ApiResponse.ok(new CompanyMcpDtos.CallPage(result.items().stream()
+                .map(CompanyMcpController::call).toList(), result.total(), result.page(), result.size()));
+    }
+
+    private static String blank(String v) {
+        return v == null || v.isBlank() ? null : v.strip();
+    }
+
+    private static java.time.Instant instant(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.Instant.parse(iso.strip());
+        } catch (RuntimeException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Time must be an ISO instant");
+        }
     }
 
     private String systemName(String systemId) {

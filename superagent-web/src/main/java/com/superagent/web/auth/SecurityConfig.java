@@ -80,6 +80,7 @@ public class SecurityConfig {
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.cluster.ClusterNodeService> clusterNodes,
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.core.cluster.ClusterLeaseStore> clusterLeases,
                                     com.superagent.platform.tenant.CompanyService companies,
+                                    org.springframework.beans.factory.ObjectProvider<com.superagent.platform.apitoken.ApiTokenService> apiTokens,
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.permission.PermissionService> permissions,
                                     org.springframework.beans.factory.ObjectProvider<com.superagent.permission.SubjectResolver> subjects,
                                     @org.springframework.beans.factory.annotation.Value("${superagent.cluster.secret:}") String clusterSecret,
@@ -88,7 +89,13 @@ public class SecurityConfig {
         http
                 .addFilterBefore(new OrgLoginFilter(), UsernamePasswordAuthenticationFilter.class)
                 // A request another router passed on (cluster secret): its user, for this request only.
-                .addFilterBefore(new ClusterPeerFilter(clusterSecret, users, companies), AuthorizationFilter.class)
+                .addFilterBefore(new ClusterPeerFilter(clusterSecret, users), AuthorizationFilter.class);
+        // An open API token instead of a session cookie: its user and company, for this request only.
+        com.superagent.platform.apitoken.ApiTokenService tokenService = apiTokens.getIfAvailable();
+        if (tokenService != null) {
+            http.addFilterBefore(new ApiTokenFilter(tokenService), AuthorizationFilter.class);
+        }
+        http
                 .addFilterAfter(new TenantFilter(), AuthorizationFilter.class)
                 .addFilterAfter(new PasswordChangeFilter(account), TenantFilter.class)
                 .addFilterAfter(new GuestAccessFilter(), PasswordChangeFilter.class)

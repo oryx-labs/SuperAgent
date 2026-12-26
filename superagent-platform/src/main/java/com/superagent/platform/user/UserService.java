@@ -2,7 +2,6 @@ package com.superagent.platform.user;
 
 import com.superagent.api.user.SaveUserRequest;
 import com.superagent.api.user.UserDto;
-import com.superagent.core.error.ConflictException;
 import com.superagent.core.tenant.Company;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.PhoneNumbers;
@@ -39,7 +38,6 @@ public class UserService {
     private final UserIdentityStore identities;
 
     private com.superagent.core.sandbox.SandboxOwners sandboxes; // null in tests: no persistent sandboxes
-    private com.superagent.core.tenant.CompanyStore companies; // null in tests: no ownership rules to enforce
     private com.superagent.core.audit.AuditRecorder audit; // null in tests: nothing to record
 
     public UserService(UserStore users, PasswordEncoder encoder, QuotaService quotas, UserIdentityStore identities) {
@@ -52,11 +50,6 @@ public class UserService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setAudit(com.superagent.core.audit.AuditRecorder audit) {
         this.audit = audit;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setCompanies(com.superagent.core.tenant.CompanyStore companies) {
-        this.companies = companies;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -74,7 +67,7 @@ public class UserService {
         return create(request, null);
     }
 
-    /** {@code actor}: who is doing it (a user id); only the owner may create an administrator. */
+    /** {@code actor}: who is doing it (a user id), for the audit trail. */
     public UserDto create(SaveUserRequest request, String actor) {
         String username = clean(request.username());
         if (username.isEmpty()) {
@@ -92,7 +85,6 @@ public class UserService {
         }
         Set<String> granted = roles(request.roles());
         requireGuestNotAdmin(granted);
-        requireCanManage(actor, null, granted);
         Instant now = Instant.now();
         User user = new User(
                 UUID.randomUUID().toString(),
@@ -118,7 +110,7 @@ public class UserService {
         return update(id, request, null);
     }
 
-    /** {@code actor}: who is doing it; only the owner may grant or take away the administrator role. */
+    /** {@code actor}: who is doing it, for the audit trail. */
     public UserDto update(String id, SaveUserRequest request, String actor) {
         User existing = users.findById(id).orElseThrow(() -> new UserNotFoundException(id));
         String username = clean(request.username());
@@ -139,7 +131,6 @@ public class UserService {
         boolean enabled = request.enabled() == null ? existing.enabled() : request.enabled();
         Set<String> nextRoles = request.roles() != null ? roles(request.roles()) : existing.roles();
         requireGuestNotAdmin(nextRoles);
-        requireCanManage(actor, existing, nextRoles);
         // Leaving marks when; coming back clears it.
         java.time.Instant leftAt = enabled ? null : (existing.enabled() ? Instant.now() : existing.leftAt());
         User updated = new User(
@@ -153,7 +144,6 @@ public class UserService {
                 source, existing.createdAt(), Instant.now(), resetPassword || existing.mustChangePassword(),
                 existing.managerUserId(), leftAt,
                 request.email() != null ? blankToNull(request.email()) : existing.email());
-        requireOwnerStaysOwner(existing, updated);
         requireAnAdminLeft(existing, updated);
         users.save(updated);
         auditUpdate(actor, existing, updated, resetPassword);
@@ -203,13 +193,9 @@ public class UserService {
         delete(id, null);
     }
 
-    /** {@code actor}: who is doing it; only the owner may delete an administrator. */
+    /** {@code actor}: who is doing it, for the audit trail. */
     public void delete(String id, String actor) {
         User existing = users.findById(id).orElseThrow(() -> new UserNotFoundException(id));
-        if (isOwner(existing.id())) {
-            throw new ConflictException("公司所有者不能删除，请先转让所有权");
-        }
-        requireCanDelete(actor, existing);
         requireAnAdminLeft(existing, null);
         identities.deleteByUser(id);
         users.delete(id); // its id is never given to anyone else, so nothing it owned passes to a newcomer
@@ -258,41 +244,6 @@ public class UserService {
         return u.displayName() == null || u.displayName().isBlank() ? u.username() : u.displayName();
     }
 
-    /**
-     * Only the company's owner grants or takes away the administrator role, and only the owner may edit or remove
-     * another administrator. An administrator may still edit members (and their own profile); a company without a
-     * recorded owner (one made before owners existed) keeps the old behaviour.
-     */
-    private void requireCanManage(String actor, User target, Set<String> nextRoles) {
-        if (companies == null || actor == null || isOwner(actor)) {
-            return;
-        }
-        String owner = TenantContext.current().flatMap(companies::find)
-                .map(c -> c.ownerUserId()).orElse(null);
-        if (owner != null && target != null && owner.equals(target.id())) {
-            throw new ConflictException("只有公司所有者可以修改公司所有者");
-        }
-        if (target != null && target.isAdmin() && !target.id().equals(actor)) {
-            throw new ConflictException("只有公司所有者可以修改其他管理员");
-        }
-        boolean grantingAdmin = nextRoles != null && nextRoles.contains("ADMIN")
-                && (target == null || !target.isAdmin());
-        boolean revokingAdmin = target != null && target.isAdmin()
-                && (nextRoles == null || !nextRoles.contains("ADMIN"));
-        if (grantingAdmin || revokingAdmin) {
-            throw new ConflictException("只有公司所有者可以授予或撤销管理员");
-        }
-    }
-
-    private void requireCanDelete(String actor, User target) {
-        if (companies == null || actor == null || isOwner(actor)) {
-            return;
-        }
-        if (target.isAdmin()) {
-            throw new ConflictException("只有公司所有者可以删除管理员");
-        }
-    }
-
     private void left(String id) {
         if (events != null) {
             events.publishEvent(new com.superagent.core.tenant.EmployeeLeft(TenantContext.require(), id));
@@ -306,40 +257,14 @@ public class UserService {
         this.events = events;
     }
 
-    /** A company always keeps an enabled admin: otherwise no one could manage it again. The owner counts as one. */
+    /** A company always keeps an enabled admin: otherwise no one could manage it again. */
     private void requireAnAdminLeft(User before, User after) {
-        boolean wasAdmin = before.enabled() && isAdmin(before);
-        boolean stillAdmin = after != null && after.enabled() && isAdmin(after);
+        boolean wasAdmin = before.enabled() && before.isAdmin();
+        boolean stillAdmin = after != null && after.enabled() && after.isAdmin();
         if (wasAdmin && !stillAdmin && users.listUsers().stream()
-                .noneMatch(u -> !u.id().equals(before.id()) && u.enabled() && isAdmin(u))) {
+                .noneMatch(u -> !u.id().equals(before.id()) && u.enabled() && u.isAdmin())) {
             throw new IllegalArgumentException("这是公司唯一的管理员，不能删除、停用或取消管理员角色");
         }
-    }
-
-    /** Administrators by role, and the company's owner whatever their stored roles say. */
-    private boolean isAdmin(User user) {
-        return user.isAdmin() || isOwner(user.id());
-    }
-
-    /** The owner is a company attribute, not a role: it cannot be disabled or demoted here, only transferred. */
-    private void requireOwnerStaysOwner(User before, User after) {
-        if (!isOwner(before.id())) {
-            return;
-        }
-        if (!after.enabled()) {
-            throw new ConflictException("公司所有者不能停用，请先转让所有权");
-        }
-        if (after.roles() == null || !after.roles().contains("ADMIN")) {
-            throw new ConflictException("公司所有者不能取消管理员角色，请先转让所有权");
-        }
-    }
-
-    private boolean isOwner(String userId) {
-        if (companies == null) {
-            return false; // tests without ownership: no rule to enforce
-        }
-        return TenantContext.current().flatMap(companies::find)
-                .map(c -> userId.equals(c.ownerUserId())).orElse(false);
     }
 
     private String hashIfPresent(String password, UserSource source) {

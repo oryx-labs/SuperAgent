@@ -121,11 +121,6 @@ public class JdbcStorageConfiguration {
         }
 
         @Bean
-        com.superagent.core.token.ApiTokenStore pgApiTokenStore(JdbcTemplate pgJdbcTemplate) {
-            return new PgApiTokenStore(pgJdbcTemplate);
-        }
-
-        @Bean
         com.superagent.core.invitation.InvitationStore pgInvitationStore(JdbcTemplate pgJdbcTemplate) {
             return new PgInvitationStore(pgJdbcTemplate);
         }

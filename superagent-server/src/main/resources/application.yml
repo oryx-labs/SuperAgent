@@ -107,6 +107,11 @@ superagent:
   registration:
     # Whether the sign-in page lets anyone register an organization. Turn it off once the organizations you want exist.
     enabled: ${SUPERAGENT_REGISTRATION_ENABLED:true}
+  init:
+    # The initial administrator made on start when it doesn't exist yet (organization and username are both
+    # admin-username); an existing account's password is never reset. Read at start only, not changeable at runtime.
+    admin-username: ${SUPERAGENT_INIT_ADMIN_USERNAME:oryxwork}
+    admin-password: ${SUPERAGENT_INIT_ADMIN_PASSWORD:oryxwork}
   operator:
     # The platform operator (organization "superagent", which manages Workers) gets its admin on the first start; the
     # password is written here, readable by the server's user only. Sign in, change it, delete the file.

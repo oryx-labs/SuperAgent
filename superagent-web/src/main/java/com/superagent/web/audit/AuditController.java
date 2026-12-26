@@ -131,7 +131,7 @@ public class AuditController {
 
     private static boolean isAdmin(Authentication authentication) {
         return authentication != null && authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority).anyMatch(role -> "ROLE_ADMIN".equals(role) || "ROLE_OWNER".equals(role));
+                .map(GrantedAuthority::getAuthority).anyMatch("ROLE_ADMIN"::equals);
     }
 
     private static Instant instant(String iso) {

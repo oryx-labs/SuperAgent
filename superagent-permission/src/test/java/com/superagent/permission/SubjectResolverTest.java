@@ -6,8 +6,6 @@ import com.superagent.core.org.OrgStore;
 import com.superagent.core.permission.PermissionGroupMember;
 import com.superagent.core.permission.PermissionGroupStore;
 import com.superagent.core.permission.Subject;
-import com.superagent.core.tenant.Company;
-import com.superagent.core.tenant.CompanyStore;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.core.user.User;
 import com.superagent.core.user.UserIdentity;
@@ -28,17 +26,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** The subject is built from the platform's own facts: roles, owner, departments, groups, identities. */
+/** The subject is built from the platform's own facts: roles, departments, groups, identities. */
 class SubjectResolverTest {
 
     private static final Instant NOW = Instant.parse("2026-12-19T10:00:00Z");
 
     private final UserStore users = mock(UserStore.class);
-    private final CompanyStore companies = mock(CompanyStore.class);
     private final OrgStore org = mock(OrgStore.class);
     private final PermissionGroupStore groups = mock(PermissionGroupStore.class);
     private final UserIdentityStore identities = mock(UserIdentityStore.class);
-    private final SubjectResolver resolver = new SubjectResolver(users, companies, org, groups, identities);
+    private final SubjectResolver resolver = new SubjectResolver(users, org, groups, identities);
 
     @BeforeEach
     void setUp() {
@@ -58,8 +55,6 @@ class SubjectResolverTest {
     @Test
     void buildsTheSubjectFromUserOrganisationGroupsAndIdentities() {
         when(users.findById("u1")).thenReturn(Optional.of(user("u1", Set.of("USER"))));
-        when(companies.find("acme")).thenReturn(Optional.of(new Company("acme", "Acme", true, null, null, null,
-                null, "u1", NOW, NOW)));
         when(org.memberships()).thenReturn(List.of(
                 new DepartmentMember("u1", "d1", true, "Engineer"),
                 new DepartmentMember("u2", "d2", true, null),
@@ -72,7 +67,7 @@ class SubjectResolverTest {
         Subject s = resolver.resolve("u1", "a1");
         assertThat(s.userId()).isEqualTo("u1");
         assertThat(s.agentId()).isEqualTo("a1");
-        assertThat(s.roles()).containsExactlyInAnyOrder("USER", "OWNER", "ADMIN");
+        assertThat(s.roles()).containsExactly("USER");
         assertThat(s.departments()).containsExactlyInAnyOrder("d1", "d3");
         assertThat(s.groups()).containsExactly("g1");
         assertThat(s.externalIds()).containsEntry("phone", "+8613800000000")
@@ -84,10 +79,8 @@ class SubjectResolverTest {
     }
 
     @Test
-    void aNonOwnerKeepsOnlyTheirRolesAndAMissingUserFails() {
+    void aMemberKeepsOnlyTheirRolesAndAMissingUserFails() {
         when(users.findById("u2")).thenReturn(Optional.of(user("u2", Set.of("USER"))));
-        when(companies.find("acme")).thenReturn(Optional.of(new Company("acme", "Acme", true, null, null, null,
-                null, "u1", NOW, NOW)));
         when(org.memberships()).thenReturn(List.of());
         when(groups.membersOf("u2")).thenReturn(List.of());
         when(identities.listByUser("u2")).thenReturn(List.of());

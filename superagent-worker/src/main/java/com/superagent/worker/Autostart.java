@@ -72,7 +72,7 @@ final class Autostart {
         } finally {
             Files.deleteIfExists(file);
         }
-        // Now as well, in the background, with the binding code and address given here (a child gets only an allowlist
+        // Now as well, in the background, with the Worker token and address given here (a child gets only an allowlist
         // of the environment). Not tracked: it outlives this one, which ends now.
         Path credential = o.dataDir().resolve("credential");
         boolean bound = Files.isRegularFile(credential);

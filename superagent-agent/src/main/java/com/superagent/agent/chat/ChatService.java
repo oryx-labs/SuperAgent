@@ -1636,11 +1636,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
         if (special == null && !chatRepos.isEmpty()) {
-            sent += "\n\n本项目已配置以下可修改的仓库目录：\n- " + String.join("\n- ", chatRepos);
+            sent += "\n\n这台机器上你可以直接修改以下目录（其他目录沙箱不允许写）：\n- " + String.join("\n- ", chatRepos);
         }
         if (special == null && repoAccess.reason() != null) {
-            sent += "\n\n仓库写入权限状态：" + repoAccess.reason()
-                    + " 如果用户要求修改仓库，请如实解释此限制及解决方法，不要声称已完成修改，也不要绕过沙箱。";
+            sent += "\n\n可写目录状态：" + repoAccess.reason()
+                    + " 如果用户要求修改文件，请如实解释此限制及解决方法，不要声称已完成修改，也不要绕过沙箱。";
         }
         if (compactChat && grant != null) {
             sent += "\n\n本轮平台内部工具统一通过 internal(op,args) 调用。操作名保持原工具名；先用 describe 获取具体参数定义，再用该操作名执行。以工具实际返回的数据为准。";
@@ -1901,36 +1901,15 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     }
 
     ChatRepositoryAccess chatRepositoryAccess(Agent agent, ChatSession session, String user) {
-        if (agent == null || placement == null || projects == null || user == null) {
-            return new ChatRepositoryAccess(List.of(), "无法确认项目或执行机器的仓库权限，请联系管理员检查配置。");
+        if (session == null || placement == null || user == null) {
+            return new ChatRepositoryAccess(List.of(), "无法确认执行机器，请联系管理员检查配置。");
         }
-        var project = projects.projectOfAgent(agent.id());
-        if (project.isEmpty()) return new ChatRepositoryAccess(List.of(), "Agent 未关联项目，请先将 Agent 加入配置了仓库的项目。");
-        if (!projects.member(project.get(), user)) return new ChatRepositoryAccess(List.of(), "当前用户不是项目成员，请联系项目管理员授权。");
-        if (projects.projectArchived(project.get())) return new ChatRepositoryAccess(List.of(), "项目已归档，请恢复项目后再修改仓库。");
-        var repos = projects.reposOfAgent(agent.id());
-        if (repos.isEmpty()) return new ChatRepositoryAccess(List.of(), "项目未配置仓库，请在项目设置中添加仓库。");
-        List<String> paths = repos.stream().map(repo -> repo.remote()
-                ? projects.localRepoPath(repo.projectId(), repo.location(), user).orElse(null) : repo.location())
-                .filter(java.util.Objects::nonNull).toList();
-        List<String> allowed = placement.allowedChatRepositories(session.workspaceDir(), user, paths);
-        String reason = null;
-        if (paths.size() < repos.size()) {
-            reason = "部分仓库没有当前用户可用的本地检出目录，请在执行机器上配置或检出仓库。";
+        List<String> dirs = placement.chatWriteDirs(session.workspaceDir(), user);
+        if (dirs.isEmpty()) {
+            return new ChatRepositoryAccess(List.of(),
+                    "这台执行机器没有设置允许 Agent 修改的目录（本机：superagent.worker.local.roots；个人电脑：SUPERAGENT_ALLOWED_DIRS）。");
         }
-        List<String> denied = paths.stream().filter(path -> !allowed.contains(path)).toList();
-        if (!denied.isEmpty()) {
-            reason = (reason == null ? "" : reason + " ") + "这些仓库未获当前 Worker 的目录权限或目录不存在："
-                    + String.join("、", denied) + "。请检查 Worker 的允许目录及项目仓库配置。";
-        }
-        // The turn loses --add-dir silently otherwise: nothing else on this path says why a turn could not write.
-        if (allowed.isEmpty()) {
-            log.warn("session {}: no writable repository for agent {} (project {}), configured={} denied={} workspace={}",
-                    session.id(), agent.id(), project.get(), paths, denied, session.workspaceDir());
-        } else if (reason != null) {
-            log.warn("session {}: writable repositories {} of {}, reason={}", session.id(), allowed, paths, reason);
-        }
-        return new ChatRepositoryAccess(allowed, reason);
+        return new ChatRepositoryAccess(dirs, null);
     }
 
     /**
@@ -2358,6 +2337,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private Optional<LiveTurn> liveTurn(ChatSession session) {
         return Optional.ofNullable(liveTurns.get(session.agentId() != null && !session.agentId().isBlank()
                 ? session.agentId() : session.id()));
+    }
+
+    /** Whether a reply is running in this session right now (on this router or another). */
+    public boolean sessionRunning(String sessionId) {
+        ChatSession session = store.findSession(sessionId).orElse(null);
+        return session != null && (liveTurn(session).isPresent() || remoteRunning(session).isPresent());
     }
 
     /** What every viewer of the session polls: is a turn running, whose, and its text so far. */

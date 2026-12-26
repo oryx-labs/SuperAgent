@@ -19,7 +19,6 @@ steps:
     name: 理清现状
     do: work
     evidence: true
-    standards: [证据与引用规范]
     done: 现状里的每个判断都能在证据日志里找到出处
   - key: survey
     name: 业界调研
@@ -28,7 +27,7 @@ steps:
   - key: write
     name: 写技术方案
     do: write
-    standards: [技术方案, 去 AI 味写作规范, 技术画图规范（统一分层卡片风格）]
+    standards: [去 AI 味写作规范, 技术画图规范（统一分层卡片风格）]
     sections: [概述, [背景, 现状], 目标, [调研, 选型, 备选], 架构, 设计, 验收, 风险]
     checks: [numbers, concreteness, banned_phrases, links]
     done: 平台核对通过：必备章节齐全，没有禁用词，数字在笔记里有出处，交付了 Markdown 和图
@@ -68,7 +67,7 @@ steps:
 - 结果用 notes_submit 交成「调研」笔记，不交付。
 
 ## 写技术方案
-按「技术方案」的结构和写法成文，行文遵循「去 AI 味写作规范」，图按「技术画图规范（统一分层卡片风格）」画好并渲染成 PNG。
+行文遵循「去 AI 味写作规范」，图按「技术画图规范（统一分层卡片风格）」画好并渲染成 PNG。
 - 用前两步的笔记写；笔记里没有的事实不要写进去。
 - 图先交付（file_push PNG），正文里用图片引用，图题写在图片下面一行。
 - 文档用 file_write 交付，文件名写「〈要做的事〉技术方案.md」。

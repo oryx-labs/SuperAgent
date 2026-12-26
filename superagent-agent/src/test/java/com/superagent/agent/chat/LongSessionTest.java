@@ -33,23 +33,18 @@ import static org.mockito.Mockito.when;
 class LongSessionTest {
 
     @Test
-    void projectRepositoriesAreGrantedOnlyToActiveProjectMembersOnTheirWorker() {
+    void aChatTurnWritesTheWorkersAllowedDirectoriesWhateverProjectTheAgentIsIn() {
         var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
-        var projects = mock(com.superagent.core.project.ProjectAccess.class);
         chat.setPlacement(placement);
-        chat.setProjects(projects);
-        when(projects.projectOfAgent("a1")).thenReturn(java.util.Optional.of("project"));
-        when(projects.member("project", "alice")).thenReturn(true);
-        var repo = new com.superagent.core.project.ProjectRepo("r", "project", "repo", "/configured/repo",
-                "main", "merge", null, 0, Instant.now(), Instant.now());
-        when(projects.reposOfAgent("a1")).thenReturn(List.of(repo));
-        when(placement.allowedChatRepositories("/tmp/ws", "alice", List.of("/configured/repo")))
-                .thenReturn(List.of("/configured/repo"));
+        when(placement.chatWriteDirs("/tmp/ws", "alice")).thenReturn(List.of("/allowed/dir"));
         assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "alice")))
-                .containsExactly("/configured/repo");
+                .containsExactly("/allowed/dir");
+
+        // A machine with no allowed directories set: the turn writes only its workspace, and says why.
+        when(placement.chatWriteDirs("/tmp/ws", "bob")).thenReturn(List.of());
         assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "bob"))).isEmpty();
-        when(projects.projectArchived("project")).thenReturn(true);
-        assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "alice"))).isEmpty();
+        assertThat(TenantContext.call("A", () -> chat.chatRepositoryAccess(agent, sessions.get(0), "bob")).reason())
+                .contains("没有设置允许 Agent 修改的目录");
     }
 
     private final List<ChatSession> sessions = new ArrayList<>();

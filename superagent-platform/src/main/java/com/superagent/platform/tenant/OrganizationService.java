@@ -89,20 +89,20 @@ public class OrganizationService {
             throw new IllegalArgumentException("英文名「" + org + "」是保留词，请换一个");
         }
         String password = newPassword();
-        User owner = admin(org, clean, password);
+        User admin = admin(org, clean, password);
         synchronized (this) {
             if (companies.exists(org)) {
                 throw new ShortNameTakenException(org);
             }
-            companies.create(org, clean, owner.id());
+            companies.create(org, clean);
             TenantContext.run(org, () -> {
-                users.save(owner);
+                users.save(admin);
                 if (sandboxes != null) {
-                    sandboxes.assignPersonal(owner.id());
+                    sandboxes.assignPersonal(admin.id());
                 }
             });
         }
-        log.info("organization {} ({}) registered, owner {}", org, clean, owner.id());
+        log.info("organization {} ({}) registered", org, clean);
         return new Registered(org, clean, org, password);
     }
 
@@ -114,15 +114,15 @@ public class OrganizationService {
         String org = Company.DEFAULT_ID;
         if (!companies.exists(org)) {
             String password = newPassword();
-            User owner = admin(org, OPERATOR_NAME, password);
-            companies.create(org, OPERATOR_NAME, owner.id());
+            User admin = admin(org, OPERATOR_NAME, password);
+            companies.create(org, OPERATOR_NAME);
             TenantContext.run(org, () -> {
-                users.save(owner);
+                users.save(admin);
                 if (sandboxes != null) {
-                    sandboxes.assignPersonal(owner.id());
+                    sandboxes.assignPersonal(admin.id());
                 }
             });
-            log.info("platform operator's organization created: {}, owner {}", org, owner.id());
+            log.info("platform operator's organization created: {}", org);
             return java.util.Optional.of(password);
         }
         if (!TenantContext.call(org, users::listUsers).isEmpty()) {
@@ -130,7 +130,6 @@ public class OrganizationService {
         }
         String password = newPassword();
         User admin = admin(org, OPERATOR_NAME, password);
-        companies.assignOwnerIfAbsent(org, admin.id());
         TenantContext.run(org, () -> {
             users.save(admin);
             if (sandboxes != null) {
@@ -139,6 +138,51 @@ public class OrganizationService {
         });
         log.info("platform operator's admin created: organization {}, username {}", org, org);
         return java.util.Optional.of(password);
+    }
+
+    /**
+     * The configured initial administrator (superagent.init.admin-username / admin-password): its organization and
+     * username are both {@code username}. Makes the company and account when missing, or just the account in an
+     * existing company; an existing account's password is never reset. Invalid or reserved names are skipped with one
+     * warning.
+     *
+     * @return whether an account was created
+     */
+    public synchronized boolean ensureInitAdmin(String username, String password) {
+        String org = username == null ? "" : username.strip();
+        if (!valid(org) || RESERVED.contains(org)) {
+            log.warn("superagent.init.admin-username is not a valid organization name or is reserved; no initial admin created");
+            return false;
+        }
+        if (password == null || password.isBlank()) {
+            log.warn("superagent.init.admin-password is empty; no initial admin created for organization {}", org);
+            return false;
+        }
+        if (!companies.exists(org)) {
+            User admin = admin(org, org, password);
+            companies.create(org, org);
+            TenantContext.run(org, () -> {
+                users.save(admin);
+                if (sandboxes != null) {
+                    sandboxes.assignPersonal(admin.id());
+                }
+            });
+            log.info("initial admin created: organization {}, username {}", org, org);
+            return true;
+        }
+        if (TenantContext.call(org, () -> users.findByUsername(org)).isPresent()) {
+            log.info("initial admin already exists: organization {}, username {} (password left unchanged)", org, org);
+            return false;
+        }
+        User admin = admin(org, org, password);
+        TenantContext.run(org, () -> {
+            users.save(admin);
+            if (sandboxes != null) {
+                sandboxes.assignPersonal(admin.id());
+            }
+        });
+        log.info("initial admin created in existing organization {}: username {}", org, org);
+        return true;
     }
 
     static final String OPERATOR_NAME = "平台运营方";

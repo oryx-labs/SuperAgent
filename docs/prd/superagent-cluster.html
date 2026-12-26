@@ -375,7 +375,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
           <rect class="box" x="280" y="34" width="240" height="52" rx="3"/>
           <text class="t-b" x="292" y="56">飞书 / 钉钉</text><text class="t-s" x="292" y="72">长连接 · 租约只让一台持有</text>
           <rect class="box" x="546" y="34" width="240" height="52" rx="3"/>
-          <text class="t-b" x="558" y="56">个人电脑 Worker</text><text class="t-s" x="558" y="72">注册令牌 / 绑定码（PERSONAL）</text>
+          <text class="t-b" x="558" y="56">个人电脑 Worker</text><text class="t-s" x="558" y="72">注册令牌 / Worker 令牌（PERSONAL）</text>
           <rect class="box" x="812" y="34" width="284" height="52" rx="3"/>
           <text class="t-b" x="824" y="56">模型上游</text><text class="t-s" x="824" y="72">经 Worker 内的模型网关调用</text>
 
@@ -474,7 +474,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>角色变更</td><td>不支持运行时改；改角色 = 改配置后重启节点</td></tr>
         <tr><td>数据库</td><td>所有公司共用一个 PostgreSQL 库（已有 RLS 隔离）；分析数据可选 ClickHouse</td></tr>
         <tr><td>Worker 不连数据库</td><td>Worker 没有任何数据库凭证；它只通过 WebSocket 协议和 router 交互</td></tr>
-        <tr><td>个人电脑 Worker</td><td>保留现有注册令牌 / 绑定码流程，是特殊的 Worker（只跑本人的活）</td></tr>
+        <tr><td>个人电脑 Worker</td><td>保留现有注册令牌 / Worker 令牌流程，是特殊的 Worker（只跑本人的活）</td></tr>
       </tbody>
     </table></div>
   </section>
@@ -551,7 +551,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
       <tbody>
         <tr><td>router ↔ router</td><td>按 <code>cluster_node</code> 发现</td><td>集群密钥 <code>SUPERAGENT_CLUSTER_SECRET</code>（同一部署所有节点一致）</td></tr>
         <tr><td>集群 Worker</td><td>连 router 的 <code>/api/v1/worker/connect</code></td><td>带集群密钥，router 自动注册为共享 Worker（<code>kind=SHARED</code>），不需要注册令牌</td></tr>
-        <tr><td>个人电脑 Worker</td><td>同现在</td><td>注册令牌 / 绑定码（<code>kind=PERSONAL</code>），只跑本人的活</td></tr>
+        <tr><td>个人电脑 Worker</td><td>同现在</td><td>注册令牌 / Worker 令牌（<code>kind=PERSONAL</code>），只跑本人的活</td></tr>
       </tbody>
     </table></div>
     <p class="note">集群密钥是部署级信任边界：拿到密钥、能访问 router 端口的节点就能加入。router 端口只对内网开放；密钥不进日志。</p>
@@ -869,7 +869,7 @@ CREATE TABLE live_event (           -- 这一轮的事件流（文本增量、�
       <li><b>跨 router</b>：浏览器连 A、Worker 连 B → 对话 / 任务照常（转发）；A 挂掉 → Worker 重连 B，任务继续；B 挂掉同理。</li>
       <li><b>租约</b>：杀掉持有租约的 router → 过期后另一台接手（定时任务、长连接）。</li>
       <li><b>扩容</b>：新起一台 worker 节点 → 自动出现在「执行机器」并接活。</li>
-      <li><b>信任</b>：错误集群密钥连不上；没有密钥的个人 Worker 仍走注册令牌 / 绑定码。</li>
+      <li><b>信任</b>：错误集群密钥连不上；没有密钥的个人 Worker 仍走注册令牌 / Worker 令牌。</li>
       <li><b>并发</b>：多 router 同时到点，定时任务不重复执行。</li>
       <li><b>文件</b>：多 router 下上传、下载、检索正常（S3 或共享卷）。</li>
     </ul>

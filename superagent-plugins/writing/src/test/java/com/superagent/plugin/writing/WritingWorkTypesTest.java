@@ -30,7 +30,7 @@ class WritingWorkTypesTest {
         assertThat(w.steps()).extracting(WorkType.Step::action).containsExactly(WorkType.Action.CONFIRM, WorkType.Action.WORK,
                 WorkType.Action.WORK, WorkType.Action.WRITE, WorkType.Action.REVIEW, WorkType.Action.DELIVER);
         WorkType.Step write = w.steps().get(3);
-        assertThat(write.standards()).contains("技术方案", "去 AI 味写作规范", "技术画图规范（统一分层卡片风格）");
+        assertThat(write.standards()).containsOnly("去 AI 味写作规范", "技术画图规范（统一分层卡片风格）");
         assertThat(write.sections()).contains(java.util.List.of("概述"), java.util.List.of("验收"), java.util.List.of("风险"));
         assertThat(w.acceptance()).hasSize(6);
         assertThat(w.deliverables()).containsExactly("md", "png");
@@ -62,8 +62,8 @@ class WritingWorkTypesTest {
 
 
     @Test
-    void itsSkillsAreTheFourWorkTypesAndTheirGenreStandards() {
+    void itsSkillsAreTheFourWorkTypes() {
         assertThat(new WritingSkills().skills()).extracting(s -> s.name())
-                .contains("写技术方案", "写技术调研", "写公众号文章", "写长文", "技术方案", "技术调研", "公众号文章", "通用长文");
+                .containsExactly("写技术方案", "写技术调研", "写公众号文章", "写长文");
     }
 }

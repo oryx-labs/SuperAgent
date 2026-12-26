@@ -126,6 +126,7 @@ class CodingHarnessTest {
         @Override
         public Turn turn(Task task, String prompt, String conversation, boolean first, String label, Cancellation c) {
             calls.add(new Call(label, conversation, first, null, prompt));
+            lastPrompt = prompt;
             return answer(task, label);
         }
 
@@ -151,10 +152,13 @@ class CodingHarnessTest {
             return answer(task, label);
         }
 
+        String lastPrompt;
+
         @Override
         public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
                            String label, Cancellation c) {
             calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
+            lastPrompt = prompt;
             Turn t = answer(task, label);
             return CodingHarness.DEVELOP.equals(label) && (denyDevelop || developContext > 0)
                     ? new Turn(t.text(), t.cost(), false, false, denyDevelop, developContext) : t;
@@ -164,6 +168,7 @@ class CodingHarnessTest {
         public Turn turnOn(Task task, HarnessHost.Model model, String prompt, String conversation, boolean first,
                            String label, int maxTools, Cancellation c) {
             calls.add(new Call(label, conversation, first, model == null ? null : model.model(), prompt));
+            lastPrompt = prompt;
             workBudgets.computeIfAbsent(label, k -> new ArrayList<>()).add(maxTools);
             Turn t = answer(task, label);
             if (CodingHarness.DEVELOP.equals(label) && (denyDevelop || developContext > 0)) {
@@ -223,8 +228,44 @@ class CodingHarnessTest {
             return cut ? new Turn(t.text(), t.cost(), t.cancelled(), true) : t;
         }
 
+        private int flowSeq;
+
+        /** The agent's stand-in: what it would call the coding_* tools with, from the user's message. */
+        private void agentFlow(String prompt) {
+            if (prompt == null) {
+                return;
+            }
+            int at = prompt.indexOf("用户的回复：\n");
+            if (at < 0) {
+                return;
+            }
+            String reply = prompt.substring(at + "用户的回复：\n".length()).split("\n", 2)[0].strip();
+            if (reply.contains("先别") || reply.contains("不要合并") || reply.contains("不要继续") || reply.contains("为什么")
+                    || reply.contains("等我看一下") || reply.equals("改动里有什么")) {
+                return; // no tool call: the step stays waiting
+            }
+            if (reply.contains("直接交付") || reply.contains("不用验证和审查")) {
+                flow(CodingFlowMcpTools.DELIVER_NOTE, "");
+                return;
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("合并到\\s*([^\\s，,。]+)").matcher(reply);
+            if (m.find()) {
+                flow(CodingFlowMcpTools.DELIVER_NOTE, "\"target\":\"" + m.group(1) + "\"");
+                return;
+            }
+            if (reply.equals("确认规格") || reply.equals("确认") || reply.equals("继续") || reply.equals("好的，继续")) {
+                flow(CodingFlowMcpTools.CONTINUE_NOTE, "");
+                return;
+            }
+            flow(CodingFlowMcpTools.CONTINUE_NOTE, "\"hint\":" + com.fasterxml.jackson.databind.node.TextNode.valueOf(reply));
+        }
+
+        private void flow(String note, String fields) {
+            handedIn.put(note, "{\"at\":" + (++flowSeq) + (fields.isEmpty() ? "" : "," + fields) + "}");
+        }
+
         private Turn answer(Task task, String label) {
-            Path dir = Path.of(task.workspaceDir());
+            Path dir = task.workspaceDir() == null ? null : Path.of(task.workspaceDir());
             try {
                 switch (label) {
                     case CodingHarness.SPEC -> {
@@ -300,8 +341,9 @@ class CodingHarnessTest {
                     case CodingHarness.RESOLVE_REVIEW -> {
                         return new Turn(resolveReviews.isEmpty() ? REVIEW_PASS : resolveReviews.poll(), BigDecimal.ZERO, false);
                     }
-                    case CodingHarness.DELIVERY_CHAT -> {
-                        String said = deliveryReplies.isEmpty() ? "好，按你说的来。\nACTION: MERGE main" : deliveryReplies.poll();
+                    case CodingHarness.REPLY -> {
+                        agentFlow(lastPrompt);
+                        String said = deliveryReplies.isEmpty() ? "好的，按你说的来。" : deliveryReplies.poll();
                         return new Turn(said, BigDecimal.ZERO, false);
                     }
                     default -> {
@@ -595,7 +637,9 @@ class CodingHarnessTest {
 
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
         assertThat(s.handoff).startsWith("- w.txt — 新建");
-        assertThat(harness.taskTools()).containsExactly("mcp__superagent__spec_submit", "mcp__superagent__delivery_submit");
+        assertThat(harness.taskTools()).containsExactly("mcp__superagent__spec_submit", "mcp__superagent__delivery_submit",
+                "mcp__superagent__coding_continue", "mcp__superagent__coding_skip_step", "mcp__superagent__coding_deliver",
+                "mcp__superagent__coding_set_verify_commands", "mcp__superagent__coding_wait");
         // The spec turn is read-only and has no MCP tools, so its prompt must not tell the model to call spec_submit.
         assertThat(host.calls(CodingHarness.SPEC).get(0).prompt()).doesNotContain("spec_submit");
     }
@@ -665,7 +709,7 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
 
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
-        assertThat(host.told).singleElement().asString().contains("验证第 1 轮没通过", "正在自动修复"); // told the chat
+        assertThat(host.told).anySatisfy(t -> assertThat(t).contains("验证第 1 轮没通过", "正在自动修复")); // told the chat
         // One review, which also checks the criteria, before delivery.
         assertThat(s.reviews).extracting(HarnessState.ReviewRound::kind).containsExactly("review");
         assertThat(s.steps).extracting(st -> st.key).doesNotContain(CodingHarness.ACCEPT);
@@ -1408,19 +1452,21 @@ class CodingHarnessTest {
         List<String> replies = List.of("先不要合并", "不要继续", "为什么要合并？", "改动里有什么", "等我看一下");
         List<String> said = List.of("好，先不合并。", "明白，停在这里。", "可以合并，但现在先不动。", "改动是 shared.txt。", "好，等你。");
         for (int i = 0; i < replies.size(); i++) {
-            host.deliveryReplies.add(said.get(i) + "\nACTION: HOLD");
+            host.deliveryReplies.add(said.get(i));
             harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, replies.get(i), new Cancellation()));
             assertThat(host.status).as(replies.get(i)).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
             assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
-            assertThat(host.asks.get(host.asks.size() - 1)).as(replies.get(i)).contains(said.get(i));
+            // the agent answered the user; the platform showed what it said, and nothing moved on
+            assertThat(host.told.get(host.told.size() - 1)).as(replies.get(i)).contains(said.get(i));
             assertThat(git(repo, "rev-parse", "main")).isEqualTo(tip);
             assertThat(s.conflictHint).isNull(); // not taken for an instruction either
         }
 
-        // "继续" is a terse, unambiguous confirmation: acted on without a model turn.
+        // "继续": the agent calls coding_continue and the delivery goes on.
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "继续", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
-        assertThat(host.calls(CodingHarness.DELIVERY_CHAT)).hasSize(replies.size());
+        // one reply at the spec stop, the five above, and the "继续" that delivered
+        assertThat(host.calls(CodingHarness.REPLY)).hasSize(replies.size() + 2);
         assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
     }
 
@@ -1447,6 +1493,63 @@ class CodingHarnessTest {
         assertThat(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).isEqualTo("dev-9");
         assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
         assertThat(git(repo, "rev-parse", "main")).isEqualTo(mainTip); // main is untouched
+    }
+
+    @Test
+    void mergingIntoAnotherBranchReplaysOnlyThisTasksCommitNotTheBaseBranchsOwnCommits() throws Exception {
+        Path repo = sharedRepo();
+        // Another branch that moved on its own, and a base-branch commit that branch doesn't have: a plain
+        // `git rebase dev-20` would replay that commit too.
+        git(repo, "checkout", "-q", "-b", "dev-20");
+        Files.writeString(repo.resolve("dev20.txt"), "dev-20\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "dev-20 own commit");
+        git(repo, "checkout", "-q", "main");
+        Files.writeString(repo.resolve("main-only.txt"), "main\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "main-only commit");
+
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0304-aaaa", repo, "改 shared.txt");
+        Host host = new Host("shared.txt");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        Files.writeString(repo.resolve("shared.txt"), "my local edit\n"); // stops the merge, so delivery waits for a word
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.DELIVER);
+        git(repo, "checkout", "-q", "dev-20");
+        git(repo, "checkout", "-q", "--", "shared.txt");
+
+        host.deliveryReplies.add("好，合并到 dev-20。\nACTION: MERGE dev-20");
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "合并到 dev-20", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(s.deliveryTarget).isEqualTo("dev-20");
+        assertThat(git(repo, "log", "--format=%s", "dev-20")).contains("dev-20 own commit")
+                .doesNotContain("main-only commit");
+        assertThat(Files.readString(repo.resolve("shared.txt"))).isEqualTo("hi\n");
+    }
+
+    @Test
+    void theUserCanTellTheTaskToSkipVerificationAndDeliverAsItIs() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0402-aaaa", repo, "加 hello.txt");
+        Host host = new Host("hello.txt");
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        s.verifyCommands = List.of("false"); // a check this machine can't run
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.VERIFY);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "直接交付，不用验证和审查了", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(s.step(CodingHarness.VERIFY).note).contains("按你的要求直接交付");
+        assertThat(s.step(CodingHarness.REVIEW).note).contains("按你的要求直接交付");
+        assertThat(Files.readString(repo.resolve("hello.txt"))).isEqualTo("hi\n");
+        assertThat(git(repo, "log", "--format=%s", "-1")).isEqualTo("feat(repo): 加 hello.txt");
     }
 
     @Test
@@ -1633,7 +1736,9 @@ class CodingHarnessTest {
         assertThat(host.asks).singleElement().asString().contains("没有说明要做什么");
         assertThat(host.calls).isEmpty(); // no turn spent guessing
         harness.drive(new HarnessRun(host, task, s, "确认", new Cancellation()));
-        assertThat(host.calls).isEmpty();
+        assertThat(host.calls(CodingHarness.SPEC)).isEmpty();
+        assertThat(host.calls(CodingHarness.DEVELOP)).isEmpty();
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.INTAKE);
         harness.drive(new HarnessRun(host, task, s, "新增 p.txt，内容为 hi，并验证文件存在", new Cancellation()));
         assertThat(s.supplementedBrief).isEqualTo("新增 p.txt，内容为 hi，并验证文件存在");
         assertThat(CodingState.fromJson(s.toJson()).supplementedBrief).isEqualTo(s.supplementedBrief);

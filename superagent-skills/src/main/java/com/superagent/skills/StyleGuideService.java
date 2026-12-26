@@ -44,7 +44,7 @@ public class StyleGuideService implements StyleGuideSource {
         String head = "## 文档写作规范（所有文档都遵守；来自公司的「" + main.name() + "」）\n";
         StringBuilder extras = new StringBuilder();
         if (technical) {
-            for (String name : List.of(GenreSeeds.EVIDENCE, GenreSeeds.DIAGRAMS)) {
+            for (String name : List.of(GenreSeeds.DIAGRAMS)) {
                 Skill s = StyleLexicon.pick(company, name);
                 if (s != null && !s.id().equals(main.id())) {
                     extras.append("\n\n### 技术文档：").append(s.name()).append("\n").append(condense(s.content(), EXTRA_CHARS));

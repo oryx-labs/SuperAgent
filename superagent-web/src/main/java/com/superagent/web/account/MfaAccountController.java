@@ -9,6 +9,7 @@ import com.superagent.api.mfa.MfaStatusDto;
 import com.superagent.core.error.ForbiddenException;
 import com.superagent.core.tenant.TenantContext;
 import com.superagent.platform.mfa.MfaService;
+import com.superagent.platform.settings.LoginSettingsService;
 import com.superagent.web.auth.MfaAttempts;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,16 +23,23 @@ public class MfaAccountController {
 
     private final MfaService mfa;
     private final MfaAttempts attempts;
+    private final LoginSettingsService loginSettings;
 
-    public MfaAccountController(MfaService mfa, MfaAttempts attempts) {
+    public MfaAccountController(MfaService mfa, MfaAttempts attempts, LoginSettingsService loginSettings) {
         this.mfa = mfa;
         this.attempts = attempts;
+        this.loginSettings = loginSettings;
     }
 
     @GetMapping(ApiPaths.ACCOUNT + "/mfa")
     public ApiResponse<MfaStatusDto> status(Authentication auth) {
         MfaService.Status status = mfa.status(auth.getName());
-        return ApiResponse.ok(new MfaStatusDto(status.enabled(), status.pending()));
+        return ApiResponse.ok(new MfaStatusDto(status.enabled(), status.pending(), required()));
+    }
+
+    /** The company's policy: when on, nobody may turn their second factor off from here. */
+    private boolean required() {
+        return loginSettings != null && loginSettings.mfaForced();
     }
 
     /** A fresh secret; nothing counts until it is confirmed with a code from the app. */
@@ -60,6 +68,9 @@ public class MfaAccountController {
     @PostMapping(ApiPaths.ACCOUNT + "/mfa/disable")
     public ApiResponse<Void> disable(@RequestBody(required = false) MfaRequests.Code request,
                                      Authentication auth) {
+        if (required()) {
+            throw new ForbiddenException("公司要求所有人开启两步验证，不能关闭");
+        }
         requireNotLocked(auth);
         try {
             mfa.disable(auth.getName(), request == null ? null : request.code());

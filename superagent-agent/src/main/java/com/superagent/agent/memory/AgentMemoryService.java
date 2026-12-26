@@ -175,6 +175,13 @@ public class AgentMemoryService implements TaskMemoryHook {
         this.companyMemory = companyMemory;
     }
 
+    private com.superagent.platform.memory.UserMemoryService userMemory; // null in tests: no user memory
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUserMemory(com.superagent.platform.memory.UserMemoryService userMemory) {
+        this.userMemory = userMemory;
+    }
+
     private TaskAgentStore taskAgents; // null in tests: task memory isn't promoted
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -590,6 +597,17 @@ public class AgentMemoryService implements TaskMemoryHook {
         return add(agent, by, category, text, sourceRef, false);
     }
 
+    /** The user's SuperAgent records a fact in that person's own memory; no other agent may write it. */
+    public MemoryFact addUserFact(Agent agent, String user, String category, String text, String sourceRef) {
+        if (!agent.isSuper()) {
+            throw new com.superagent.core.error.ForbiddenException("只有 SuperAgent 才能写人的记忆");
+        }
+        if (userMemory == null) {
+            throw new com.superagent.core.error.ForbiddenException("人的记忆功能未启用");
+        }
+        return userMemory.add(user, category, text, sourceRef);
+    }
+
     /** A person's edit; the fact becomes theirs. */
     public MemoryFact updateByPerson(Agent agent, String by, String factId, String category, String text) {
         MemoryFact now = fact(agent, factId);
@@ -647,10 +665,17 @@ public class AgentMemoryService implements TaskMemoryHook {
     }
 
     private MemoryFact fact(Agent agent, String factId) {
-        return factStore.find(factId)
-                .filter(f -> f.scope() == MemoryScope.AGENT && f.scopeId().equals(agent.id())
-                        && f.status() != MemoryFact.Status.DELETED)
+        MemoryFact f = factStore.find(factId)
+                .filter(x -> x.status() != MemoryFact.Status.DELETED)
                 .orElseThrow(() -> new com.superagent.core.error.NotFoundException("记忆条目不存在"));
+        if (f.scope() == MemoryScope.USER) {
+            throw new com.superagent.core.error.ForbiddenException(
+                    "这是人的记忆，只能由本人在个人设置里管理，Agent 不能修改或删除");
+        }
+        if (f.scope() != MemoryScope.AGENT || !f.scopeId().equals(agent.id())) {
+            throw new com.superagent.core.error.NotFoundException("记忆条目不存在");
+        }
+        return f;
     }
 
     private static String clean(String text) {
@@ -745,15 +770,19 @@ public class AgentMemoryService implements TaskMemoryHook {
             }
         });
         List<KnowledgeHit> common = companyHits(user, query, limit, now);
-        if (common.isEmpty()) {
+        List<KnowledgeHit> personal = userHits(user, query, limit, now);
+        if (common.isEmpty() && personal.isEmpty()) {
             return hits;
         }
-        // Company facts take at most half of the budget (and never more than four), and the agent's own keep the rest.
+        // Company and user facts each take at most half of the budget (and never more than four apiece).
         int allowance = Math.min(common.size(), Math.min(4, Math.max(1, limit / 2)));
+        int personalAllowance = Math.min(personal.size(), Math.min(4, Math.max(1, limit / 2)));
         java.util.List<KnowledgeHit> out = new java.util.ArrayList<>(
-                hits.stream().limit(Math.max(1, limit - allowance)).toList());
-        int remaining = Math.max(0, limit - out.size()); // the limit holds even when the agent has few hits
-        out.addAll(common.subList(0, Math.min(remaining, common.size())));
+                hits.stream().limit(Math.max(1, limit - allowance - personalAllowance)).toList());
+        int remaining = Math.max(0, limit - out.size());
+        out.addAll(common.subList(0, Math.min(allowance, Math.min(remaining, common.size()))));
+        remaining = Math.max(0, limit - out.size());
+        out.addAll(personal.subList(0, Math.min(personalAllowance, Math.min(remaining, personal.size()))));
         return out;
     }
 
@@ -784,13 +813,14 @@ public class AgentMemoryService implements TaskMemoryHook {
                 }
                 boolean own = f.scope() == MemoryScope.AGENT && f.scopeId().equals(a.id());
                 boolean company = f.scope() == MemoryScope.COMPANY;
-                if (!own && !company) {
+                boolean userFact = f.scope() == MemoryScope.USER && f.scopeId().equals(user);
+                if (!own && !company && !userFact) {
                     continue;
                 }
                 if (!seen.add(f.id())) {
                     continue;
                 }
-                String title = company ? "公司记忆" : a.name() + " 的记忆";
+                String title = company ? "公司记忆" : userFact ? "人的记忆" : a.name() + " 的记忆";
                 out.add(new KnowledgeHit(h.base(), h.baseName(), h.type(), h.ref(), title, h.locator(), h.snippet(),
                         h.url(), h.updatedAt(), h.score(), h.sourceId(), h.more()));
             }
@@ -811,6 +841,22 @@ public class AgentMemoryService implements TaskMemoryHook {
                     factStore.used(f.id(), now);
                     return new KnowledgeHit(KnowledgeBase.BUILTIN_ID, "内置", KnowledgeSearchQuery.MEMORY_FACT,
                             KnowledgeSearchQuery.MEMORY_FACT + ":" + f.id() + "#0", "公司记忆", f.category(),
+                            f.text(), null, f.updatedAt(), 1.0);
+                })
+                .toList();
+    }
+
+    /** The user's personal facts matching the query; empty when no user memory service is wired. */
+    private List<KnowledgeHit> userHits(String user, String query, int limit, Instant now) {
+        if (user == null || user.isBlank() || userMemory == null) {
+            return List.of();
+        }
+        return factStore.search(MemoryScope.USER, user, query, Math.min(4, Math.max(1, limit / 2))).stream()
+                .filter(f -> f.visibleTo(user) && sourceAccess.canRead(f.sourceRef(), user))
+                .map(f -> {
+                    factStore.used(f.id(), now);
+                    return new KnowledgeHit(KnowledgeBase.BUILTIN_ID, "内置", KnowledgeSearchQuery.MEMORY_FACT,
+                            KnowledgeSearchQuery.MEMORY_FACT + ":" + f.id() + "#0", "人的记忆", f.category(),
                             f.text(), null, f.updatedAt(), 1.0);
                 })
                 .toList();

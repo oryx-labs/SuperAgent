@@ -1,0 +1,69 @@
+name: Security - container image
+
+# Builds the application image (docker/Dockerfile, target app) and scans it with Trivy: pushes to main, release
+# tags, and on demand — not on pull requests (the build is slow). Report mode: findings go to the SARIF/JSON
+# artifacts, the job never fails on them.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: security-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image-scan:
+    name: Trivy image scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build application image
+        run: docker build --load -t superagent:scan --target app -f docker/Dockerfile .
+      - name: Scan image (SARIF)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          scan-type: image
+          image-ref: superagent:scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '0'
+          ignore-unfixed: true
+      - name: Scan image (JSON)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          scan-type: image
+          image-ref: superagent:scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: json
+          output: trivy-image.json
+          exit-code: '0'
+          ignore-unfixed: true
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-image-reports
+          path: |
+            trivy-image.sarif
+            trivy-image.json
+          if-no-files-found: ignore
+          retention-days: 7

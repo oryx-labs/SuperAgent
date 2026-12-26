@@ -10,7 +10,6 @@ import com.superagent.core.user.User;
 import com.superagent.core.user.UserStore;
 import com.superagent.platform.mfa.MfaService;
 import com.superagent.platform.settings.AuditService;
-import com.superagent.platform.tenant.CompanyService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -43,20 +42,17 @@ public class MfaLoginController {
     private final MfaAttempts attempts;
     private final MfaChallenges challenges;
     private final UserStore users;
-    private final CompanyService companies;
     private final AuditService audit;
     private final SessionRegistry sessionRegistry;
     private final SessionDirectory sessions;
     private final SecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();
 
     public MfaLoginController(MfaService mfa, MfaAttempts attempts, MfaChallenges challenges, UserStore users,
-                              CompanyService companies, AuditService audit, SessionRegistry sessionRegistry,
-                              SessionDirectory sessions) {
+                              AuditService audit, SessionRegistry sessionRegistry, SessionDirectory sessions) {
         this.mfa = mfa;
         this.attempts = attempts;
         this.challenges = challenges;
         this.users = users;
-        this.companies = companies;
         this.audit = audit;
         this.sessionRegistry = sessionRegistry;
         this.sessions = sessions;
@@ -173,7 +169,7 @@ public class MfaLoginController {
 
     private void signIn(HttpServletRequest request, HttpServletResponse response, HttpSession session,
                         MfaChallenges.Pending pending, User user) {
-        TenantUser principal = TenantUser.of(user, pending.companyId(), companies);
+        TenantUser principal = TenantUser.of(user, pending.companyId());
         UsernamePasswordAuthenticationToken auth =
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
         SecurityContext context = SecurityContextHolder.createEmptyContext();

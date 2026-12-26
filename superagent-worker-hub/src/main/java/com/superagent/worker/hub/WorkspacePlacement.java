@@ -414,21 +414,26 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         return p.equals(d) || p.startsWith(d + "/");
     }
 
-    /** Repository paths configured for this project and allowed by this employee's actual Worker. */
-    public List<String> allowedChatRepositories(String workspace, String user, List<String> paths) {
+    /**
+     * Directories a chat turn on this workspace may write for {@code user}: the Worker's own allowed directories
+     * (this server's local roots for the embedded Worker; a Worker's reported allowedDirs). A Worker is a person's
+     * own sandbox, so nothing else gates the write; an empty list leaves the turn with only its workspace.
+     */
+    public List<String> chatWriteDirs(String workspace, String user) {
         WorkspaceRef ws = WorkspaceRef.of(workspace);
         if (ws == null || ws.isLocal() || user == null) return List.of();
+        if (WorkerService.embeddedId().equals(ws.worker())) {
+            return localAllowed() ? List.copyOf(localRoots) : List.of();
+        }
         Worker worker = workers.find(ws.worker()).orElse(null);
-        if (worker == null) return List.of();
-        boolean embedded = WorkerService.embeddedId().equals(ws.worker());
-        if (embedded && !localAllowed()) return List.of();
-        if (!embedded && (!worker.personal() || !user.equals(worker.ownerId())
-                || !TenantContext.require().equals(worker.companyId()))) return List.of();
-        List<String> roots = new ArrayList<>();
-        reported(worker).path("allowedDirs").forEach(d -> roots.add(d.asText()));
-        return paths.stream().filter(p -> p != null && (p.startsWith("/") || p.matches("(?i)^[a-z]:[/\\\\].*")))
-                .filter(p -> embedded ? underLocalRoots(p) : roots.stream().anyMatch(root -> within(p, root)))
-                .distinct().toList();
+        // Only the person's own Worker (or this server's embedded one above): a shared Worker has no per-person boundary.
+        if (worker == null || !worker.personal() || !user.equals(worker.ownerId())
+                || !TenantContext.require().equals(worker.companyId())) {
+            return List.of();
+        }
+        List<String> dirs = new ArrayList<>();
+        reported(worker).path("allowedDirs").forEach(d -> dirs.add(d.asText()));
+        return dirs.stream().filter(d -> d != null && !d.isBlank()).distinct().toList();
     }
 
     /** Where a check of {@code cli} runs: a Worker that can run it and its checks; empty: none can now. */

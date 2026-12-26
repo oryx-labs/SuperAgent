@@ -806,27 +806,12 @@ class PhoneLoginControllerTest {
         assertThat(opts2.get("phoneEnabled").asBoolean()).isTrue();
     }
 
-    /** A company's owner signs in as its admin, and stays signed in: what it was given is what it still holds. */
-    @Test
-    void theOwnerSignsInAsAnAdminAndStaysSignedIn() throws Exception {
-        String org = "owned-" + java.util.UUID.randomUUID().toString().substring(0, 8);
-        Instant now = Instant.now();
-        companies.save(new Company(org, "Owned Corp", true, null, now, now).withOwner("u-owner"));
-        TenantContext.run(org, () -> users.save(new User("u-owner", "owner", "Olivia Owner", Set.of("USER"),
-                true, encoder.encode("OwnerPass123!"), null, null, UserSource.LOCAL, now, now, false)));
-
-        MockHttpSession session = passwordLogin(org, "owner", "OwnerPass123!");
-        for (int i = 0; i < 2; i++) {
-            mvc.perform(get("/api/v1/settings/login").session(session)).andExpect(status().isOk());
-        }
-    }
-
-    /** The owner takes an admin's role away: that admin's session ends at once, and signing in again gives what's left. */
+    /** An admin takes another admin's role away: that admin's session ends at once, and signing in again gives what's left. */
     @Test
     void aDemotedAdminIsSignedOutAtOnce() throws Exception {
-        String org = "owned-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        String org = "admins-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         Instant now = Instant.now();
-        companies.save(new Company(org, "Owned Corp", true, null, now, now).withOwner("u-owner"));
+        companies.save(new Company(org, "Admins Corp", true, null, now, now));
         TenantContext.run(org, () -> {
             users.save(new User("u-owner", "owner", "Olivia Owner", Set.of("ADMIN"),
                     true, encoder.encode("OwnerPass123!"), null, null, UserSource.LOCAL, now, now, false));

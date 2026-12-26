@@ -97,7 +97,7 @@ public class SkillPermissions {
     }
 
     private static boolean isAdmin(Subject subject) {
-        return subject.roles().contains("ADMIN") || subject.roles().contains("OWNER");
+        return subject.roles().contains("ADMIN");
     }
 
     private boolean isAdmin(String user) {

@@ -5,7 +5,6 @@ import com.superagent.platform.org.OrgPendingService;
 import com.superagent.platform.org.OrgService;
 import com.superagent.platform.org.OrgSuiteService;
 import com.superagent.platform.org.OrgSyncConflictService;
-import com.superagent.platform.tenant.OwnershipService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -57,9 +56,6 @@ class OrgAdminSecurityTest {
         mvc.perform(post("/api/v1/org/departments").with(user("bob").roles("USER"))
                         .contentType("application/json").content("{\"name\":\"Platform\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/org/owner").with(user("bob").roles("USER"))
-                        .contentType("application/json").content("{\"userId\":\"u-2\"}"))
-                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -86,7 +82,7 @@ class OrgAdminSecurityTest {
         @Bean
         OrgAdminController controller(OrgService org) {
             return new OrgAdminController(org, mock(OrgPendingService.class), mock(OrgSyncConflictService.class),
-                    mock(OrgSuiteService.class), mock(OrgSyncService.class), mock(OwnershipService.class));
+                    mock(OrgSuiteService.class), mock(OrgSyncService.class));
         }
 
         @Bean

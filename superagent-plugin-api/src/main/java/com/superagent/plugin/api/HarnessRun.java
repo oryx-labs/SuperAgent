@@ -195,6 +195,19 @@ public final class HarnessRun {
         host.settle(task, TaskStatus.NEEDS_CONFIRMATION, progressAt(step, false), null, null, repeated);
     }
 
+    /**
+     * Back to waiting on the same question, after the agent answered the user's message without changing the flow:
+     * nothing is asked or notified again.
+     */
+    public void stayWaiting(HarnessState.Step step) {
+        release(false);
+        step.status = HarnessState.Status.WAITING;
+        state.waitingOn = step.key;
+        save();
+        settled = true;
+        host.settle(task, TaskStatus.NEEDS_CONFIRMATION, progressAt(step, false), null, null, true);
+    }
+
     public void fail(HarnessState.Step step, String why) {
         fail(step, why, true);
     }

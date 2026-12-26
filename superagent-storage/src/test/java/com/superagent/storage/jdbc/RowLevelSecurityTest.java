@@ -21,11 +21,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RowLevelSecurityTest {
 
     /**
-     * Platform tables that happen to carry a company_id ({@code worker}, {@code worker_registration_token}), and the
-     * three looked up before their company is known: sign-in by phone, an invite link, a Worker's binding code.
+     * Platform tables that happen to carry a company_id ({@code worker}, {@code worker_registration_token}), the three
+     * looked up before their company is known — sign-in by phone, an invite link, a Worker's personal token — and the
+     * three platform ones whose own row names the company, so they are read signed out: an inbound alert token
+     * ({@code platform/V2}), an OAuth handshake state ({@code platform/V5}) and an open API token found by its hash
+     * ({@code platform/V7}). {@code company/V2}'s loop protects the latter three on a fresh database; {@code
+     * company/V39} takes it back off, matching an upgraded database where they were added after V2 had run.
      */
-    private static final Set<String> UNPROTECTED =
-            Set.of("worker", "worker_registration_token", "app_user", "invitation", "worker_binding_code");
+    private static final Set<String> UNPROTECTED = Set.of("worker", "worker_registration_token", "app_user",
+            "invitation", "personal_worker_token", "notification_inbound_token", "oauth_state", "api_access_token");
 
     @Test
     void aQueryWithoutACompanyConditionStillSeesOnlyItsOwnCompany() {
@@ -58,7 +62,7 @@ class RowLevelSecurityTest {
     }
 
     @Test
-    void everyCompanyTableIsProtectedExceptTheThreeLookups() {
+    void everyCompanyTableIsProtectedExceptTheDocumentedLookups() {
         JdbcTemplate jdbc = PgTestDb.fresh("rls-policies");
         List<String> protectedTables = jdbc.queryForList("SELECT c.relname FROM pg_class c"
                 + " JOIN pg_namespace n ON n.oid = c.relnamespace"

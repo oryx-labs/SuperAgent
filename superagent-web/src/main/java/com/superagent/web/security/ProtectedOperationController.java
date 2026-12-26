@@ -31,7 +31,7 @@ public class ProtectedOperationController {
         ProtectedOperation op = operations.find(id)
                 .orElseThrow(() -> new NotFoundException("操作记录不存在：" + id));
         boolean admin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_OWNER".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
         if (!admin && (auth == null || !Objects.equals(op.userId(), auth.getName()))) {
             throw new ForbiddenException("只有发起人或管理员可以确认这个操作");
         }

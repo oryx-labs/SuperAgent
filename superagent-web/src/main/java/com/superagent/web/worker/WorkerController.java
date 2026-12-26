@@ -32,6 +32,8 @@ public class WorkerController {
     private com.superagent.worker.hub.IsolationSettings isolation;
     /** Persistent sandbox settings; null only in a test that builds this controller alone. */
     private com.superagent.worker.hub.SandboxSettings sandboxes;
+    /** Latest published version of each managed CLI; null only in a test that builds this controller alone. */
+    private com.superagent.platform.provider.CliLatestVersions cliLatest;
 
     public WorkerController(WorkerService workers, WorkerRegistry registry, com.superagent.core.user.UserStore users) {
         this.workers = workers;
@@ -47,6 +49,18 @@ public class WorkerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setSandboxes(com.superagent.worker.hub.SandboxSettings sandboxes) {
         this.sandboxes = sandboxes;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCliLatest(com.superagent.platform.provider.CliLatestVersions cliLatest) {
+        this.cliLatest = cliLatest;
+    }
+
+    /** The latest published version of each managed CLI, for the CLI list beside the installed one. */
+    @GetMapping(ApiPaths.WORKERS + "/cli-latest")
+    public ApiResponse<Map<String, String>> cliLatest(Authentication auth) {
+        requireAdmin(auth);
+        return ApiResponse.ok(cliLatest == null ? Map.of() : cliLatest.latest());
     }
 
     /** The company's persistent sandbox settings (one sandbox per employee, one per project). */

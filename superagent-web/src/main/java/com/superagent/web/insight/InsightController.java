@@ -105,7 +105,7 @@ public class InsightController {
     /** Admin-only, whatever the URL rules say: these views read every person's and agent's activity. */
     private static void requireAdmin(Authentication auth) {
         boolean admin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_OWNER".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
         if (!admin) {
             throw new AccessDeniedException("需要管理员权限");
         }

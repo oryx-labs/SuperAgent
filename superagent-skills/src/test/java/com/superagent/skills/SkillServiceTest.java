@@ -154,7 +154,8 @@ class SkillServiceTest {
         svc.seedGenresOnce();
         svc.ensureBuiltIns();
         List<String> names = svc.list("ada").stream().map(SkillDto::name).toList();
-        assertThat(names).contains("技术画图规范（统一分层卡片风格）", "去 AI 味写作规范", "证据与引用规范", "演示规范", "写演示");
+        assertThat(names).contains("技术画图规范（统一分层卡片风格）", "去 AI 味写作规范", "演示规范", "写演示");
+        assertThat(names).doesNotContain("证据与引用规范");
         assertThat(svc.list("ada")).hasSize(SkillSeeds.ALL.size() + GenreSeeds.ALL.size() + 2)
                 .allSatisfy(s -> assertThat(s.space()).isEqualTo("company"));
         GenreSeeds.ALL.forEach(seed -> assertThat(seed.content()).contains("##").matches("(?s).*[\\u4e00-\\u9fa5].*"));
@@ -194,6 +195,27 @@ class SkillServiceTest {
     }
 
     @Test
+    void builtInsNoLongerShippedAreRemovedOnceWhereNobodyEditedThem() {
+        InMemorySkills store = new InMemorySkills();
+        InMemorySettings settings = new InMemorySettings();
+        SkillService svc = service(store, settings, tmp.resolve("skills"));
+        Instant now = Instant.now();
+        store.save(new Skill("11111111-1111-1111-1111-111111111111", "技术调研", "旧版本的文体规范", "写作", "正文",
+                "company", true, false, "system", "system", now, now));
+        store.save(new Skill("22222222-2222-2222-2222-222222222222", "证据与引用规范", "公司改过的", "写作", "正文",
+                "company", true, false, "system", "root", now, now));
+
+        svc.retireDroppedBuiltInsOnce();
+        assertThat(svc.list("root")).extracting(SkillDto::name)
+                .doesNotContain("技术调研").contains("证据与引用规范"); // one a person edited stays as theirs
+
+        // Once is enough: a skill of that name made later is the company's own and is left alone.
+        svc.create(new SkillRequest("技术调研", "新写的", "写作", "正文", true, "company"), "root");
+        svc.retireDroppedBuiltInsOnce();
+        assertThat(svc.list("root")).extracting(SkillDto::name).contains("技术调研");
+    }
+
+    @Test
     void theWordListIsAddedToAnExistingStandardOnlyWhenItHasNone() {
         InMemorySkills store = new InMemorySkills();
         InMemorySettings settings = new InMemorySettings();
@@ -226,7 +248,7 @@ class SkillServiceTest {
         String plain = guide.compactGuide(false).orElseThrow();
         assertThat(plain).contains("禁用词", "结论先行").doesNotContain("```lexicon").hasSizeLessThanOrEqualTo(StyleGuideSource.MAX_CHARS);
         String technical = guide.compactGuide(true).orElseThrow();
-        assertThat(technical).contains("证据", "画图").hasSizeLessThanOrEqualTo(StyleGuideSource.MAX_CHARS);
+        assertThat(technical).contains("画图").doesNotContain("证据与引用规范").hasSizeLessThanOrEqualTo(StyleGuideSource.MAX_CHARS);
         assertThat(guide.lexicon().banned()).contains("赋能");
 
         svc.create(new SkillRequest("另一套规范", "x", null, "只写人话，别写套话。", true, "company"), "root");

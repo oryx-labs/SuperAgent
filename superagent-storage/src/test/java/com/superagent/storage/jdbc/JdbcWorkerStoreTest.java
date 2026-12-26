@@ -1,5 +1,6 @@
 package com.superagent.storage.jdbc;
 
+import com.superagent.core.worker.PersonalWorkerToken;
 import com.superagent.core.worker.Worker;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,9 +16,9 @@ class JdbcWorkerStoreTest {
 
     /** The one token of before becomes one of many, still working for Workers that haven't registered yet. */
 
-    /** v0.4 §7: an employee's own computer is theirs, in their company; a binding code binds one, and only in time. */
+    /** v0.4 §7: an employee's own computer is theirs, in their company; a personal token is long-lived and theirs to delete. */
     @Test
-    void aPersonalWorkerIsItsOwnersAndABindingCodeIsUsedOnce() {
+    void aPersonalWorkerIsItsOwnersAndItsPersonalTokenIsTheirsToDelete() {
         JdbcTemplate jdbc = PgTestDb.fresh("worker");
         JdbcWorkerStore store = new JdbcWorkerStore(jdbc);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
@@ -29,19 +30,29 @@ class JdbcWorkerStoreTest {
         assertThat(store.ownedBy("acme", "ada")).extracting(Worker::id).containsExactly("p1");
         assertThat(store.ownedBy("beta", "ada")).as("another company's ada").isEmpty();
 
-        JdbcWorkerBindingStore codes = new JdbcWorkerBindingStore(jdbc);
+        JdbcPersonalWorkerTokenStore tokens = new JdbcPersonalWorkerTokenStore(jdbc);
         com.superagent.core.tenant.TenantContext.run("acme", () -> {
-            codes.add("1".repeat(64), "ada", now.plusSeconds(900));
-            codes.add("2".repeat(64), "bob", now.minusSeconds(1));
+            tokens.add(new PersonalWorkerToken("t1", "acme", "ada", "laptop", "1".repeat(64), now, null));
+            tokens.add(new PersonalWorkerToken("t2", "acme", "bob", "desk", "2".repeat(64), now, null));
         });
-        assertThat(codes.find("1".repeat(64), now)).get().satisfies(b -> {
-            assertThat(b.userId()).isEqualTo("ada");
-            assertThat(b.companyId()).isEqualTo("acme");
+        assertThat(tokens.findByHash("1".repeat(64))).get().satisfies(t -> {
+            assertThat(t.userId()).isEqualTo("ada");
+            assertThat(t.companyId()).isEqualTo("acme");
         });
-        assertThat(codes.find("2".repeat(64), now)).as("expired").isEmpty();
-        assertThat(codes.take("1".repeat(64))).isTrue();
-        assertThat(codes.take("1".repeat(64))).as("used once").isFalse();
-        assertThat(codes.find("1".repeat(64), now)).isEmpty();
+        com.superagent.core.tenant.TenantContext.run("acme", () -> {
+            assertThat(tokens.list("ada")).extracting(PersonalWorkerToken::id).containsExactly("t1");
+            tokens.used("t1", now.plusSeconds(30));
+            assertThat(tokens.find("t1", "ada").orElseThrow().lastUsedAt()).isEqualTo(now.plusSeconds(30));
+            assertThat(tokens.delete("t1", "bob")).as("someone else's").isFalse();
+            assertThat(tokens.find("t1", "ada")).isPresent();
+        });
+        com.superagent.core.tenant.TenantContext.run("beta", () -> assertThat(tokens.list("ada")).as("another company's").isEmpty());
+        com.superagent.core.tenant.TenantContext.run("acme", () -> {
+            assertThat(tokens.delete("t1", "ada")).isTrue();
+            assertThat(tokens.findByHash("1".repeat(64))).isNotPresent();
+            tokens.deleteAll("acme", "bob");
+            assertThat(tokens.list("bob")).isEmpty();
+        });
     }
 
     @Test

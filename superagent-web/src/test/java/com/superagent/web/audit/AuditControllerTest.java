@@ -42,9 +42,9 @@ class AuditControllerTest {
     }
 
     @Test
-    void unauthenticatedRequestsCannotListEveryoneAndOwnersCanSeeTheCompany() throws Exception {
+    void unauthenticatedRequestsCannotListEveryoneAndAdminsCanSeeTheCompany() throws Exception {
         mvc.perform(get("/api/v1/audit").with(tenant("acme"))).andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/v1/audit").with(tenant("acme")).principal(auth("u-1", "OWNER")))
+        mvc.perform(get("/api/v1/audit").with(tenant("acme")).principal(auth("u-1", "ADMIN")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(3));
     }
 

@@ -69,6 +69,9 @@ public class CodingState extends HarnessState {
     public String specConversation;
     public String spec;
     public boolean specApproved;
+    /** The agent's answer to the user's message: the waiting step goes on, with {@link #flowHint} when it gave one. */
+    public boolean flowGo;
+    public String flowHint;
     public List<String> verifyCommands = new ArrayList<>();
     public List<ChangedFile> files = new ArrayList<>();
     /** The base {@link #files} was last read against; when the base moves forward (a rebase), the list keeps what the task changed before. */

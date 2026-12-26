@@ -125,14 +125,6 @@ class CodingPromptsTest {
     }
 
     @Test
-    void aBareApprovalIsNoRevision() {
-        assertThat(CodingPrompts.contentful("确认")).isFalse();
-        assertThat(CodingPrompts.contentful("继续")).isFalse();
-        assertThat(CodingPrompts.contentful("Confirmed. Go ahead as you proposed.")).isFalse();
-        assertThat(CodingPrompts.contentful("验收标准：命令能跑通；验证命令用 mvn -q test")).isTrue();
-    }
-
-    @Test
     void aCommandLineKeepsTheCommandAndDropsTheExplanation() {
         assertThat(CodingPrompts.command("mvn -q test")).isEqualTo("mvn -q test");
         assertThat(CodingPrompts.command("`mvn -q test`")).isEqualTo("mvn -q test");
@@ -265,23 +257,5 @@ class CodingPromptsTest {
         String output = "[ERROR] FooTest.test:42 expected true\n  additional detail\n" + "warning\n".repeat(500);
         assertThat(Git.diagnostic(output, 300)).contains("FooTest.test:42", "additional detail");
         assertThat(Git.diagnostic("plain failure", 300)).isEqualTo("plain failure");
-    }
-
-    @Test
-    void aTerseConfirmationIsActedOnWithoutAModelTurn() {
-        assertThat(CodingPrompts.quickDelivery("继续")).isEqualTo("MERGE");
-        assertThat(CodingPrompts.quickDelivery("确认，按原目标合并")).isEqualTo("MERGE");
-        assertThat(CodingPrompts.quickDelivery("Confirmed. Go ahead as you proposed.")).isEqualTo("MERGE");
-        assertThat(CodingPrompts.quickDelivery("确认")).isEqualTo("MERGE");
-        assertThat(CodingPrompts.quickDelivery("好的，继续")).isEqualTo("MERGE");
-        assertThat(CodingPrompts.quickDelivery("直接合并到 dev-9")).isEqualTo("MERGE dev-9");
-        assertThat(CodingPrompts.quickDelivery("合并到dev-9")).isEqualTo("MERGE dev-9");
-        assertThat(CodingPrompts.quickDelivery("继续，合并到 dev-9")).isEqualTo("MERGE dev-9");
-
-        // A question, a negation or an extra instruction is not a terse yes: the developer answers it.
-        assertThat(CodingPrompts.quickDelivery("可以合并到 dev-9 吗？")).isNull();
-        assertThat(CodingPrompts.quickDelivery("先不要合并")).isNull();
-        assertThat(CodingPrompts.quickDelivery("继续，以 main 为准")).isNull();
-        assertThat(CodingPrompts.quickDelivery("直接合并到dev-9？")).isNull();
     }
 }

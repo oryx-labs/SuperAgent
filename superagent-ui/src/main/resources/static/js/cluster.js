@@ -7,7 +7,6 @@ Object.assign(api, {
 });
 
 const clEl = {
-  status: document.getElementById("clStatus"),
   nodeRows: document.getElementById("clNodeRows"),
   nodesEmpty: document.getElementById("clNodesEmpty"),
 };
@@ -22,7 +21,6 @@ async function loadCluster() {
   try {
     clState = await api.clGet();
   } catch (e) {
-    clEl.status.textContent = e.message || "";
     clEl.nodeRows.replaceChildren();
     clEl.nodesEmpty.hidden = true;
   }
@@ -32,11 +30,6 @@ async function loadCluster() {
 
 function renderCluster() {
   const at = iso => (iso ? new Date(iso).toLocaleString() : "—");
-  const cur = (clState.nodes || []).find(n => n.current);
-  clEl.status.textContent = L(clState.draining ? "cl.draining" : "cl.active")
-    + (cur ? " " + L(cur.online ? "cl.thisNodeOnline" : "cl.thisNodeOffline") : "");
-  clEl.status.className = "field-hint text" + (clState.draining ? " is-error" : "");
-
   clEl.nodeRows.replaceChildren(...clState.nodes.map(n => {
     const tr = document.createElement("tr");
     const name = document.createElement("td");

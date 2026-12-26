@@ -62,6 +62,10 @@ public final class CompanyMcpDtos {
                        long durationMs, String paramsDigest, Instant createdAt, String confirmedBy) {
     }
 
+    /** A page of the call log, newest first, with what paging needs. */
+    public record CallPage(List<Call> items, long total, int page, int size) {
+    }
+
     /** A write / destructive call waiting for its initiator to confirm it (§5.10). */
     public record Confirmation(String id, String systemId, String systemName, String operationId, String tool,
                                String operationName, String method, String path, String risk, String paramsDigest,
