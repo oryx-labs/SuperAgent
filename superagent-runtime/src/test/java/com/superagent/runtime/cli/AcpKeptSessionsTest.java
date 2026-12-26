@@ -163,6 +163,25 @@ class AcpKeptSessionsTest {
                 });
     }
 
+    @Test
+    void acpErrorsKeepTheirHiddenDetail() {
+        var nodes = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
+        var withDetails = nodes.objectNode();
+        withDetails.putObject("error").put("code", -32603).put("message", "Internal error")
+                .putObject("data").put("details", "400 model not found: Qwen3.5-Plus");
+        assertThat(AcpKeptSessions.rpcError(withDetails))
+                .isEqualTo("Internal error (400 model not found: Qwen3.5-Plus)");
+
+        var plain = nodes.objectNode();
+        plain.putObject("error").put("code", -32603).put("message", "Internal error");
+        assertThat(AcpKeptSessions.rpcError(plain)).isEqualTo("Internal error");
+
+        var objectData = nodes.objectNode();
+        objectData.putObject("error").put("code", -32603).put("message", "Internal error")
+                .putObject("data").put("errorKind", "internal");
+        assertThat(AcpKeptSessions.rpcError(objectData)).isEqualTo("Internal error ({\"errorKind\":\"internal\"})");
+    }
+
     private static AgentRunRequest request(Path dir, String session, String agentSession, String prompt) {
         return new AgentRunRequest(session, agentSession, dir.toString(), prompt, "kimi-k3", List.of(), false, null, "You are terse.")
                 .withCredential(new RunCredential("c1", "https://api.moonshot.cn/v1", "sk-test", false));

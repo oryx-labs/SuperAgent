@@ -177,6 +177,7 @@ li{margin:3px 0}
 <tr><td><code>superagent.cost.catalog-check-seconds</code></td><td>—</td><td>600</td><td>价格目录检查间隔（有未定价模型时每小时重读）</td></tr>
 </tbody>
 </table></div>
+<p class="note">「模型 → API Keys」里每把 Key 有<b>用途</b>（<code>cli_target</code>，见公司迁移 <code>V42__api_key_cli_target.sql</code>）：默认「通用」按 OpenAI / Anthropic 网关池使用，填 OpenAI / Anthropic 兼容地址；选「CodeBuddy CLI（腾讯）」则只供 CodeBuddy 使用，可另填 <code>codebuddy_base</code>（CodeBuddy 服务地址，可选，走 <code>CODEBUDDY_BASE_URL</code>）。CodeBuddy 没有 <code>/models</code> 端点，Key 由真实 CLI 轮次探测校验，可用模型取自其内置目录（<code>auto</code> / <code>glm-5.2</code> / <code>kimi-k2.6</code> / <code>kimi-k2.7-code</code> / <code>minimax-m3</code> / <code>deepseek-v4-flash</code> / <code>deepseek-v4-pro</code> 等，见 <code>ProviderModelFetcher.CODEBUDDY_MODELS</code>）并写入 <code>api_key_model</code>，API Key 详情页的模型列表与「模型列表」页的可选模型 / 来源 Key 都据此展示（<code>ApiKeyService.fetchKeyModels</code>）；管理员在池里显式配了 CodeBuddy Key 即视为授权把它交给该 CLI，无需再开 <code>model.allow-cli-company-key</code>（见 <code>CliKeyPolicy</code>）。<b>多厂商 Key 共存时的选择：</b>共享池按协议通用（OpenAI / Anthropic），池里可能同时放着不同厂商的 Key（例如一把 DeepSeek Key 和一把 aiping.cn Key）。带模型名的运行（对话、任务、系统小调用）会先在池里找<b>模型清单（<code>api_key_model</code>）里列了这个模型</b>且协议匹配的 Key（大小写不敏感，如 <code>Qwen3.5-Plus</code> 与 <code>qwen3.5-plus</code> 等价），用它；没有 Key 列出该模型时才退回池子原有顺序（先按健康状态，再按优先级）。失败换 Key 重试也一样：先换下一个列了这个模型的 Key，再退回池子的下一个。<b>Codex 例外</b>：没有列了该模型的 Key 时不会退回，而是报无可用 Key（除非本机已登录 Codex 且允许用登录态）。</p>
 
 <h3>2.8 Agent 与 CLI 运行时</h3>
 <div class="table-wrap"><table>
@@ -184,7 +185,7 @@ li{margin:3px 0}
 <tbody>
 <tr><td><code>superagent.agent.workspace-dir</code></td><td>—</td><td><code>./data/workspaces</code></td><td>对话 / 任务的会话工作区</td></tr>
 <tr><td><code>superagent.agent.&lt;cli&gt;.timeout-seconds</code></td><td><code>SUPERAGENT_AGENT_TIMEOUT_SECONDS</code></td><td>3600（yml 对所有 CLI 统一设置；代码默认 600，opencode 为 900）</td><td>单轮 Agent 最长运行时间；<code>&lt;cli&gt;</code> 为 claude / codebuddy / codex / deepseek / gemini / grok / kimi / minimax / opencode / qoder / qwen</td></tr>
-<tr><td><code>superagent.agent.&lt;cli&gt;.command</code></td><td>—</td><td>各 CLI 命令名（claude、codex、dsh、gemini、grok、kimi、mcode、opencode、qoderclicn、qwen、codebuddy）</td><td>CLI 可执行文件名</td></tr>
+<tr><td><code>superagent.agent.&lt;cli&gt;.command</code></td><td>—</td><td>各 CLI 命令名（claude、codex、dsh、gemini、grok、kimi、mcode、opencode、qoderclicn、qwen、codebuddy）</td><td>CLI 可执行文件名；官方与自定义 super-agent 镜像内置 7 个 CLI（<code>dsh</code> / <code>claude</code> / <code>codex</code> / <code>gemini</code> / <code>qwen</code> / <code>kimi</code> / <code>codebuddy</code>），Node 24.24.0，<code>codebuddy</code> 对应 <code>@tencent-ai/codebuddy-code</code></td></tr>
 <tr><td><code>superagent.agent.&lt;cli&gt;.{warm,keep,acp,kept}.enabled</code> / <code>.idle-minutes</code> / <code>.max</code></td><td>—</td><td>true / 10 / 20</td><td>CLI 进程预热池（省一次启动时间）；<code>&lt;cli&gt;</code> 对应：claude 用 warm，kimi 用 acp，qoder 用 kept，codebuddy / gemini / grok / minimax / qwen 用 keep</td></tr>
 <tr><td><code>superagent.agent.allowed-tools</code></td><td>—</td><td><code>Read,Glob,Grep,LS,Bash</code></td><td>对话里 Agent 可用的工具（任务用的是 <code>superagent.task.allowed-tools</code>）</td></tr>
 <tr><td><code>superagent.agent.skip-permissions</code></td><td>—</td><td>false</td><td>对话跳过 CLI 的权限确认</td></tr>
@@ -199,20 +200,22 @@ li{margin:3px 0}
 <tr><td><code>superagent.runtime.node-dir</code></td><td>—</td><td><code>./data/runtime/node</code></td><td>私有 Node 运行时</td></tr>
 </tbody>
 </table></div>
+<p class="note">保持在线的 ACP 会话（<code>qwen</code> / <code>kimi</code> 的 <code>keep</code> / <code>acp</code>、Grok）出错时，ACP 的 JSON-RPC <code>error</code> 除了 <code>message</code> 还会带 <code>data</code> 里的真实原因（如 qwen 返回 <code>{"message":"Internal error","data":{"details":"400 model not found"}}</code>），日志与会话里的「<code>&lt;cli&gt; turn failed: …</code>」会把它一起显示（<code>AcpKeptSessions.rpcError</code>），不再只剩 <code>Internal error</code>。</p>
 
 <h3>2.9 内置 Worker</h3>
 <div class="table-wrap"><table>
 <thead><tr><th>配置键</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
 <tbody>
 <tr><td><code>superagent.worker.embedded</code></td><td><code>SUPERAGENT_WORKER_EMBEDDED</code></td><td>true</td><td>随服务启动一个内置 Worker 子进程；所有运行都在别的机器上时关掉</td></tr>
-<tr><td><code>superagent.worker.binary</code></td><td><code>SUPERAGENT_WORKER_BINARY</code></td><td>空</td><td>Worker 程序路径（发布包里的；<code>run-local.sh</code> 传 <code>superagent-worker/target</code> 的）</td></tr>
+<tr><td><code>superagent.worker.binary</code></td><td><code>SUPERAGENT_WORKER_BINARY</code></td><td>空</td><td>Worker 程序路径（发布包里的；<code>run-local.sh</code> 传 <code>superagent-worker/target</code> 的）。自定义镜像必须把 <code>superagent-worker.jar</code> 一并打进镜像并指向它（如 <code>/opt/xcb/libs/superagent-worker.jar</code>）：CLI 安装 / 版本探测来自在线 Worker 上报的 <code>MachineReport.clis</code>，只设这个路径而没有可用的 Worker 程序时，模型页会一直显示「CLI 未安装」</td></tr>
 <tr><td><code>superagent.worker.data-dir</code></td><td><code>SUPERAGENT_WORKER_DATA_DIR</code></td><td><code>./data</code></td><td>内置 Worker 的数据目录（cli-home 与 workspaces）</td></tr>
-<tr><td><code>superagent.worker.sandbox</code></td><td><code>SUPERAGENT_SANDBOX_MODE</code></td><td>auto</td><td>运行的隔离方式：<code>auto</code>（Linux 上 bubblewrap 可用就用）、<code>bwrap</code>、<code>docker</code>、<code>gvisor</code>、<code>microvm</code>、<code>k8s</code>、<code>wsl</code>、<code>off</code>。见 <a href="superagent-runtime-isolation.html">《运行时隔离》</a></td></tr>
+<tr><td><code>superagent.worker.sandbox</code></td><td><code>SUPERAGENT_SANDBOX_MODE</code></td><td>auto</td><td>运行的隔离方式：<code>auto</code>（Linux 上 bubblewrap 可用就用）、<code>bwrap</code>、<code>docker</code>、<code>gvisor</code>、<code>microvm</code>、<code>k8s</code>、<code>wsl</code>、<code>off</code>。见 <a href="superagent-runtime-isolation.html">《运行时隔离》</a>。注意默认 <code>docker run</code>（root 用户 + Docker 默认 seccomp）里 bubblewrap 不能创建命名空间，<code>auto</code> 没有可用驱动时会拒绝受控运行（<code>Failed to start … this Worker has no sandbox driver: refusing a confined run</code>）：这种单容器部署可用 <code>-e SUPERAGENT_SANDBOX_MODE=off</code> 显式不隔离（仅外层容器边界），或给容器非 root 用户并加 <code>--security-opt seccomp=unconfined --security-opt systempaths=unconfined</code> 再走 <code>bwrap</code></td></tr>
 <tr><td><code>superagent.worker.min-version</code></td><td><code>SUPERAGENT_WORKER_MIN_VERSION</code></td><td>空</td><td>允许注册的最低 Worker 版本（如 <code>0.2.0</code>）；低于它的被拒</td></tr>
 <tr><td><code>superagent.worker.isolation.default-level</code></td><td><code>SUPERAGENT_WORKER_ISOLATION_DEFAULT_LEVEL</code></td><td>空</td><td>平台隔离默认级别的兜底（运营商没在 Workers 页设 <code>isolation.default-level</code> 时用）；none / bwrap / docker / gvisor / microvm / k8s / wsl</td></tr>
 <tr><td><code>superagent.worker.local.roots</code></td><td>—</td><td>空</td><td>本机 Worker 允许 Agent 使用的本地仓库目录（逗号分隔）；空 = 不限制并记警告。<code>run-local.sh</code> 默认传仓库根目录</td></tr>
 </tbody>
 </table></div>
+<p class="note">自定义 OCI 镜像（<code>docker/build-agent/</code>，<code>add_sys_tools.py</code> 生成的独立小层）在基础 Alinux 3 之上补了 <code>bubblewrap</code>（<code>bwrap</code>）、<code>git</code>（<code>git-core</code>，含 <code>git-remote-https</code> 与模板）、<code>ripgrep</code>（<code>rg</code>）、<code>less</code>、<code>procps-ng</code>（<code>ps</code> / <code>pgrep</code> 等），与官方 <code>docker/Dockerfile</code> 的 cli-base 运行时工具对齐；镜像里没有 <code>git</code> 时建仓库、提交、推送和 Agent 的搜索工具都会失败。该镜像的默认 Env 还设了 <code>SUPERAGENT_SANDBOX_MODE=off</code>（默认 <code>docker run</code> 的 root + 默认 seccomp 下 bwrap 建不了命名空间，<code>auto</code> 会拒绝每次受控运行）；需要真正 bwrap 时用 <code>-e SUPERAGENT_SANDBOX_MODE=bwrap</code> 覆盖，并配非 root 用户与 <code>--security-opt seccomp=unconfined --security-opt systempaths=unconfined</code>。</p>
 
 <h3>2.10 任务与并发</h3>
 <div class="table-wrap"><table>

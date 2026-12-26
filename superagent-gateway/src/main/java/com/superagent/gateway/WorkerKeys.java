@@ -78,9 +78,9 @@ public class WorkerKeys implements WorkerGateway {
             }
             CredentialService.Choice choice;
             if (failed == null) {
-                choice = credentials.current(grant.cli());
+                choice = credentials.current(grant.cli(), grant.model());
             } else {
-                Optional<CredentialService.Choice> next = credentials.failover(grant.cli(),
+                Optional<CredentialService.Choice> next = credentials.failover(grant.cli(), grant.model(),
                         new CredentialService.Choice(new RunCredential(failed, null, null, false)), reason);
                 if (next.isEmpty()) {
                     return Optional.<Key>empty();

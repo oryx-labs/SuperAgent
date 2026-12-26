@@ -89,6 +89,15 @@ public class ProviderModelFetcher {
      * CodeBuddy has no fixed public OpenAI {@code /models} URL. When the credential carries a custom base URL,
      * try that; otherwise seed the built-in catalogue (canInfer comes from the CLI probe).
      */
+    /**
+     * CodeBuddy's documented built-in models (intl + China plans): the CLI reads no public {@code /models} URL on a
+     * fixed base, so this is the seed list for the provider page and the API key's recorded models.
+     */
+    public static final List<String> CODEBUDDY_MODELS = List.of(
+            "auto", "glm-5.2", "kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
+            "minimax-m3", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-202605",
+            "deepseek-v4-pro-202606");
+
     private Result fetchCodeBuddy(com.superagent.core.chat.RunCredential credential)
             throws IOException, InterruptedException {
         if (credential != null && credential.baseUrl() != null && !credential.baseUrl().isBlank()) {
@@ -103,9 +112,7 @@ public class ProviderModelFetcher {
         }
         // Seed from CodeBuddy's documented built-ins (intl + China plans). Goes stale; probe marks which answer.
         List<ProviderModelDto> out = new ArrayList<>();
-        for (String id : List.of("auto", "glm-5.2", "kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed",
-                "minimax-m3", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4-flash-202605",
-                "deepseek-v4-pro-202606")) {
+        for (String id : CODEBUDDY_MODELS) {
             out.add(new ProviderModelDto(id, null, List.of(), null, "none", null, true));
         }
         return new Result(out, "CodeBuddy built-in catalogue");

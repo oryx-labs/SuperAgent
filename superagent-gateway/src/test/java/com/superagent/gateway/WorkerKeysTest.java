@@ -51,8 +51,8 @@ class WorkerKeysTest {
     void aRunsTokenGetsTheCompanysKeyOnTheWorkerItWasSentToAloneWhileItLasts() {
         RunCredential first = new RunCredential("k1", null, "sk-first", false);
         RunCredential second = new RunCredential("k2", "https://relay.example.com/", "sk-second", true);
-        when(credentials.current("claude")).thenReturn(new CredentialService.Choice(first));
-        when(credentials.failover(eq("claude"), argThat(c -> "k1".equals(c.id())), eq("HTTP 429")))
+        when(credentials.current("claude", "claude-sonnet-4")).thenReturn(new CredentialService.Choice(first));
+        when(credentials.failover(eq("claude"), eq("claude-sonnet-4"), argThat(c -> "k1".equals(c.id())), eq("HTTP 429")))
                 .thenReturn(Optional.of(new CredentialService.Choice(second)));
         ModelRunLease lease = TenantContext.call("acme",
                 () -> grants.issue("turn", "run-1", "alice", "claude", "claude-sonnet-4", Duration.ofMinutes(5)));
@@ -85,7 +85,7 @@ class WorkerKeysTest {
 
     @Test
     void gatewayUsageCarriesTheRunsAttributionAndItsCacheSplitIntoTokens() {
-        when(credentials.current("claude")).thenReturn(new CredentialService.Choice(
+        when(credentials.current("claude", "claude-sonnet-4")).thenReturn(new CredentialService.Choice(
                 new RunCredential("k1", null, "sk-first", false)));
         ModelRunLease lease = TenantContext.call("acme", () -> grants.issue("turn-1", "run-1", "alice", "claude",
                 "claude-sonnet-4", Duration.ofMinutes(5),
@@ -114,9 +114,9 @@ class WorkerKeysTest {
         ObjectProvider<UsageRecorder> provider = mock(ObjectProvider.class);
         WorkerKeys k = new WorkerKeys(limited, credentials, new GatewayShadowUsage(provider), limiter,
                 Clock.systemUTC());
-        when(credentials.current("claude")).thenReturn(new CredentialService.Choice(
+        when(credentials.current("claude", "claude-sonnet-4")).thenReturn(new CredentialService.Choice(
                 new RunCredential("k1", null, "sk-first", false)));
-        when(credentials.failover(eq("claude"), argThat(c -> "k1".equals(c.id())), eq("HTTP 429")))
+        when(credentials.failover(eq("claude"), eq("claude-sonnet-4"), argThat(c -> "k1".equals(c.id())), eq("HTTP 429")))
                 .thenReturn(Optional.of(new CredentialService.Choice(
                         new RunCredential("k2", null, "sk-second", false))));
         ModelRunLease lease = TenantContext.call("acme",
@@ -135,7 +135,7 @@ class WorkerKeysTest {
 
     @Test
     void aTokenInAStagedConfigIsBoundTooAndACompanyWithoutAKeyGetsNone() {
-        when(credentials.current("kimi")).thenReturn(new CredentialService.Choice(null));
+        when(credentials.current("kimi", "kimi-k2")).thenReturn(new CredentialService.Choice(null));
         ModelRunLease lease = TenantContext.call("acme",
                 () -> grants.issue("turn", "run-2", "bob", "kimi", "kimi-k2", Duration.ofMinutes(5)));
         TenantContext.run("acme", () -> keys.sentTo("w1", LaunchSpec.of(List.of("kimi"), Path.of("/w"))

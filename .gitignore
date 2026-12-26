@@ -74,3 +74,17 @@ docs/prd/g0-evidence/deepseek/soak-corpus/
 # Runtime files the platform writes into task workspaces (CLI session ids, installed skills).
 # The skills already tracked under .superagent/skills stay tracked; nothing new is added from here.
 .superagent/
+
+# Hand-assembled OCI image build artifacts (docker/build-agent/oci-cli/).
+# Only the source manifests (probe/package.json, probe/package-lock.json, symlinks.json) are tracked;
+# the unpacked trees, downloaded tarballs and generated layer blobs are regenerable, never commit.
+docker/build-agent/oci-cli/probe/node_modules/
+docker/build-agent/oci-cli/stage/
+docker/build-agent/oci-cli/node/
+docker/build-agent/oci-cli/*.tgz
+docker/build-agent/oci-cli/_config.json
+docker/build-agent/oci-sys/cache/
+docker/build-agent/oci-sys/root/
+docker/build-agent/oci-sys/*.tgz
+docker/build-agent/target/
+docker/build-agent/data/

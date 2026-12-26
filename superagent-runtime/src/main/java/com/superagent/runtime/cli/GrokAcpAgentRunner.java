@@ -431,12 +431,7 @@ public class GrokAcpAgentRunner implements AgentRunner, com.superagent.core.proc
     }
 
     private static String rpcError(JsonNode message) {
-        JsonNode error = message.path("error");
-        String text = error.path("message").asText("");
-        if (!text.isBlank()) {
-            return text;
-        }
-        return error.isMissingNode() ? "JSON-RPC error" : error.toString();
+        return AcpKeptSessions.rpcError(message);
     }
 
     /** The MCP servers of this turn, in the shape ACP expects. */
