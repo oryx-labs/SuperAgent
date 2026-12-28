@@ -110,6 +110,38 @@ class CredentialServiceTest {
     }
 
     @Test
+    void aModelRunPrefersTheSharedKeyThatListsTheModelAndKeepsThePoolOrderOtherwise() {
+        var svc = new CredentialService(new InMemoryPool(), mock(ModelProviderStore.class),
+                new SecretCipher("", tmp.resolve("routing.key").toString()), new FakeProbe(tmp), null);
+        var keys = mock(com.superagent.platform.apikey.ApiKeyService.class);
+        svc.setApiKeys(keys);
+        var deepseek = new RunCredential("pool:dsk", "https://api.deepseek.com/v1", "sk-ds", true);
+        var aiping = new RunCredential("pool:aiping", "https://aiping.cn/api/v1", "sk-ap", true);
+        when(keys.poolCredential("qwen")).thenReturn(Optional.of(new com.superagent.platform.apikey.ApiKeyService.PoolCredential("dsk", "openai", deepseek)));
+        when(keys.poolCredential("qwen", "Qwen3.5-Plus")).thenReturn(Optional.of(new com.superagent.platform.apikey.ApiKeyService.PoolCredential("aiping", "openai", aiping)));
+        when(keys.poolCredential("qwen", "some-other-model")).thenReturn(Optional.empty());
+
+        // The key that lists Qwen3.5-Plus serves the run, even though the DeepSeek key is first in the pool.
+        assertThat(svc.current("qwen", "Qwen3.5-Plus").credential().apiKey()).isEqualTo("sk-ap");
+        // No shared key lists the model: keep the pool's normal order rather than refusing the run.
+        assertThat(svc.current("qwen", "some-other-model").credential().apiKey()).isEqualTo("sk-ds");
+        // Without a model name: the pool's normal order.
+        assertThat(svc.current("qwen").credential().apiKey()).isEqualTo("sk-ds");
+
+        // Failover stays on a key that lists the model when one is left, else falls back to the next pool entry.
+        when(keys.nextPoolCredential("qwen", "pool:dsk", "Qwen3.5-Plus"))
+                .thenReturn(Optional.of(new com.superagent.platform.apikey.ApiKeyService.PoolCredential("aiping", "openai", aiping)));
+        when(keys.nextPoolCredential("qwen", "pool:dsk", "some-other-model")).thenReturn(Optional.empty());
+        when(keys.nextPoolCredential("qwen", "pool:dsk"))
+                .thenReturn(Optional.of(new com.superagent.platform.apikey.ApiKeyService.PoolCredential("aiping", "openai", aiping)));
+        CredentialService.Choice failed = new CredentialService.Choice(deepseek);
+        assertThat(svc.failover("qwen", "Qwen3.5-Plus", failed, "API Error: 429 rate_limit_error")
+                .orElseThrow().credential().apiKey()).isEqualTo("sk-ap");
+        assertThat(svc.failover("qwen", "some-other-model", failed, "API Error: 429 rate_limit_error")
+                .orElseThrow().credential().apiKey()).isEqualTo("sk-ap");
+    }
+
+    @Test
     void machineLoginsAreOptInPerCliAndCompanyKeyTakesPriority() {
         InMemoryPool pool = new InMemoryPool();
         ModelProviderStore providers = mock(ModelProviderStore.class);

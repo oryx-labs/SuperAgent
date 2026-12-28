@@ -51,11 +51,16 @@ const ak = {
   form: document.getElementById("akForm"),
   title: document.getElementById("akModalTitle"),
   name: document.getElementById("akName"),
+  target: document.getElementById("akTarget"),
+  genericFields: document.getElementById("akGenericFields"),
+  codebuddyBaseField: document.getElementById("akCodebuddyBaseField"),
+  codebuddyBase: document.getElementById("akCodebuddyBase"),
   openai: document.getElementById("akOpenai"),
   anthropic: document.getElementById("akAnthropic"),
   key: document.getElementById("akKey"),
   keyField: document.getElementById("akKeyField"),
   bearer: document.getElementById("akBearer"),
+  bearerField: document.getElementById("akBearerField"),
   error: document.getElementById("akError"),
   testBtn: document.getElementById("akTestBtn"),
   testResult: document.getElementById("akTestResult"),
@@ -138,7 +143,7 @@ function akLocalLoginRow(login) {
   wrap.append(linkBtn(L("apikeys.models"), () => openLocalCodexDetail(login), "link-btn--muted"));
   actions.appendChild(wrap);
   tr.append(cell("—", "cred-col-order"), cell(L("apikeys.localCodex"), "c-name"),
-    cell(L("apikeys.localCli"), "cred-url"), cell("—", "cred-url"), cell("—", "cred-key"), cell("—"), status, actions);
+    cell("—"), cell(L("apikeys.localCli"), "cred-url"), cell("—", "cred-url"), cell("—", "cred-key"), cell("—"), status, actions);
   return tr;
 }
 
@@ -163,8 +168,10 @@ function akRow(k, index) {
   if (index === akList.length - 1) down.hidden = true;
 
   const name = cell(k.name, "c-name");
-  const openai = cell(k.openaiBaseUrl || "—", "cred-url");
-  const anthropic = cell(k.anthropicBaseUrl || "—", "cred-url");
+  const isCodeBuddy = k.cliTarget === "codebuddy";
+  const purpose = cell(L(isCodeBuddy ? "apikeys.targetCodeBuddy" : "apikeys.targetGeneric"));
+  const openai = cell(isCodeBuddy ? (k.codebuddyBaseUrl || L("apikeys.codebuddyDefault")) : (k.openaiBaseUrl || "—"), "cred-url");
+  const anthropic = cell(isCodeBuddy ? "—" : (k.anthropicBaseUrl || "—"), "cred-url");
   const key = cell(k.keyHint || "••••", "cred-key");
   const status = document.createElement("td");
   const badge = document.createElement("span");
@@ -228,7 +235,7 @@ function akRow(k, index) {
     more);
   actions.appendChild(wrap);
 
-  tr.append(priority, name, openai, anthropic, key, cell(String(akModelCounts[k.id] ?? 0)), status, actions);
+  tr.append(priority, name, purpose, openai, anthropic, key, cell(String(akModelCounts[k.id] ?? 0)), status, actions);
   return tr;
 }
 
@@ -243,13 +250,27 @@ async function akMove(index, delta) {
 
 /** The values the add dialog would save; Test tries them and Save stores them. */
 function apiKeyFormBody() {
+  const codebuddy = ak.target.value === "codebuddy";
   return {
     name: ak.name.value.trim(),
-    openaiBaseUrl: ak.openai.value.trim(),
-    anthropicBaseUrl: ak.anthropic.value.trim(),
+    openaiBaseUrl: codebuddy ? "" : ak.openai.value.trim(),
+    anthropicBaseUrl: codebuddy ? "" : ak.anthropic.value.trim(),
     apiKey: ak.key.value.trim(),
-    anthropicBearer: ak.bearer.checked,
+    anthropicBearer: codebuddy ? false : ak.bearer.checked,
+    cliTarget: codebuddy ? "codebuddy" : null,
+    codebuddyBaseUrl: codebuddy ? ak.codebuddyBase.value.trim() : null,
   };
+}
+
+/** Show the endpoint fields that match the chosen purpose. */
+function paintTargetFields() {
+  const codebuddy = ak.target.value === "codebuddy";
+  ak.genericFields.hidden = codebuddy;
+  ak.bearerField.hidden = codebuddy;
+  ak.codebuddyBaseField.hidden = !codebuddy;
+  const keyLabel = ak.keyField.querySelector("span");
+  keyLabel.setAttribute("data-i18n", codebuddy ? "apikeys.fCodebuddyKey" : "apikeys.fKey");
+  keyLabel.textContent = L(codebuddy ? "apikeys.fCodebuddyKey" : "apikeys.fKey");
 }
 
 /** A new key is saved only once it has been tested: Save stays locked until then, and locks again on any edit. */
@@ -266,7 +287,8 @@ function connectivityChanged() {
   return !!ak.key.value.trim()
     || ak.openai.value.trim() !== akOriginal.openai
     || ak.anthropic.value.trim() !== akOriginal.anthropic
-    || ak.bearer.checked !== akOriginal.bearer;
+    || ak.bearer.checked !== akOriginal.bearer
+    || ak.codebuddyBase.value.trim() !== akOriginal.codebuddyBase;
 }
 
 function gateSave() {
@@ -295,13 +317,18 @@ function openApiKeyForm(k) {
     openai: (k.openaiBaseUrl || "").trim(),
     anthropic: (k.anthropicBaseUrl || "").trim(),
     bearer: !!k.anthropicBearer,
+    codebuddyBase: (k.codebuddyBaseUrl || "").trim(),
   } : null;
   akTestPassed = false;
   paintTestResult(false, "");
   ak.title.textContent = L(k ? "apikeys.editTitle" : "apikeys.addTitle");
   ak.name.value = k ? k.name : "";
+  ak.target.value = k && k.cliTarget === "codebuddy" ? "codebuddy" : "";
+  ak.target.disabled = !!k; // a key's purpose is fixed once created
+  paintTargetFields();
   ak.openai.value = k ? (k.openaiBaseUrl || "") : "";
   ak.anthropic.value = k ? (k.anthropicBaseUrl || "") : "";
+  ak.codebuddyBase.value = k ? (k.codebuddyBaseUrl || "") : "";
   ak.key.value = "";
   ak.key.placeholder = k ? L("apikeys.keepKey") : "";
   ak.key.required = !k; // editing keeps the saved key unless a new one is typed
@@ -394,10 +421,13 @@ function openLocalCodexDetail(login) {
 
 function renderKeyFacts(k) {
   ak.facts.replaceChildren();
+  const isCodeBuddy = k.cliTarget === "codebuddy";
   const facts = [
     [L("apikeys.colName"), k.name],
-    [L("apikeys.colOpenai"), k.openaiBaseUrl || "—"],
-    [L("apikeys.colAnthropic"), k.anthropicBaseUrl || "—"],
+    [L("apikeys.colTarget"), L(isCodeBuddy ? "apikeys.targetCodeBuddy" : "apikeys.targetGeneric")],
+    [isCodeBuddy ? L("apikeys.fCodebuddyBase") : L("apikeys.colOpenai"),
+      isCodeBuddy ? (k.codebuddyBaseUrl || L("apikeys.codebuddyDefault")) : (k.openaiBaseUrl || "—")],
+    [L("apikeys.colAnthropic"), isCodeBuddy ? "—" : (k.anthropicBaseUrl || "—")],
     [L("apikeys.colKey"), k.keyHint || "••••"],
     [L("apikeys.colStatus"), L("apikeys.status." + (k.status || "unknown"))],
     [L("apikeys.lastChecked"), k.checkedAt ? formatDateTime(k.checkedAt) : "—"],
@@ -577,23 +607,23 @@ ak.testBtn.addEventListener("click", async () => {
   }
 });
 // Changing the key, an endpoint or the header after a passing test: the test no longer describes these values.
-["input", "change"].forEach(ev => [ak.key, ak.openai, ak.anthropic, ak.bearer].forEach(el => {
+["input", "change"].forEach(ev => [ak.key, ak.openai, ak.anthropic, ak.bearer, ak.codebuddyBase].forEach(el => {
   el.addEventListener(ev, () => {
     if (akTestPassed) paintTestResult(false, L("apikeys.testAgain"));
     else gateSave(); // typed back to the saved values: Save comes back without another test
   });
 }));
+ak.target.addEventListener("change", () => {
+  paintTargetFields();
+  if (akTestPassed) paintTestResult(false, L("apikeys.testAgain"));
+  else gateSave();
+});
 
 ak.add.addEventListener("click", () => openApiKeyForm(null));
 ak.modal.querySelectorAll("[data-close]").forEach(x => x.addEventListener("click", closeApiKeyForm));
 ak.form.addEventListener("submit", async e => {
   e.preventDefault();
-  const body = {
-    name: ak.name.value.trim(),
-    openaiBaseUrl: ak.openai.value.trim(),
-    anthropicBaseUrl: ak.anthropic.value.trim(),
-    anthropicBearer: ak.bearer.checked,
-  };
+  const body = apiKeyFormBody();
   try {
     if (connectivityChanged() && !akTestPassed) {
       paintTestResult(false, L("apikeys.testFirst"));
