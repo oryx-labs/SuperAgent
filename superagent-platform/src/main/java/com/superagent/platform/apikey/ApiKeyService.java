@@ -244,11 +244,17 @@ public class ApiKeyService {
         if (key.isEmpty()) {
             throw new IllegalArgumentException("API Key 不能为空");
         }
+        String cliTarget = cliTarget(req.cliTarget());
+        boolean codebuddy = ApiKey.CLI_CODEBUDDY.equals(cliTarget);
+        String openai = codebuddy ? null : base(req.openaiBaseUrl());
+        String anthropic = codebuddy ? null : base(req.anthropicBaseUrl());
+        String codebuddyBase = codebuddy ? base(req.codebuddyBaseUrl()) : null;
         Instant now = Instant.now();
         int next = store.list().stream().mapToInt(ApiKey::priority).max().orElse(0) + 1;
-        ApiKey saved = store.save(new ApiKey(UUID.randomUUID().toString(), name(req.name()), base(req.openaiBaseUrl()),
-                base(req.anthropicBaseUrl()), cipher.encrypt(key), Boolean.TRUE.equals(req.anthropicBearer()),
-                req.enabled() == null || req.enabled(), next, ApiKey.UNKNOWN, null, null, now, now));
+        ApiKey saved = store.save(new ApiKey(UUID.randomUUID().toString(), name(req.name()), openai,
+                anthropic, cipher.encrypt(key), codebuddy ? false : Boolean.TRUE.equals(req.anthropicBearer()),
+                req.enabled() == null || req.enabled(), next, ApiKey.UNKNOWN, null, null, now, now,
+                cliTarget, codebuddyBase));
         if (saved.enabled()) {
             refreshModelsInBackground(); // a new key: the available models are re-read
         }
@@ -264,20 +270,24 @@ public class ApiKeyService {
     public synchronized ApiKeyDto update(String id, ApiKeyDto.Save req, String actor) {
         ApiKey current = require(id);
         String keyCipher = current.keyCipher();
-        String openai = base(req.openaiBaseUrl());
-        String anthropic = base(req.anthropicBaseUrl());
+        String cliTarget = current.cliTarget(); // a key's CLI target is fixed once created
+        boolean codebuddy = current.isCodeBuddy();
+        String openai = codebuddy ? null : base(req.openaiBaseUrl());
+        String anthropic = codebuddy ? null : base(req.anthropicBaseUrl());
+        String codebuddyBase = codebuddy ? base(req.codebuddyBaseUrl()) : null;
         boolean newKey = req.apiKey() != null && !req.apiKey().isBlank();
         boolean moved = !java.util.Objects.equals(openai, current.openaiBaseUrl())
-                || !java.util.Objects.equals(anthropic, current.anthropicBaseUrl());
+                || !java.util.Objects.equals(anthropic, current.anthropicBaseUrl())
+                || !java.util.Objects.equals(codebuddyBase, current.codebuddyBaseUrl());
         boolean enabledChanged = req.enabled() != null && req.enabled() != current.enabled();
         if (newKey) {
             keyCipher = cipher.encrypt(req.apiKey().strip());
         }
         ApiKey saved = store.save(new ApiKey(current.id(), name(req.name()), openai,
                 anthropic, keyCipher,
-                req.anthropicBearer() == null ? current.anthropicBearer() : req.anthropicBearer(),
+                codebuddy ? false : (req.anthropicBearer() == null ? current.anthropicBearer() : req.anthropicBearer()),
                 req.enabled() == null ? current.enabled() : req.enabled(), current.priority(), ApiKey.UNKNOWN, null,
-                null, current.createdAt(), Instant.now()));
+                null, current.createdAt(), Instant.now(), cliTarget, codebuddyBase));
         if (newKey || moved || enabledChanged) {
             if (saved.enabled()) {
                 refreshModelsInBackground(); // another key or endpoint: the available models are re-read
@@ -358,12 +368,14 @@ public class ApiKeyService {
     }
 
     private java.util.Optional<PoolCredential> pool(String providerKey, String afterId, String model) {
+        boolean codebuddy = ApiKey.CLI_CODEBUDDY.equals(providerKey);
         String protocol = com.superagent.core.provider.ProviderCatalog.find(providerKey)
                 .map(e -> e.access().protocol()).orElse(null);
-        if (!"openai".equals(protocol) && !"anthropic".equals(protocol)) {
+        if (!codebuddy && !"openai".equals(protocol) && !"anthropic".equals(protocol)) {
             return java.util.Optional.empty(); // this CLI speaks a protocol the shared pool doesn't
         }
-        java.util.List<ApiKey> keys = store.list().stream().filter(ApiKey::enabled)
+        java.util.List<ApiKey> keys = store.list().stream()
+                .filter(k -> k.enabled() && (codebuddy ? k.isCodeBuddy() : !k.isCodeBuddy()))
                 .sorted(java.util.Comparator.comparingInt((ApiKey k) -> rank(k.status()))
                         .thenComparingInt(ApiKey::priority))
                 .toList();
@@ -375,19 +387,22 @@ public class ApiKeyService {
                 }
                 continue;
             }
-            if (model != null && !model.isBlank() && (!ApiKey.OK.equals(k.status()) ||
-                    models.list().stream().noneMatch(m -> m.keyId().equals(k.id()) && m.modelId().equals(model)
-                            && protocol.equals(m.source())))) {
+            // CodeBuddy's model list is its own built-in catalogue, not fetched from /models. The model name is
+            // compared ignoring case, since a page or CLI may write "qwen3.5-plus" for the "Qwen3.5-Plus" a key listed.
+            if (!codebuddy && model != null && !model.isBlank() && (!ApiKey.OK.equals(k.status()) ||
+                    models.list().stream().noneMatch(m -> m.keyId().equals(k.id()) && m.modelId() != null
+                            && m.modelId().equalsIgnoreCase(model.strip()) && protocol.equals(m.source())))) {
                 continue;
             }
-            String base = "openai".equals(protocol) ? openaiRoot(k.openaiBaseUrl()) : k.anthropicBaseUrl();
-            if (base == null || base.isBlank()) {
+            String base = codebuddy ? k.codebuddyBaseUrl()
+                    : ("openai".equals(protocol) ? openaiRoot(k.openaiBaseUrl()) : k.anthropicBaseUrl());
+            if (!codebuddy && (base == null || base.isBlank())) {
                 continue;
             }
-            boolean bearer = "openai".equals(protocol) || k.anthropicBearer();
+            boolean bearer = !codebuddy && ("openai".equals(protocol) || k.anthropicBearer());
             try {
                 String secret = cipher.decrypt(k.keyCipher());
-                return java.util.Optional.of(new PoolCredential(k.id(), protocol,
+                return java.util.Optional.of(new PoolCredential(k.id(), codebuddy ? com.superagent.core.provider.ProviderCatalog.OTHER : protocol,
                         new com.superagent.core.chat.RunCredential("pool:" + k.id(), base, secret, bearer)));
             } catch (RuntimeException e) {
                 // unreadable key (the master key changed): try the next one
@@ -461,15 +476,28 @@ public class ApiKeyService {
 
     /** Every enabled key, for the periodic check and the page's "check" action. */
     public void checkAll() {
+        java.util.Set<String> withModels = new java.util.HashSet<>();
+        for (ApiKeyModel m : models.list()) {
+            withModels.add(m.keyId());
+        }
+        boolean codebuddyMissingModels = false;
         for (ApiKey k : store.list()) {
             if (!k.enabled()) {
                 continue;
             }
             try {
                 store.save(checkOne(k));
+                // A CodeBuddy key created before its built-in catalogue was recorded (or whose record was cleared)
+                // gets its models back on the next check, without the admin having to re-save the key.
+                if (k.isCodeBuddy() && !withModels.contains(k.id())) {
+                    codebuddyMissingModels = true;
+                }
             } catch (RuntimeException e) {
                 log.warn("key {} check failed: {}", k.id(), e.getMessage());
             }
+        }
+        if (codebuddyMissingModels) {
+            refreshModelsInBackground();
         }
     }
 
@@ -482,6 +510,11 @@ public class ApiKeyService {
             secret = cipher.decrypt(k.keyCipher());
         } catch (RuntimeException e) {
             return k.withStatus(ApiKey.ERROR, "Key 无法解密（主密钥可能已更换）", Instant.now());
+        }
+        // CodeBuddy has no /models endpoint to probe; its key is validated by a real CLI turn
+        // (ProviderInferenceProbe.checkCodeBuddy). A readable key is enough to mark it usable here.
+        if (k.isCodeBuddy()) {
+            return k.withStatus(ApiKey.OK, null, Instant.now());
         }
         boolean hasOpenai = k.openaiBaseUrl() != null && !k.openaiBaseUrl().isBlank();
         boolean hasAnthropic = k.anthropicBaseUrl() != null && !k.anthropicBaseUrl().isBlank();
@@ -508,7 +541,8 @@ public class ApiKeyService {
 
     /** Tries a key against its endpoints before it is saved (the dialog's Test); nothing is stored. */
     public ApiKeyDto.TestResult test(ApiKeyDto.Save req) {
-        return probeKey(req.apiKey(), req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+        return probeKey(req.apiKey(), req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer(),
+                req.cliTarget(), req.codebuddyBaseUrl());
     }
 
     /**
@@ -517,8 +551,10 @@ public class ApiKeyService {
      */
     public ApiKeyDto.TestResult testSaved(String id, ApiKeyDto.Save req) {
         String typed = req.apiKey() == null ? "" : req.apiKey().strip();
+        String cliTarget = cliTarget(req.cliTarget());
         if (!typed.isEmpty()) {
-            return probeKey(typed, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+            return probeKey(typed, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer(),
+                    cliTarget, req.codebuddyBaseUrl());
         }
         String secret;
         try {
@@ -526,13 +562,25 @@ public class ApiKeyService {
         } catch (RuntimeException e) {
             return new ApiKeyDto.TestResult(false, "已保存的 Key 无法读取（主密钥可能已更换）");
         }
-        return probeKey(secret, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer());
+        return probeKey(secret, req.openaiBaseUrl(), req.anthropicBaseUrl(), req.anthropicBearer(),
+                cliTarget, req.codebuddyBaseUrl());
     }
 
-    private ApiKeyDto.TestResult probeKey(String key, String openaiBase, String anthropicBase, Boolean bearer) {
+    private ApiKeyDto.TestResult probeKey(String key, String openaiBase, String anthropicBase, Boolean bearer,
+                                          String rawCliTarget, String codebuddyBase) {
         String secret = key == null ? "" : key.strip();
         if (secret.isEmpty()) {
             return new ApiKeyDto.TestResult(false, "还没有填写 API Key");
+        }
+        String cliTarget = cliTarget(rawCliTarget);
+        if (ApiKey.CLI_CODEBUDDY.equals(cliTarget)) {
+            // CodeBuddy's key is validated by a real CLI turn, not an HTTP endpoint. Only check the address syntax.
+            try {
+                base(codebuddyBase);
+            } catch (IllegalArgumentException e) {
+                return new ApiKeyDto.TestResult(false, e.getMessage());
+            }
+            return new ApiKeyDto.TestResult(true, null);
         }
         String openai = base(openaiBase);
         String anthropic = base(anthropicBase);
@@ -725,6 +773,14 @@ public class ApiKeyService {
         } catch (RuntimeException e) {
             return new Fetched(List.of(), "Key 无法解密（主密钥可能已更换）");
         }
+        // CodeBuddy's models come from its built-in catalogue, not an HTTP /models endpoint.
+        if (k.isCodeBuddy()) {
+            java.util.List<ApiKeyModel> builtIn = new java.util.ArrayList<>();
+            for (String id : com.superagent.platform.provider.ProviderModelFetcher.CODEBUDDY_MODELS) {
+                builtIn.add(new ApiKeyModel(k.id(), id, "codebuddy", com.superagent.core.provider.ProviderCatalog.OTHER));
+            }
+            return new Fetched(builtIn, null);
+        }
         java.util.Map<String, ApiKeyModel> out = new java.util.LinkedHashMap<>();
         java.util.List<String> errors = new java.util.ArrayList<>();
         if (k.openaiBaseUrl() != null && !k.openaiBaseUrl().isBlank()) {
@@ -801,7 +857,20 @@ public class ApiKeyService {
 
     private ApiKeyDto toDto(ApiKey k) {
         return new ApiKeyDto(k.id(), k.name(), k.openaiBaseUrl(), k.anthropicBaseUrl(), hint(k.keyCipher()),
-                k.anthropicBearer(), k.enabled(), k.priority(), k.status(), k.lastError(), k.checkedAt());
+                k.anthropicBearer(), k.enabled(), k.priority(), k.status(), k.lastError(), k.checkedAt(),
+                k.cliTarget(), k.codebuddyBaseUrl());
+    }
+
+    /** Only {@code null} (generic pool) and {@code codebuddy} are valid CLI targets. */
+    private static String cliTarget(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String v = raw.strip().toLowerCase(java.util.Locale.ROOT);
+        if (ApiKey.CLI_CODEBUDDY.equals(v)) {
+            return ApiKey.CLI_CODEBUDDY;
+        }
+        throw new IllegalArgumentException("不支持的 Key 用途：" + raw);
     }
 
     /** Enough to recognise a key in the list; never the key itself. */
