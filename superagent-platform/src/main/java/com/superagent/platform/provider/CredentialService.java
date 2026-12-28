@@ -195,26 +195,54 @@ public class CredentialService {
         return choose(providerKey, null);
     }
 
-    /** Resolve Codex credentials for the requested model, never by protocol alone. */
+    /**
+     * Resolve what runs {@code providerKey} on {@code model} use. Codex runs only a key whose own check covered the
+     * model (or an actually signed-in local login). Every other CLI prefers a shared key that lists the model, so a
+     * pool holding keys of several vendors sends each model to the key that can serve it (a DeepSeek key is never
+     * asked for a Qwen model because it happens to be first in the pool); without such a key it keeps the pool's
+     * normal order.
+     */
     public Choice current(String providerKey, String model) {
-        if (!"codex".equals(providerKey) || model == null || model.isBlank() || apiKeys == null) {
+        if (apiKeys == null || model == null || model.isBlank()) {
             return current(providerKey);
         }
+        if ("codex".equals(providerKey)) {
+            var key = apiKeys.poolCredential(providerKey, model);
+            if (key.isPresent()) return new Choice(key.get().credential());
+            ProviderService provider = modelProviders == null ? null : modelProviders.getIfAvailable();
+            if (allowsCliLogin(providerKey) && provider != null && provider.localLogins().stream()
+                    .anyMatch(login -> providerKey.equals(login.cli()) && login.loggedIn())) return new Choice(null);
+            throw new NoCompanyKeyException(providerKey);
+        }
         var key = apiKeys.poolCredential(providerKey, model);
-        if (key.isPresent()) return new Choice(key.get().credential());
-        ProviderService provider = modelProviders == null ? null : modelProviders.getIfAvailable();
-        if (allowsCliLogin(providerKey) && provider != null && provider.localLogins().stream()
-                .anyMatch(login -> providerKey.equals(login.cli()) && login.loggedIn())) return new Choice(null);
-        throw new NoCompanyKeyException(providerKey);
+        if (key.isPresent()) {
+            return new Choice(key.get().credential());
+        }
+        return current(providerKey);
     }
 
     public Optional<Choice> failover(String providerKey, String model, Choice used, String error) {
-        if (!"codex".equals(providerKey) || model == null || model.isBlank() || apiKeys == null) {
+        boolean withModel = apiKeys != null && model != null && !model.isBlank();
+        if (!withModel) {
             return failover(providerKey, used, error);
         }
-        if (!used.id().startsWith("pool:") || !EndpointFailures.isEndpointFailure(error)) return Optional.empty();
-        apiKeys.markFailed(used.id(), error);
-        return apiKeys.nextPoolCredential(providerKey, used.id(), model).map(p -> new Choice(p.credential()));
+        if ("codex".equals(providerKey)) {
+            if (!used.id().startsWith("pool:") || !EndpointFailures.isEndpointFailure(error)) return Optional.empty();
+            apiKeys.markFailed(used.id(), error);
+            return apiKeys.nextPoolCredential(providerKey, used.id(), model).map(p -> new Choice(p.credential()));
+        }
+        if (used.id().startsWith("pool:") && EndpointFailures.isEndpointFailure(error)) {
+            apiKeys.markFailed(used.id(), error);
+            Optional<com.superagent.platform.apikey.ApiKeyService.PoolCredential> next =
+                    apiKeys.nextPoolCredential(providerKey, used.id(), model);
+            if (next.isEmpty()) {
+                next = apiKeys.nextPoolCredential(providerKey, used.id());
+            }
+            next.ifPresent(c -> log.warn("{}: shared key {} failed, switching to {}", providerKey, used.id(),
+                    "pool:" + c.keyId()));
+            return next.map(p -> new Choice(p.credential()));
+        }
+        return failover(providerKey, used, error);
     }
 
     /**

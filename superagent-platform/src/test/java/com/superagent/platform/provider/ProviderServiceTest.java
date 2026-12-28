@@ -235,6 +235,9 @@ class ProviderServiceTest {
     void semverComparison() {
         assertThat(ProviderProbe.semver("2.1.317 (Claude Code)")).contains("2.1.317");
         assertThat(ProviderProbe.semver("codex-cli 0.154.0")).contains("0.154.0");
+        // grok's launcher prints an update notice before the CLI's own version; the notice names another release.
+        assertThat(ProviderProbe.semver("Update available for @xai-official/grok: 1.0.116 (current 0.1.4). Run: npm i -g @xai-official/grok@latest\nthe-tui 0.1.4\n"))
+                .contains("0.1.4");
     }
 
     @Test
@@ -435,6 +438,23 @@ class ProviderServiceTest {
         ProviderDto failed = service.refreshModelsNow(id);
         assertThat(failed.modelsError()).isEqualTo("codex is not installed");
         assertThat(failed.models()).extracting(ProviderModelDto::id).containsExactly("gpt-6-sol");
+    }
+
+    @Test
+    void codeBuddyKeepsItsWholeBuiltInCatalogue() {
+        InMemoryStore store = new InMemoryStore();
+        FakeFetcher fetcher = new FakeFetcher();
+        fetcher.models = List.of(
+                new ProviderModelDto("auto", null, List.of(), null, "none", null, true),
+                new ProviderModelDto("glm-5.2", null, List.of(), null, "none", null, true),
+                new ProviderModelDto("deepseek-v4-flash", null, List.of(), null, "none", null, true));
+        ProviderService service = service(store, new FakeProbe(true, true), fetcher);
+        String id = service.add("codebuddy").id();
+
+        ProviderDto fetched = service.refreshModelsNow(id);
+        // CodeBuddy's catalogue is its own even though glm / deepseek are other vendors' ids: not filtered out.
+        assertThat(fetched.models()).extracting(ProviderModelDto::id)
+                .containsExactly("auto", "glm-5.2", "deepseek-v4-flash");
     }
 
     @Test
