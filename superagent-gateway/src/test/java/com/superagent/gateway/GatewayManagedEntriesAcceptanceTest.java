@@ -26,7 +26,7 @@ class GatewayManagedEntriesAcceptanceTest {
     @Test
     void handoffAndReplyShareTurnAndPayerIsSender() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current(eq("deepseek")))
+        when(credentials.current(eq("deepseek"), eq("deepseek-chat")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
         ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
@@ -55,9 +55,9 @@ class GatewayManagedEntriesAcceptanceTest {
     @Test
     void modelHopKeepsTurnIdAndIssuesNewRun() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current(eq("deepseek")))
+        when(credentials.current(eq("deepseek"), eq("deepseek-chat")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
-        when(credentials.current(eq("claude")))
+        when(credentials.current(eq("claude"), eq("claude-sonnet")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k2", "https://api", "sk2", false)));
         ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);
@@ -85,7 +85,7 @@ class GatewayManagedEntriesAcceptanceTest {
     @Test
     void taskTurnUsesTaskIdAsTurnId() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current(eq("deepseek")))
+        when(credentials.current(eq("deepseek"), eq("deepseek-chat")))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
         ModelRunGrants grants = grantsFor();
         ManagedRunFactory factory = new ManagedRunFactory(credentials);

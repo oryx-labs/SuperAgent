@@ -690,13 +690,38 @@ final class AcpKeptSessions {
         return request.model() == null || request.model().isBlank() ? "default" : request.model();
     }
 
-    private static String rpcError(JsonNode message) {
+    /**
+     * The readable text of an ACP error. Some agents hide the cause in {@code error.data} — qwen returns
+     * {@code {"message":"Internal error","data":{"details":"400 model not found"}}} — so the detail is appended
+     * rather than thrown away with the JSON-RPC envelope.
+     */
+    static String rpcError(JsonNode message) {
         JsonNode error = message.path("error");
         String text = error.path("message").asText("");
         if (!text.isBlank()) {
-            return text;
+            String detail = rpcErrorDetail(error.path("data"));
+            return detail.isBlank() ? text : text + " (" + detail + ")";
         }
         return error.isMissingNode() ? "JSON-RPC error" : error.toString();
+    }
+
+    /** The human detail in an error's {@code data}: a known text field, else the compact object. */
+    private static String rpcErrorDetail(JsonNode data) {
+        if (!data.isObject() || data.isEmpty()) {
+            return "";
+        }
+        for (String field : List.of("details", "detail", "reason", "message", "error")) {
+            String v = data.path(field).asText("");
+            if (!v.isBlank()) {
+                return clip(v.strip());
+            }
+        }
+        String text = data.toString();
+        return text.length() <= 2 ? "" : clip(text);
+    }
+
+    private static String clip(String s) {
+        return s.length() <= 300 ? s : s.substring(0, 300) + "…";
     }
 
     private static void emit(AgentEventSink sink, AgentRunRequest request, long seq, AgentEventType type, String payload) {

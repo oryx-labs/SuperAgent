@@ -22,7 +22,7 @@ class ManagedRunFactoryTest {
     @Test
     void unservedCliReturnsCompanyCredential() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current("gemini"))
+        when(credentials.current("gemini", "gemini-2.5-pro"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
         when(leases.serves("gemini")).thenReturn(false);
@@ -39,7 +39,7 @@ class ManagedRunFactoryTest {
     @Test
     void managedIssuesGatewayTokenAndRequiresCompanyKey() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current("deepseek"))
+        when(credentials.current("deepseek", "deepseek-chat"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk-co", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
         when(leases.serves("deepseek")).thenReturn(true);
@@ -60,7 +60,7 @@ class ManagedRunFactoryTest {
     @Test
     void managedWithoutCompanyKeyIsForbidden() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current("deepseek"))
+        when(credentials.current("deepseek", "m"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", null, null, false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
         when(leases.serves("deepseek")).thenReturn(true);
@@ -75,7 +75,7 @@ class ManagedRunFactoryTest {
     @Test
     void closeRevokesLease() {
         CredentialService credentials = mock(CredentialService.class);
-        when(credentials.current("deepseek"))
+        when(credentials.current("deepseek", "m"))
                 .thenReturn(new CredentialService.Choice(new RunCredential("k1", "https://api", "sk", false)));
         ModelRunLeaseService leases = mock(ModelRunLeaseService.class);
         when(leases.serves("deepseek")).thenReturn(true);
