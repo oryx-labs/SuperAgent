@@ -41,7 +41,7 @@ public class AutoTaskRules {
      * the configured risk words were changed.
      */
     private static final List<String> CODING_TERMS = List.of("代码", "编码", "重构", "编译", "单元测试", "仓库", "分支",
-            "bug", "code", "coding", "repo", "repository", "commit", "branch", "refactor", "compile", "deploy",
+            "bug", "code", "repo", "repository", "commit", "branch", "refactor", "compile", "deploy",
             "pull request", "merge request");
 
     private final InboxTodoStore todos;
