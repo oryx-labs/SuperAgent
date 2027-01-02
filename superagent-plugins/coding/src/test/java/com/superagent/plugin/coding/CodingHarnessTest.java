@@ -1088,7 +1088,8 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(host, merged, s, "继续", new Cancellation()));
 
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
-        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)).isEmpty();
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)) // a clean delivery: 0
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 0, "CODING_DELIVERY"));
         assertThat(host.notes).contains(CodingPrompts.outcomeLine(0));
     }
 
@@ -1163,7 +1164,8 @@ class CodingHarnessTest {
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS))
                 .containsExactly(new Signal(com.superagent.core.observability.QualityType.CHECK_PASS, 1, "CODING_VERIFY"));
-        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)).isEmpty();
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)) // a clean delivery: 0
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 0, "CODING_DELIVERY"));
         assertThat(host.notes).contains(CodingPrompts.outcomeLine(0));
     }
 

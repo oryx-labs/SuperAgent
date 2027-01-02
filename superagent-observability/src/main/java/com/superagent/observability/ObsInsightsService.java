@@ -4,6 +4,8 @@ import com.superagent.api.observability.ObsBaselineDto;
 import com.superagent.api.observability.ObsBreakdownRowDto;
 import com.superagent.api.observability.ObsCostInsightsDto;
 import com.superagent.api.observability.ObsFlowRoutingDto;
+import com.superagent.api.observability.ObsOutcomeRowDto;
+import com.superagent.api.observability.ObsOutcomeTaskDto;
 import com.superagent.api.observability.ObsModelResultDto;
 import com.superagent.api.observability.ObsQualityBreakdownDto;
 import com.superagent.api.observability.ObsRoutingDto;
@@ -46,6 +48,7 @@ public class ObsInsightsService {
     /** A GB is 10^9 bytes here: the unit storage is sold in. */
     static final long BYTES_PER_GB = 1_000_000_000L;
     private static final String NONE = "（无）";
+    private static final int OUTCOME_TASKS = 50;
 
     private final ObservabilityStore store;
     private final ObsStatsStore stats;
@@ -84,6 +87,42 @@ public class ObsInsightsService {
         }
         return stats.groups(w[0], w[1], dim, GROUPS).stream().map(r -> new ObsBreakdownRowDto(
                 r.key() == null ? NONE : r.key(), r.traces(), r.done(), r.failed(), r.costUsd(), r.p95Ms())).toList();
+    }
+
+    /**
+     * How the tasks that ended in the window turned out, per kind of work and {@code by}: model (judges the AI),
+     * project or user (judge the requests and how people sign work off).
+     */
+    public List<ObsOutcomeRowDto> outcomes(Instant from, Instant to, String by) {
+        Instant[] w = window(from, to);
+        return stats.outcomes(w[0], w[1], outcomeDimension(by)).stream().map(r -> new ObsOutcomeRowDto(
+                r.flow() == null ? NONE : r.flow(), r.key() == null ? NONE : r.key(), r.ended(), r.done(), r.verified(),
+                r.firstPass(), r.delivered(), r.withIssues(), r.issuesLeft(), r.specClashes(), r.decisions(), r.accepted())).toList();
+    }
+
+    /** The tasks behind one outcome count; {@code key} and {@code flow} as {@link #outcomes} shows them. */
+    public List<ObsOutcomeTaskDto> outcomeTasks(Instant from, Instant to, String flow, String by, String key,
+                                                String type) {
+        Instant[] w = window(from, to);
+        QualityType signal;
+        try {
+            signal = QualityType.valueOf(type.strip().toUpperCase(Locale.ROOT));
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("没有这种质量信号：" + type);
+        }
+        return stats.outcomeTasks(w[0], w[1], NONE.equals(flow) ? null : flow, outcomeDimension(by),
+                        NONE.equals(key) ? null : key, signal, OUTCOME_TASKS).stream()
+                .map(t -> new ObsOutcomeTaskDto(t.taskId(), t.traceId(), t.title(), t.value(), t.endedAt())).toList();
+    }
+
+    private static ObsStatsStore.Dimension outcomeDimension(String by) {
+        String b = by == null ? "model" : by.strip().toLowerCase(Locale.ROOT);
+        return switch (b) {
+            case "model" -> ObsStatsStore.Dimension.MODEL;
+            case "project" -> ObsStatsStore.Dimension.PROJECT;
+            case "user" -> ObsStatsStore.Dimension.USER;
+            default -> throw new IllegalArgumentException("by 只能是 model / project / user");
+        };
     }
 
     /** How each kind of work's models were chosen, and how those runs ended: the baseline a routing change is judged on. */

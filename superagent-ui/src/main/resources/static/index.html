@@ -2954,7 +2954,22 @@
           <p class="obs-muted" data-i18n="obs.baselineHint">What the range's runs show per kind of work, and what that suggests. Nothing is changed here: the tier boundaries and the review budget are yours to set.</p>
           <div id="obsBaseline" class="table-wrap"></div>
           <div id="obsReview" class="table-wrap"></div></div>
-        <div class="obs-panel" data-obs-panel="quality" hidden><div id="obsQuality" class="table-wrap"></div>
+        <div class="obs-panel" data-obs-panel="quality" hidden>
+          <div class="obs-section-head">
+            <h3 class="obs-subtitle" data-i18n="obs.outcomes">Task outcomes</h3>
+            <select id="obsOutcomeFlow" data-i18n-title="obs.flow" title="Kind of work"></select>
+            <select id="obsOutcomeBy" data-i18n-title="obs.breakdown" title="Break down by">
+              <option value="model" data-i18n="obs.by.model">Model</option>
+              <option value="project" data-i18n="obs.by.project">Project</option>
+              <option value="user" data-i18n="obs.by.user">Person</option>
+            </select>
+          </div>
+          <p class="obs-muted" data-i18n="obs.outcomesHint">The tasks that ended in this range. By model it judges the AI; by project or person, the requests and how work is signed off.</p>
+          <div id="obsOutcomes" class="table-wrap"></div>
+          <div id="obsOutcomeTasks"></div>
+          <div id="obsOutcomeTrace"></div>
+          <h3 class="obs-subtitle" data-i18n="obs.signalsAll">All quality signals</h3>
+          <div id="obsQuality" class="table-wrap"></div>
           <h3 class="obs-subtitle" data-i18n="obs.qualityBy">By kind of work and model</h3>
           <div id="obsQualityBreakdown" class="table-wrap"></div></div>
         <div class="obs-panel" data-obs-panel="experiments" hidden>
@@ -4808,6 +4823,7 @@
   <script src="/js/proxy-confirm.js"></script>
   <script src="/js/notify.js"></script>
   <script src="/js/observability.js"></script>
+  <script src="/js/obs-outcomes.js"></script>
   <script src="/js/automations.js"></script>
 </body>
 </html>

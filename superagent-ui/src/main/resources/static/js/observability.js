@@ -178,6 +178,7 @@ function obsLoadInsights(query) {
   obsFetch("/baseline" + query).then(obsRenderBaseline).catch(() => {});
   obsFetch("/cache" + query).then(obsRenderCache).catch(() => {});
   obsFetch("/quality/breakdown" + query).then(obsRenderQualityBreakdown).catch(() => {});
+  obsLoadOutcomes(); // obs-outcomes.js
   obsFetch("/costs/insights" + query).then(obsRenderCostInsights).catch(() => {});
 }
 
