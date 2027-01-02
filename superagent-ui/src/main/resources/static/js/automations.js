@@ -378,6 +378,7 @@ async function openAutomation(id, freshToken) {
 // --- form (drawer) ---
 
 let autoTaskModels = []; // { model, cli } — loaded once
+const autoModelLabel = a => (a && a.model) || L("auto.execModelAuto");
 async function ensureAutoTaskModels() {
   if (autoTaskModels.length) return;
   try {
