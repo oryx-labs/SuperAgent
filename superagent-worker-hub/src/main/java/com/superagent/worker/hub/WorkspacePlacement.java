@@ -408,16 +408,24 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
         return false;
     }
 
-    /** {@code path} is {@code dir} or under it (as written; the repository's real place is checked on the machine). */
-    private static boolean within(String path, String dir) {
+    /**
+     * {@code path} is {@code dir} or under it (as written; the repository's real place is checked on the machine).
+     * A Windows path compares without case, as Windows does ({@code C:\Code} and {@code c:/code} are one place).
+     */
+    public static boolean within(String path, String dir) {
         String p = path.replace('\\', '/').replaceAll("/+$", ""), d = dir.replace('\\', '/').replaceAll("/+$", "");
+        if (p.matches("(?i)^[a-z]:/.*|^[a-z]:$") || d.matches("(?i)^[a-z]:/.*|^[a-z]:$")) {
+            p = p.toLowerCase(java.util.Locale.ROOT);
+            d = d.toLowerCase(java.util.Locale.ROOT);
+        }
         return p.equals(d) || p.startsWith(d + "/");
     }
 
     /**
-     * Directories a chat turn on this workspace may write for {@code user}: the Worker's own allowed directories
-     * (this server's local roots for the embedded Worker; a Worker's reported allowedDirs). A Worker is a person's
-     * own sandbox, so nothing else gates the write; an empty list leaves the turn with only its workspace.
+     * The directories {@code user} lets agents use on the machine this workspace is on: this server's local roots
+     * for the embedded Worker, a personal Worker's reported allowedDirs. That is the person's outer bound, not what a
+     * given agent works on (the caller narrows it). The Worker's own workspaces root, which it reports among them, is
+     * left out: under it are every other conversation's and task's workspaces on that computer.
      */
     public List<String> chatWriteDirs(String workspace, String user) {
         WorkspaceRef ws = WorkspaceRef.of(workspace);
@@ -431,9 +439,27 @@ public class WorkspacePlacement implements com.superagent.core.worker.CliMachine
                 || !TenantContext.require().equals(worker.companyId())) {
             return List.of();
         }
+        String workspaces = reported(worker).path("workspaces").asText("");
         List<String> dirs = new ArrayList<>();
         reported(worker).path("allowedDirs").forEach(d -> dirs.add(d.asText()));
-        return dirs.stream().filter(d -> d != null && !d.isBlank()).distinct().toList();
+        return dirs.stream().filter(d -> d != null && !d.isBlank())
+                .filter(d -> !inWorkspaces(d, workspaces)).distinct().toList();
+    }
+
+    /**
+     * {@code dir} is the Worker's workspaces root or under it. The Worker reports the root as it was given
+     * ({@code --data-dir ./data}: relative) and its allowed directories absolute, so a relative root matches as a tail.
+     */
+    static boolean inWorkspaces(String dir, String workspaces) {
+        if (workspaces == null || workspaces.isBlank()) {
+            return false;
+        }
+        String root = workspaces.replace('\\', '/').replaceAll("^(\\./)+", "").replaceAll("/+$", "");
+        if (root.startsWith("/") || root.matches("(?i)^[a-z]:.*")) {
+            return within(dir, root);
+        }
+        String d = dir.replace('\\', '/').replaceAll("/+$", "");
+        return d.endsWith("/" + root) || d.contains("/" + root + "/");
     }
 
     /** Where a check of {@code cli} runs: a Worker that can run it and its checks; empty: none can now. */

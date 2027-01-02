@@ -1906,11 +1906,12 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             return new ChatRepositoryAccess(List.of(), "无法确认执行机器，请联系管理员检查配置。");
         }
         List<String> dirs = placement.chatWriteDirs(session.workspaceDir(), user);
-        if (dirs.isEmpty()) {
-            return new ChatRepositoryAccess(List.of(),
-                    "这台执行机器没有设置允许 Agent 修改的目录（本机：superagent.worker.local.roots；个人电脑：SUPERAGENT_ALLOWED_DIRS）。");
+        // A project's agent works on its project's checkouts only; an agent of no project, on what the person allows.
+        String projectId = agent == null || projects == null ? null : projects.projectOfAgent(agent.id()).orElse(null);
+        if (projectId != null) {
+            return ChatWriteDirs.forProject(projects, projectId, agent.id(), dirs, user);
         }
-        return new ChatRepositoryAccess(dirs, null);
+        return dirs.isEmpty() ? new ChatRepositoryAccess(List.of(), ChatWriteDirs.NO_BOUND) : new ChatRepositoryAccess(dirs, null);
     }
 
     /**

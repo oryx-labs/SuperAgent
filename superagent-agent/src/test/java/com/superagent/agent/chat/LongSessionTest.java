@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 class LongSessionTest {
 
     @Test
-    void aChatTurnWritesTheWorkersAllowedDirectoriesWhateverProjectTheAgentIsIn() {
+    void anAgentOfNoProjectWritesTheDirectoriesItsPersonAllows() {
         var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
         chat.setPlacement(placement);
         when(placement.chatWriteDirs("/tmp/ws", "alice")).thenReturn(List.of("/allowed/dir"));
@@ -45,6 +45,39 @@ class LongSessionTest {
         assertThat(TenantContext.call("A", () -> chat.chatRepositories(agent, sessions.get(0), "bob"))).isEmpty();
         assertThat(TenantContext.call("A", () -> chat.chatRepositoryAccess(agent, sessions.get(0), "bob")).reason())
                 .contains("没有设置允许 Agent 修改的目录");
+    }
+
+    /**
+     * A project's agent writes its own project's checkouts only, never another project's that the same person also
+     * allows on their computer (a new project's agent was told, and could write, the old project's repository).
+     */
+    @Test
+    void aProjectsAgentWritesOnlyItsProjectsCheckoutInsideWhatThePersonAllows() {
+        var placement = mock(com.superagent.worker.hub.WorkspacePlacement.class);
+        var projects = mock(com.superagent.core.project.ProjectAccess.class);
+        chat.setPlacement(placement);
+        chat.setProjects(projects);
+        String repo = "https://git.example.com/team/new-app.git";
+        when(projects.projectOfAgent("a1")).thenReturn(java.util.Optional.of("p-new"));
+        when(projects.reposOfAgent("a1")).thenReturn(List.of(new com.superagent.core.project.ProjectRepo("r1", "p-new",
+                "new-app", repo, "main", "merge", null, 0, Instant.EPOCH, Instant.EPOCH, "alice", null, null, null, null)));
+        when(placement.chatWriteDirs("/tmp/ws", "alice")).thenReturn(List.of("D:\\code\\old-app", "D:\\code\\new-app"));
+
+        // Not yet told where it is on their computer: nothing to write, and the turn says how to fix it.
+        var none = TenantContext.call("A", () -> chat.chatRepositoryAccess(agent, sessions.get(0), "alice"));
+        assertThat(none.paths()).isEmpty();
+        assertThat(none.reason()).contains("我电脑上的路径");
+
+        when(projects.localRepoPath("p-new", repo, "alice")).thenReturn(java.util.Optional.of("d:/Code/new-app"));
+        var mine = TenantContext.call("A", () -> chat.chatRepositoryAccess(agent, sessions.get(0), "alice"));
+        assertThat(mine.paths()).containsExactly("d:/Code/new-app");
+        assertThat(mine.reason()).isNull();
+
+        // Their path outside what the computer allows: not writable, and said so.
+        when(projects.localRepoPath("p-new", repo, "alice")).thenReturn(java.util.Optional.of("E:\\elsewhere\\new-app"));
+        var outside = TenantContext.call("A", () -> chat.chatRepositoryAccess(agent, sessions.get(0), "alice"));
+        assertThat(outside.paths()).isEmpty();
+        assertThat(outside.reason()).contains("E:\\elsewhere\\new-app");
     }
 
     private final List<ChatSession> sessions = new ArrayList<>();
