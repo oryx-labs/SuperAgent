@@ -361,6 +361,11 @@ final class CodingPrompts {
                 """ + TOOL_USE).toString();
     }
 
+    /** The run log's last word on a delivered task: passed, or how many review issues a person let go. */
+    static String outcomeLine(int openIssues) {
+        return openIssues > 0 ? "结果：带问题交付，" + openIssues + " 个审查问题经你确认不修" : "结果：通过（验证和独立审查都通过）";
+    }
+
     /** The marker a resolver writes when the two sides want contradictory things: the user decides, not the model. */
     static final String INTENT_CLASH = "CONFLICT: INTENT";
 

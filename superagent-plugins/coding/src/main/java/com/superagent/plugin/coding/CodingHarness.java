@@ -748,6 +748,10 @@ public class CodingHarness implements TaskHarness {
             boolean firstRecheck = pending != null;
             CodingState.Round round = firstRecheck ? pending : check(run, s, ws);
             pending = null;
+            if (!firstRecheck && s.rounds.size() == 1) { // the task's first verify: did it pass as written?
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.CHECK_PASS,
+                        round.passed() ? 1 : 0, "CODING_VERIFY");
+            }
             if (round.passed()) {
                 s.fixUnrelated = false;
                 if (completeStep) run.done(step, "第 " + round.round() + " 轮全部通过");
@@ -1011,6 +1015,9 @@ public class CodingHarness implements TaskHarness {
     private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String hint) {
         CodingState s = st(run);
         if (hint == null || hint.isBlank()) {
+            List<HarnessState.Finding> open = lastSentBack(s);
+            s.openIssuesAtDelivery = open.isEmpty() ? (int) s.findings.stream().filter(HarnessState.Finding::blocking).count()
+                    : open.size();
             run.note("你确认可以交付，剩下的问题不再修");
             s.stopReason = null;
             for (String key : List.of(REVIEW, ACCEPT)) {
@@ -1331,6 +1338,11 @@ public class CodingHarness implements TaskHarness {
         }
         run.done(step, s.deliveryNote);
         run.note("✅ " + s.deliveryNote);
+        run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
+        if (s.openIssuesAtDelivery > 0) {
+            run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
+                    s.openIssuesAtDelivery, "CODING_DELIVERY");
+        }
         run.finish(output(run.task(), s));
     }
 

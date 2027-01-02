@@ -258,4 +258,12 @@ class CodingPromptsTest {
         assertThat(Git.diagnostic(output, 300)).contains("FooTest.test:42", "additional detail");
         assertThat(Git.diagnostic("plain failure", 300)).isEqualTo("plain failure");
     }
+
+    @Test
+
+    @org.junit.jupiter.api.Test
+    void outcomeLineSaysPassedOrHowManyIssuesWereLeft() {
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.outcomeLine(0)).isEqualTo("结果：通过（验证和独立审查都通过）");
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.outcomeLine(2)).isEqualTo("结果：带问题交付，2 个审查问题经你确认不修");
+    }
 }

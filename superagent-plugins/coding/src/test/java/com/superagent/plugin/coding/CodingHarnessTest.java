@@ -420,6 +420,17 @@ class CodingHarnessTest {
             return proxy;
         }
         @Override public Path workRoot() { return tmp.resolve("work"); }
+        /** The quality signals the harness recorded, in order. */
+        final List<Signal> signals = new ArrayList<>();
+        @Override public void quality(Task task, com.superagent.core.observability.QualityType type, double value, String source) {
+            signals.add(new Signal(type, value, source));
+        }
+        List<Signal> signals(com.superagent.core.observability.QualityType type) {
+            return signals.stream().filter(x -> x.type() == type).toList();
+        }
+    }
+
+    record Signal(com.superagent.core.observability.QualityType type, double value, String source) {
     }
 
     @Test
@@ -1066,6 +1077,59 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认交付", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(s.stopReason).isNull();
+    }
+
+    @Test
+    void deliveringOverOpenReviewFindingsRecordsHowManyWereLeft() throws Exception {
+        Path repo = repo();
+        Host host = new Host("p.txt");
+        for (int i = 0; i < 3; i++) {
+            host.reviews.add("- [严重] 读取文件时没有关闭流 | p.txt:1\n- [严重] 写入失败时没有回滚 | p.txt:2\nVERDICT: FAIL");
+        }
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0105-bbbb", repo, "加 p.txt");
+        CodingState s = approved(harness, task, host);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.REVIEW);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认交付", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
+        assertThat(host.notes).contains(CodingPrompts.outcomeLine(2));
+    }
+
+    @Test
+    void theFirstVerifyRoundOfATaskIsRecordedOnceAsCheckPass() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-bbbb", repo, "加 v.txt");
+        Host host = new Host("v.txt");
+        host.spec = host.spec.replace("grep -q hi v.txt", "grep -q '^hi$' v.txt && test -f w.txt");
+        host.misplacedFixes = 1;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        assertThat(s.rounds.size()).isGreaterThan(1); // it took more than one round
+        assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.CHECK_PASS, 0, "CODING_VERIFY"));
+    }
+
+    @Test
+    void aTaskThatPassesItsFirstVerifyRecordsCheckPassAndSaysItPassed() throws Exception {
+        Path repo = repo();
+        Host host = new Host("q.txt");
+        host.spec = host.spec.replace("grep -q hi q.txt", "grep -q hello q.txt"); // what the developer writes first passes
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-cccc", repo, "加 q.txt");
+        approved(harness, task, host);
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.CHECK_PASS, 1, "CODING_VERIFY"));
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)).isEmpty();
+        assertThat(host.notes).contains(CodingPrompts.outcomeLine(0));
     }
 
     @Test
