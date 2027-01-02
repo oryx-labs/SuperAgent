@@ -53,7 +53,7 @@ import java.util.Map;
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private static final ObjectMapper mapper = new ObjectMapper();
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -155,7 +155,7 @@ public class SecurityConfig {
                         .loginProcessingUrl("/api/v1/auth/login")
                         .successHandler(successHandler(users, audit, attempts, sessions, mfa, sessionRegistry,
                                 challenges, loginSettings))
-                        .failureHandler(failureHandler(attempts, audit)))
+                        .failureHandler(failureHandler(attempts, audit, companies)))
                 .logout(logout -> logout
                         .logoutUrl("/api/v1/auth/logout")
                         .logoutSuccessHandler((req, res, auth) -> res.setStatus(HttpStatus.OK.value())))
@@ -208,9 +208,13 @@ public class SecurityConfig {
         };
     }
 
-    /** Counts the failure (five lock the account for a quarter of an hour) and audits it; the client learns nothing. */
-    private AuthenticationFailureHandler failureHandler(LoginAttempts attempts,
-                                                         com.superagent.platform.settings.AuditService audit) {
+    /**
+     * Counts the failure (five lock the account for a quarter of an hour) and audits it in the company it was for
+     * (an unknown organization has no audit to write to); the client learns nothing.
+     */
+    static AuthenticationFailureHandler failureHandler(LoginAttempts attempts,
+                                                       com.superagent.platform.settings.AuditService audit,
+                                                       com.superagent.platform.tenant.CompanyService companies) {
         return (request, response, exception) -> {
             String key = request.getParameter("username");
             int at = key == null ? -1 : key.indexOf(AppUserDetailsService.KEY_SEPARATOR);
@@ -218,8 +222,9 @@ public class SecurityConfig {
             String user = at > 0 ? key.substring(at + 1).strip() : (key == null ? "" : key.strip());
             if (at > 0) {
                 attempts.failed(org, user);
-                audit.recordLogin(user, user, PhoneLoginService.METHOD_PASSWORD, false,
-                        "reason=" + exception.getClass().getSimpleName());
+                companies.enabledCompany(org).ifPresent(company -> TenantContext.run(company, () ->
+                        audit.recordLogin(user, user, PhoneLoginService.METHOD_PASSWORD, false,
+                                "reason=" + exception.getClass().getSimpleName())));
             }
             writeJson(response, HttpStatus.UNAUTHORIZED, Map.of("code", "unauthorized",
                     "message", "组织、用户名或密码错误，或账号未授权"));
@@ -253,7 +258,7 @@ public class SecurityConfig {
                 .map(a -> a.startsWith("ROLE_") ? a.substring(5) : a).toList();
     }
 
-    private void writeJson(HttpServletResponse response, HttpStatus status, Object body) throws IOException {
+    private static void writeJson(HttpServletResponse response, HttpStatus status, Object body) throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
