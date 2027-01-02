@@ -733,8 +733,12 @@ public class CodingHarness implements TaskHarness {
             s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
         boolean nothingChanged = "CHECK_EXHAUSTED".equals(s.waitKind) || s.specClash;
+        if (s.specClash && hint != null) {
+            s.specRuling = (s.specRuling == null ? "" : s.specRuling + "\n") + hint;
+            hint = hint + "\n（用户已经裁定上面的矛盾：照裁定做，可以按裁定改测试或验收标准）";
+        }
         s.specClash = false;
-        CodingState.Round previousFailure = flow.go() && nothingChanged
+        CodingState.Round previousFailure = (flow.go() || s.specClash) && nothingChanged // a ruling on a clash goes on from the last failure
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
         if (previousFailure != null && previousFailure.passed()) previousFailure = null;
         verifyChecks(run, step, ws, hint, previousFailure, true);
@@ -748,9 +752,10 @@ public class CodingHarness implements TaskHarness {
         CodingState.Round pending = initial;
         while (true) {
             boolean firstRecheck = pending != null;
+            int roundsBefore = s.rounds.size();
             CodingState.Round round = firstRecheck ? pending : check(run, s, ws);
             pending = null;
-            if (!firstRecheck && s.rounds.size() == 1) { // the task's first verify: did it pass as written?
+            if (roundsBefore == 0 && s.rounds.size() == 1) { // the task's first verify: did it pass as written?
                 run.host().quality(run.task(), com.superagent.core.observability.QualityType.CHECK_PASS,
                         round.passed() ? 1 : 0, "CODING_VERIFY");
             }
@@ -800,13 +805,13 @@ public class CodingHarness implements TaskHarness {
             }
             s.fixBudget--;
             run.tell("验证第 " + round.round() + " 轮没通过（" + failing(round) + "），正在自动修复，修完重新验证");
-            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint);
+            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint, completeStep);
             hint = null;
             if (turn.cancelled()) {
                 run.stopped(step);
                 return false;
             }
-            if (CodingPrompts.specClash(turn.text())) {
+            if (completeStep && CodingPrompts.specClash(turn.text())) {
                 // Code can't satisfy both sides: another round would only bend a test or a criterion. A person decides.
                 s.fixBudget++;
                 s.specClash = true;
@@ -834,13 +839,14 @@ public class CodingHarness implements TaskHarness {
      * the failure points at, instead of carrying the whole develop step. Later rounds of the same verification go on in
      * it, so it remembers what it already tried.
      */
-    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint) {
+    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint,
+                                     boolean offerClash) {
         boolean first = s.fixConversation == null || !s.fixConversationStarted;
         if (s.fixConversation == null) {
             s.fixConversation = UUID.randomUUID().toString();
         }
         String prompt = (first ? CodingPrompts.fixBrief(run.task().title(), s, ws.stat(s, s.baseSha)) + "\n\n" : "")
-                + CodingPrompts.fix(s, round) + (hint == null ? "" : "\n\n用户的提示：" + hint);
+                + CodingPrompts.fix(s, round, offerClash) + (hint == null ? "" : "\n\n用户的提示：" + hint);
         // The first go is on the cheaper fixer model: a failing command points at the file and line. When that didn't
         // fix it, the same conversation continues on the task's own model rather than a third cheaper round.
         HarnessHost.Model model = first ? fixerModel(run, "验证失败的修复") : null;
@@ -983,6 +989,7 @@ public class CodingHarness implements TaskHarness {
     /** The developer fixes {@code issues} in its own conversation; then everything from verify on runs again. */
     private void fix(HarnessRun run, Workspace ws, List<HarnessState.Finding> issues, String from, String feedback) {
         CodingState s = st(run);
+        s.openIssuesAtDelivery = 0; // reworked: whatever was waved through before is reviewed again
         String before = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE);
         String beforeHead = ws.head(s);
         HarnessHost.Turn fix = turn(run, CodingPrompts.fixReview(issues, from, feedback), DEVELOP);
@@ -1352,7 +1359,7 @@ public class CodingHarness implements TaskHarness {
         run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
         if (s.openIssuesAtDelivery > 0) {
             run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
-                    s.openIssuesAtDelivery, "CODING_DELIVERY");
+                    1, "CODING_DELIVERY"); // a rate on the quality page; how many is in the outcome line
         }
         run.finish(output(run.task(), s));
     }

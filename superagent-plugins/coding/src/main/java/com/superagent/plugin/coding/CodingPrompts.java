@@ -205,6 +205,11 @@ final class CodingPrompts {
     }
 
     static String fix(CodingState s, CodingState.Round round) {
+        return fix(s, round, true);
+    }
+
+    /** {@code offerClash}: whether the fixer may stop on a spec clash (only where a person can answer it). */
+    static String fix(CodingState s, CodingState.Round round, boolean offerClash) {
         StringBuilder failing = new StringBuilder();
         for (CodingState.Check c : round.checks()) {
             if (c.exitCode() != 0) {
@@ -215,13 +220,16 @@ final class CodingPrompts {
         return """
                 平台在工作区里跑了验证命令（第 %d 轮），下面这些没有通过。找到原因并修好代码（不要改验证命令、不要删测试来让它通过），\
                 修完只重跑失败的那几个测试或命令（平台随后会再跑全套），然后用一两句话说明改了什么。
-                如果发现验收标准、测试和需求互相矛盾，改代码满足不了其中一方：不要改测试或标准去迁就，什么都别改，\
-                说明哪几条矛盾、你推荐以哪条为准，最后单独一行写 `%s`，交给人决定。
-                %s
-                %s""".formatted(round.round(), SPEC_CLASH, failing, TOOL_USE);
+                %s%s
+                %s""".formatted(round.round(), offerClash ? CLASH_WAY_OUT.formatted(SPEC_CLASH) : "", failing, TOOL_USE);
     }
 
     static final String SPEC_CLASH = "CONFLICT: SPEC";
+
+    private static final String CLASH_WAY_OUT = """
+            如果发现验收标准、测试和需求互相矛盾，改代码满足不了其中一方：不要改测试或标准去迁就，什么都别改，\
+            说明哪几条矛盾、你推荐以哪条为准，最后单独一行写 `%s`，交给人决定。
+            """;
 
     /** Whether the fixer stopped because the criteria, the tests and the request can't all hold. */
     static boolean specClash(String text) {
@@ -287,6 +295,10 @@ final class CodingPrompts {
         if (!s.pendingRebuttals.isEmpty()) {
             carried.append("\n## 开发不同意的问题\n开发对下面这些问题提出了反对意见。逐条裁定：理由成立写「接受」（这个问题以后不再算），不成立写「驳回」并说明为什么。\n");
             s.pendingRebuttals.forEach(r -> carried.append("- ").append(ReviewLoop.tag(r.id())).append("：").append(r.reason()).append("\n"));
+        }
+        if (s.specRuling != null) {
+            carried.append("\n## 用户的裁定\n修复时发现验收标准、测试和需求互相矛盾，用户作了下面的裁定；和验收标准冲突的地方以裁定为准，")
+                    .append("按裁定改了测试或标准不算问题。\n").append(s.specRuling).append("\n");
         }
         StringBuilder criteria = new StringBuilder();
         for (int i = 0; i < s.criteria.size(); i++) {
