@@ -69,6 +69,7 @@ function renderHarness(h, t) {
   const general = !!(h && h.general);
   const view = on && !general ? taskViews[h.harness] : null;
   hnShown = h || null;
+  if (t) syncSteer(t); // the status was shown before this task's flow was known
   hnEl.box.hidden = !on;
   hnEl.box.classList.toggle("hn--general", general);
   Object.entries(taskViews).forEach(([kind, v]) => { if (v !== view && v.hide) v.hide(); });
@@ -80,7 +81,7 @@ function renderHarness(h, t) {
   if (general) { hnEl.stop.hidden = true; renderGeneral(h, t); return; }
   hnEl.stop.hidden = !h.stopReason;
   hnEl.stop.textContent = h.stopReason ? L("hn.stopped", { reason: h.stopReason }) : "";
-  renderHarnessPipe(h);
+  renderHarnessPipe(h, t);
   if (view) view.render(h, t);
   // The run log is where the agent's work shows: name it so for a harness-run task.
   tel.tabs.querySelector('[data-tab="run"]').textContent = L("hn.tabRun");
@@ -92,14 +93,19 @@ function hnCount(v) {
 }
 
 
-function renderHarnessPipe(h) {
+/** A waiting step asks the person, unless the task waits on something outside (subtasks, an open PR). */
+function hnWaitingLabel(t) {
+  return L(t && t.status === "waiting" ? "hn.waitingOutside" : "hn.waiting");
+}
+
+function renderHarnessPipe(h, t) {
   hnEl.pipe.replaceChildren(...h.steps.map((s, i) => {
     const li = hnEl2("li", "hn-step is-" + s.status);
     const top = hnEl2("div", "hn-step__top");
     const dot = hnEl2("span", "hn-dot", s.status === "done" ? "✓" : s.status === "failed" ? "✕" : String(i + 1));
     top.append(dot, hnEl2("span", "hn-step__name", hnStepName(h, s)));
     const meta = hnEl2("span", "hn-step__meta");
-    meta.textContent = s.status === "waiting" ? L("hn.waiting")
+    meta.textContent = s.status === "waiting" ? hnWaitingLabel(t)
       : s.status === "running" ? L("hn.running") + " · " + hnDuration(s.startedAt)
       : s.status === "done" ? hnDuration(s.startedAt, s.finishedAt)
       : s.status === "failed" ? L("hn.failed") : "";
@@ -310,7 +316,7 @@ function renderHarnessOutput(box, said, t) {
 
 function renderGeneral(h, t) {
   renderGeneralCard(h, t);
-  renderHarnessPipe(h);
+  renderHarnessPipe(h, t);
   const g = h.general;
   const met = h.criteria.filter(c => c.met).length;
   hnEl.gtabs.gcrit.replaceChildren(L("hn.g.tabCriteria"), hnCount(h.criteria.length ? met + "/" + h.criteria.length : ""));
@@ -337,7 +343,7 @@ function renderGeneralCard(h, t) {
     checker ? L("hn.g.checkerTip") : null);
   kv(L("tasks.elapsed"), formatElapsed(t));
   kv(L("tasks.spend"), "$" + Number(t.spend || 0).toFixed(2));
-  kv(L("hn.g.current"), current ? hnStepName(h, current) + (current.status === "waiting" ? " · " + L("hn.waiting") : "")
+  kv(L("hn.g.current"), current ? hnStepName(h, current) + (current.status === "waiting" ? " · " + hnWaitingLabel(t) : "")
     : L("hn.g.delivered"));
 }
 
