@@ -11,9 +11,22 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Opens the pull request (GitHub) or merge request (GitLab) for a pushed branch, as the task owner. */
+/**
+ * Opens the pull request (GitHub) or merge request (GitLab) for a pushed branch, as the task owner, and looks it up
+ * afterwards: its state, its CI result and what the people who may write to the repository asked of it.
+ */
 final class PullRequests {
 
     static final String GITHUB = "github";
@@ -23,6 +36,15 @@ final class PullRequests {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json = new ObjectMapper();
+    private final String githubApi;
+
+    PullRequests() {
+        this("https://api.github.com");
+    }
+
+    PullRequests(String githubApi) {
+        this.githubApi = githubApi;
+    }
 
     /**
      * Which of the owner's tokens may go to this remote: GitHub's only to github.com, GitLab's only to the exact site
@@ -61,14 +83,14 @@ final class PullRequests {
 
     private String github(String path, String token, String branch, String base, String title, String body) throws IOException {
         String owner = path.substring(0, path.indexOf('/'));
-        JsonNode open = send(HttpRequest.newBuilder(URI.create("https://api.github.com/repos/" + path + "/pulls?state=open&head="
+        JsonNode open = send(HttpRequest.newBuilder(URI.create(githubApi + "/repos/" + path + "/pulls?state=open&head="
                         + query(owner + ":" + branch) + "&base=" + query(base)))
                 .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json").GET().build());
         if (open.isArray() && !open.isEmpty()) {
             return open.get(0).path("html_url").asText();
         }
         String payload = json.writeValueAsString(Map.of("title", title, "head", branch, "base", base, "body", body));
-        JsonNode r = send(HttpRequest.newBuilder(URI.create("https://api.github.com/repos/" + path + "/pulls"))
+        JsonNode r = send(HttpRequest.newBuilder(URI.create(githubApi + "/repos/" + path + "/pulls"))
                 .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json")
                 .POST(HttpRequest.BodyPublishers.ofString(payload)).build());
         return r.path("html_url").asText();
@@ -91,6 +113,195 @@ final class PullRequests {
         return r.path("web_url").asText();
     }
 
+    /** One thing a person wrote on the request: a comment to {@code @superagent}, or a review asking for changes. */
+    record Note(String id, Instant at, String author, String text, boolean changesRequested) {}
+
+    /** {@code result}: passed, failed, pending or none (nothing runs on this commit); {@code log} is an excerpt. */
+    record Ci(String result, List<String> failed, String log) {}
+
+    /** {@code state}: open, merged or closed; {@code notes} oldest first, only from people who may write to it. */
+    record Pr(String state, String headSha, boolean conflicts, Ci ci, List<Note> notes) {}
+
+    private static final String MENTION = "@superagent";
+    private static final Set<String> GITHUB_WRITERS = Set.of("OWNER", "MEMBER", "COLLABORATOR");
+    private static final Set<String> GITHUB_FAILED = Set.of("failure", "timed_out", "cancelled");
+    private static final int GITLAB_DEVELOPER = 30;
+    private static final int EXCERPT_TAIL = 60;
+    private static final int EXCERPT_MAX = 4000;
+    private static final Pattern ERROR_LINE = Pattern.compile("error|fail|exception|assert", Pattern.CASE_INSENSITIVE);
+
+    /** Looks the request at {@code url} up again; {@code connector} is what {@link #connectorFor} allowed. */
+    Pr look(String connector, String repo, String token, String url) throws IOException {
+        String path = Workspace.path(repo);
+        return GITHUB.equals(connector)
+                ? lookOnGithub(path, token, number(url, "/pull/(\\d+)"))
+                : lookOnGitlab(siteOf(repo), path, token, number(url, "/merge_requests/(\\d+)"));
+    }
+
+    private static String number(String url, String pattern) throws IOException {
+        Matcher m = Pattern.compile(pattern).matcher(url == null ? "" : url);
+        if (!m.find()) {
+            throw new IOException("not a request address: " + url);
+        }
+        return m.group(1);
+    }
+
+    private Pr lookOnGithub(String path, String token, String n) throws IOException {
+        String repo = githubApi + "/repos/" + path;
+        JsonNode pr = send(github(repo + "/pulls/" + n, token));
+        String sha = pr.path("head").path("sha").asText();
+        String state = pr.path("merged").asBoolean() ? "merged" : "closed".equals(pr.path("state").asText()) ? "closed" : "open";
+        List<Note> notes = new ArrayList<>();
+        for (JsonNode c : send(github(repo + "/issues/" + n + "/comments?per_page=100", token))) {
+            if (githubWriter(c) && mentions(c.path("body").asText())) {
+                notes.add(new Note("c" + c.path("id").asText(), Instant.parse(c.path("created_at").asText()),
+                        c.path("user").path("login").asText(), c.path("body").asText(), false));
+            }
+        }
+        for (JsonNode r : send(github(repo + "/pulls/" + n + "/reviews?per_page=100", token))) {
+            if (githubWriter(r) && "CHANGES_REQUESTED".equals(r.path("state").asText())) {
+                notes.add(new Note("r" + r.path("id").asText(), Instant.parse(r.path("submitted_at").asText()),
+                        r.path("user").path("login").asText(), r.path("body").asText(), true));
+            }
+        }
+        notes.sort(Comparator.comparing(Note::at));
+        return new Pr(state, sha, pr.path("mergeable").isBoolean() && !pr.path("mergeable").asBoolean(),
+                githubCi(repo, sha, token), List.copyOf(notes));
+    }
+
+    private Ci githubCi(String repo, String sha, String token) throws IOException {
+        List<String> failed = new ArrayList<>();
+        StringBuilder log = new StringBuilder();
+        boolean any = false, running = false;
+        for (JsonNode run : send(github(repo + "/commits/" + sha + "/check-runs?per_page=100", token)).path("check_runs")) {
+            any = true;
+            if (GITHUB_FAILED.contains(run.path("conclusion").asText())) {
+                failed.add(run.path("name").asText());
+                JsonNode out = run.path("output");
+                log.append("== ").append(run.path("name").asText()).append('\n');
+                for (String part : List.of("title", "summary", "text")) {
+                    if (out.hasNonNull(part)) {
+                        log.append(out.get(part).asText()).append('\n');
+                    }
+                }
+            } else if (!"completed".equals(run.path("status").asText())) {
+                running = true;
+            }
+        }
+        for (JsonNode st : send(github(repo + "/commits/" + sha + "/status", token)).path("statuses")) {
+            any = true;
+            String s = st.path("state").asText();
+            if ("failure".equals(s) || "error".equals(s)) {
+                failed.add(st.path("context").asText());
+                log.append("== ").append(st.path("context").asText()).append('\n')
+                        .append(st.path("description").asText()).append('\n');
+            } else if ("pending".equals(s)) {
+                running = true;
+            }
+        }
+        String result = !failed.isEmpty() ? "failed" : running ? "pending" : any ? "passed" : "none";
+        return new Ci(result, List.copyOf(failed), excerpt(log.toString()));
+    }
+
+    private static boolean githubWriter(JsonNode item) {
+        return GITHUB_WRITERS.contains(item.path("author_association").asText())
+                && !"Bot".equals(item.path("user").path("type").asText());
+    }
+
+    private HttpRequest github(String url, String token) {
+        return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json").GET().build();
+    }
+
+    private Pr lookOnGitlab(String site, String path, String token, String iid) throws IOException {
+        String project = site + "/api/v4/projects/" + URLEncoder.encode(path, StandardCharsets.UTF_8);
+        JsonNode mr = send(gitlab(project + "/merge_requests/" + iid, token));
+        String state = switch (mr.path("state").asText()) {
+            case "merged" -> "merged";
+            case "closed", "locked" -> "closed";
+            default -> "open";
+        };
+        Map<String, Boolean> writers = new HashMap<>();
+        List<Note> notes = new ArrayList<>();
+        for (JsonNode n : send(gitlab(project + "/merge_requests/" + iid + "/notes?sort=asc&order_by=created_at&per_page=100", token))) {
+            if (n.path("system").asBoolean() || !mentions(n.path("body").asText())) {
+                continue;
+            }
+            String user = n.path("author").path("id").asText();
+            if (writers.computeIfAbsent(user, u -> gitlabWriter(project, u, token))) {
+                notes.add(new Note("n" + n.path("id").asText(), Instant.parse(n.path("created_at").asText()),
+                        n.path("author").path("username").asText(), n.path("body").asText(), false));
+            }
+        }
+        notes.sort(Comparator.comparing(Note::at));
+        return new Pr(state, mr.path("sha").asText(), mr.path("has_conflicts").asBoolean(),
+                gitlabCi(project, mr.path("head_pipeline"), token), List.copyOf(notes));
+    }
+
+    private Ci gitlabCi(String project, JsonNode pipeline, String token) throws IOException {
+        if (pipeline.isMissingNode() || pipeline.isNull()) {
+            return new Ci("none", List.of(), "");
+        }
+        String status = pipeline.path("status").asText();
+        if (!"failed".equals(status)) {
+            return new Ci("success".equals(status) ? "passed" : "pending", List.of(), "");
+        }
+        List<String> failed = new ArrayList<>();
+        StringBuilder log = new StringBuilder();
+        for (JsonNode job : send(gitlab(project + "/pipelines/" + pipeline.path("id").asText() + "/jobs?scope[]=failed", token))) {
+            failed.add(job.path("name").asText());
+            if (failed.size() <= 3) {
+                log.append("== ").append(job.path("name").asText()).append('\n')
+                        .append(text(gitlab(project + "/jobs/" + job.path("id").asText() + "/trace", token))).append('\n');
+            }
+        }
+        return new Ci("failed", List.copyOf(failed), excerpt(log.toString()));
+    }
+
+    /** Developer or above on the project (inherited from a group included); anyone the lookup fails for is not. */
+    private boolean gitlabWriter(String project, String user, String token) {
+        try {
+            return send(gitlab(project + "/members/all/" + user, token)).path("access_level").asInt() >= GITLAB_DEVELOPER;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private HttpRequest gitlab(String url, String token) {
+        return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("PRIVATE-TOKEN", token).GET().build();
+    }
+
+    private static boolean mentions(String body) {
+        return body.toLowerCase(Locale.ROOT).contains(MENTION);
+    }
+
+    /**
+     * What a model needs from a CI log: its last lines, plus the earlier lines that name an error, in their order and at
+     * most {@value #EXCERPT_MAX} characters (the end kept when it must be cut). Terminal colour codes are dropped.
+     */
+    static String excerpt(String log) {
+        if (log == null || log.isBlank()) {
+            return "";
+        }
+        String[] lines = log.replaceAll("\u001B\\[[0-9;]*[A-Za-z]", "").replace("\r", "").split("\n");
+        Set<Integer> keep = new LinkedHashSet<>();
+        for (int i = 0; i < lines.length; i++) {
+            if (i >= lines.length - EXCERPT_TAIL || ERROR_LINE.matcher(lines[i]).find()) {
+                keep.add(i);
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i : keep) {
+            out.append(lines[i]).append('\n');
+        }
+        if (out.length() <= EXCERPT_MAX) {
+            return out.toString();
+        }
+        String end = out.substring(out.length() - EXCERPT_MAX);
+        int cut = end.indexOf('\n');
+        return cut >= 0 && cut < end.length() - 1 ? end.substring(cut + 1) : end;
+    }
+
     /**
      * The repository is there, readable with the owner's token, and has {@code branch} when one is named. Asked of its
      * host's API, the one merge requests are opened on: the control plane runs no git of its own.
@@ -99,7 +310,7 @@ final class PullRequests {
         String path = Workspace.path(repo);
         String project, branchUrl;
         if (GITHUB.equals(connector)) {
-            project = "https://api.github.com/repos/" + path;
+            project = githubApi + "/repos/" + path;
             branchUrl = project + "/branches/";
         } else {
             project = siteOf(repo) + "/api/v4/projects/" + URLEncoder.encode(path, StandardCharsets.UTF_8);
@@ -154,12 +365,16 @@ final class PullRequests {
     }
 
     private JsonNode send(HttpRequest request) throws IOException {
+        return json.readTree(text(request));
+    }
+
+    private String text(HttpRequest request) throws IOException {
         try {
             HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() >= 300) {
                 throw new IOException("HTTP " + resp.statusCode() + "：" + Git.tail(resp.body(), 400));
             }
-            return json.readTree(resp.body());
+            return resp.body();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted", e);
