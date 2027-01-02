@@ -282,4 +282,12 @@ class CodingPromptsTest {
         org.assertj.core.api.Assertions.assertThat(CodingPrompts.fix(s, round))
                 .contains(CodingPrompts.SPEC_CLASH, "验收标准、测试和需求互相矛盾");
     }
+
+    @org.junit.jupiter.api.Test
+    void theReviewAsksForChangesOutsideTheTask() {
+        CodingState s = new CodingState();
+        s.baseBranch = "main";
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.review("加 c.txt", s, 1, java.util.List.of(), "1 file changed"))
+                .contains("和这个任务无关的改动", "顺手重构", "改了无关的文件", "为了迁就实现改测试的期望值", "删测试或加跳过");
+    }
 }

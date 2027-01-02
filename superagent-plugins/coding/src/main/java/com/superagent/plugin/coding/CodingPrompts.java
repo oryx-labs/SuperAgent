@@ -245,6 +245,13 @@ final class CodingPrompts {
             下面这些都不算问题，不要写：代码风格、命名、注释、可读性、重复调用或小的性能差异（除非真实数据量下会出事）、\
             测试没补全、和规格的写法不一样但结果合理、「可以写得更好」。没有问题就写「无」，不要为了显得仔细而凑问题。""";
 
+    /** Changes the task didn't ask for are findings too: they pass verification and slip past a reader of the diff. */
+    private static String outOfScope(String since) {
+        return "## 范围\n和这个任务无关的改动也算问题，严重程度写「一般」，写明是哪些文件："
+                + "顺手重构；改了无关的文件；为了迁就实现改测试的期望值；删测试或加跳过。"
+                + (since == null ? "" : "复审只看上一轮之后的新改动有没有越界。");
+    }
+
     private static final String READ_ONLY = """
             这一步只读：不要编辑、新建或删除文件，不要 git commit；需要时可以读文件、跑不改文件的命令核对。\
             你做的任何改动平台都会撤销。""";
@@ -354,7 +361,7 @@ final class CodingPrompts {
                         : "diff 已经说明改动，足够下结论。只有确实看不出上下文时，才打开 diff 里列出的文件，"
                                 + "最多 2 个，只看改动附近 60 行左右，不要通读整个文件、不要翻仓库的其他地方；"
                                 + "打开过的文件不要重复读。",
-                from, FOCUS, title, criteria,
+                from, FOCUS + "\n\n" + outOfScope(since), title, criteria,
                 blankAs(s.handoff),
                 last == null ? "（没有）" : (last.passed() ? "第 " + last.round() + " 轮全部通过" : "第 " + last.round() + " 轮有失败"),
                 diffLabel, carried);
