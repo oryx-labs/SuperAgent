@@ -6,6 +6,8 @@ import com.superagent.api.observability.ObsBaselineDto;
 import com.superagent.api.observability.ObsBreakdownRowDto;
 import com.superagent.api.observability.ObsCostInsightsDto;
 import com.superagent.api.observability.ObsFlowRoutingDto;
+import com.superagent.api.observability.ObsOutcomeRowDto;
+import com.superagent.api.observability.ObsOutcomeTaskDto;
 import com.superagent.api.observability.ObsQualityBreakdownDto;
 import com.superagent.api.observability.ObsRoutingDto;
 import com.superagent.api.observability.ObsTrendRowDto;
@@ -43,6 +45,25 @@ public class ObsInsightsController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
         return ApiResponse.ok(insights.quality(from, to));
+    }
+
+    /** {@code by}: model | project | user. */
+    @GetMapping(ApiPaths.OBSERVABILITY + "/quality/outcomes")
+    public ApiResponse<List<ObsOutcomeRowDto>> outcomes(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(defaultValue = "model") String by) {
+        return ApiResponse.ok(insights.outcomes(from, to, by));
+    }
+
+    /** The tasks behind one count of {@link #outcomes}: its row's {@code flow} and {@code key}, and the signal. */
+    @GetMapping(ApiPaths.OBSERVABILITY + "/quality/outcomes/tasks")
+    public ApiResponse<List<ObsOutcomeTaskDto>> outcomeTasks(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam String flow, @RequestParam(defaultValue = "model") String by, @RequestParam String key,
+            @RequestParam String type) {
+        return ApiResponse.ok(insights.outcomeTasks(from, to, flow, by, key, type));
     }
 
     @GetMapping(ApiPaths.OBSERVABILITY + "/costs/insights")

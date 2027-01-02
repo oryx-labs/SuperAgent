@@ -90,6 +90,23 @@ public interface ObsStatsStore {
 
     List<QualityRow> quality(Instant from, Instant to, boolean byWork);
 
+    /**
+     * How the tasks that ended in the window turned out, per kind of work and {@code by} (model, project or person):
+     * each task counted once, each column over its own denominator.
+     */
+    record OutcomeRow(String flow, String key, int ended, int done, int verified, int firstPass, int delivered,
+                      int withIssues, double issuesLeft, int specClashes, int decisions, int accepted) {
+    }
+
+    record OutcomeTask(String taskId, String traceId, String title, double value, Instant endedAt) {
+    }
+
+    List<OutcomeRow> outcomes(Instant from, Instant to, Dimension by);
+
+    /** The ended tasks of one row that carry {@code type}, latest first; {@code key} null is the row without one. */
+    List<OutcomeTask> outcomeTasks(Instant from, Instant to, String flow, Dimension by, String key, QualityType type,
+                                   int limit);
+
     CostSplit costSplit(Instant from, Instant to);
 
     /** Model cost per pool, dearest first. */

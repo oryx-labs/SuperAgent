@@ -69,6 +69,7 @@ class TaskScheduler {
             try {
                 com.superagent.cluster.ClusterJobs.run(cluster, LEASE, HOLD, () -> companies.forEach(() -> {
                     tasks.sumUpFinished(); // complex tasks whose subtasks are all done carry on
+                    tasks.followUps();     // tasks waiting on the outside (a pull request): look whether it changed
                     for (var task : tasks.awaitingAdmission()) {
                         tasks.admit(task);
                     }

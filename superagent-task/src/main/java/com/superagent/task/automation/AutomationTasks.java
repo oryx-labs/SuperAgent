@@ -30,6 +30,11 @@ class AutomationTasks {
         taskService.stop(taskId, owner);
     }
 
+    /** Delivered and waiting on something outside (an open pull request), not working any more. */
+    boolean waitsOnOutside(String taskId) {
+        return taskService.waitsOnOutside(taskId);
+    }
+
     Optional<TaskStatus> status(String taskId) {
         return tasks.findTask(taskId).map(Task::status);
     }

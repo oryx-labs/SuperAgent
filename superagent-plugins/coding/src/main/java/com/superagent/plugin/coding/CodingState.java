@@ -102,6 +102,30 @@ public class CodingState extends HarnessState {
     public double spendBase;
     public int nextFindingId = 1;
     public List<String> waived = new ArrayList<>();
+    /** The blocking review issues a person had it delivered with, unfixed (0: none). */
+    public int openIssuesAtDelivery;
+    /** The last fix round stopped on a spec clash and changed nothing: the answer goes straight to the next fix round. */
+    public boolean specClash;
+    /** What the person decided about spec clashes: the review judges by it where it differs from the criteria. */
+    public String specRuling;
+    /** The pull / merge request delivered and still followed (null: none, or no longer followed). */
+    public String prUrl;
+    /** The connector whose token looks it up. */
+    public String prConnector;
+    public Instant prOpenedAt;
+    /** Fix rounds run for what came back on the request, and where the budget starts counting ("继续" moves it). */
+    public int prRounds;
+    public int prRoundsBase;
+    /** The head commit whose CI failure / conflict was already handed to a fix round. */
+    public String prSeenFailure;
+    public String prSeenConflict;
+    /** Notes up to this time were already handed to a fix round. */
+    public Instant prSeenNotes;
+    /** When the request was last looked up successfully, and whether the owner was told it could not be. */
+    public Instant prReachedAt;
+    public boolean prUnreachableTold;
+    /** A fix round for the request is under way: it ends in a delivery (push), not in looking at the request. */
+    public boolean prFixing;
     /** The developer's case against issues of the last round, for the next review to rule on. */
     public List<Rebuttal> pendingRebuttals = new ArrayList<>();
     /** The developer's hand-over note, as the reviewer reads it. */
@@ -136,6 +160,11 @@ public class CodingState extends HarnessState {
     /** The review that passed, by the tree it looked at. */
     public String reviewedTree;
     public String reviewedVerdict;
+
+    /** Delivered as a pull / merge request that is still followed for what comes back on it. */
+    public boolean following() {
+        return prUrl != null;
+    }
 
     public static CodingState fromJson(String json) {
         return HarnessState.fromJson(json, CodingState.class);

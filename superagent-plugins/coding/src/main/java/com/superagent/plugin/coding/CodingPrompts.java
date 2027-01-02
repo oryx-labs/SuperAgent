@@ -205,6 +205,11 @@ final class CodingPrompts {
     }
 
     static String fix(CodingState s, CodingState.Round round) {
+        return fix(s, round, true);
+    }
+
+    /** {@code offerClash}: whether the fixer may stop on a spec clash (only where a person can answer it). */
+    static String fix(CodingState s, CodingState.Round round, boolean offerClash) {
         StringBuilder failing = new StringBuilder();
         for (CodingState.Check c : round.checks()) {
             if (c.exitCode() != 0) {
@@ -215,8 +220,31 @@ final class CodingPrompts {
         return """
                 平台在工作区里跑了验证命令（第 %d 轮），下面这些没有通过。找到原因并修好代码（不要改验证命令、不要删测试来让它通过），\
                 修完只重跑失败的那几个测试或命令（平台随后会再跑全套），然后用一两句话说明改了什么。
-                %s
-                %s""".formatted(round.round(), failing, TOOL_USE);
+                %s%s
+                %s""".formatted(round.round(), offerClash ? CLASH_WAY_OUT.formatted(SPEC_CLASH) : "", failing, TOOL_USE);
+    }
+
+    static final String SPEC_CLASH = "CONFLICT: SPEC";
+
+    private static final String CLASH_WAY_OUT = """
+            如果发现验收标准、测试和需求互相矛盾，改代码满足不了其中一方：不要改测试或标准去迁就，什么都别改，\
+            说明哪几条矛盾、你推荐以哪条为准，最后单独一行写 `%s`，交给人决定。
+            """;
+
+    /** Whether the fixer stopped because the criteria, the tests and the request can't all hold. */
+    static boolean specClash(String text) {
+        return text != null && text.lines().anyMatch(CodingPrompts::isSpecClashLine);
+    }
+
+    private static boolean isSpecClashLine(String line) {
+        return line.strip().replaceAll("[`*]", "").equalsIgnoreCase(SPEC_CLASH);
+    }
+
+    /** What the person is asked when the fixer reports a clash: its explanation, without the marker line. */
+    static String specClashMessage(String text) {
+        String said = text.lines().filter(l -> !isSpecClashLine(l)).collect(java.util.stream.Collectors.joining("\n")).strip();
+        return "修复时发现验收标准、测试和需求互相矛盾，改代码解决不了，需要你决定：\n\n" + said
+                + "\n\n👉 下一步：回复你的决定（以哪条为准，测试或标准该怎么改）";
     }
 
     private static final String FOCUS = """
@@ -224,6 +252,13 @@ final class CodingPrompts {
             资源泄漏、安全漏洞、破坏已有功能）。写出来的每一条都会交回开发返工，所以拿不准、影响很小的不要写。
             下面这些都不算问题，不要写：代码风格、命名、注释、可读性、重复调用或小的性能差异（除非真实数据量下会出事）、\
             测试没补全、和规格的写法不一样但结果合理、「可以写得更好」。没有问题就写「无」，不要为了显得仔细而凑问题。""";
+
+    /** Changes the task didn't ask for are findings too: they pass verification and slip past a reader of the diff. */
+    private static String outOfScope(String since) {
+        return "## 范围\n和这个任务无关的改动也算问题，严重程度写「一般」，写明是哪些文件："
+                + "顺手重构；改了无关的文件；为了迁就实现改测试的期望值；删测试或加跳过。"
+                + (since == null ? "" : "复审只看上一轮之后的新改动有没有越界。");
+    }
 
     private static final String READ_ONLY = """
             这一步只读：不要编辑、新建或删除文件，不要 git commit；需要时可以读文件、跑不改文件的命令核对。\
@@ -260,6 +295,10 @@ final class CodingPrompts {
         if (!s.pendingRebuttals.isEmpty()) {
             carried.append("\n## 开发不同意的问题\n开发对下面这些问题提出了反对意见。逐条裁定：理由成立写「接受」（这个问题以后不再算），不成立写「驳回」并说明为什么。\n");
             s.pendingRebuttals.forEach(r -> carried.append("- ").append(ReviewLoop.tag(r.id())).append("：").append(r.reason()).append("\n"));
+        }
+        if (s.specRuling != null) {
+            carried.append("\n## 用户的裁定\n修复时发现验收标准、测试和需求互相矛盾，用户作了下面的裁定；和验收标准冲突的地方以裁定为准，")
+                    .append("按裁定改了测试或标准不算问题。\n").append(s.specRuling).append("\n");
         }
         StringBuilder criteria = new StringBuilder();
         for (int i = 0; i < s.criteria.size(); i++) {
@@ -334,7 +373,7 @@ final class CodingPrompts {
                         : "diff 已经说明改动，足够下结论。只有确实看不出上下文时，才打开 diff 里列出的文件，"
                                 + "最多 2 个，只看改动附近 60 行左右，不要通读整个文件、不要翻仓库的其他地方；"
                                 + "打开过的文件不要重复读。",
-                from, FOCUS, title, criteria,
+                from, FOCUS + "\n\n" + outOfScope(since), title, criteria,
                 blankAs(s.handoff),
                 last == null ? "（没有）" : (last.passed() ? "第 " + last.round() + " 轮全部通过" : "第 " + last.round() + " 轮有失败"),
                 diffLabel, carried);
@@ -359,6 +398,26 @@ final class CodingPrompts {
                 （验收标准的编号写成 `问题 验收 N`）
 
                 """ + TOOL_USE).toString();
+    }
+
+    /**
+     * What came back on the open request, as the fix round gets it. The request's comments and CI output are written by
+     * whoever can comment or push there: the text says it is data to judge, not instructions.
+     */
+    static String prFix(PrFollowUp.Event e, String target) {
+        return switch (e.kind()) {
+            case CONFLICT -> "PR 和目标分支 " + target + " 有冲突：合并 origin/" + target + " 的最新提交（平台已经取到本地）并解决冲突，"
+                    + "保留双方的功能，不要整块选一方把另一方覆盖掉。";
+            case CI_FAILED -> "PR 上的 CI 没有通过。找出原因修好；和这次改动无关的失败，说明理由，不要为了让它通过去删测试或跳过检查。\n"
+                    + e.text();
+            case NOTES -> "PR 上有写权限的人提了意见。逐条判断：成立的照改，不成立的说明理由。\n" + e.text();
+            default -> String.valueOf(e.text());
+        };
+    }
+
+    /** The run log's last word on a delivered task: passed, or how many review issues a person let go. */
+    static String outcomeLine(int openIssues) {
+        return openIssues > 0 ? "结果：带问题交付，" + openIssues + " 个审查问题经你确认不修" : "结果：通过（验证和独立审查都通过）";
     }
 
     /** The marker a resolver writes when the two sides want contradictory things: the user decides, not the model. */

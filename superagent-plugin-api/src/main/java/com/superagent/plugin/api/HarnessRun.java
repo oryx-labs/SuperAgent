@@ -208,6 +208,23 @@ public final class HarnessRun {
         host.settle(task, TaskStatus.NEEDS_CONFIRMATION, progressAt(step, false), null, null, true);
     }
 
+    /**
+     * Waits at {@code step} on something outside (a pull request), which no one has to answer: the task is WAITING, no
+     * one is asked or notified, and the platform asks {@link TaskHarness#followUp} now and then whether to wake it.
+     */
+    public void awaitOutside(HarnessState.Step step, String note) {
+        release(true);
+        state.waitKind = null;
+        state.retryReply = null;
+        state.askedKey = null;
+        step.status = HarnessState.Status.WAITING;
+        step.note = note;
+        state.waitingOn = step.key;
+        save();
+        settled = true;
+        host.settle(task, TaskStatus.WAITING, progressAt(step, false), null, null, false);
+    }
+
     public void fail(HarnessState.Step step, String why) {
         fail(step, why, true);
     }

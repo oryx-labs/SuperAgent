@@ -165,7 +165,7 @@ public class ProjectAdvancer implements WorkItemAdvancer {
             case NEEDS_CONFIRMATION -> "等你确认";
             case ERROR -> "失败";
             case RUNNING -> "很久没有动静";
-            case WAITING -> "等子任务";
+            case WAITING -> "等外部结果"; // its subtasks, or a pull request
             case PENDING -> "还没开始";
             default -> t.status().name().toLowerCase();
         };

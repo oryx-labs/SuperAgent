@@ -72,6 +72,8 @@ class AutomationServiceTest {
             return id;
         }
         @Override Optional<TaskStatus> status(String taskId) { return Optional.ofNullable(statuses.get(taskId)); }
+        final java.util.Set<String> outside = new java.util.HashSet<>(); // waiting on the outside (an open PR)
+        @Override boolean waitsOnOutside(String taskId) { return outside.contains(taskId); }
         @Override void stop(String taskId, String owner) { statuses.put(taskId, TaskStatus.STOPPED); }
     }
 
@@ -174,6 +176,11 @@ class AutomationServiceTest {
 
         tasks.statuses.put("t1", TaskStatus.DONE); // one finishes: room for another
         assertThat(service.runNow(a.id(), "alice", false).taskId()).isEqualTo("t4");
+
+        // One delivered and following its pull request is done working: it leaves room too.
+        tasks.statuses.put("t2", TaskStatus.WAITING);
+        tasks.outside.add("t2");
+        assertThat(service.runNow(a.id(), "alice", false).taskId()).isEqualTo("t5");
     }
 
     @Test

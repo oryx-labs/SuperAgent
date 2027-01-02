@@ -1619,6 +1619,79 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
     }
 
+    /** How often a task waiting on the outside is looked at; tests set it to zero. */
+    java.time.Duration followUpEvery = java.time.Duration.ofMinutes(2);
+    private final Map<String, Instant> lookedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private com.superagent.plugin.api.PlatformServices platform; // null in tests
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatform(com.superagent.plugin.api.PlatformServices platform) {
+        this.platform = platform;
+    }
+
+    /** Tasks whose waited-on thing is being looked at now: one look at a time each. */
+    private final java.util.Set<String> looking = ConcurrentHashMap.newKeySet();
+
+    /** Delivered and waiting on something outside (an open pull request), not on its subtasks. */
+    public boolean waitsOnOutside(String taskId) {
+        return tasks.findTask(taskId).filter(t -> t.status() == TaskStatus.WAITING && !splits(t)).isPresent();
+    }
+
+    boolean lookingAt(String taskId) {
+        return looking.contains(taskId);
+    }
+
+    /**
+     * Asks each task waiting on the outside (an open pull request; not one waiting for its subtasks) whether that
+     * changed, at most every {@link #followUpEvery}; a change wakes it with what its harness said, no change marks it
+     * looked at, so it doesn't count as stalled while it waits for days. A look goes over the network: it runs on its
+     * own thread, in the task's company, so a slow or unreachable host never holds up the scheduler's pass.
+     */
+    void followUps() {
+        Instant now = Instant.now();
+        for (Task t : tasks.listTasks()) {
+            if (t.status() != TaskStatus.WAITING || splits(t)) {
+                continue;
+            }
+            Instant last = lookedAt.get(t.id());
+            if (last != null && last.plus(followUpEvery).isAfter(now)) {
+                continue;
+            }
+            com.superagent.plugin.api.TaskHarness h = harnessFor(t);
+            var state = h == null ? null : harnessState(t.id()).orElse(null);
+            if (state == null || !looking.add(t.id())) {
+                continue;
+            }
+            lookedAt.put(t.id(), now);
+            Thread.ofVirtual().name("follow-up-" + t.id()).start(com.superagent.core.tenant.TenantContext.wrap(() -> {
+                try {
+                    followUp(t, h, state);
+                } finally {
+                    looking.remove(t.id());
+                }
+            }));
+        }
+    }
+
+    private void followUp(Task t, com.superagent.plugin.api.TaskHarness h, com.superagent.plugin.api.HarnessState state) {
+        String wake;
+        try {
+            wake = h.followUp(t, state, platform);
+        } catch (RuntimeException e) {
+            log.warn("task {}: looking whether what it waits on changed failed: {}", t.id(), e.toString());
+            return;
+        }
+        if (wake == null) {
+            synchronized (schedulerLock) { // re-read: it may have been stopped or answered meanwhile
+                tasks.findTask(t.id()).filter(x -> x.status() == TaskStatus.WAITING)
+                        .ifPresent(x -> tasks.save(x.withProgress(x.progress())));
+            }
+        } else {
+            lookedAt.remove(t.id());
+            carryOn(t.id(), wake);
+        }
+    }
+
     private void sumUp(Task parent, List<Task> kids) {
         com.superagent.plugin.api.SubtaskKind kind = splitter(parent);
         if (kind == null) {
@@ -2309,6 +2382,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
                     user + " 确认了合并" + (blankToNull(note) == null ? "" : "：" + note.strip()) + "，接着交付。"));
+            recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "REVIEWER");
             send(approved, approved.createdBy(), "继续", List.of(), List.of());
             return toDto(approved);
         }
@@ -2328,6 +2402,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
                     user + " 退回了这次交付，要先改：" + reason.strip()));
+            recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 0, "REVIEWER");
             send(rejected, rejected.createdBy(), reason.strip(), List.of(), List.of());
             return toDto(rejected);
         }
@@ -2955,9 +3030,21 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 return;
             }
         }
+        if (waiting.status() == TaskStatus.WAITING) {
+            // Waiting on the outside: a look at it may be marking it looked at, or waking it, right now. Under the same
+            // lock, and as it is now: a stop is never written over, nor settled on a task already woken.
+            synchronized (schedulerLock) {
+                Task now = tasks.findTask(id).orElse(waiting);
+                if (now.status() == TaskStatus.WAITING) {
+                    settle(now, TaskStatus.STOPPED, now.progress(), null, BigDecimal.ZERO);
+                    return;
+                }
+                waiting = now;
+            }
+        }
         if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION) {
-            // Stopped on a question: nothing is running to cancel, so it is settled here. Its session is released,
-            // the to-do item closes, and a later reply has no task to go to.
+            // Stopped on a question: nothing is running to cancel, so it is settled here. Its session is released, the
+            // to-do item closes, and a later reply has no task to go to.
             settle(waiting, TaskStatus.STOPPED, waiting.progress(), null, BigDecimal.ZERO);
             return;
         }

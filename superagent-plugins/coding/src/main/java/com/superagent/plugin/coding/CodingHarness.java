@@ -86,6 +86,11 @@ public class CodingHarness implements TaskHarness {
     private final int checkTimeoutSeconds;
     private CliPaths cliPaths; // null in tests: the process PATH as is
     private final PullRequests pullRequests = new PullRequests();
+    /**
+     * When each followed request was last looked up fine between drives: those looks keep nothing in the task's
+     * state, and a request unchanged for a day is not one that could not be reached for a day.
+     */
+    private final Map<String, java.time.Instant> reachedAt = new java.util.concurrent.ConcurrentHashMap<>();
 
     public CodingHarness(@Value("${superagent.task.coding.check-timeout-seconds:1800}") int checkTimeoutSeconds) {
         this.checkTimeoutSeconds = checkTimeoutSeconds;
@@ -116,6 +121,8 @@ public class CodingHarness implements TaskHarness {
     // --- as a plugin: how a chat offers it, its settings, its page ---
 
     static final String REVIEW_MAX_ROUNDS = "review-max-rounds", REVIEW_MAX_SPEND = "review-max-spend";
+    static final String PR_FOLLOW = "pr-follow", PR_FIX_ROUNDS = "pr-fix-rounds", PR_FOLLOW_DAYS = "pr-follow-days";
+    static final int PR_FIX_ROUNDS_DEFAULT = 2, PR_FOLLOW_DAYS_DEFAULT = 14;
     /** Until an admin sets otherwise: 12 rounds, $100 — a task that goes round its review loop this long is worth the money. */
     static final int REVIEW_ROUNDS_DEFAULT = 12;
     static final double REVIEW_SPEND_DEFAULT = 100;
@@ -184,7 +191,11 @@ public class CodingHarness implements TaskHarness {
         return List.of(
                 SettingSpec.integer(REVIEW_MAX_ROUNDS, "审查最多几轮",
                         "编码任务由另一个模型审查，发现 bug 就交回开发模型修复，直到通过。超过这里的轮数或花费到上限就停下来问你。", 12, 1, 40),
-                SettingSpec.decimal(REVIEW_MAX_SPEND, "花费上限（美元）", "一个编码任务的审查循环最多花到多少钱就停下来问你。", 100, 1, 2000));
+                SettingSpec.decimal(REVIEW_MAX_SPEND, "花费上限（美元）", "一个编码任务的审查循环最多花到多少钱就停下来问你。", 100, 1, 2000),
+                new SettingSpec(PR_FOLLOW, "PR 开出后自动跟踪并修复", "开出 PR / MR 后，平台每 2 分钟看一次：CI 失败、有写权限的人提了意见（评论里 @superagent 或要求修改）、"
+                        + "和目标分支冲突时，交回开发模型修复并推送到同一个分支；合并或关闭后任务结束。", SettingSpec.Type.BOOLEAN, "true", null, null),
+                SettingSpec.integer(PR_FIX_ROUNDS, "PR 上自动修复最多几轮", "超过这个轮数就停下来问你；回复「继续」再修这么多轮。", PR_FIX_ROUNDS_DEFAULT, 0, 10),
+                SettingSpec.integer(PR_FOLLOW_DAYS, "PR 最多跟踪几天", "PR 开出这么多天后还没合并或关闭，就停止跟踪，任务结束。", PR_FOLLOW_DAYS_DEFAULT, 1, 90));
     }
 
     @Override
@@ -290,6 +301,7 @@ public class CodingHarness implements TaskHarness {
     public void drive(HarnessRun run) {
         CodingState s = st(run);
         String reply = run.reply();
+        String handed = null; // the person's words as the agent just got them: a step that reads them itself still can
         Workspace ws = new Workspace(new Git(env()));
         while (!run.settled()) {
             HarnessState.Step step = s.current();
@@ -315,6 +327,7 @@ public class CodingHarness implements TaskHarness {
                 if (answer != null) {
                     // The user's message goes to the agent: it answers in words and changes the flow through the
                     // coding_* tools (continue, skip a step, deliver now, …).
+                    handed = answer;
                     if (!agentReply(run, step, ws, answer)) {
                         return;
                     }
@@ -329,9 +342,16 @@ public class CodingHarness implements TaskHarness {
                     case REVIEW -> review(run, step, ws);
                     case ACCEPT -> run.done(step, "验收已并入审查"); // a task started before the two were merged
                     case RESOLVE -> resolve(run, step, ws);
-                    case DELIVER -> deliver(run, step, ws);
+                    case DELIVER -> {
+                        if (s.following() && !s.prFixing) {
+                            followPr(run, step, ws, handed);
+                        } else {
+                            deliver(run, step, ws);
+                        }
+                    }
                     default -> throw new IllegalStateException("Unknown step " + step.key);
                 }
+                handed = null;
             } catch (IllegalArgumentException e) {
                 // Something the user can fix (a path, a branch, a token); a message-less one still says what it was.
                 run.waitFor(step, e.getMessage() == null || e.getMessage().isBlank()
@@ -732,7 +752,13 @@ public class CodingHarness implements TaskHarness {
             s.fixBudget = FIX_ROUNDS; // the user asked for more rounds
             s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
-        CodingState.Round previousFailure = flow.go() && "CHECK_EXHAUSTED".equals(s.waitKind)
+        boolean nothingChanged = "CHECK_EXHAUSTED".equals(s.waitKind) || s.specClash;
+        if (s.specClash && hint != null) {
+            s.specRuling = (s.specRuling == null ? "" : s.specRuling + "\n") + hint;
+            hint = hint + "\n（用户已经裁定上面的矛盾：照裁定做，可以按裁定改测试或验收标准）";
+        }
+        s.specClash = false;
+        CodingState.Round previousFailure = (flow.go() || s.specClash) && nothingChanged // a ruling on a clash goes on from the last failure
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
         if (previousFailure != null && previousFailure.passed()) previousFailure = null;
         verifyChecks(run, step, ws, hint, previousFailure, true);
@@ -746,8 +772,13 @@ public class CodingHarness implements TaskHarness {
         CodingState.Round pending = initial;
         while (true) {
             boolean firstRecheck = pending != null;
+            int roundsBefore = s.rounds.size();
             CodingState.Round round = firstRecheck ? pending : check(run, s, ws);
             pending = null;
+            if (roundsBefore == 0 && s.rounds.size() == 1) { // the task's first verify: did it pass as written?
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.CHECK_PASS,
+                        round.passed() ? 1 : 0, "CODING_VERIFY");
+            }
             if (round.passed()) {
                 s.fixUnrelated = false;
                 if (completeStep) run.done(step, "第 " + round.round() + " 轮全部通过");
@@ -794,10 +825,19 @@ public class CodingHarness implements TaskHarness {
             }
             s.fixBudget--;
             run.tell("验证第 " + round.round() + " 轮没通过（" + failing(round) + "），正在自动修复，修完重新验证");
-            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint);
+            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint, completeStep);
             hint = null;
             if (turn.cancelled()) {
                 run.stopped(step);
+                return false;
+            }
+            if (completeStep && CodingPrompts.specClash(turn.text())) {
+                // Code can't satisfy both sides: another round would only bend a test or a criterion. A person decides.
+                s.fixBudget++;
+                s.specClash = true;
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.SPEC_CLASH, 1, "CODING_VERIFY");
+                run.waitFor(step, CodingPrompts.specClashMessage(turn.text()),
+                        com.superagent.core.advancement.WaitKind.BLOCKED, null);
                 return false;
             }
             ws.commitAll(s, "修复验证失败（第 " + round.round() + " 轮）");
@@ -819,13 +859,14 @@ public class CodingHarness implements TaskHarness {
      * the failure points at, instead of carrying the whole develop step. Later rounds of the same verification go on in
      * it, so it remembers what it already tried.
      */
-    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint) {
+    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint,
+                                     boolean offerClash) {
         boolean first = s.fixConversation == null || !s.fixConversationStarted;
         if (s.fixConversation == null) {
             s.fixConversation = UUID.randomUUID().toString();
         }
         String prompt = (first ? CodingPrompts.fixBrief(run.task().title(), s, ws.stat(s, s.baseSha)) + "\n\n" : "")
-                + CodingPrompts.fix(s, round) + (hint == null ? "" : "\n\n用户的提示：" + hint);
+                + CodingPrompts.fix(s, round, offerClash) + (hint == null ? "" : "\n\n用户的提示：" + hint);
         // The first go is on the cheaper fixer model: a failing command points at the file and line. When that didn't
         // fix it, the same conversation continues on the task's own model rather than a third cheaper round.
         HarnessHost.Model model = first ? fixerModel(run, "验证失败的修复") : null;
@@ -968,6 +1009,7 @@ public class CodingHarness implements TaskHarness {
     /** The developer fixes {@code issues} in its own conversation; then everything from verify on runs again. */
     private void fix(HarnessRun run, Workspace ws, List<HarnessState.Finding> issues, String from, String feedback) {
         CodingState s = st(run);
+        s.openIssuesAtDelivery = 0; // reworked: whatever was waved through before is reviewed again
         String before = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE);
         String beforeHead = ws.head(s);
         HarnessHost.Turn fix = turn(run, CodingPrompts.fixReview(issues, from, feedback), DEVELOP);
@@ -1011,6 +1053,7 @@ public class CodingHarness implements TaskHarness {
     private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String hint) {
         CodingState s = st(run);
         if (hint == null || hint.isBlank()) {
+            s.openIssuesAtDelivery = openIssues(s);
             run.note("你确认可以交付，剩下的问题不再修");
             s.stopReason = null;
             for (String key : List.of(REVIEW, ACCEPT)) {
@@ -1171,7 +1214,7 @@ public class CodingHarness implements TaskHarness {
     private void deliver(HarnessRun run, HarnessState.Step step, Workspace ws) throws IOException {
         CodingState s = st(run);
         Flow flow = Flow.take(s);
-        if (humanMerge(run)) {
+        if (s.prUrl == null && humanMerge(run)) { // a fix pushed to the open request was not what they were asked about
             MergeState decided = run.task().mergeState();
             if (decided == MergeState.REJECTED && flow.go()) {
                 redo(run, step, ws, blank(run.task().mergeNote()) == null
@@ -1327,11 +1370,177 @@ public class CodingHarness implements TaskHarness {
                         s.repo + " · " + s.branch + " → " + s.deliveryBranch(), "ok", null);
                 s.deliveryResult = url;
                 s.deliveryNote = "已推送分支 " + s.branch + " 并开了 " + (a.connector().equals(PullRequests.GITHUB) ? "PR" : "MR");
+                if (s.prUrl != null || flag(run.host().setting("coding", PR_FOLLOW), true)) {
+                    awaitPr(run, step, a.connector(), url);
+                    return;
+                }
             }
         }
         run.done(step, s.deliveryNote);
         run.note("✅ " + s.deliveryNote);
+        run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
+        // Every delivery says how many issues it went with, 0 too: the rate is over the deliveries.
+        run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
+                s.openIssuesAtDelivery, "CODING_DELIVERY");
         run.finish(output(run.task(), s));
+    }
+
+    /**
+     * The request is open: the task waits on it rather than ending, and the platform looks at it now and then
+     * ({@link #followUp}). The first time is the delivery the outcome counts; a fix pushed to it later is not another one.
+     */
+    private void awaitPr(HarnessRun run, HarnessState.Step step, String connector, String url) {
+        CodingState s = st(run);
+        s.prFixing = false;
+        if (s.prUrl == null) {
+            s.prUrl = url;
+            s.prConnector = connector;
+            s.prOpenedAt = java.time.Instant.now();
+            s.prReachedAt = s.prOpenedAt;
+            run.note("✅ " + s.deliveryNote);
+            run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
+            run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
+                    s.openIssuesAtDelivery, "CODING_DELIVERY");
+        } else {
+            run.note("✅ 修复已推送到 " + url);
+        }
+        run.awaitOutside(step, prWaiting(s));
+    }
+
+    private static String prWaiting(CodingState s) {
+        return "等 PR 的结果：" + s.prUrl + "\n合并或关闭后任务结束；CI 失败、有人提意见或和目标分支冲突时会自动修复（回复「停止跟踪」结束跟踪）";
+    }
+
+    /**
+     * Whether the task should be woken: what changed on its request, in a few words (the reply it is driven with); null
+     * when nothing did. Only reads: the drive that follows looks again and keeps what it handled.
+     */
+    @Override
+    public String followUp(Task task, HarnessState state, com.superagent.plugin.api.PlatformServices platform) {
+        if (!(state instanceof CodingState s) || !s.following()) {
+            return null;
+        }
+        java.time.Instant now = java.time.Instant.now();
+        try {
+            PullRequests.Pr pr = look(platform::connectorSite, platform::connectorToken, task.createdBy(), s);
+            reachedAt.put(task.id(), now);
+            PrFollowUp.Event e = PrFollowUp.decide(pr, s, now, followDays(platform.setting("coding", PR_FOLLOW_DAYS)));
+            return e.kind() == PrFollowUp.Kind.NONE ? null : "PR 有新情况：" + PrFollowUp.headline(e.kind());
+        } catch (IOException | RuntimeException e) {
+            log.info("task {}: looking up {} failed: {}", task.id(), s.prUrl, e.toString());
+            lastReached(task.id(), s);
+            return PrFollowUp.unreachableTooLong(s, now) ? "PR 状态查不到" : null;
+        }
+    }
+
+    private PullRequests.Pr look(java.util.function.BiFunction<String, String, java.util.Optional<String>> site,
+                                 java.util.function.BiFunction<String, String, java.util.Optional<String>> token,
+                                 String owner, CodingState s) throws IOException {
+        Auth a = remoteToken(site, token, owner, s);
+        if (a.token() == null) {
+            throw new IOException("no token for " + s.repo);
+        }
+        return pullRequests.look(a.connector(), s.repo, a.token(), s.prUrl, s.prSeenFailure);
+    }
+
+    /** Woken on the open request (or a person wrote): look at it, and end, wait on, or fix what came back. */
+    private void followPr(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
+        CodingState s = st(run);
+        Flow.take(s); // what the agent made of the person's words is not this step's: only their words are read here
+        if (answer != null && answer.contains("停止跟踪")) {
+            endPr(run, step, "已停止跟踪 PR（" + s.prUrl + "）");
+            return;
+        }
+        java.time.Instant now = java.time.Instant.now();
+        PullRequests.Pr pr;
+        try {
+            pr = look(run.host()::connectorSite, run.host()::connectorToken, run.task().createdBy(), s);
+        } catch (IOException | RuntimeException e) {
+            lastReached(run.task().id(), s);
+            if (PrFollowUp.unreachableTooLong(s, now)) {
+                s.prUnreachableTold = true;
+                run.tell("一天多没查到 PR 的状态（" + s.prUrl + "）：" + e.getMessage() + "。请确认「连接」页的授权还有效；查到后会照常跟踪");
+            }
+            run.awaitOutside(step, prWaiting(s));
+            return;
+        }
+        s.prReachedAt = now;
+        reachedAt.put(run.task().id(), now);
+        s.prUnreachableTold = false;
+        int limit = (int) number(run.host().setting("coding", PR_FIX_ROUNDS), PR_FIX_ROUNDS_DEFAULT);
+        if (answer != null && CodingPrompts.bareApproval(answer) && s.prRounds - s.prRoundsBase >= limit) {
+            s.prRoundsBase = s.prRounds; // the person said go on: as many rounds again
+        }
+        PrFollowUp.Event e = PrFollowUp.decide(pr, s, now, followDays(run.host().setting("coding", PR_FOLLOW_DAYS)));
+        switch (e.kind()) {
+            case NONE -> run.awaitOutside(step, prWaiting(s));
+            case MERGED -> {
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "PR");
+                endPr(run, step, "PR 已合并" + (s.prRounds > 0 ? "（在 PR 上自动修复了 " + s.prRounds + " 轮）" : ""));
+            }
+            case CLOSED -> {
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.USER_ACCEPT, 0, "PR");
+                endPr(run, step, "PR 已关闭、未合并");
+            }
+            case EXPIRED -> endPr(run, step, "PR 开出 " + followDays(run.host().setting("coding", PR_FOLLOW_DAYS))
+                    + " 天仍没有结论，停止跟踪");
+            default -> fixPr(run, step, ws, pr, e, limit);
+        }
+    }
+
+    /** What came back on the request goes to the developer, on the request's own branch as it is there now. */
+    private void fixPr(HarnessRun run, HarnessState.Step step, Workspace ws, PullRequests.Pr pr, PrFollowUp.Event e, int limit) {
+        CodingState s = st(run);
+        if (limit == 0) { // the company only follows: the owner hears of it once, nothing is fixed
+            PrFollowUp.seen(e, pr, s);
+            run.tell("PR 有新情况（" + PrFollowUp.headline(e.kind()) + "）：" + s.prUrl + "。公司设置为只跟踪、不自动修复，请到 PR 上处理");
+            run.awaitOutside(step, prWaiting(s));
+            return;
+        }
+        if (s.prRounds - s.prRoundsBase >= limit) {
+            run.waitFor(step, "PR 上又有要修的（" + PrFollowUp.headline(e.kind()) + "），已经自动修了 " + (s.prRounds - s.prRoundsBase)
+                    + " 轮，先停下来请你看看：" + s.prUrl + "\n\n👉 下一步：回复「继续」再自动修 " + limit + " 轮，或回复「停止跟踪」",
+                    com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED, "继续");
+            return;
+        }
+        String problem = ws.syncToRemote(s, remoteAuth(run.host(), run.task().createdBy(), s));
+        if (problem != null) {
+            run.waitFor(step, problem);
+            return;
+        }
+        PrFollowUp.seen(e, pr, s);
+        s.prRounds++;
+        s.prFixing = true; // verified, reviewed, then delivered: pushed to the request only then
+        run.tell("PR 有新情况（" + PrFollowUp.headline(e.kind()) + "），交回开发模型修复，修完验证、审查后推送到同一个分支");
+        fix(run, ws, List.of(new HarnessState.Finding("high", CodingPrompts.prFix(e, s.deliveryBranch()), null, "open", "PR")),
+                "PR 上", null);
+        if (e.kind() == PrFollowUp.Kind.CONFLICT && !run.settled()) {
+            ws.advanceBase(s); // the target's commits merged in are not this task's change
+        }
+    }
+
+    private void endPr(HarnessRun run, HarnessState.Step step, String how) {
+        CodingState s = st(run);
+        reachedAt.remove(run.task().id());
+        s.deliveryNote = s.deliveryNote == null ? how : s.deliveryNote + "；" + how;
+        run.done(step, how);
+        run.note(how);
+        run.finish(output(run.task(), s));
+    }
+
+    private void lastReached(String taskId, CodingState s) {
+        java.time.Instant seen = reachedAt.get(taskId);
+        if (seen != null && (s.prReachedAt == null || seen.isAfter(s.prReachedAt))) {
+            s.prReachedAt = seen;
+        }
+    }
+
+    private static int followDays(String v) {
+        return (int) number(v, PR_FOLLOW_DAYS_DEFAULT);
+    }
+
+    private static boolean flag(String v, boolean fallback) {
+        return v == null || v.isBlank() ? fallback : Boolean.parseBoolean(v.strip());
     }
 
     /**
@@ -1797,7 +2006,7 @@ public class CodingHarness implements TaskHarness {
      * machine it was written on (v0.4 §8). A push that fails is said and the work goes on; delivering pushes again.
      */
     private void checkpoint(HarnessRun run, Workspace ws, CodingState s) {
-        if (!"remote".equals(s.mode)) {
+        if (!"remote".equals(s.mode) || s.following()) { // the open request's branch only gets what passed
             return;
         }
         String problem = ws.push(s, remoteAuth(run.host(), run.task().createdBy(), s));
@@ -1833,6 +2042,19 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** What the agent decided about a waiting step from the user's message: go on, and with what hint. */
+    /** The review's problems still open: those last sent back to the developer, else every blocking one. */
+    private static int openIssues(CodingState s) {
+        List<HarnessState.Finding> open = lastSentBack(s);
+        return open.isEmpty() ? (int) s.findings.stream().filter(HarnessState.Finding::blocking).count() : open.size();
+    }
+
+    /** The user had the review skipped: what it still had open is delivered with the work. */
+    private static void skippingReview(CodingState s, HarnessState.Step step) {
+        if (step.key.equals(REVIEW) && step.status != Status.DONE) {
+            s.openIssuesAtDelivery = openIssues(s);
+        }
+    }
+
     private record Flow(boolean go, String hint) {
         /** Reads the decision and clears it: it is used once. */
         static Flow take(CodingState s) {
@@ -1914,6 +2136,7 @@ public class CodingHarness implements TaskHarness {
             HarnessState.Step target = s.steps.stream()
                     .filter(st -> st.key.equals(key) && st.status != Status.DONE).findFirst().orElse(null);
             if (target != null && (key.equals(VERIFY) || key.equals(REVIEW))) {
+                skippingReview(s, target);
                 run.note("按你的要求跳过「" + target.name + "」" + (reason.isBlank() ? "" : "：" + reason));
                 run.done(target, "按你的要求跳过" + (reason.isBlank() ? "" : "：" + reason));
                 changed = true;
@@ -1932,7 +2155,10 @@ public class CodingHarness implements TaskHarness {
                 }
                 for (String key : List.of(VERIFY, REVIEW)) {
                     s.steps.stream().filter(st -> st.key.equals(key) && st.status != Status.DONE)
-                            .forEach(st -> run.done(st, "按你的要求直接交付"));
+                            .forEach(st -> {
+                                skippingReview(s, st);
+                                run.done(st, "按你的要求直接交付");
+                            });
                 }
                 changed = true;
             }
@@ -2031,10 +2257,15 @@ public class CodingHarness implements TaskHarness {
     }
 
     private static Auth remoteToken(HarnessHost host, String owner, CodingState s) {
-        String gitlab = host.connectorSite(PullRequests.GITLAB, owner).orElse(null);
+        return remoteToken(host::connectorSite, host::connectorToken, owner, s);
+    }
+
+    private static Auth remoteToken(java.util.function.BiFunction<String, String, java.util.Optional<String>> site,
+                                    java.util.function.BiFunction<String, String, java.util.Optional<String>> token,
+                                    String owner, CodingState s) {
+        String gitlab = site.apply(PullRequests.GITLAB, owner).orElse(null);
         String connector = PullRequests.connectorFor(s.repo, gitlab);
-        String token = connector == null ? null : host.connectorToken(connector, owner).orElse(null);
-        return new Auth(connector, token);
+        return new Auth(connector, connector == null ? null : token.apply(connector, owner).orElse(null));
     }
 
     /**

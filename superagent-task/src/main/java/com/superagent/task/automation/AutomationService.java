@@ -341,11 +341,15 @@ public class AutomationService {
         }
     }
 
-    /** Runs of this automation whose task is still queued, running or waiting on its subtasks. */
+    /**
+     * Runs of this automation whose task is still queued, running or waiting on its subtasks; one delivered and
+     * following its pull request is done working and doesn't count.
+     */
     private int unfinishedRuns(Automation a) {
         int n = 0;
         for (AutomationRun run : store.listRuns(a.id(), UNFINISHED_SCAN)) {
-            if (run.taskId() != null && tasks.status(run.taskId()).filter(UNFINISHED::contains).isPresent()) {
+            if (run.taskId() != null && tasks.status(run.taskId()).filter(UNFINISHED::contains).isPresent()
+                    && !tasks.waitsOnOutside(run.taskId())) {
                 n++;
             }
         }

@@ -1694,21 +1694,31 @@ setInterval(() => {
 // The run pane is the scrolling container (the stream itself never overflows).
 function scrollStream() { tel.runPane.scrollTop = tel.runPane.scrollHeight; }
 
+/**
+ * The reply box: closed while the task runs. A task waiting on something outside takes a reply when its flow stopped on
+ * a step for it (an open PR: the person may say to stop following it), not while it waits for its subtasks.
+ */
+function syncSteer(t) {
+  const outside = t.status === "waiting" && typeof hnShown !== "undefined" && !!hnShown
+    && (hnShown.steps || []).some(s => s.status === "waiting");
+  const busy = isActiveStatus(t.status) && !outside;
+  tel.steerInput.disabled = busy;
+  tel.steerBtn.disabled = busy;
+  taskImages.setDisabled(busy);
+  // PENDING with a session = a steering message queued until that session is free (another task's
+  // agent is running in it); say so instead of "running".
+  const queued = t.status === "pending" && !!t.sessionId;
+  tel.steerInput.placeholder = queued ? L("tasks.steerWaiting") : busy ? L("tasks.steerBusy") : L("tasks.steer");
+}
+
 function updateStatusUi(t) {
   tel.dStatus.className = "status-badge is-" + t.status;
   tel.dStatus.textContent = summingUp(t) ? L("tasks.summingUp") : TASK_STATUS_LABEL[t.status] || t.status;
   tel.progress.className = "progress" + (t.status === "error" ? " is-error" : isActiveStatus(t.status) ? " is-running" : "");
   tel.progressBar.style.width = (t.progress || 0) + "%";
   tel.progressPct.textContent = (t.progress || 0) + "%";
-  const busy = isActiveStatus(t.status);
-  if (!busy) finishAllToolRows();
-  tel.steerInput.disabled = busy;
-  tel.steerBtn.disabled = busy;
-  taskImages.setDisabled(busy);
-  // PENDING with a session = a steering message queued until that session is free (another task's
-  // agent is running in it); say so instead of "running".
-  const waiting = t.status === "pending" && !!t.sessionId;
-  tel.steerInput.placeholder = waiting ? L("tasks.steerWaiting") : busy ? L("tasks.steerBusy") : L("tasks.steer");
+  if (!isActiveStatus(t.status)) finishAllToolRows();
+  syncSteer(t);
   // Only a task on its way can be stopped; one that has settled keeps Export and Delete.
   tel.stopBtn.hidden = !canStopStatus(t.status);
   tel.stopBtn.disabled = false;

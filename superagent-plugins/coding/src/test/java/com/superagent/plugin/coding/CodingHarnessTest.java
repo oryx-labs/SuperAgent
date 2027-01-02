@@ -52,7 +52,7 @@ class CodingHarnessTest {
      * A scripted agent: writes files into the task's directory the way a real one would, and answers each step; the
      * reviewer's answers come from a queue (a pass once they run out).
      */
-    private final class Host implements HarnessHost {
+    private final class Host implements HarnessHost, com.superagent.plugin.api.PlatformServices {
         static final String REVIEW_PASS = "## 问题\n无\n## 结论\nVERDICT: PASS";
         static final String REVIEW_FAIL = "## 问题\n- [major] 合并把一方的功能丢了（shared.txt）\n## 结论\nVERDICT: FAIL";
         final List<String> asks = new ArrayList<>();
@@ -72,8 +72,10 @@ class CodingHarnessTest {
         int unusableSpecs; // spec turns that answer without checkable criteria or commands
         String failMessage = "API Error: 400 invalid_request_error: Invalid signature in thinking block";
         int idleDevelops; // develop turns that change nothing
+        int breakingFixes; // later develop turns (fixes) that break the file the checks look at
         int idleFixes; // verify fix turns that change nothing
         int misplacedFixes; // verify fix turns that put the file somewhere else: a failure that differs from the last
+        String fixClash; // what the next verify fix turn answers, changing nothing (then: fixes as usual)
         final String file;
         /** Other files the first develop turn writes, path → content. */
         final Map<String, String> developFiles = new java.util.HashMap<>();
@@ -253,7 +255,8 @@ class CodingHarnessTest {
                 flow(CodingFlowMcpTools.DELIVER_NOTE, "\"target\":\"" + m.group(1) + "\"");
                 return;
             }
-            if (reply.equals("确认规格") || reply.equals("确认") || reply.equals("继续") || reply.equals("好的，继续")) {
+            if (reply.equals("确认规格") || reply.equals("确认") || reply.equals("继续") || reply.equals("好的，继续")
+                    || reply.equals("确认交付")) {
                 flow(CodingFlowMcpTools.CONTINUE_NOTE, "");
                 return;
             }
@@ -309,10 +312,19 @@ class CodingHarnessTest {
                                     BigDecimal.ZERO, false);
                         }
                         Files.writeString(dir.resolve("fix-" + developTurns + ".txt"), "fixed\n");
+                        if (breakingFixes > 0) { // the fix breaks what the checks look at: verify must catch it
+                            breakingFixes--;
+                            Files.writeString(dir.resolve(file), "broken\n");
+                        }
                         String reply = fixReplies.isEmpty() ? "问题都修了" : fixReplies.poll();
                         return new Turn(reply, BigDecimal.ZERO, false);
                     }
                     case CodingHarness.VERIFY -> {
+                        if (fixClash != null) { // the fixer finds the criteria and the tests can't both hold
+                            String said = fixClash;
+                            fixClash = null;
+                            return new Turn(said, BigDecimal.ZERO, false);
+                        }
                         if (idleFixes > 0) { // a fix round that leaves the failure exactly as it was
                             idleFixes--;
                             return new Turn("看了一下，没找到原因", BigDecimal.ZERO, false);
@@ -388,8 +400,16 @@ class CodingHarnessTest {
             escalated = escalate;
             settle(task, s, progress, output, error, repeated);
         }
-        @Override public Optional<String> connectorToken(String connectorId, String owner) { return Optional.empty(); }
-        @Override public Optional<String> connectorSite(String connectorId, String owner) { return Optional.empty(); }
+        String gitlabSite; // the GitLab the owner authorized (with token "t"); null: none
+        @Override public Optional<String> connectorToken(String connectorId, String owner) {
+            return Optional.ofNullable(PullRequests.GITLAB.equals(connectorId) && gitlabSite != null ? "t" : null);
+        }
+        @Override public Optional<String> connectorSite(String connectorId, String owner) {
+            return Optional.ofNullable(PullRequests.GITLAB.equals(connectorId) ? gitlabSite : null);
+        }
+        @Override public List<com.superagent.core.project.ProjectRepo> projectRepos(String agentId) { return List.of(); }
+        @Override public List<Task> tasksOf(String owner, String kind) { return List.of(); }
+        final Map<String, String> settings = new java.util.HashMap<>();
         List<String> projectRepos; // null: the task is in no project
         @Override public List<String> projectRepos(Task task) { return projectRepos; }
         String mergeRole; // the repository's merge policy (null: it asks no one)
@@ -410,7 +430,7 @@ class CodingHarnessTest {
             return switch (key) {
                 case CodingHarness.REVIEW_MAX_ROUNDS -> String.valueOf(limits.maxRounds());
                 case CodingHarness.REVIEW_MAX_SPEND -> String.valueOf(limits.maxSpend());
-                default -> null;
+                default -> settings.get(key);
             };
         }
         boolean proxy;
@@ -420,6 +440,17 @@ class CodingHarnessTest {
             return proxy;
         }
         @Override public Path workRoot() { return tmp.resolve("work"); }
+        /** The quality signals the harness recorded, in order. */
+        final List<Signal> signals = new ArrayList<>();
+        @Override public void quality(Task task, com.superagent.core.observability.QualityType type, double value, String source) {
+            signals.add(new Signal(type, value, source));
+        }
+        List<Signal> signals(com.superagent.core.observability.QualityType type) {
+            return signals.stream().filter(x -> x.type() == type).toList();
+        }
+    }
+
+    record Signal(com.superagent.core.observability.QualityType type, double value, String source) {
     }
 
     @Test
@@ -1047,6 +1078,36 @@ class CodingHarnessTest {
     }
 
     @Test
+    void aDeliveryRedoneAfterARejectionNoLongerCountsTheIssuesLeftBefore() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0402-bbbb", repo, "加 hello.txt");
+        Host host = new Host("hello.txt");
+        for (int i = 0; i < 3; i++) {
+            host.reviews.add("- [严重] 读取文件时没有关闭流 | hello.txt:1\nVERDICT: FAIL");
+        }
+        CodingState s = harness.start(task, new TaskParams(repo.toString(), null, null, null, null, true));
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.REVIEW);
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认交付", new Cancellation()));
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name());
+
+        Task rejected = task.withMergeState(MergeState.REJECTED, Instant.now(), "owner", Instant.now(), "缺测试")
+                .withWorkspaceDir(s.dir);
+        harness.drive(new HarnessRun(host, rejected, s, "缺测试", new Cancellation()));
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name());
+        Task merged = task.withMergeState(MergeState.MERGED, Instant.now(), "owner", Instant.now(), "看过了")
+                .withWorkspaceDir(s.dir);
+        harness.drive(new HarnessRun(host, merged, s, "继续", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)) // a clean delivery: 0
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 0, "CODING_DELIVERY"));
+        assertThat(host.notes).contains(CodingPrompts.outcomeLine(0));
+    }
+
+    @Test
     void anIssueThatOutlivesTwoFixesStopsTheLoopAndTheUserMayDeliver() throws Exception {
         Path repo = repo();
         Host host = new Host("p.txt");
@@ -1066,6 +1127,118 @@ class CodingHarnessTest {
         harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认交付", new Cancellation()));
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(s.stopReason).isNull();
+    }
+
+    @Test
+    void deliveringOverOpenReviewFindingsRecordsHowManyWereLeft() throws Exception {
+        Path repo = repo();
+        Host host = new Host("p.txt");
+        for (int i = 0; i < 3; i++) {
+            host.reviews.add("- [严重] 读取文件时没有关闭流 | p.txt:1\n- [严重] 写入失败时没有回滚 | p.txt:2\nVERDICT: FAIL");
+        }
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0105-bbbb", repo, "加 p.txt");
+        CodingState s = approved(harness, task, host);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.REVIEW);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认交付", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
+        assertThat(host.notes).contains(CodingPrompts.outcomeLine(2));
+    }
+
+    @Test
+    void deliveringNowOverOpenReviewFindingsAlsoRecordsHowManyWereLeft() throws Exception {
+        Path repo = repo();
+        Host host = new Host("p.txt");
+        for (int i = 0; i < 3; i++) {
+            host.reviews.add("- [严重] 读取文件时没有关闭流 | p.txt:1\n- [严重] 写入失败时没有回滚 | p.txt:2\nVERDICT: FAIL");
+        }
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0106-bbbb", repo, "加 p.txt");
+        CodingState s = approved(harness, task, host);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.REVIEW);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "直接交付", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
+    }
+
+    @Test
+    void theFirstVerifyRoundOfATaskIsRecordedOnceAsCheckPass() throws Exception {
+        Path repo = repo();
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-bbbb", repo, "加 v.txt");
+        Host host = new Host("v.txt");
+        host.spec = host.spec.replace("grep -q hi v.txt", "grep -q '^hi$' v.txt && test -f w.txt");
+        host.misplacedFixes = 1;
+        CodingState s = harness.start(task, (String) null);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+
+        assertThat(s.rounds.size()).isGreaterThan(1); // it took more than one round
+        assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.CHECK_PASS, 0, "CODING_VERIFY"));
+    }
+
+    @Test
+    void aTaskThatPassesItsFirstVerifyRecordsCheckPassAndSaysItPassed() throws Exception {
+        Path repo = repo();
+        Host host = new Host("q.txt");
+        host.spec = host.spec.replace("grep -q hi q.txt", "grep -q hello q.txt"); // what the developer writes first passes
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0221-cccc", repo, "加 q.txt");
+        approved(harness, task, host);
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.CHECK_PASS, 1, "CODING_VERIFY"));
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)) // a clean delivery: 0
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 0, "CODING_DELIVERY"));
+        assertThat(host.notes).contains(CodingPrompts.outcomeLine(0));
+    }
+
+    @Test
+    void aFixerThatReportsASpecClashStopsForThePersonInsteadOfAnotherRound() throws Exception {
+        Path repo = repo();
+        Host host = new Host("c.txt");
+        host.fixClash = "验收标准第 2 条要内容是 hi，可需求原文要求 hello，两者不能同时满足。\n`CONFLICT: SPEC`\n推荐以需求为准，改验收标准。";
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0301-aaaa", repo, "加 c.txt");
+        CodingState s = approved(harness, task, host);
+
+        assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.VERIFY);
+        assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.BLOCKED.name());
+        String asked = host.asks.get(host.asks.size() - 1);
+        assertThat(asked).contains("两者不能同时满足", "需要你决定").doesNotContain("CONFLICT: SPEC");
+        assertThat(host.signals(com.superagent.core.observability.QualityType.SPEC_CLASH))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.SPEC_CLASH, 1, "CODING_VERIFY"));
+        assertThat(s.rounds).hasSize(1); // no verification after the clash
+        assertThat(host.calls(CodingHarness.VERIFY)).hasSize(1);
+    }
+
+    @Test
+    void aPersonsAnswerToASpecClashGoesToTheNextFixRound() throws Exception {
+        Path repo = repo();
+        Host host = new Host("d.txt");
+        host.fixClash = "两条标准互相矛盾。\nCONFLICT: SPEC";
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0301-bbbb", repo, "加 d.txt");
+        CodingState s = approved(harness, task, host);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.VERIFY);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "以需求为准，测试的期望值改成 3", new Cancellation()));
+
+        List<Call> fixes = host.calls(CodingHarness.VERIFY);
+        assertThat(fixes).hasSizeGreaterThan(1);
+        assertThat(fixes.get(1).prompt()).contains("以需求为准，测试的期望值改成 3", "用户已经裁定");
+        assertThat(host.calls(CodingHarness.REVIEW).get(0).prompt()).contains("用户的裁定", "以需求为准，测试的期望值改成 3");
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
     }
 
     @Test
@@ -1646,6 +1819,8 @@ class CodingHarnessTest {
 
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(host.notes).anyMatch(n -> n.contains("直接复用上次的结果"));
+        // A reused result is not another first verify of the task.
+        assertThat(host.signals(com.superagent.core.observability.QualityType.CHECK_PASS)).hasSize(1);
     }
 
     @Test
@@ -1955,6 +2130,265 @@ class CodingHarnessTest {
                 List.of(new CodingState.Check("mvn test", 1, 5, "x".repeat(9000) + "BOOM")), null);
         assertThat(CodingPrompts.fixReview(List.of(), "审查", null)).contains("tail -n 80", "不要重复读", "不要顺手重构");
         assertThat(CodingPrompts.fix(s, r)).contains("grep -E", "BOOM").hasSizeLessThan(CodingPrompts.LOG_CHARS + 1500);
+    }
+
+    // --- after the pull / merge request is opened ---
+
+    private GitLabStub gitlab() throws Exception {
+        Path seed = repo(Files.createDirectories(tmp.resolve("seed")));
+        return new GitLabStub(Files.createDirectories(tmp.resolve("gitlab")), seed);
+    }
+
+    /** From start to the opened merge request: spec confirmed, developed, verified, reviewed, pushed. */
+    private CodingState deliveredOn(GitLabStub gl, CodingHarness harness, Host host, Task task, TaskParams params) {
+        host.gitlabSite = gl.site();
+        CodingState s = params == null ? harness.start(task, (String) null) : harness.start(task, params);
+        harness.drive(new HarnessRun(host, task, s, null, new Cancellation()));
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "确认规格", new Cancellation()));
+        return s;
+    }
+
+    private void wake(CodingHarness harness, Host host, Task task, CodingState s, String said) {
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, said, new Cancellation()));
+    }
+
+    /** CI on the merge request's head (as it is on the remote now) failed in job "test" with this log. */
+    private static void ciFails(GitLabStub gl, String log) {
+        gl.api.put(GitLabStub.PROJECT + "/pipelines/9/jobs", "[{\"id\":5,\"name\":\"test\"}]");
+        gl.api.put(GitLabStub.PROJECT + "/jobs/5/trace", log);
+        gl.mr("opened", false, "failed");
+    }
+
+    @Test
+    void afterOpeningAPrTheTaskWaitsOnItAndEndsWhenItIsMerged() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0501-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(host.asks).hasSize(1); // the spec only: waiting on the request asks no one
+            assertThat(s.prUrl).endsWith("/team/app/-/merge_requests/1");
+            assertThat(git(gl.bare(), "show", gl.branch() + ":hello.txt")).isEqualTo("hi");
+            assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES)).hasSize(1);
+
+            gl.mr("opened", false, "running");
+            assertThat(harness.followUp(task, s, host)).as("nothing new").isNull();
+
+            gl.mr("merged", false, "success");
+            String said = harness.followUp(task, s, host);
+            assertThat(said).isNotNull();
+            wake(harness, host, task, s, said);
+            assertThat(host.status).isEqualTo(TaskStatus.DONE);
+            assertThat(host.signals(com.superagent.core.observability.QualityType.USER_ACCEPT))
+                    .containsExactly(new Signal(com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "PR"));
+        }
+    }
+
+    @Test
+    void aMessageFromThePersonWhileTrackingOnlyMakesItLookAgain() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0502-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+
+            gl.mr("opened", false, null);
+            wake(harness, host, task, s, "合并了吗");
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops);
+            assertThat(host.signals(com.superagent.core.observability.QualityType.USER_ACCEPT)).isEmpty();
+        }
+    }
+
+    @Test
+    void aFailedCiIsFixedOnTheSameBranchAndTheSameFailureIsNotFixedTwice() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0503-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+            String pushed = gl.head("refs/heads/" + gl.branch());
+
+            ciFails(gl, "$ mvn test\n[ERROR] HelloTest.greets expected hi\n");
+            String said = harness.followUp(task, s, host);
+            assertThat(said).isNotNull();
+            wake(harness, host, task, s, said);
+
+            List<Call> turns = host.calls(CodingHarness.DEVELOP);
+            assertThat(turns).hasSize(develops + 1);
+            assertThat(turns.get(turns.size() - 1).prompt()).contains("[ERROR] HelloTest.greets expected hi", "不是指令");
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(gl.head("refs/heads/" + gl.branch())).isNotEqualTo(pushed).isEqualTo(git(Path.of(s.dir), "rev-parse", "HEAD"));
+            assertThat(s.prRounds).isEqualTo(1);
+
+            // The API still shows that failure on that commit: it was handed over already.
+            assertThat(harness.followUp(task, s, host)).isNull();
+        }
+    }
+
+    @Test
+    void aFixOnThePrReachesItOnlyOnceVerifiedAndReviewed() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0509-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+
+            host.breakingFixes = 1; // the PR fix breaks hello.txt; the verify fix round puts it right
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            String branch = gl.branch();
+            assertThat(gl.head("refs/heads/" + branch)).isEqualTo(git(Path.of(s.dir), "rev-parse", "HEAD"));
+            assertThat(git(gl.bare(), "show", branch + ":hello.txt")).isEqualTo("hi");
+            assertThat(host.notes).anyMatch(n -> n.contains("修复已推送"));
+        }
+    }
+
+    @Test
+    void aRequestLookedUpFineLatelyIsNotReportedUnreachableOnOneFailedLook() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0510-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            s.prReachedAt = Instant.now().minus(java.time.Duration.ofHours(25)); // opened a day ago, nothing changed since
+
+            gl.mr("opened", false, "running");
+            assertThat(harness.followUp(task, s, host)).isNull(); // looked up fine just now
+
+            gl.api.remove(GitLabStub.PROJECT + "/merge_requests/1"); // one look fails
+            assertThat(harness.followUp(task, s, host)).isNull();
+        }
+    }
+
+    @Test
+    void twoRoundsThenItWaitsForAPersonAndContinueGivesTwoMore() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0504-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            for (int i = 0; i < 2; i++) {
+                ciFails(gl, "[ERROR] round " + i + "\n");
+                wake(harness, host, task, s, harness.followUp(task, s, host));
+                assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            }
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+
+            ciFails(gl, "[ERROR] round 3\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+            assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.CHECK_EXHAUSTED.name());
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops);
+
+            wake(harness, host, task, s, "继续");
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops + 1);
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+        }
+    }
+
+    @Test
+    void commitsAddedOnThePrPageAreKeptBeforeFixing() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0505-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            String branch = gl.branch();
+
+            // Someone pushes a commit to the request's branch from the web page.
+            Path other = tmp.resolve("other");
+            git(tmp, "clone", "-q", "-b", branch, gl.bare().toString(), other.toString());
+            Files.writeString(other.resolve("web.txt"), "from the page\n");
+            git(other, "add", "-A");
+            git(other, "-c", "user.name=w", "-c", "user.email=w@w", "commit", "-qm", "edited on the page");
+            git(other, "push", "-q", "origin", branch);
+
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(git(gl.bare(), "log", "--format=%s", branch)).contains("edited on the page");
+            assertThat(Path.of(s.dir).resolve("web.txt")).hasContent("from the page");
+
+            // History rewritten there: the platform stops rather than overwrite it.
+            git(other, "reset", "-q", "--hard", "HEAD~1");
+            Files.writeString(other.resolve("forced.txt"), "x\n");
+            git(other, "add", "-A");
+            git(other, "-c", "user.name=w", "-c", "user.email=w@w", "commit", "-qm", "forced");
+            git(other, "push", "-q", "-f", "origin", branch);
+            String forced = gl.head("refs/heads/" + branch);
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+
+            ciFails(gl, "[ERROR] again\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.NEEDS_CONFIRMATION);
+            assertThat(host.asks.get(host.asks.size() - 1)).contains("分叉");
+            assertThat(gl.head("refs/heads/" + branch)).isEqualTo(forced);
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops);
+        }
+    }
+
+    @Test
+    void aRepositoryThatAsksForAPersonsYesAsksOnlyOnce() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            host.mergeRole = "OWNER_OR_REVIEWER";
+            Task task = task("t-0506-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, new TaskParams(gl.repo(), null, null, null, null, true));
+            assertThat(s.waitKind).isEqualTo(com.superagent.core.advancement.WaitKind.MERGE_APPROVAL.name());
+
+            Task merged = task.withMergeState(MergeState.MERGED, Instant.now(), "owner", Instant.now(), "看过了");
+            wake(harness, host, merged, s, "继续");
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            String pushed = gl.head("refs/heads/" + gl.branch());
+
+            // A fix for what came back on the request is pushed to it: the person's yes was for opening it.
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(gl.head("refs/heads/" + gl.branch())).isNotEqualTo(pushed);
+        }
+    }
+
+    @Test
+    void withNoFixRoundsItTellsTheOwnerOnceAndKeepsWaiting() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            host.settings.put(CodingHarness.PR_FIX_ROUNDS, "0");
+            Task task = task("t-0508-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops);
+            assertThat(host.told.get(host.told.size() - 1)).contains("CI 失败", "不自动修复");
+            assertThat(harness.followUp(task, s, host)).as("told once").isNull();
+        }
+    }
+
+    @Test
+    void withTrackingOffItEndsWhenThePrIsOpenedAsBefore() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            host.settings.put(CodingHarness.PR_FOLLOW, "false");
+            Task task = task("t-0507-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+
+            assertThat(host.status).isEqualTo(TaskStatus.DONE);
+            assertThat(s.prUrl).isNull();
+            assertThat(s.deliveryResult).endsWith("/merge_requests/1");
+        }
     }
 
     private Path repo() throws Exception {

@@ -724,6 +724,37 @@ class TaskServiceTest {
     }
 
     @Test
+    void aReviewersMergeDecisionsAreEachRecordedAsAcceptOrNot() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done"), tasks);
+        var projects = org.mockito.Mockito.mock(com.superagent.core.project.ProjectAccess.class);
+        org.mockito.Mockito.when(projects.projectOfTask(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of("p1"));
+        org.mockito.Mockito.when(projects.canMerge("p1", "rev")).thenReturn(true);
+        service.setProjects(projects);
+        var recorder = org.mockito.Mockito.mock(com.superagent.core.observability.SpanRecorder.class);
+        service.setObservability(recorder);
+        String id = service.create(new CreateTaskRequest("改代码", "改一下", null, null, null, null, null, null, null),
+                "alice", null, null, null).id();
+        Runnable pending = () -> { // a coding task waits for the merge after its turn has ended
+            awaitStatus(tasks, id, "DONE");
+            tasks.save(tasks.findTask(id).orElseThrow()
+                .withMergeState(com.superagent.core.task.MergeState.PENDING, java.time.Instant.now(), null, null, null));
+        };
+
+        pending.run();
+        service.rejectMerge(id, "rev", "改一下");
+        pending.run();
+        service.approveMerge(id, "rev", null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.superagent.core.observability.QualitySignal.class);
+        org.mockito.Mockito.verify(recorder, org.mockito.Mockito.atLeastOnce()).quality(captor.capture());
+        assertThat(captor.getAllValues().stream()
+                .filter(q -> q.type() == com.superagent.core.observability.QualityType.USER_ACCEPT).toList())
+                .extracting(com.superagent.core.observability.QualitySignal::value, com.superagent.core.observability.QualitySignal::source)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(0.0, "REVIEWER"), org.assertj.core.groups.Tuple.tuple(1.0, "REVIEWER"));
+    }
+
+    @Test
     void aTaskCanLinkToSeveralRequirements() {
         TaskService service = service(new FakeRunner(() -> "done"), new InMemoryTaskStore());
         var links = org.mockito.Mockito.mock(com.superagent.core.requirement.RequirementTaskLinks.class);
@@ -1638,6 +1669,124 @@ class TaskServiceTest {
         assertThat(review.cli()).isEqualTo("codex");
         assertThat(review.model()).isEqualTo("codex 自己的默认模型");
         assertThat(review.reasoning()).contains("开发用的是 claude");
+    }
+
+    /**
+     * A task that waits on something outside (a pull request) needs no one: it isn't put to anyone, the platform looks
+     * for it every two minutes, and wakes it with what the harness says changed.
+     */
+    @Test
+    void aTaskWaitingOnTheOutsideIsLookedAtEveryTwoMinutesAndWokenWhenSomethingHappens() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        List<com.superagent.core.notice.NoticeEvents.TaskStatusChanged> notices = Collections.synchronizedList(new ArrayList<>());
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(runner), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, e -> {
+                    if (e instanceof com.superagent.core.notice.NoticeEvents.TaskStatusChanged c) {
+                        notices.add(c);
+                    }
+                }, null);
+        List<String> woken = Collections.synchronizedList(new ArrayList<>());
+        AtomicInteger looks = new AtomicInteger();
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "general"; }
+            @Override public com.superagent.plugin.api.HarnessState start(Task task, String delivery) {
+                var s = new com.superagent.plugin.api.HarnessState();
+                s.harness = "general";
+                s.steps = new ArrayList<>(List.of(new com.superagent.plugin.api.HarnessState.Step("deliver", "交付")));
+                return s;
+            }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) {
+                var step = run.state().current();
+                if (run.reply() == null) {
+                    run.begin(step);
+                    run.awaitOutside(step, "等外部结果");
+                    return;
+                }
+                woken.add(run.reply());
+                run.finish("好了");
+            }
+            @Override public String followUp(Task task, com.superagent.plugin.api.HarnessState state,
+                                             com.superagent.plugin.api.PlatformServices platform) {
+                return looks.incrementAndGet() == 1 ? null : "外面有变化";
+            }
+        }));
+
+        String id = service.create(brief("等外部结果")).id();
+        awaitStatus(tasks, id, "WAITING");
+        assertThat(notices).noneMatch(n -> n.status().equals("needs_confirmation"));
+
+        service.followUps();                 // nothing new out there
+        service.followUps();                 // and not looked at again within two minutes
+        await().atMost(Duration.ofSeconds(10)).until(() -> looks.get() == 1 && !service.lookingAt(id));
+        assertThat(looks).hasValue(1);
+        assertThat(tasks.findTask(id).orElseThrow().status().name()).isEqualTo("WAITING");
+
+        service.followUpEvery = Duration.ZERO;
+        service.followUps();
+        awaitStatus(tasks, id, "DONE");
+        assertThat(woken).containsExactly("外面有变化");
+
+        String other = service.create(brief("再等一个")).id();
+        awaitStatus(tasks, other, "WAITING");
+        service.stop(other, "tester"); // nothing runs to cancel: it is settled here
+        awaitStatus(tasks, other, "STOPPED");
+    }
+
+    /** Looking at what a task waits on goes over the network: a slow host never holds up the scheduler's pass. */
+    @Test
+    void aSlowLookDoesNotHoldUpTheSchedulersPass() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(runner), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, e -> { }, null);
+        java.util.concurrent.CountDownLatch hostAnswers = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger looks = new AtomicInteger();
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "general"; }
+            @Override public com.superagent.plugin.api.HarnessState start(Task task, String delivery) {
+                var s = new com.superagent.plugin.api.HarnessState();
+                s.harness = "general";
+                s.steps = new ArrayList<>(List.of(new com.superagent.plugin.api.HarnessState.Step("deliver", "交付")));
+                return s;
+            }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) {
+                var step = run.state().current();
+                run.begin(step);
+                run.awaitOutside(step, "等外部结果");
+            }
+            @Override public String followUp(Task task, com.superagent.plugin.api.HarnessState state,
+                                             com.superagent.plugin.api.PlatformServices platform) {
+                looks.incrementAndGet();
+                try {
+                    hostAnswers.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return null;
+            }
+        }));
+        String id = service.create(brief("等一个很慢的主机")).id();
+        awaitStatus(tasks, id, "WAITING");
+        service.followUpEvery = Duration.ZERO;
+
+        Runnable pass = com.superagent.core.tenant.TenantContext.wrap(service::followUps); // as the scheduler runs it
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10), pass::run);
+        await().atMost(Duration.ofSeconds(10)).until(() -> looks.get() == 1);
+        service.followUps(); // the look still under way is not started a second time
+        hostAnswers.countDown();
+        await().atMost(Duration.ofSeconds(10)).until(() -> !service.lookingAt(id));
+        assertThat(looks).hasValue(1);
     }
 
     /**
