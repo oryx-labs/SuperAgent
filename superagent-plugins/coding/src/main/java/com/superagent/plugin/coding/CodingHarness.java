@@ -301,6 +301,7 @@ public class CodingHarness implements TaskHarness {
     public void drive(HarnessRun run) {
         CodingState s = st(run);
         String reply = run.reply();
+        String handed = null; // the person's words as the agent just got them: a step that reads them itself still can
         Workspace ws = new Workspace(new Git(env()));
         while (!run.settled()) {
             HarnessState.Step step = s.current();
@@ -326,6 +327,7 @@ public class CodingHarness implements TaskHarness {
                 if (answer != null) {
                     // The user's message goes to the agent: it answers in words and changes the flow through the
                     // coding_* tools (continue, skip a step, deliver now, …).
+                    handed = answer;
                     if (!agentReply(run, step, ws, answer)) {
                         return;
                     }
@@ -342,13 +344,14 @@ public class CodingHarness implements TaskHarness {
                     case RESOLVE -> resolve(run, step, ws);
                     case DELIVER -> {
                         if (s.following() && !s.prFixing) {
-                            followPr(run, step, ws, answer);
+                            followPr(run, step, ws, handed);
                         } else {
                             deliver(run, step, ws);
                         }
                     }
                     default -> throw new IllegalStateException("Unknown step " + step.key);
                 }
+                handed = null;
             } catch (IllegalArgumentException e) {
                 // Something the user can fix (a path, a branch, a token); a message-less one still says what it was.
                 run.waitFor(step, e.getMessage() == null || e.getMessage().isBlank()
@@ -1443,6 +1446,7 @@ public class CodingHarness implements TaskHarness {
     /** Woken on the open request (or a person wrote): look at it, and end, wait on, or fix what came back. */
     private void followPr(HarnessRun run, HarnessState.Step step, Workspace ws, String answer) {
         CodingState s = st(run);
+        Flow.take(s); // what the agent made of the person's words is not this step's: only their words are read here
         if (answer != null && answer.contains("停止跟踪")) {
             endPr(run, step, "已停止跟踪 PR（" + s.prUrl + "）");
             return;
