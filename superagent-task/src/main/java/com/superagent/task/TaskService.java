@@ -1629,10 +1629,23 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         this.platform = platform;
     }
 
+    /** Tasks whose waited-on thing is being looked at now: one look at a time each. */
+    private final java.util.Set<String> looking = ConcurrentHashMap.newKeySet();
+
+    /** Delivered and waiting on something outside (an open pull request), not on its subtasks. */
+    public boolean waitsOnOutside(String taskId) {
+        return tasks.findTask(taskId).filter(t -> t.status() == TaskStatus.WAITING && !splits(t)).isPresent();
+    }
+
+    boolean lookingAt(String taskId) {
+        return looking.contains(taskId);
+    }
+
     /**
-     * Looks, for each task waiting on something outside (WAITING, not a task waiting for its subtasks), whether it
-     * changed: its harness says so, and the task is woken with what it said. One that hasn't changed is marked as looked
-     * at, so it doesn't count as stalled while it waits for days.
+     * Asks each task waiting on the outside (an open pull request; not one waiting for its subtasks) whether that
+     * changed, at most every {@link #followUpEvery}; a change wakes it with what its harness said, no change marks it
+     * looked at, so it doesn't count as stalled while it waits for days. A look goes over the network: it runs on its
+     * own thread, in the task's company, so a slow or unreachable host never holds up the scheduler's pass.
      */
     void followUps() {
         Instant now = Instant.now();
@@ -1646,26 +1659,36 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             com.superagent.plugin.api.TaskHarness h = harnessFor(t);
             var state = h == null ? null : harnessState(t.id()).orElse(null);
-            if (state == null) {
+            if (state == null || !looking.add(t.id())) {
                 continue;
             }
             lookedAt.put(t.id(), now);
-            String wake;
-            try {
-                wake = h.followUp(t, state, platform);
-            } catch (RuntimeException e) {
-                log.warn("task {}: looking whether what it waits on changed failed: {}", t.id(), e.toString());
-                continue;
-            }
-            if (wake == null) {
-                synchronized (schedulerLock) { // re-read: it may have been stopped or answered meanwhile
-                    tasks.findTask(t.id()).filter(x -> x.status() == TaskStatus.WAITING)
-                            .ifPresent(x -> tasks.save(x.withProgress(x.progress())));
+            Thread.ofVirtual().name("follow-up-" + t.id()).start(com.superagent.core.tenant.TenantContext.wrap(() -> {
+                try {
+                    followUp(t, h, state);
+                } finally {
+                    looking.remove(t.id());
                 }
-            } else {
-                lookedAt.remove(t.id());
-                carryOn(t.id(), wake);
+            }));
+        }
+    }
+
+    private void followUp(Task t, com.superagent.plugin.api.TaskHarness h, com.superagent.plugin.api.HarnessState state) {
+        String wake;
+        try {
+            wake = h.followUp(t, state, platform);
+        } catch (RuntimeException e) {
+            log.warn("task {}: looking whether what it waits on changed failed: {}", t.id(), e.toString());
+            return;
+        }
+        if (wake == null) {
+            synchronized (schedulerLock) { // re-read: it may have been stopped or answered meanwhile
+                tasks.findTask(t.id()).filter(x -> x.status() == TaskStatus.WAITING)
+                        .ifPresent(x -> tasks.save(x.withProgress(x.progress())));
             }
+        } else {
+            lookedAt.remove(t.id());
+            carryOn(t.id(), wake);
         }
     }
 
@@ -3007,9 +3030,21 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 return;
             }
         }
-        if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION || waiting.status() == TaskStatus.WAITING) {
-            // Stopped on a question, or while waiting on the outside: nothing is running to cancel, so it is settled
-            // here. Its session is released, the to-do item closes, and a later reply has no task to go to.
+        if (waiting.status() == TaskStatus.WAITING) {
+            // Waiting on the outside: a look at it may be marking it looked at, or waking it, right now. Under the same
+            // lock, and as it is now: a stop is never written over, nor settled on a task already woken.
+            synchronized (schedulerLock) {
+                Task now = tasks.findTask(id).orElse(waiting);
+                if (now.status() == TaskStatus.WAITING) {
+                    settle(now, TaskStatus.STOPPED, now.progress(), null, BigDecimal.ZERO);
+                    return;
+                }
+                waiting = now;
+            }
+        }
+        if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION) {
+            // Stopped on a question: nothing is running to cancel, so it is settled here. Its session is released, the
+            // to-do item closes, and a later reply has no task to go to.
             settle(waiting, TaskStatus.STOPPED, waiting.progress(), null, BigDecimal.ZERO);
             return;
         }

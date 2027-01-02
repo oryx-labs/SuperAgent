@@ -86,6 +86,11 @@ public class CodingHarness implements TaskHarness {
     private final int checkTimeoutSeconds;
     private CliPaths cliPaths; // null in tests: the process PATH as is
     private final PullRequests pullRequests = new PullRequests();
+    /**
+     * When each followed request was last looked up fine between drives: those looks keep nothing in the task's
+     * state, and a request unchanged for a day is not one that could not be reached for a day.
+     */
+    private final Map<String, java.time.Instant> reachedAt = new java.util.concurrent.ConcurrentHashMap<>();
 
     public CodingHarness(@Value("${superagent.task.coding.check-timeout-seconds:1800}") int checkTimeoutSeconds) {
         this.checkTimeoutSeconds = checkTimeoutSeconds;
@@ -336,7 +341,7 @@ public class CodingHarness implements TaskHarness {
                     case ACCEPT -> run.done(step, "验收已并入审查"); // a task started before the two were merged
                     case RESOLVE -> resolve(run, step, ws);
                     case DELIVER -> {
-                        if (s.following()) {
+                        if (s.following() && !s.prFixing) {
                             followPr(run, step, ws, answer);
                         } else {
                             deliver(run, step, ws);
@@ -1385,6 +1390,7 @@ public class CodingHarness implements TaskHarness {
      */
     private void awaitPr(HarnessRun run, HarnessState.Step step, String connector, String url) {
         CodingState s = st(run);
+        s.prFixing = false;
         if (s.prUrl == null) {
             s.prUrl = url;
             s.prConnector = connector;
@@ -1416,10 +1422,12 @@ public class CodingHarness implements TaskHarness {
         java.time.Instant now = java.time.Instant.now();
         try {
             PullRequests.Pr pr = look(platform::connectorSite, platform::connectorToken, task.createdBy(), s);
+            reachedAt.put(task.id(), now);
             PrFollowUp.Event e = PrFollowUp.decide(pr, s, now, followDays(platform.setting("coding", PR_FOLLOW_DAYS)));
             return e.kind() == PrFollowUp.Kind.NONE ? null : "PR 有新情况：" + PrFollowUp.headline(e.kind());
         } catch (IOException | RuntimeException e) {
             log.info("task {}: looking up {} failed: {}", task.id(), s.prUrl, e.toString());
+            lastReached(task.id(), s);
             return PrFollowUp.unreachableTooLong(s, now) ? "PR 状态查不到" : null;
         }
     }
@@ -1431,7 +1439,7 @@ public class CodingHarness implements TaskHarness {
         if (a.token() == null) {
             throw new IOException("no token for " + s.repo);
         }
-        return pullRequests.look(a.connector(), s.repo, a.token(), s.prUrl);
+        return pullRequests.look(a.connector(), s.repo, a.token(), s.prUrl, s.prSeenFailure);
     }
 
     /** Woken on the open request (or a person wrote): look at it, and end, wait on, or fix what came back. */
@@ -1446,6 +1454,7 @@ public class CodingHarness implements TaskHarness {
         try {
             pr = look(run.host()::connectorSite, run.host()::connectorToken, run.task().createdBy(), s);
         } catch (IOException | RuntimeException e) {
+            lastReached(run.task().id(), s);
             if (PrFollowUp.unreachableTooLong(s, now)) {
                 s.prUnreachableTold = true;
                 run.tell("一天多没查到 PR 的状态（" + s.prUrl + "）：" + e.getMessage() + "。请确认「连接」页的授权还有效；查到后会照常跟踪");
@@ -1454,6 +1463,7 @@ public class CodingHarness implements TaskHarness {
             return;
         }
         s.prReachedAt = now;
+        reachedAt.put(run.task().id(), now);
         s.prUnreachableTold = false;
         int limit = (int) number(run.host().setting("coding", PR_FIX_ROUNDS), PR_FIX_ROUNDS_DEFAULT);
         if (answer != null && CodingPrompts.bareApproval(answer) && s.prRounds - s.prRoundsBase >= limit) {
@@ -1498,6 +1508,7 @@ public class CodingHarness implements TaskHarness {
         }
         PrFollowUp.seen(e, pr, s);
         s.prRounds++;
+        s.prFixing = true; // verified, reviewed, then delivered: pushed to the request only then
         run.tell("PR 有新情况（" + PrFollowUp.headline(e.kind()) + "），交回开发模型修复，修完验证、审查后推送到同一个分支");
         fix(run, ws, List.of(new HarnessState.Finding("high", CodingPrompts.prFix(e, s.deliveryBranch()), null, "open", "PR")),
                 "PR 上", null);
@@ -1508,10 +1519,18 @@ public class CodingHarness implements TaskHarness {
 
     private void endPr(HarnessRun run, HarnessState.Step step, String how) {
         CodingState s = st(run);
+        reachedAt.remove(run.task().id());
         s.deliveryNote = s.deliveryNote == null ? how : s.deliveryNote + "；" + how;
         run.done(step, how);
         run.note(how);
         run.finish(output(run.task(), s));
+    }
+
+    private void lastReached(String taskId, CodingState s) {
+        java.time.Instant seen = reachedAt.get(taskId);
+        if (seen != null && (s.prReachedAt == null || seen.isAfter(s.prReachedAt))) {
+            s.prReachedAt = seen;
+        }
     }
 
     private static int followDays(String v) {
@@ -1985,7 +2004,7 @@ public class CodingHarness implements TaskHarness {
      * machine it was written on (v0.4 §8). A push that fails is said and the work goes on; delivering pushes again.
      */
     private void checkpoint(HarnessRun run, Workspace ws, CodingState s) {
-        if (!"remote".equals(s.mode)) {
+        if (!"remote".equals(s.mode) || s.following()) { // the open request's branch only gets what passed
             return;
         }
         String problem = ws.push(s, remoteAuth(run.host(), run.task().createdBy(), s));

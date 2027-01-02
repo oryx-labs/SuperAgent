@@ -79,10 +79,12 @@ class PullRequestsTest {
     void gitHubLooksUpStateCiAndOnlyWritersNotes() throws Exception {
         String api = serve(Map.of(
                 "/repos/team/app/pulls/5/reviews", """
-                        [{"id":21,"state":"CHANGES_REQUESTED","body":"请把重试次数改成可配置","author_association":"COLLABORATOR",
+                        [{"id":21,"state":"CHANGES_REQUESTED","body":"","author_association":"COLLABORATOR",
                           "submitted_at":"2026-12-25T10:05:00Z","user":{"login":"carol","type":"User"}},
                          {"id":22,"state":"CHANGES_REQUESTED","body":"lint","author_association":"NONE",
                           "submitted_at":"2026-12-25T10:06:00Z","user":{"login":"lint-bot","type":"Bot"}}]""",
+                "/repos/team/app/pulls/5/reviews/21/comments", """
+                        [{"path":"src/Retry.java","line":12,"body":"请把重试次数改成可配置"}]""",
                 "/repos/team/app/pulls/5", """
                         {"state":"open","merged":false,"mergeable":false,"head":{"sha":"abc123"}}""",
                 "/repos/team/app/commits/abc123/check-runs", """
@@ -111,7 +113,7 @@ class PullRequestsTest {
         assertThat(pr.notes().get(0).text()).contains("空列表时也要返回 200");
         assertThat(pr.notes().get(0).changesRequested()).isFalse();
         assertThat(pr.notes().get(1).changesRequested()).isTrue();
-        assertThat(pr.notes().get(1).text()).contains("重试次数");
+        assertThat(pr.notes().get(1).text()).contains("重试次数", "src/Retry.java:12");
     }
 
     @Test
@@ -157,5 +159,40 @@ class PullRequestsTest {
 
         assertThat(excerpt).contains("ERROR boom").contains("line 5000").doesNotContain("line 4000\n");
         assertThat(excerpt.length()).isLessThanOrEqualTo(4000);
+    }
+
+    @Test
+    void aCiPartThatCannotBeReadLeavesItUnknownInsteadOfFailingTheLook() throws Exception {
+        String api = serve(Map.of(
+                "/repos/team/app/pulls/5/reviews", "[]",
+                "/repos/team/app/pulls/5", """
+                        {"state":"open","merged":false,"mergeable":true,"head":{"sha":"abc123"}}""",
+                "/repos/team/app/issues/5/comments", "[]"));
+        // A fine-grained token without Checks access: check-runs and status answer 404/403.
+        PullRequests.Pr pr = new PullRequests(api).look(PullRequests.GITHUB, "https://github.com/team/app.git", "t",
+                "https://github.com/team/app/pull/5");
+        assertThat(pr.state()).isEqualTo("open");
+        assertThat(pr.ci().result()).isEqualTo("pending");
+    }
+
+    @Test
+    void aFailedJobsLogIsFetchedOnlyForAFailureNotHandledYetAndAMissingOneDoesNotFailTheLook() throws Exception {
+        String site = serve(Map.of(
+                "/api/v4/projects/team%2Fapp/merge_requests/7/notes", "[]",
+                "/api/v4/projects/team%2Fapp/merge_requests/7", """
+                        {"state":"opened","sha":"def456","has_conflicts":false,"head_pipeline":{"id":900,"status":"failed"}}""",
+                "/api/v4/projects/team%2Fapp/pipelines/900/jobs", "[{\"id\":77,\"name\":\"test\"}]"));
+        PullRequests prs = new PullRequests();
+        String repo = site + "/team/app.git", url = site + "/team/app/-/merge_requests/7";
+
+        PullRequests.Pr fresh = prs.look(PullRequests.GITLAB, repo, "t", url, null); // its trace is gone (404)
+        assertThat(fresh.ci().result()).isEqualTo("failed");
+        assertThat(fresh.ci().failed()).containsExactly("test");
+        assertThat(calls).anyMatch(c -> c.contains("/jobs/77/trace"));
+
+        calls.clear();
+        PullRequests.Pr again = prs.look(PullRequests.GITLAB, repo, "t", url, "def456"); // handed over already
+        assertThat(again.ci().result()).isEqualTo("failed");
+        assertThat(calls).noneMatch(c -> c.contains("/jobs"));
     }
 }

@@ -124,6 +124,8 @@ public class CodingState extends HarnessState {
     /** When the request was last looked up successfully, and whether the owner was told it could not be. */
     public Instant prReachedAt;
     public boolean prUnreachableTold;
+    /** A fix round for the request is under way: it ends in a delivery (push), not in looking at the request. */
+    public boolean prFixing;
     /** The developer's case against issues of the last round, for the next review to rule on. */
     public List<Rebuttal> pendingRebuttals = new ArrayList<>();
     /** The developer's hand-over note, as the reviewer reads it. */

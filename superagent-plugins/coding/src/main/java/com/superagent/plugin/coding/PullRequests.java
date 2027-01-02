@@ -128,14 +128,21 @@ final class PullRequests {
     private static final int GITLAB_DEVELOPER = 30;
     private static final int EXCERPT_TAIL = 60;
     private static final int EXCERPT_MAX = 4000;
+    private static final int TRACE_MAX = 1024 * 1024;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PullRequests.class);
     private static final Pattern ERROR_LINE = Pattern.compile("error|fail|exception|assert", Pattern.CASE_INSENSITIVE);
 
     /** Looks the request at {@code url} up again; {@code connector} is what {@link #connectorFor} allowed. */
     Pr look(String connector, String repo, String token, String url) throws IOException {
+        return look(connector, repo, token, url, null);
+    }
+
+    /** {@code knownFailure}: the head commit whose CI failure was handed over already, whose logs are not fetched again. */
+    Pr look(String connector, String repo, String token, String url, String knownFailure) throws IOException {
         String path = Workspace.path(repo);
         return GITHUB.equals(connector)
                 ? lookOnGithub(path, token, number(url, "/pull/(\\d+)"))
-                : lookOnGitlab(siteOf(repo), path, token, number(url, "/merge_requests/(\\d+)"));
+                : lookOnGitlab(siteOf(repo), path, token, number(url, "/merge_requests/(\\d+)"), knownFailure);
     }
 
     private static String number(String url, String pattern) throws IOException {
@@ -161,7 +168,7 @@ final class PullRequests {
         for (JsonNode r : send(github(repo + "/pulls/" + n + "/reviews?per_page=100", token))) {
             if (githubWriter(r) && "CHANGES_REQUESTED".equals(r.path("state").asText())) {
                 notes.add(new Note("r" + r.path("id").asText(), Instant.parse(r.path("submitted_at").asText()),
-                        r.path("user").path("login").asText(), r.path("body").asText(), true));
+                        r.path("user").path("login").asText(), reviewText(repo, n, r, token), true));
             }
         }
         notes.sort(Comparator.comparing(Note::at));
@@ -169,11 +176,28 @@ final class PullRequests {
                 githubCi(repo, sha, token), List.copyOf(notes));
     }
 
-    private Ci githubCi(String repo, String sha, String token) throws IOException {
+    /** A review's own words and its comments on lines of the change (where most of what it asks usually is). */
+    private String reviewText(String repo, String n, JsonNode review, String token) {
+        StringBuilder b = new StringBuilder(review.path("body").asText());
+        try {
+            for (JsonNode c : send(github(repo + "/pulls/" + n + "/reviews/" + review.path("id").asText() + "/comments", token))) {
+                b.append(b.isEmpty() ? "" : "\n").append(c.path("path").asText())
+                        .append(c.hasNonNull("line") ? ":" + c.path("line").asText() : "").append(" ").append(c.path("body").asText());
+            }
+        } catch (IOException e) {
+            LOG.info("review comments of {} not read: {}", repo, e.getMessage());
+        }
+        return b.toString();
+    }
+
+    /** CI on {@code sha}; a part the token may not read (Checks on a fine-grained token) leaves it pending, not failed. */
+    private Ci githubCi(String repo, String sha, String token) {
         List<String> failed = new ArrayList<>();
         StringBuilder log = new StringBuilder();
         boolean any = false, running = false;
-        for (JsonNode run : send(github(repo + "/commits/" + sha + "/check-runs?per_page=100", token)).path("check_runs")) {
+        JsonNode runs = optional(github(repo + "/commits/" + sha + "/check-runs?per_page=100", token));
+        running = runs.isMissingNode();
+        for (JsonNode run : runs.path("check_runs")) {
             any = true;
             if (GITHUB_FAILED.contains(run.path("conclusion").asText())) {
                 failed.add(run.path("name").asText());
@@ -188,7 +212,9 @@ final class PullRequests {
                 running = true;
             }
         }
-        for (JsonNode st : send(github(repo + "/commits/" + sha + "/status", token)).path("statuses")) {
+        JsonNode combined = optional(github(repo + "/commits/" + sha + "/status", token));
+        running = running || combined.isMissingNode();
+        for (JsonNode st : combined.path("statuses")) {
             any = true;
             String s = st.path("state").asText();
             if ("failure".equals(s) || "error".equals(s)) {
@@ -213,7 +239,7 @@ final class PullRequests {
                 .header("Authorization", "Bearer " + token).header("Accept", "application/vnd.github+json").GET().build();
     }
 
-    private Pr lookOnGitlab(String site, String path, String token, String iid) throws IOException {
+    private Pr lookOnGitlab(String site, String path, String token, String iid, String knownFailure) throws IOException {
         String project = site + "/api/v4/projects/" + URLEncoder.encode(path, StandardCharsets.UTF_8);
         JsonNode mr = send(gitlab(project + "/merge_requests/" + iid, token));
         String state = switch (mr.path("state").asText()) {
@@ -235,10 +261,11 @@ final class PullRequests {
         }
         notes.sort(Comparator.comparing(Note::at));
         return new Pr(state, mr.path("sha").asText(), mr.path("has_conflicts").asBoolean(),
-                gitlabCi(project, mr.path("head_pipeline"), token), List.copyOf(notes));
+                gitlabCi(project, mr.path("head_pipeline"), token, mr.path("sha").asText().equals(knownFailure)),
+                List.copyOf(notes));
     }
 
-    private Ci gitlabCi(String project, JsonNode pipeline, String token) throws IOException {
+    private Ci gitlabCi(String project, JsonNode pipeline, String token, boolean handedOver) throws IOException {
         if (pipeline.isMissingNode() || pipeline.isNull()) {
             return new Ci("none", List.of(), "");
         }
@@ -246,13 +273,16 @@ final class PullRequests {
         if (!"failed".equals(status)) {
             return new Ci("success".equals(status) ? "passed" : "pending", List.of(), "");
         }
+        if (handedOver) {
+            return new Ci("failed", List.of(), ""); // its logs went to a fix round already
+        }
         List<String> failed = new ArrayList<>();
         StringBuilder log = new StringBuilder();
         for (JsonNode job : send(gitlab(project + "/pipelines/" + pipeline.path("id").asText() + "/jobs?scope[]=failed", token))) {
             failed.add(job.path("name").asText());
             if (failed.size() <= 3) {
                 log.append("== ").append(job.path("name").asText()).append('\n')
-                        .append(text(gitlab(project + "/jobs/" + job.path("id").asText() + "/trace", token))).append('\n');
+                        .append(trace(gitlab(project + "/jobs/" + job.path("id").asText() + "/trace", token))).append('\n');
             }
         }
         return new Ci("failed", List.copyOf(failed), excerpt(log.toString()));
@@ -264,6 +294,46 @@ final class PullRequests {
             return send(gitlab(project + "/members/all/" + user, token)).path("access_level").asInt() >= GITLAB_DEVELOPER;
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    /** A job's log, its last {@value #TRACE_MAX} bytes at most; a log that is gone (erased, expired) is said so. */
+    private String trace(HttpRequest request) {
+        try {
+            HttpResponse<java.io.InputStream> resp = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (java.io.InputStream in = resp.body()) {
+                if (resp.statusCode() >= 300) {
+                    return "（这个作业的日志取不到：HTTP " + resp.statusCode() + "）";
+                }
+                byte[] window = new byte[TRACE_MAX];
+                int filled = 0;
+                byte[] chunk = new byte[64 * 1024];
+                for (int r; (r = in.read(chunk)) > 0; ) {
+                    if (filled + r > TRACE_MAX) { // keep the end: the failure is near it
+                        int drop = filled + r - TRACE_MAX;
+                        System.arraycopy(window, drop, window, 0, filled - drop);
+                        filled -= drop;
+                    }
+                    System.arraycopy(chunk, 0, window, filled, r);
+                    filled += r;
+                }
+                return new String(window, 0, filled, StandardCharsets.UTF_8);
+            }
+        } catch (IOException e) {
+            return "（这个作业的日志取不到：" + e.getMessage() + "）";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "（这个作业的日志取不到）";
+        }
+    }
+
+    /** The answer, or a missing node when there is none to read. */
+    private JsonNode optional(HttpRequest request) {
+        try {
+            return send(request);
+        } catch (IOException e) {
+            LOG.info("{} not read: {}", request.uri().getPath(), e.getMessage());
+            return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
         }
     }
 
@@ -352,7 +422,7 @@ final class PullRequests {
         try {
             return http.send(b.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
         } catch (IOException e) {
-            org.slf4j.LoggerFactory.getLogger(PullRequests.class).info("checking {} failed: {}", url, e.toString());
+            LOG.info("checking {} failed: {}", url, e.toString());
             return -1;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

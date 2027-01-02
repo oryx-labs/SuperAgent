@@ -72,6 +72,7 @@ class CodingHarnessTest {
         int unusableSpecs; // spec turns that answer without checkable criteria or commands
         String failMessage = "API Error: 400 invalid_request_error: Invalid signature in thinking block";
         int idleDevelops; // develop turns that change nothing
+        int breakingFixes; // later develop turns (fixes) that break the file the checks look at
         int idleFixes; // verify fix turns that change nothing
         int misplacedFixes; // verify fix turns that put the file somewhere else: a failure that differs from the last
         String fixClash; // what the next verify fix turn answers, changing nothing (then: fixes as usual)
@@ -310,6 +311,10 @@ class CodingHarnessTest {
                                     BigDecimal.ZERO, false);
                         }
                         Files.writeString(dir.resolve("fix-" + developTurns + ".txt"), "fixed\n");
+                        if (breakingFixes > 0) { // the fix breaks what the checks look at: verify must catch it
+                            breakingFixes--;
+                            Files.writeString(dir.resolve(file), "broken\n");
+                        }
                         String reply = fixReplies.isEmpty() ? "问题都修了" : fixReplies.poll();
                         return new Turn(reply, BigDecimal.ZERO, false);
                     }
@@ -2201,6 +2206,43 @@ class CodingHarnessTest {
             assertThat(s.prRounds).isEqualTo(1);
 
             // The API still shows that failure on that commit: it was handed over already.
+            assertThat(harness.followUp(task, s, host)).isNull();
+        }
+    }
+
+    @Test
+    void aFixOnThePrReachesItOnlyOnceVerifiedAndReviewed() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0509-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+
+            host.breakingFixes = 1; // the PR fix breaks hello.txt; the verify fix round puts it right
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            String branch = gl.branch();
+            assertThat(gl.head("refs/heads/" + branch)).isEqualTo(git(Path.of(s.dir), "rev-parse", "HEAD"));
+            assertThat(git(gl.bare(), "show", branch + ":hello.txt")).isEqualTo("hi");
+            assertThat(host.notes).anyMatch(n -> n.contains("修复已推送"));
+        }
+    }
+
+    @Test
+    void aRequestLookedUpFineLatelyIsNotReportedUnreachableOnOneFailedLook() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            Task task = task("t-0510-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            s.prReachedAt = Instant.now().minus(java.time.Duration.ofHours(25)); // opened a day ago, nothing changed since
+
+            gl.mr("opened", false, "running");
+            assertThat(harness.followUp(task, s, host)).isNull(); // looked up fine just now
+
+            gl.api.remove(GitLabStub.PROJECT + "/merge_requests/1"); // one look fails
             assertThat(harness.followUp(task, s, host)).isNull();
         }
     }

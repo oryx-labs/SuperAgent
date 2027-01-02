@@ -1723,6 +1723,7 @@ class TaskServiceTest {
 
         service.followUps();                 // nothing new out there
         service.followUps();                 // and not looked at again within two minutes
+        await().atMost(Duration.ofSeconds(10)).until(() -> looks.get() == 1 && !service.lookingAt(id));
         assertThat(looks).hasValue(1);
         assertThat(tasks.findTask(id).orElseThrow().status().name()).isEqualTo("WAITING");
 
@@ -1735,6 +1736,57 @@ class TaskServiceTest {
         awaitStatus(tasks, other, "WAITING");
         service.stop(other, "tester"); // nothing runs to cancel: it is settled here
         awaitStatus(tasks, other, "STOPPED");
+    }
+
+    /** Looking at what a task waits on goes over the network: a slow host never holds up the scheduler's pass. */
+    @Test
+    void aSlowLookDoesNotHoldUpTheSchedulersPass() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(runner), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, e -> { }, null);
+        java.util.concurrent.CountDownLatch hostAnswers = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger looks = new AtomicInteger();
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "general"; }
+            @Override public com.superagent.plugin.api.HarnessState start(Task task, String delivery) {
+                var s = new com.superagent.plugin.api.HarnessState();
+                s.harness = "general";
+                s.steps = new ArrayList<>(List.of(new com.superagent.plugin.api.HarnessState.Step("deliver", "交付")));
+                return s;
+            }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) {
+                var step = run.state().current();
+                run.begin(step);
+                run.awaitOutside(step, "等外部结果");
+            }
+            @Override public String followUp(Task task, com.superagent.plugin.api.HarnessState state,
+                                             com.superagent.plugin.api.PlatformServices platform) {
+                looks.incrementAndGet();
+                try {
+                    hostAnswers.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return null;
+            }
+        }));
+        String id = service.create(brief("等一个很慢的主机")).id();
+        awaitStatus(tasks, id, "WAITING");
+        service.followUpEvery = Duration.ZERO;
+
+        Runnable pass = com.superagent.core.tenant.TenantContext.wrap(service::followUps); // as the scheduler runs it
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10), pass::run);
+        await().atMost(Duration.ofSeconds(10)).until(() -> looks.get() == 1);
+        service.followUps(); // the look still under way is not started a second time
+        hostAnswers.countDown();
+        await().atMost(Duration.ofSeconds(10)).until(() -> !service.lookingAt(id));
+        assertThat(looks).hasValue(1);
     }
 
     /**
