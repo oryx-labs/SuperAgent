@@ -35,8 +35,9 @@ public record RunContext(String companyId, String delegate, String credential, S
     }
 
     /**
-     * Whether {@code operation} is within the scope: its exact name, or a prefix on a delimiter boundary
-     * ({@code mcp__server} allows {@code mcp__server__tool} but not {@code mcp__server2}). No scope is refused
+     * Whether {@code operation} is within the scope: its exact name, a prefix that ends in its own delimiter
+     * ({@code inbox_} allows {@code inbox_search}, as a grant's tool groups are written), or a name on a delimiter
+     * boundary ({@code mcp__server} allows {@code mcp__server__tool} but not {@code mcp__server2}). No scope is refused
      * (fail closed); unrestricted callers say so with {@link #ANY}.
      */
     public boolean allows(String operation) {
@@ -50,7 +51,7 @@ public record RunContext(String companyId, String delegate, String credential, S
             if ("*".equals(s) || operation.equals(s)) {
                 return true;
             }
-            if (s.endsWith("__") || s.endsWith(".")) {
+            if (s.endsWith("_") || s.endsWith(".")) {
                 if (operation.startsWith(s)) {
                     return true;
                 }
