@@ -8,5 +8,9 @@ public enum QualityType {
     REWORK,
     HUMAN_INTERVENTION,
     USER_ACCEPT,
-    USER_EDIT
+    USER_EDIT,
+    /** A person had it delivered with review findings left unfixed; the value is how many. */
+    DELIVERED_WITH_ISSUES,
+    /** The fixer found the criteria, the tests and the request contradict each other and handed it to a person. */
+    SPEC_CLASH
 }

@@ -56,6 +56,23 @@ class ObservabilityStoreTest {
     }
 
     @Test
+    void aSignalOfATypeThisVersionDoesNotKnowIsSkippedNotFatal() {
+        JdbcTemplate jdbc = PgTestDb.fresh("obs");
+        PgObservabilityStore store = new PgObservabilityStore(jdbc);
+        Instant now = Instant.now();
+        // What a newer version wrote, read by this one after a rollback.
+        jdbc.update("INSERT INTO obs_quality_signal (company_id, id, trace_id, task_id, type, signal_value, source, "
+                + "confidence, created_at) VALUES (?, 'q-new', 'task:t9', 't9', 'SOMETHING_NEWER', 1, 'SYSTEM', 1, ?)",
+                TenantSchema.company(), PgTime.ts(now));
+        store.saveQuality(quality("q-clash", "task:t9", QualityType.SPEC_CLASH, 1, now.plusSeconds(1)));
+
+        assertThat(store.qualitySignals("task:t9")).extracting(QualitySignal::type)
+                .containsExactly(QualityType.SPEC_CLASH);
+        assertThat(store.qualityBetween(now.minusSeconds(60), now.plusSeconds(60), 10)).extracting(QualitySignal::type)
+                .containsExactly(QualityType.SPEC_CLASH);
+    }
+
+    @Test
     void oldRollupsAreRemovedOnlyForThisCompany() {
         PgObservabilityStore store = store();
         Instant now = Instant.now();
