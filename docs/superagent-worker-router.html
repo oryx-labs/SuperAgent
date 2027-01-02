@@ -708,7 +708,7 @@ table.comps tr.grp td { background: var(--paper); font-family: var(--font-mono);
         <tr><td>跑谁的活</td><td>路由分配的任何员工</td><td>只跑注册人自己的活，不进公共池</td></tr>
         <tr><td>在线</td><td>常驻</td><td>合盖、关机就离线，属于常态</td></tr>
         <tr><td>隔离</td><td>bubblewrap / Docker / gVisor</td><td>macOS、Windows 上默认不隔离：Agent 能碰到员工本人能碰到的东西，由员工自己决定接入；可选限定 Agent 只能用哪些目录</td></tr>
-        <tr><td>本机文件</td><td>没有，只有草稿区</td><td>Agent 可直接用员工允许的本机目录；产出照样必须交回「文件」</td></tr>
+        <tr><td>本机文件</td><td>没有，只有草稿区</td><td>员工允许的本机目录给任务用（编码任务在本机仓库的副本上改，验证、审查后合并）；对话和云端一样只写自己的工作目录；产出照样必须交回「文件」</td></tr>
         <tr><td>CLI</td><td>平台统一安装</td><td>用本机已装的；缺了在「我的电脑」页提示怎么装</td></tr>
         <tr><td>模型 Key</td><td>随执行下发</td><td>个人 Worker 只用员工本机 CLI 自己登录的账号，不带公司的模型 Key（公共 Worker 经模型网关按次取 Key，不出控制面）；个人 Worker 用公司模型定不做（见 2.3）</td></tr>
         <tr><td>用量与额度</td><td colspan="2">都计入员工的用量；个人 Worker 上用本机账号的调用单独标「本机账号」，不计入公司额度</td></tr>
