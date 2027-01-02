@@ -1479,6 +1479,12 @@ public class CodingHarness implements TaskHarness {
     /** What came back on the request goes to the developer, on the request's own branch as it is there now. */
     private void fixPr(HarnessRun run, HarnessState.Step step, Workspace ws, PullRequests.Pr pr, PrFollowUp.Event e, int limit) {
         CodingState s = st(run);
+        if (limit == 0) { // the company only follows: the owner hears of it once, nothing is fixed
+            PrFollowUp.seen(e, pr, s);
+            run.tell("PR 有新情况（" + PrFollowUp.headline(e.kind()) + "）：" + s.prUrl + "。公司设置为只跟踪、不自动修复，请到 PR 上处理");
+            run.awaitOutside(step, prWaiting(s));
+            return;
+        }
         if (s.prRounds - s.prRoundsBase >= limit) {
             run.waitFor(step, "PR 上又有要修的（" + PrFollowUp.headline(e.kind()) + "），已经自动修了 " + (s.prRounds - s.prRoundsBase)
                     + " 轮，先停下来请你看看：" + s.prUrl + "\n\n👉 下一步：回复「继续」再自动修 " + limit + " 轮，或回复「停止跟踪」",

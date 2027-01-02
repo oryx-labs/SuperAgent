@@ -2296,6 +2296,25 @@ class CodingHarnessTest {
     }
 
     @Test
+    void withNoFixRoundsItTellsTheOwnerOnceAndKeepsWaiting() throws Exception {
+        try (GitLabStub gl = gitlab()) {
+            CodingHarness harness = new CodingHarness(60);
+            Host host = new Host("hello.txt");
+            host.settings.put(CodingHarness.PR_FIX_ROUNDS, "0");
+            Task task = task("t-0508-aaaa", gl.repo(), "加 hello.txt");
+            CodingState s = deliveredOn(gl, harness, host, task, null);
+            int develops = host.calls(CodingHarness.DEVELOP).size();
+
+            ciFails(gl, "[ERROR] boom\n");
+            wake(harness, host, task, s, harness.followUp(task, s, host));
+            assertThat(host.status).isEqualTo(TaskStatus.WAITING);
+            assertThat(host.calls(CodingHarness.DEVELOP)).hasSize(develops);
+            assertThat(host.told.get(host.told.size() - 1)).contains("CI 失败", "不自动修复");
+            assertThat(harness.followUp(task, s, host)).as("told once").isNull();
+        }
+    }
+
+    @Test
     void withTrackingOffItEndsWhenThePrIsOpenedAsBefore() throws Exception {
         try (GitLabStub gl = gitlab()) {
             CodingHarness harness = new CodingHarness(60);
