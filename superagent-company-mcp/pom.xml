@@ -75,7 +75,7 @@
     <dependency>
       <groupId>com.google.protobuf</groupId>
       <artifactId>protobuf-java-util</artifactId>
-      <version>3.25.5</version>
+      <version>4.37.1</version>
     </dependency>
 
     <!-- Read-only database systems: JDBC drivers -->
