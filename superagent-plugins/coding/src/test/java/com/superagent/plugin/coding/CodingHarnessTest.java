@@ -1130,7 +1130,7 @@ class CodingHarnessTest {
 
         assertThat(host.status).isEqualTo(TaskStatus.DONE);
         assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
-                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 1, "CODING_DELIVERY"));
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
         assertThat(host.notes).contains(CodingPrompts.outcomeLine(2));
     }
 
