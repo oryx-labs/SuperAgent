@@ -178,6 +178,7 @@ function obsLoadInsights(query) {
   obsFetch("/baseline" + query).then(obsRenderBaseline).catch(() => {});
   obsFetch("/cache" + query).then(obsRenderCache).catch(() => {});
   obsFetch("/quality/breakdown" + query).then(obsRenderQualityBreakdown).catch(() => {});
+  obsLoadOutcomes(); // obs-outcomes.js
   obsFetch("/costs/insights" + query).then(obsRenderCostInsights).catch(() => {});
 }
 
@@ -249,9 +250,13 @@ function obsSuggestion(r) {
   return parts.join(" · ") || "—";
 }
 
+// Signals whose value is how many, not yes (1) or no (0): their average is a number per task, not a share.
+const OBS_COUNTED_QUALITY = new Set(["delivered_with_issues"]);
+
 function obsRenderQualityBreakdown(rows) {
   obsFill("obsQualityBreakdown", [L("obs.flow"), L("obs.model"), L("obs.type"), L("obs.count"), L("obs.rate")],
-    (rows || []).map(r => [r.flow, r.model, L("obs.quality." + r.type, {}) || r.type, r.count, obsPct(r.rate)]));
+    (rows || []).map(r => [r.flow, r.model, L("obs.quality." + r.type, {}) || r.type, r.count,
+      OBS_COUNTED_QUALITY.has(r.type) ? L("obs.perTask", { n: Number(r.rate || 0).toFixed(1) }) : obsPct(r.rate)]));
 }
 
 function obsRenderCostInsights(c) {

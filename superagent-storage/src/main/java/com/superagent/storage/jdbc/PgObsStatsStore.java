@@ -3,6 +3,7 @@ package com.superagent.storage.jdbc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.superagent.core.observability.ObsStatsStore;
+import com.superagent.core.observability.QualityType;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
@@ -287,6 +288,67 @@ public class PgObsStatsStore implements ObsStatsStore {
                 (rs, i) -> new QualityRow(blank(rs.getString(1)), blank(rs.getString(2)), rs.getString(3), rs.getInt(4),
                         rs.getDouble(5)),
                 TenantSchema.company(), PgTime.ts(from), PgTime.ts(to));
+    }
+
+    /** The tasks that ended in the window (a running one has no outcome yet), with the dimension's column as {@code k}. */
+    private static final String ENDED = "SELECT id, COALESCE(flow, '') flow, COALESCE(%s, '') k, status, summary, subject_id, "
+            + "ended_at FROM obs_trace WHERE company_id = ? AND kind = 'TASK' AND ended_at IS NOT NULL "
+            + "AND ended_at >= ? AND ended_at <= ?";
+
+    // One row per task: its first verify, the issues it was delivered with, its clashes and the reviewers' decisions.
+    private static final String PER_TASK = "SELECT trace_id, "
+            + "(array_agg(signal_value ORDER BY created_at) FILTER (WHERE type = 'CHECK_PASS'))[1] first_check, "
+            + "SUM(signal_value) FILTER (WHERE type = 'DELIVERED_WITH_ISSUES') issues, "
+            + "COUNT(*) FILTER (WHERE type = 'SPEC_CLASH') clashes, "
+            + "COUNT(*) FILTER (WHERE type = 'USER_ACCEPT' AND source = 'REVIEWER') decisions, "
+            + "COALESCE(SUM(signal_value) FILTER (WHERE type = 'USER_ACCEPT' AND source = 'REVIEWER'), 0) accepted "
+            + "FROM obs_quality_signal WHERE company_id = ? AND trace_id IN (SELECT id FROM e) GROUP BY trace_id";
+
+    @Override
+    public List<OutcomeRow> outcomes(Instant from, Instant to, Dimension by) {
+        String company = TenantSchema.company();
+        return jdbc.query("WITH e AS (" + ENDED.formatted(outcomeColumn(by)) + "), q AS (" + PER_TASK + ") "
+                        + "SELECT e.flow, e.k, COUNT(*), COUNT(*) FILTER (WHERE e.status = 'OK'), COUNT(q.first_check), "
+                        + "COUNT(*) FILTER (WHERE q.first_check = 1), "
+                        + "COUNT(*) FILTER (WHERE e.status = 'OK' AND q.issues IS NOT NULL), "
+                        + "COUNT(*) FILTER (WHERE e.status = 'OK' AND q.issues > 0), "
+                        + "COALESCE(SUM(q.issues) FILTER (WHERE e.status = 'OK'), 0), "
+                        + "COUNT(*) FILTER (WHERE q.clashes > 0), COALESCE(SUM(q.decisions), 0), "
+                        + "COALESCE(SUM(q.accepted), 0) FROM e LEFT JOIN q ON q.trace_id = e.id "
+                        + "GROUP BY e.flow, e.k ORDER BY e.flow, COUNT(*) DESC LIMIT 500",
+                (rs, i) -> new OutcomeRow(blank(rs.getString(1)), blank(rs.getString(2)), rs.getInt(3), rs.getInt(4),
+                        rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getDouble(9), rs.getInt(10),
+                        rs.getInt(11), (int) Math.round(rs.getDouble(12))),
+                company, PgTime.ts(from), PgTime.ts(to), company);
+    }
+
+    @Override
+    public List<OutcomeTask> outcomeTasks(Instant from, Instant to, String flow, Dimension by, String key,
+                                          QualityType type, int limit) {
+        String company = TenantSchema.company();
+        // As in the row it drills into: delivered with issues is a delivered task with more than none (a clean delivery
+        // records 0).
+        boolean issues = type == QualityType.DELIVERED_WITH_ISSUES;
+        String delivered = issues ? " AND e.status = 'OK'" : "";
+        String having = issues ? " HAVING SUM(s.signal_value) > 0" : "";
+        return jdbc.query("WITH e AS (" + ENDED.formatted(outcomeColumn(by)) + ") "
+                        + "SELECT e.subject_id, e.id, e.summary, SUM(s.signal_value), e.ended_at FROM e "
+                        + "JOIN obs_quality_signal s ON s.company_id = ? AND s.trace_id = e.id AND s.type = ? "
+                        + "WHERE e.flow = ? AND e.k = ?" + delivered + " GROUP BY e.subject_id, e.id, e.summary, e.ended_at"
+                        + having + " ORDER BY e.ended_at DESC LIMIT ?",
+                (rs, i) -> new OutcomeTask(rs.getString(1), rs.getString(2), title(rs.getString(3), rs.getString(1)),
+                        rs.getDouble(4), PgTime.instant(rs, "ended_at")),
+                company, PgTime.ts(from), PgTime.ts(to), company, type.name(), flow == null ? "" : flow,
+                key == null ? "" : key, limit);
+    }
+
+    private static String outcomeColumn(Dimension by) {
+        return switch (by) {
+            case MODEL -> "model";
+            case PROJECT -> "project_id";
+            case USER -> "user_id";
+            default -> throw new IllegalArgumentException("outcomes group by model, project or user, not " + by);
+        };
     }
 
     @Override

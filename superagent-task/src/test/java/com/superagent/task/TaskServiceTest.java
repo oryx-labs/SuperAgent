@@ -724,6 +724,37 @@ class TaskServiceTest {
     }
 
     @Test
+    void aReviewersMergeDecisionsAreEachRecordedAsAcceptOrNot() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        TaskService service = service(new FakeRunner(() -> "done"), tasks);
+        var projects = org.mockito.Mockito.mock(com.superagent.core.project.ProjectAccess.class);
+        org.mockito.Mockito.when(projects.projectOfTask(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of("p1"));
+        org.mockito.Mockito.when(projects.canMerge("p1", "rev")).thenReturn(true);
+        service.setProjects(projects);
+        var recorder = org.mockito.Mockito.mock(com.superagent.core.observability.SpanRecorder.class);
+        service.setObservability(recorder);
+        String id = service.create(new CreateTaskRequest("改代码", "改一下", null, null, null, null, null, null, null),
+                "alice", null, null, null).id();
+        Runnable pending = () -> { // a coding task waits for the merge after its turn has ended
+            awaitStatus(tasks, id, "DONE");
+            tasks.save(tasks.findTask(id).orElseThrow()
+                .withMergeState(com.superagent.core.task.MergeState.PENDING, java.time.Instant.now(), null, null, null));
+        };
+
+        pending.run();
+        service.rejectMerge(id, "rev", "改一下");
+        pending.run();
+        service.approveMerge(id, "rev", null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.superagent.core.observability.QualitySignal.class);
+        org.mockito.Mockito.verify(recorder, org.mockito.Mockito.atLeastOnce()).quality(captor.capture());
+        assertThat(captor.getAllValues().stream()
+                .filter(q -> q.type() == com.superagent.core.observability.QualityType.USER_ACCEPT).toList())
+                .extracting(com.superagent.core.observability.QualitySignal::value, com.superagent.core.observability.QualitySignal::source)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(0.0, "REVIEWER"), org.assertj.core.groups.Tuple.tuple(1.0, "REVIEWER"));
+    }
+
+    @Test
     void aTaskCanLinkToSeveralRequirements() {
         TaskService service = service(new FakeRunner(() -> "done"), new InMemoryTaskStore());
         var links = org.mockito.Mockito.mock(com.superagent.core.requirement.RequirementTaskLinks.class);

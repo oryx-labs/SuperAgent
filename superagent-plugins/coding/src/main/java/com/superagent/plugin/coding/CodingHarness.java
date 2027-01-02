@@ -732,7 +732,13 @@ public class CodingHarness implements TaskHarness {
             s.fixBudget = FIX_ROUNDS; // the user asked for more rounds
             s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
-        CodingState.Round previousFailure = flow.go() && "CHECK_EXHAUSTED".equals(s.waitKind)
+        boolean nothingChanged = "CHECK_EXHAUSTED".equals(s.waitKind) || s.specClash;
+        if (s.specClash && hint != null) {
+            s.specRuling = (s.specRuling == null ? "" : s.specRuling + "\n") + hint;
+            hint = hint + "\n（用户已经裁定上面的矛盾：照裁定做，可以按裁定改测试或验收标准）";
+        }
+        s.specClash = false;
+        CodingState.Round previousFailure = (flow.go() || s.specClash) && nothingChanged // a ruling on a clash goes on from the last failure
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
         if (previousFailure != null && previousFailure.passed()) previousFailure = null;
         verifyChecks(run, step, ws, hint, previousFailure, true);
@@ -746,8 +752,13 @@ public class CodingHarness implements TaskHarness {
         CodingState.Round pending = initial;
         while (true) {
             boolean firstRecheck = pending != null;
+            int roundsBefore = s.rounds.size();
             CodingState.Round round = firstRecheck ? pending : check(run, s, ws);
             pending = null;
+            if (roundsBefore == 0 && s.rounds.size() == 1) { // the task's first verify: did it pass as written?
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.CHECK_PASS,
+                        round.passed() ? 1 : 0, "CODING_VERIFY");
+            }
             if (round.passed()) {
                 s.fixUnrelated = false;
                 if (completeStep) run.done(step, "第 " + round.round() + " 轮全部通过");
@@ -794,10 +805,19 @@ public class CodingHarness implements TaskHarness {
             }
             s.fixBudget--;
             run.tell("验证第 " + round.round() + " 轮没通过（" + failing(round) + "），正在自动修复，修完重新验证");
-            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint);
+            HarnessHost.Turn turn = fixTurn(run, s, ws, round, hint, completeStep);
             hint = null;
             if (turn.cancelled()) {
                 run.stopped(step);
+                return false;
+            }
+            if (completeStep && CodingPrompts.specClash(turn.text())) {
+                // Code can't satisfy both sides: another round would only bend a test or a criterion. A person decides.
+                s.fixBudget++;
+                s.specClash = true;
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.SPEC_CLASH, 1, "CODING_VERIFY");
+                run.waitFor(step, CodingPrompts.specClashMessage(turn.text()),
+                        com.superagent.core.advancement.WaitKind.BLOCKED, null);
                 return false;
             }
             ws.commitAll(s, "修复验证失败（第 " + round.round() + " 轮）");
@@ -819,13 +839,14 @@ public class CodingHarness implements TaskHarness {
      * the failure points at, instead of carrying the whole develop step. Later rounds of the same verification go on in
      * it, so it remembers what it already tried.
      */
-    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint) {
+    private HarnessHost.Turn fixTurn(HarnessRun run, CodingState s, Workspace ws, CodingState.Round round, String hint,
+                                     boolean offerClash) {
         boolean first = s.fixConversation == null || !s.fixConversationStarted;
         if (s.fixConversation == null) {
             s.fixConversation = UUID.randomUUID().toString();
         }
         String prompt = (first ? CodingPrompts.fixBrief(run.task().title(), s, ws.stat(s, s.baseSha)) + "\n\n" : "")
-                + CodingPrompts.fix(s, round) + (hint == null ? "" : "\n\n用户的提示：" + hint);
+                + CodingPrompts.fix(s, round, offerClash) + (hint == null ? "" : "\n\n用户的提示：" + hint);
         // The first go is on the cheaper fixer model: a failing command points at the file and line. When that didn't
         // fix it, the same conversation continues on the task's own model rather than a third cheaper round.
         HarnessHost.Model model = first ? fixerModel(run, "验证失败的修复") : null;
@@ -968,6 +989,7 @@ public class CodingHarness implements TaskHarness {
     /** The developer fixes {@code issues} in its own conversation; then everything from verify on runs again. */
     private void fix(HarnessRun run, Workspace ws, List<HarnessState.Finding> issues, String from, String feedback) {
         CodingState s = st(run);
+        s.openIssuesAtDelivery = 0; // reworked: whatever was waved through before is reviewed again
         String before = handedIn(run, CodingSubmitMcpTools.DELIVERY_NOTE);
         String beforeHead = ws.head(s);
         HarnessHost.Turn fix = turn(run, CodingPrompts.fixReview(issues, from, feedback), DEVELOP);
@@ -1011,6 +1033,7 @@ public class CodingHarness implements TaskHarness {
     private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String hint) {
         CodingState s = st(run);
         if (hint == null || hint.isBlank()) {
+            s.openIssuesAtDelivery = openIssues(s);
             run.note("你确认可以交付，剩下的问题不再修");
             s.stopReason = null;
             for (String key : List.of(REVIEW, ACCEPT)) {
@@ -1331,6 +1354,10 @@ public class CodingHarness implements TaskHarness {
         }
         run.done(step, s.deliveryNote);
         run.note("✅ " + s.deliveryNote);
+        run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
+        // Every delivery says how many issues it went with, 0 too: the rate is over the deliveries.
+        run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
+                s.openIssuesAtDelivery, "CODING_DELIVERY");
         run.finish(output(run.task(), s));
     }
 
@@ -1833,6 +1860,19 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** What the agent decided about a waiting step from the user's message: go on, and with what hint. */
+    /** The review's problems still open: those last sent back to the developer, else every blocking one. */
+    private static int openIssues(CodingState s) {
+        List<HarnessState.Finding> open = lastSentBack(s);
+        return open.isEmpty() ? (int) s.findings.stream().filter(HarnessState.Finding::blocking).count() : open.size();
+    }
+
+    /** The user had the review skipped: what it still had open is delivered with the work. */
+    private static void skippingReview(CodingState s, HarnessState.Step step) {
+        if (step.key.equals(REVIEW) && step.status != Status.DONE) {
+            s.openIssuesAtDelivery = openIssues(s);
+        }
+    }
+
     private record Flow(boolean go, String hint) {
         /** Reads the decision and clears it: it is used once. */
         static Flow take(CodingState s) {
@@ -1914,6 +1954,7 @@ public class CodingHarness implements TaskHarness {
             HarnessState.Step target = s.steps.stream()
                     .filter(st -> st.key.equals(key) && st.status != Status.DONE).findFirst().orElse(null);
             if (target != null && (key.equals(VERIFY) || key.equals(REVIEW))) {
+                skippingReview(s, target);
                 run.note("按你的要求跳过「" + target.name + "」" + (reason.isBlank() ? "" : "：" + reason));
                 run.done(target, "按你的要求跳过" + (reason.isBlank() ? "" : "：" + reason));
                 changed = true;
@@ -1932,7 +1973,10 @@ public class CodingHarness implements TaskHarness {
                 }
                 for (String key : List.of(VERIFY, REVIEW)) {
                     s.steps.stream().filter(st -> st.key.equals(key) && st.status != Status.DONE)
-                            .forEach(st -> run.done(st, "按你的要求直接交付"));
+                            .forEach(st -> {
+                                skippingReview(s, st);
+                                run.done(st, "按你的要求直接交付");
+                            });
                 }
                 changed = true;
             }

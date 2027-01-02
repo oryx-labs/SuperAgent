@@ -165,10 +165,21 @@ public class PgObservabilityStore implements ObservabilityStore {
 
     // --- quality ---
 
-    private final RowMapper<QualitySignal> qualityMapper = (rs, i) -> new QualitySignal(rs.getString("id"),
-            rs.getString("trace_id"), empty(rs.getString("task_id")), QualityType.valueOf(rs.getString("type")),
-            rs.getDouble("signal_value"), rs.getString("source"), nullableDouble(rs, "confidence"),
-            PgTime.instant(rs, "created_at"));
+    /** Null for a type this version doesn't know (written by a newer one, read after a rollback): the callers skip it. */
+    private final RowMapper<QualitySignal> qualityMapper = (rs, i) -> {
+        QualityType type = qualityType(rs.getString("type"));
+        return type == null ? null : new QualitySignal(rs.getString("id"), rs.getString("trace_id"),
+                empty(rs.getString("task_id")), type, rs.getDouble("signal_value"), rs.getString("source"),
+                nullableDouble(rs, "confidence"), PgTime.instant(rs, "created_at"));
+    };
+
+    private static QualityType qualityType(String name) {
+        try {
+            return QualityType.valueOf(name);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return null;
+        }
+    }
 
     private static final String QUALITY_COLUMNS = "(company_id, id, trace_id, task_id, type, signal_value, source, "
             + "confidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -185,8 +196,12 @@ public class PgObservabilityStore implements ObservabilityStore {
 
     @Override
     public List<QualitySignal> qualitySignals(String traceId) {
-        return jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND trace_id = ? ORDER BY created_at, id",
-                qualityMapper, TenantSchema.company(), traceId);
+        return known(jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND trace_id = ? ORDER BY created_at, id",
+                qualityMapper, TenantSchema.company(), traceId));
+    }
+
+    private static List<QualitySignal> known(List<QualitySignal> rows) {
+        return rows.stream().filter(java.util.Objects::nonNull).toList();
     }
 
     // --- ranges ---
@@ -243,8 +258,8 @@ public class PgObservabilityStore implements ObservabilityStore {
 
     @Override
     public List<QualitySignal> qualityBetween(Instant from, Instant to, int limit) {
-        return jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND created_at >= ? AND created_at <= ? "
-                + "ORDER BY created_at DESC LIMIT ?", qualityMapper, TenantSchema.company(), PgTime.ts(from), PgTime.ts(to), limit);
+        return known(jdbc.query("SELECT * FROM obs_quality_signal WHERE company_id = ? AND created_at >= ? AND created_at <= ? "
+                + "ORDER BY created_at DESC LIMIT ?", qualityMapper, TenantSchema.company(), PgTime.ts(from), PgTime.ts(to), limit));
     }
 
     @Override
