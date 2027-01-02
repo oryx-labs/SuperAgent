@@ -281,6 +281,8 @@ class CodingPromptsTest {
                 java.util.List.of(new CodingState.Check("npm test", 1, 10, "1 failing")), null);
         org.assertj.core.api.Assertions.assertThat(CodingPrompts.fix(s, round))
                 .contains(CodingPrompts.SPEC_CLASH, "验收标准、测试和需求互相矛盾");
+        // Repairing a failed re-check before delivery: no one could answer there, so the way out isn't offered.
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.fix(s, round, false)).doesNotContain(CodingPrompts.SPEC_CLASH);
     }
 
     @org.junit.jupiter.api.Test
