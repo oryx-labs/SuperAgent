@@ -2309,6 +2309,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
                     user + " 确认了合并" + (blankToNull(note) == null ? "" : "：" + note.strip()) + "，接着交付。"));
+            recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 1, "REVIEWER");
             send(approved, approved.createdBy(), "继续", List.of(), List.of());
             return toDto(approved);
         }
@@ -2328,6 +2329,7 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
             }
             runStore.appendEvent(AgentEvent.of(id, Long.MAX_VALUE, AgentEventType.SYSTEM,
                     user + " 退回了这次交付，要先改：" + reason.strip()));
+            recordQuality(id, com.superagent.core.observability.QualityType.USER_ACCEPT, 0, "REVIEWER");
             send(rejected, rejected.createdBy(), reason.strip(), List.of(), List.of());
             return toDto(rejected);
         }
