@@ -44,6 +44,7 @@ class PrewarmTest {
     private final AgentRunner qoder = mock(AgentRunner.class);
     private final RunLocations locations = mock(RunLocations.class);
     private final PersonalRuns personal = mock(PersonalRuns.class);
+    private final WorkspacePlacement placement = mock(WorkspacePlacement.class);
     private final Agent agent = new Agent("a1", "Ada", null, null, null, null, AgentStatus.ACTIVE, "alice",
             AgentKind.STANDARD, Instant.now(), Instant.now());
     private final ChatService chat;
@@ -70,7 +71,6 @@ class PrewarmTest {
         chat = new ChatService(store, agents, mock(SettingsService.class), null, null, null, skills, memory, runLog,
                 List.of(qoder), mock(com.superagent.runtime.mcp.McpGrants.class), members, null, "/tmp/sa-prewarm", "",
                 "Read", false, 1000, false, "");
-        WorkspacePlacement placement = mock(WorkspacePlacement.class);
         when(placement.fits(anyString(), anyString(), any())).thenReturn(true);
         when(placement.usable(anyString())).thenReturn(true);
         chat.setPlacement(placement);
@@ -94,6 +94,26 @@ class PrewarmTest {
         assertThat(r.prompt()).isEmpty();
         assertThat(r.systemPrompt()).as("the instructions it starts with, as the first turn sends them").isNotNull();
         assertThat(r.credential()).as("their own sign-in").isNull();
+    }
+
+    /**
+     * A chat on an employee's own computer writes only its own workspace, as one in the cloud does: the directories
+     * they allow there are a bound for tasks on their repositories, not places a conversation edits (changing a
+     * project's code goes through a coding task, on a copy, verified and reviewed before it is merged).
+     */
+    @Test
+    void onTheirOwnComputerAChatWritesOnlyItsOwnWorkspace() {
+        when(locations.forAgent("alice", "a1")).thenReturn(RunLocations.MY_COMPUTER);
+        when(personal.ownerOf(WS)).thenReturn(Optional.of("alice"));
+
+        assertThat(TenantContext.call("A", () -> chat.prewarm("a1", "alice", "local:qoder", null))).isTrue();
+
+        ArgumentCaptor<AgentRunRequest> sent = ArgumentCaptor.forClass(AgentRunRequest.class);
+        verify(qoder, timeout(5000)).prewarmChat(sent.capture(), any());
+        AgentRunRequest r = sent.getValue();
+        assertThat(r.addDirs()).as("no directory beyond its workspace").isNullOrEmpty();
+        assertThat(r.allowedTools()).doesNotContain("Edit", "Write");
+        assertThat(r.systemPrompt()).contains("编码任务");
     }
 
     @Test

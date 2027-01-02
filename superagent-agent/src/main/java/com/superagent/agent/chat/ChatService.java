@@ -1052,6 +1052,11 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         }
     }
 
+    /** Where a conversation writes: its own workspace only, on an employee's own computer as in the cloud. */
+    static final String WRITE_RULE = "【修改文件规则】对话里只在你自己的工作目录里写文件，不直接修改项目仓库或电脑上的其他目录。"
+            + "用户要改项目代码时，如实说明对话里不直接改，建议发起编码任务：在仓库的副本上改，验证、审查后再合并；"
+            + "可以先帮他把要改什么、怎么验收写清楚。";
+
     /** How to use the platform tools, for a chat that has them: hand results over as files, settle what's learnt. */
     static String toolRules(boolean withTools) {
         return withTools ? McpGrants.FILES_HINT + "\n\n" + McpGrants.SETTLE_HINT + "\n\n" + McpGrants.WORK_HINT : null;
@@ -1174,21 +1179,17 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         Runnable release = grant == null ? () -> { } : () -> mcpGrants.close(grant);
         try {
             List<McpServerSpec> connected = connectors == null ? List.of() : connectors.mcpServersFor(user);
-            List<String> chatRepos = special == null ? chatRepositoryAccess(agent, session, user).paths() : List.of();
             String agentSessionId = agentSessionIdFor(session, agentType);
             String agentMemory = session.agentSessionId() == null ? chatMemoryContext(agent, prewarmId, user)
                     : compactChat ? memory.chatMemory(agent) : memory.read(agent);
             String effort = ReasoningEffort.check(agentType.cliName(), requestedEffort);
             AgentRunRequest request = new AgentRunRequest(session.id(), agentSessionId, session.workspaceDir(), "", runModel(model),
-                    withBuiltinMcpTools(turnTools(agent, special, connected, grant != null, chatRepos), grant, special),
+                    withBuiltinMcpTools(turnTools(agent, special, connected, grant != null), grant, special),
                     skipPermissions && (special == null || special.runsCommands(agent)),
                     mcpGrants == null ? null : mcpGrants.withConnectorProxies(
                             grant == null ? null : mcpGrants.mcpConfig(grant), grant,
                             connectors == null ? List.of() : connectors.proxyTargets(user)),
                     instructions(agent, special, user), List.of(), agentMemory, null, runEffort(agentType, effort));
-            if (!chatRepos.isEmpty()) {
-                request = request.withAddDirs(chatRepos);
-            }
             String company = com.superagent.core.tenant.TenantContext.current().orElse(null);
             if (company != null) {
                 request = request.withEgressDomain(company + "/" + user + "/session:" + session.id());
@@ -1214,8 +1215,8 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         String skillIndex = skills.index(agent == null ? List.of() : skills.forAgent(agent.id(), agent.owner()), mcpGrants != null);
         String requirementsNow = agent == null || requirementOverview == null ? null
                 : requirementOverview.forAgent(agent.id(), user).orElse(null);
-        return joinPrompt(joinPrompt(joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects), requirementsNow),
-                        skillIndex), toolRules(mcpGrants != null)), connectorSection),
+        return joinPrompt(joinPrompt(joinPrompt(joinPrompt(joinPrompt(joinPrompt(characterAndProject(agent, projects),
+                        requirementsNow), skillIndex), toolRules(mcpGrants != null)), WRITE_RULE), connectorSection),
                 worksInTasks(agent) ? ChatTaskResults.guide(taskKinds) : null);
     }
 
@@ -1629,20 +1630,9 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
         redactor.add(choice.credential());
         // The company's connectors, with the identity of whoever sent this message (their own authorizations).
         List<McpServerSpec> connected = connectors == null ? List.of() : connectors.mcpServersFor(user);
-        ChatRepositoryAccess repoAccess = special == null ? chatRepositoryAccess(emitter.agent(), session, user)
-                : new ChatRepositoryAccess(List.of(), null);
-        List<String> chatRepos = repoAccess.paths();
-        List<String> tools = withBuiltinMcpTools(turnTools(emitter.agent(), special, connected, grant != null, chatRepos),
-                grant, special);
+        List<String> tools = withBuiltinMcpTools(turnTools(emitter.agent(), special, connected, grant != null), grant, special);
         String sent = special != null ? special.prompt(emitter.agent(), session, prompt)
                 : worksInTasks(emitter.agent()) ? taskResults.prompt(session.id(), prompt, emitter.agent().id(), user) : prompt;
-        if (special == null && !chatRepos.isEmpty()) {
-            sent += "\n\n这台机器上你可以直接修改以下目录（其他目录沙箱不允许写）：\n- " + String.join("\n- ", chatRepos);
-        }
-        if (special == null && repoAccess.reason() != null) {
-            sent += "\n\n可写目录状态：" + repoAccess.reason()
-                    + " 如果用户要求修改文件，请如实解释此限制及解决方法，不要声称已完成修改，也不要绕过沙箱。";
-        }
         if (compactChat && grant != null) {
             sent += "\n\n本轮平台内部工具统一通过 internal(op,args) 调用。操作名保持原工具名；先用 describe 获取具体参数定义，再用该操作名执行。以工具实际返回的数据为准。";
         }
@@ -1657,7 +1647,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
                         grant == null ? null : mcpGrants.mcpConfig(grant), grant,
                         connectors == null ? List.of() : connectors.proxyTargets(user)),
                 injectPrompt ? systemPrompt : null, attached, agentMemory, runCredential, runEffort(agentType, emitter.effort()));
-        if (special == null && !chatRepos.isEmpty()) request = request.withAddDirs(chatRepos);
         String company = com.superagent.core.tenant.TenantContext.current().orElse(null);
         if (company != null) {
             request = request.withEgressDomain(company + "/" + user + "/session:" + session.id());
@@ -1857,10 +1846,10 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
 
     /**
      * The CLI's tools for a turn: the agent's own (a SuperAgent's built-in ones only), its connectors', the chat MCP
-     * ones behind one internal tool in a compact chat, and Edit / Write where it may change project repositories.
+     * ones behind one internal tool in a compact chat. No Edit / Write: a chat writes only its own workspace, wherever
+     * it runs (an employee's own computer as the cloud); a project's code changes in a coding task.
      */
-    private List<String> turnTools(Agent agent, AgentTurnCustomizer special, List<McpServerSpec> connected, boolean granted,
-                                   List<String> chatRepos) {
+    private List<String> turnTools(Agent agent, AgentTurnCustomizer special, List<McpServerSpec> connected, boolean granted) {
         List<String> tools = allowedTools;
         if (special != null) {
             // The built-in tools only: the chat MCP tools belong to a CHAT grant, not this agent's own.
@@ -1876,11 +1865,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
             tools = new ArrayList<>(tools.stream().filter(t -> !t.startsWith("mcp__superagent__")).toList());
             tools.add("mcp__superagent__internal");
         }
-        if (!chatRepos.isEmpty() && special == null) {
-            tools = new ArrayList<>(tools);
-            if (!tools.contains("Edit")) tools.add("Edit");
-            if (!tools.contains("Write")) tools.add("Write");
-        }
         return tools;
     }
 
@@ -1893,25 +1877,6 @@ public class ChatService implements org.springframework.context.SmartLifecycle {
     private String runEffort(AgentType agentType, String effort) {
         String e = effortFor(agentType.cliName(), effort);
         return ReasoningEffort.accepts(agentType.cliName(), e) ? e : null;
-    }
-
-    record ChatRepositoryAccess(List<String> paths, String reason) { }
-
-    List<String> chatRepositories(Agent agent, ChatSession session, String user) {
-        return chatRepositoryAccess(agent, session, user).paths();
-    }
-
-    ChatRepositoryAccess chatRepositoryAccess(Agent agent, ChatSession session, String user) {
-        if (session == null || placement == null || user == null) {
-            return new ChatRepositoryAccess(List.of(), "无法确认执行机器，请联系管理员检查配置。");
-        }
-        List<String> dirs = placement.chatWriteDirs(session.workspaceDir(), user);
-        // A project's agent works on its project's checkouts only; an agent of no project, on what the person allows.
-        String projectId = agent == null || projects == null ? null : projects.projectOfAgent(agent.id()).orElse(null);
-        if (projectId != null) {
-            return ChatWriteDirs.forProject(projects, projectId, agent.id(), dirs, user);
-        }
-        return dirs.isEmpty() ? new ChatRepositoryAccess(List.of(), ChatWriteDirs.NO_BOUND) : new ChatRepositoryAccess(dirs, null);
     }
 
     /**
