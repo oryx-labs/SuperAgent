@@ -104,6 +104,8 @@ public class CodingState extends HarnessState {
     public List<String> waived = new ArrayList<>();
     /** The blocking review issues a person had it delivered with, unfixed (0: none). */
     public int openIssuesAtDelivery;
+    /** The last fix round stopped on a spec clash and changed nothing: the answer goes straight to the next fix round. */
+    public boolean specClash;
     /** The developer's case against issues of the last round, for the next review to rule on. */
     public List<Rebuttal> pendingRebuttals = new ArrayList<>();
     /** The developer's hand-over note, as the reviewer reads it. */

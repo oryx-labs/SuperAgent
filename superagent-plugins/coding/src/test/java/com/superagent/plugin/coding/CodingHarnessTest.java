@@ -74,6 +74,7 @@ class CodingHarnessTest {
         int idleDevelops; // develop turns that change nothing
         int idleFixes; // verify fix turns that change nothing
         int misplacedFixes; // verify fix turns that put the file somewhere else: a failure that differs from the last
+        String fixClash; // what the next verify fix turn answers, changing nothing (then: fixes as usual)
         final String file;
         /** Other files the first develop turn writes, path → content. */
         final Map<String, String> developFiles = new java.util.HashMap<>();
@@ -313,6 +314,11 @@ class CodingHarnessTest {
                         return new Turn(reply, BigDecimal.ZERO, false);
                     }
                     case CodingHarness.VERIFY -> {
+                        if (fixClash != null) { // the fixer finds the criteria and the tests can't both hold
+                            String said = fixClash;
+                            fixClash = null;
+                            return new Turn(said, BigDecimal.ZERO, false);
+                        }
                         if (idleFixes > 0) { // a fix round that leaves the failure exactly as it was
                             idleFixes--;
                             return new Turn("看了一下，没找到原因", BigDecimal.ZERO, false);
