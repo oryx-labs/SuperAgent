@@ -1672,6 +1672,72 @@ class TaskServiceTest {
     }
 
     /**
+     * A task that waits on something outside (a pull request) needs no one: it isn't put to anyone, the platform looks
+     * for it every two minutes, and wakes it with what the harness says changed.
+     */
+    @Test
+    void aTaskWaitingOnTheOutsideIsLookedAtEveryTwoMinutesAndWokenWhenSomethingHappens() {
+        InMemoryTaskStore tasks = new InMemoryTaskStore();
+        AgentRunner runner = new AgentRunner() {
+            @Override public AgentType type() { return AgentType.CLAUDE; }
+            @Override public void run(AgentRunRequest req, AgentEventSink sink, Cancellation c) { }
+        };
+        List<com.superagent.core.notice.NoticeEvents.TaskStatusChanged> notices = Collections.synchronizedList(new ArrayList<>());
+        TaskService service = new TaskService(tasks, new InMemoryTaskPhaseStore(), new InMemoryTaskRunStateStore(),
+                new InMemoryRunStore(), List.of(runner), IMAGES,
+                System.getProperty("java.io.tmpdir") + "/sa-test-" + UUID.randomUUID(), "", "", false, 50, "tester",
+                null, null, null, e -> {
+                    if (e instanceof com.superagent.core.notice.NoticeEvents.TaskStatusChanged c) {
+                        notices.add(c);
+                    }
+                }, null);
+        List<String> woken = Collections.synchronizedList(new ArrayList<>());
+        AtomicInteger looks = new AtomicInteger();
+        service.setHarnesses(List.of(new com.superagent.plugin.api.TaskHarness() {
+            @Override public String kind() { return "general"; }
+            @Override public com.superagent.plugin.api.HarnessState start(Task task, String delivery) {
+                var s = new com.superagent.plugin.api.HarnessState();
+                s.harness = "general";
+                s.steps = new ArrayList<>(List.of(new com.superagent.plugin.api.HarnessState.Step("deliver", "交付")));
+                return s;
+            }
+            @Override public void drive(com.superagent.plugin.api.HarnessRun run) {
+                var step = run.state().current();
+                if (run.reply() == null) {
+                    run.begin(step);
+                    run.awaitOutside(step, "等外部结果");
+                    return;
+                }
+                woken.add(run.reply());
+                run.finish("好了");
+            }
+            @Override public String followUp(Task task, com.superagent.plugin.api.HarnessState state,
+                                             com.superagent.plugin.api.PlatformServices platform) {
+                return looks.incrementAndGet() == 1 ? null : "外面有变化";
+            }
+        }));
+
+        String id = service.create(brief("等外部结果")).id();
+        awaitStatus(tasks, id, "WAITING");
+        assertThat(notices).noneMatch(n -> n.status().equals("needs_confirmation"));
+
+        service.followUps();                 // nothing new out there
+        service.followUps();                 // and not looked at again within two minutes
+        assertThat(looks).hasValue(1);
+        assertThat(tasks.findTask(id).orElseThrow().status().name()).isEqualTo("WAITING");
+
+        service.followUpEvery = Duration.ZERO;
+        service.followUps();
+        awaitStatus(tasks, id, "DONE");
+        assertThat(woken).containsExactly("外面有变化");
+
+        String other = service.create(brief("再等一个")).id();
+        awaitStatus(tasks, other, "WAITING");
+        service.stop(other, "tester"); // nothing runs to cancel: it is settled here
+        awaitStatus(tasks, other, "STOPPED");
+    }
+
+    /**
      * A harness that stops on something only the user can fix waits on them: no stronger model, no watchdog retry, and
      * saying "continue" with nothing changed neither logs nor notifies again. A failure that isn't the model's doesn't
      * move it up either.

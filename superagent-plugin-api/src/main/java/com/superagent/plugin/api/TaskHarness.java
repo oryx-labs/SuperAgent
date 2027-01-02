@@ -82,6 +82,15 @@ public interface TaskHarness extends TaskKindPlugin {
      * Before an interrupted run (a restart, a dead run) is picked up again: repairs what it may have left half done,
      * e.g. a merge stopped midway. Only touches what this task did; anything else is reported to the user.
      */
+    /**
+     * For a task this harness left waiting on the outside ({@link HarnessRun#awaitOutside}): look once, cheaply, outside a
+     * run. Null: nothing new. Otherwise what to wake the task with, as its next reply; the harness checks again when
+     * woken, so this only has to say whether to. {@code platform} may be null (no platform services in tests).
+     */
+    default String followUp(Task task, HarnessState state, PlatformServices platform) {
+        return null;
+    }
+
     default void afterRestart(Task task, HarnessState state, HarnessHost host) {
     }
 

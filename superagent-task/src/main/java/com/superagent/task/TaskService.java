@@ -1619,6 +1619,56 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
         }
     }
 
+    /** How often a task waiting on the outside is looked at; tests set it to zero. */
+    java.time.Duration followUpEvery = java.time.Duration.ofMinutes(2);
+    private final Map<String, Instant> lookedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private com.superagent.plugin.api.PlatformServices platform; // null in tests
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatform(com.superagent.plugin.api.PlatformServices platform) {
+        this.platform = platform;
+    }
+
+    /**
+     * Looks, for each task waiting on something outside (WAITING, not a task waiting for its subtasks), whether it
+     * changed: its harness says so, and the task is woken with what it said. One that hasn't changed is marked as looked
+     * at, so it doesn't count as stalled while it waits for days.
+     */
+    void followUps() {
+        Instant now = Instant.now();
+        for (Task t : tasks.listTasks()) {
+            if (t.status() != TaskStatus.WAITING || splits(t)) {
+                continue;
+            }
+            Instant last = lookedAt.get(t.id());
+            if (last != null && last.plus(followUpEvery).isAfter(now)) {
+                continue;
+            }
+            com.superagent.plugin.api.TaskHarness h = harnessFor(t);
+            var state = h == null ? null : harnessState(t.id()).orElse(null);
+            if (state == null) {
+                continue;
+            }
+            lookedAt.put(t.id(), now);
+            String wake;
+            try {
+                wake = h.followUp(t, state, platform);
+            } catch (RuntimeException e) {
+                log.warn("task {}: looking whether what it waits on changed failed: {}", t.id(), e.toString());
+                continue;
+            }
+            if (wake == null) {
+                synchronized (schedulerLock) { // re-read: it may have been stopped or answered meanwhile
+                    tasks.findTask(t.id()).filter(x -> x.status() == TaskStatus.WAITING)
+                            .ifPresent(x -> tasks.save(x.withProgress(x.progress())));
+                }
+            } else {
+                lookedAt.remove(t.id());
+                carryOn(t.id(), wake);
+            }
+        }
+    }
+
     private void sumUp(Task parent, List<Task> kids) {
         com.superagent.plugin.api.SubtaskKind kind = splitter(parent);
         if (kind == null) {
@@ -2957,9 +3007,9 @@ public class TaskService implements TaskRecovery, com.superagent.core.process.Ru
                 return;
             }
         }
-        if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION) {
-            // Stopped on a question: nothing is running to cancel, so it is settled here. Its session is released,
-            // the to-do item closes, and a later reply has no task to go to.
+        if (waiting.status() == TaskStatus.NEEDS_CONFIRMATION || waiting.status() == TaskStatus.WAITING) {
+            // Stopped on a question, or while waiting on the outside: nothing is running to cancel, so it is settled
+            // here. Its session is released, the to-do item closes, and a later reply has no task to go to.
             settle(waiting, TaskStatus.STOPPED, waiting.progress(), null, BigDecimal.ZERO);
             return;
         }
