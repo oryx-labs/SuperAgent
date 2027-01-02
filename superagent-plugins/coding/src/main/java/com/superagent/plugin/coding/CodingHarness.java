@@ -1359,7 +1359,7 @@ public class CodingHarness implements TaskHarness {
         run.note(CodingPrompts.outcomeLine(s.openIssuesAtDelivery));
         if (s.openIssuesAtDelivery > 0) {
             run.host().quality(run.task(), com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES,
-                    1, "CODING_DELIVERY"); // a rate on the quality page; how many is in the outcome line
+                    s.openIssuesAtDelivery, "CODING_DELIVERY");
         }
         run.finish(output(run.task(), s));
     }
