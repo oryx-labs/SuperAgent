@@ -46,6 +46,33 @@ class ObsInsightsServiceTest {
     }
 
     @Test
+    void taskOutcomesGroupByWhatIsJudgedAndDrillIntoTheTasks() {
+        TenantContext.run(ObsH2.COMPANY, () -> {
+            run("a", "ada", ObsStatus.OK, 1.0, Map.of("flow", "coding", "model", "opus"));
+            run("b", "ada", ObsStatus.OK, 1.0, Map.of("flow", "coding", "model", "opus"));
+            quality("b", com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2);
+
+            assertThat(service.outcomes(null, now.plusSeconds(60), "model")).singleElement().satisfies(r -> {
+                assertThat(r.flow()).isEqualTo("coding");
+                assertThat(r.key()).isEqualTo("opus");
+                assertThat(r.done()).isEqualTo(2);
+                assertThat(r.withIssues()).isEqualTo(1);
+                assertThat(r.issuesLeft()).isEqualTo(2);
+            });
+            assertThat(service.outcomes(null, now.plusSeconds(60), "project")).singleElement()
+                    .satisfies(r -> assertThat(r.key()).isEqualTo("（无）"));
+            // The row without a project drills into its tasks under the same label.
+            assertThat(service.outcomeTasks(null, now.plusSeconds(60), "coding", "project", "（无）",
+                    "delivered_with_issues")).singleElement().satisfies(t -> {
+                        assertThat(t.taskId()).isEqualTo("b");
+                        assertThat(t.value()).isEqualTo(2);
+                    });
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.outcomes(null, null, "step"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        });
+    }
+
+    @Test
     void costInsightsSeparateWasteAndFlagTasksFarAboveTheMedian() {
         TenantContext.run(ObsH2.COMPANY, () -> {
             run("a", "ada", ObsStatus.OK, 1.0, Map.of());

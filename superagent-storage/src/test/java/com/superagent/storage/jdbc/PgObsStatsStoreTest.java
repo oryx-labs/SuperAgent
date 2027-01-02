@@ -238,6 +238,59 @@ class PgObsStatsStoreTest {
     }
 
     @Test
+    void taskOutcomesCountEachEndedTaskOnceWithTheRightDenominators() {
+        signal("t6", QualityType.CHECK_PASS, 1, "CODING_VERIFY", 0);
+        signal("t6", QualityType.USER_ACCEPT, 1, "REVIEWER", 0);
+        signal("t6", QualityType.DELIVERED_WITH_ISSUES, 0, "CODING_DELIVERY", 0); // a clean delivery
+        signal("t7", QualityType.CHECK_PASS, 0, "CODING_VERIFY", 0);
+        signal("t7", QualityType.CHECK_PASS, 1, "CODING_VERIFY", 60); // a later verify: only the first counts
+        signal("t7", QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY", 0);
+        signal("t7", QualityType.SPEC_CLASH, 1, "CODING_VERIFY", 0);
+        signal("t7", QualityType.USER_ACCEPT, 0, "REVIEWER", 0);
+        signal("t7", QualityType.USER_ACCEPT, 1, "REVIEWER", 60);
+        signal("t8", QualityType.DELIVERED_WITH_ISSUES, 3, "CODING_DELIVERY", 0);
+        signal("t8", QualityType.USER_ACCEPT, 1, "USER", 0); // a thumbs-up, not a reviewer's merge decision
+        signal("t9", QualityType.CHECK_PASS, 0, "CODING_VERIFY", 0);
+
+        assertThat(stats.outcomes(from, to, Dimension.MODEL))
+                .filteredOn(r -> "coding".equals(r.flow())).singleElement().satisfies(r -> {
+                    assertThat(r.key()).isEqualTo("opus");
+                    assertThat(r.ended()).isEqualTo(5);       // t6..t10; the running one isn't over
+                    assertThat(r.done()).isEqualTo(3);
+                    assertThat(r.verified()).isEqualTo(3);
+                    assertThat(r.firstPass()).isEqualTo(1);
+                    assertThat(r.delivered()).isEqualTo(3);   // the denominator of the issues column
+                    assertThat(r.withIssues()).isEqualTo(2);
+                    assertThat(r.issuesLeft()).isEqualTo(5);
+                    assertThat(r.specClashes()).isEqualTo(1);
+                    assertThat(r.decisions()).isEqualTo(3);
+                    assertThat(r.accepted()).isEqualTo(2);
+                });
+        Map<String, Integer> doneByUser = new HashMap<>();
+        stats.outcomes(from, to, Dimension.USER).stream().filter(r -> "coding".equals(r.flow()))
+                .forEach(r -> doneByUser.put(r.key(), r.done()));
+        assertThat(doneByUser).containsOnly(Map.entry("ada", 1), Map.entry("bob", 2));
+        assertThat(stats.outcomes(from, to, Dimension.PROJECT)).filteredOn(r -> "general".equals(r.flow()))
+                .extracting(ObsStatsStore.OutcomeRow::key).containsExactlyInAnyOrder("apollo", null);
+
+        assertThat(stats.outcomeTasks(from, to, "coding", Dimension.USER, "bob", QualityType.DELIVERED_WITH_ISSUES, 10))
+                .extracting(ObsStatsStore.OutcomeTask::taskId, ObsStatsStore.OutcomeTask::value)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("t7", 2.0),
+                        org.assertj.core.groups.Tuple.tuple("t8", 3.0));
+        // t6 was delivered clean (0): not one of the tasks delivered with issues.
+        assertThat(stats.outcomeTasks(from, to, "coding", Dimension.USER, "ada", QualityType.DELIVERED_WITH_ISSUES, 10))
+                .isEmpty();
+        assertThat(stats.outcomeTasks(from, to, "general", Dimension.PROJECT, null, QualityType.SUCCESS, 10))
+                .extracting(ObsStatsStore.OutcomeTask::taskId).containsExactlyInAnyOrder("t4", "t5");
+        TenantContext.run(InCompany.OTHER, () -> assertThat(stats.outcomes(from, to, Dimension.MODEL)).isEmpty());
+    }
+
+    private void signal(String task, QualityType type, double value, String source, int secondsLater) {
+        detail.saveQuality(new QualitySignal(UUID.randomUUID().toString(), "task:" + task, task, type, value, source, 1.0,
+                now.plusSeconds(secondsLater)));
+    }
+
+    @Test
     void costSplitMedianAndCostlyTasks() {
         ObsStatsStore.CostSplit s = stats.costSplit(from, to);
         assertThat(s.failedRunUsd()).isEqualTo(9 + 30);     // the failed and the stopped run
