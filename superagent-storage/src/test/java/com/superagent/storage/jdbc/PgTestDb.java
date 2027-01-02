@@ -127,6 +127,18 @@ public final class PgTestDb {
         return "sa_t_" + clean + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     }
 
+    /** A new database with no schema, for a test that migrates it step by step; dropped with the others. */
+    static String empty(String label) {
+        String created = name(label);
+        try {
+            admin("CREATE DATABASE " + created);
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not create test database " + created, e);
+        }
+        MADE.add(created);
+        return created;
+    }
+
     private static String urlOf(String database) {
         int q = ADMIN_URL.indexOf('?');
         String base = q < 0 ? ADMIN_URL : ADMIN_URL.substring(0, q);
@@ -169,5 +181,10 @@ public final class PgTestDb {
     private static String env(String key, String fallback) {
         String v = System.getenv(key);
         return v == null || v.isBlank() ? fallback : v;
+    }
+
+    /** The application role's data source for a test database, as the template is migrated with. */
+    static DriverManagerDataSource dataSource(String database) {
+        return new DriverManagerDataSource(urlOf(database), USER, PASSWORD);
     }
 }
