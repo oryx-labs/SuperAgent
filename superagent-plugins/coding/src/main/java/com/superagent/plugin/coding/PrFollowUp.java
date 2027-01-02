@@ -56,6 +56,19 @@ final class PrFollowUp {
         return NONE;
     }
 
+    /** The kind in a few words, for the wake-up and the run log. */
+    static String headline(Kind kind) {
+        return switch (kind) {
+            case MERGED -> "已合并";
+            case CLOSED -> "已关闭";
+            case EXPIRED -> "跟踪到期";
+            case CI_FAILED -> "CI 失败";
+            case NOTES -> "有人提了意见";
+            case CONFLICT -> "和目标分支冲突";
+            case NONE -> "没有变化";
+        };
+    }
+
     static void seen(Event e, Pr pr, CodingState s) {
         switch (e.kind()) {
             case CI_FAILED -> s.prSeenFailure = pr.headSha();

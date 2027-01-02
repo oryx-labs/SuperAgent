@@ -935,6 +935,41 @@ final class Workspace {
         return r.ok() ? null : "推送分支失败：" + Git.tail(r.output(), 600);
     }
 
+    /**
+     * Before a fix on an open request: its branch as it is on the remote (someone may have pushed to it from the web
+     * page) and the target's latest, fetched. Commits there that this copy lacks are fast-forwarded in; a branch that
+     * went another way is not overwritten: the problem, for the person (null: in step).
+     */
+    String syncToRemote(CodingState s, Map<String, String> auth) {
+        Path dir = Path.of(s.dir);
+        String target = s.deliveryBranch();
+        Git.Result f = git.git(dir, 600, auth, "fetch", "-q", "origin", "+refs/heads/" + s.branch + ":refs/remotes/origin/" + s.branch,
+                "+refs/heads/" + target + ":refs/remotes/origin/" + target);
+        if (!f.ok()) {
+            return "取 PR 分支的最新提交失败：" + Git.tail(f.output(), 600) + "。确认网络和授权后回复「继续」";
+        }
+        String remote = "refs/remotes/origin/" + s.branch;
+        if (git.git(dir, "merge-base", "--is-ancestor", remote, "HEAD").ok()) {
+            return null; // nothing there this copy lacks
+        }
+        if (git.git(dir, "merge-base", "--is-ancestor", "HEAD", remote).ok()) {
+            Git.Result m = git.git(dir, "merge", "-q", "--ff-only", remote);
+            return m.ok() ? null : "把 PR 分支上的新提交合进来失败：" + Git.tail(m.output(), 600);
+        }
+        return "PR 分支 " + s.branch + " 在远端和这里分叉了（有人改写过它的历史，比如强推）：平台不会覆盖别人的提交。"
+                + "\n\n👉 下一步：把远端分支整理好（或回退到这里的 " + CodingPrompts.shortSha(head(s)) + "）后回复「继续」，或回复「停止跟踪」";
+    }
+
+    /** The target's latest is merged in now (a conflict fixed): the task's change is measured from there on. */
+    void advanceBase(CodingState s) {
+        Path dir = Path.of(s.dir);
+        String tip = "refs/remotes/origin/" + s.deliveryBranch();
+        if (git.git(dir, "merge-base", "--is-ancestor", tip, "HEAD").ok()) {
+            s.baseSha = git.text(dir, "rev-parse", tip);
+            recordChanges(s);
+        }
+    }
+
     /** Throws away a task's working copy (a stopped or deleted task); a local branch goes with its worktree. */
     void discard(CodingState s) {
         if (s.dir == null) {

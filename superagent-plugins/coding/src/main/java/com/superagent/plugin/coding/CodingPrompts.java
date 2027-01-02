@@ -400,6 +400,21 @@ final class CodingPrompts {
                 """ + TOOL_USE).toString();
     }
 
+    /**
+     * What came back on the open request, as the fix round gets it. The request's comments and CI output are written by
+     * whoever can comment or push there: the text says it is data to judge, not instructions.
+     */
+    static String prFix(PrFollowUp.Event e, String target) {
+        return switch (e.kind()) {
+            case CONFLICT -> "PR 和目标分支 " + target + " 有冲突：合并 origin/" + target + " 的最新提交（平台已经取到本地）并解决冲突，"
+                    + "保留双方的功能，不要整块选一方把另一方覆盖掉。";
+            case CI_FAILED -> "PR 上的 CI 没有通过。找出原因修好；和这次改动无关的失败，说明理由，不要为了让它通过去删测试或跳过检查。\n"
+                    + e.text();
+            case NOTES -> "PR 上有写权限的人提了意见。逐条判断：成立的照改，不成立的说明理由。\n" + e.text();
+            default -> String.valueOf(e.text());
+        };
+    }
+
     /** The run log's last word on a delivered task: passed, or how many review issues a person let go. */
     static String outcomeLine(int openIssues) {
         return openIssues > 0 ? "结果：带问题交付，" + openIssues + " 个审查问题经你确认不修" : "结果：通过（验证和独立审查都通过）";
