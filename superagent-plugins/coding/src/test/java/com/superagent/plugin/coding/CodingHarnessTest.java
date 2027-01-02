@@ -255,7 +255,8 @@ class CodingHarnessTest {
                 flow(CodingFlowMcpTools.DELIVER_NOTE, "\"target\":\"" + m.group(1) + "\"");
                 return;
             }
-            if (reply.equals("确认规格") || reply.equals("确认") || reply.equals("继续") || reply.equals("好的，继续")) {
+            if (reply.equals("确认规格") || reply.equals("确认") || reply.equals("继续") || reply.equals("好的，继续")
+                    || reply.equals("确认交付")) {
                 flow(CodingFlowMcpTools.CONTINUE_NOTE, "");
                 return;
             }
@@ -1146,6 +1147,25 @@ class CodingHarnessTest {
         assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
                 .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
         assertThat(host.notes).contains(CodingPrompts.outcomeLine(2));
+    }
+
+    @Test
+    void deliveringNowOverOpenReviewFindingsAlsoRecordsHowManyWereLeft() throws Exception {
+        Path repo = repo();
+        Host host = new Host("p.txt");
+        for (int i = 0; i < 3; i++) {
+            host.reviews.add("- [严重] 读取文件时没有关闭流 | p.txt:1\n- [严重] 写入失败时没有回滚 | p.txt:2\nVERDICT: FAIL");
+        }
+        CodingHarness harness = new CodingHarness(60);
+        Task task = task("t-0106-bbbb", repo, "加 p.txt");
+        CodingState s = approved(harness, task, host);
+        assertThat(s.waitingOn).isEqualTo(CodingHarness.REVIEW);
+
+        harness.drive(new HarnessRun(host, task.withWorkspaceDir(s.dir), s, "直接交付", new Cancellation()));
+
+        assertThat(host.status).isEqualTo(TaskStatus.DONE);
+        assertThat(host.signals(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES))
+                .containsExactly(new Signal(com.superagent.core.observability.QualityType.DELIVERED_WITH_ISSUES, 2, "CODING_DELIVERY"));
     }
 
     @Test

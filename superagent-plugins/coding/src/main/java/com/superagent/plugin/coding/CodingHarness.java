@@ -1050,9 +1050,7 @@ public class CodingHarness implements TaskHarness {
     private void afterStop(HarnessRun run, HarnessState.Step step, Workspace ws, String hint) {
         CodingState s = st(run);
         if (hint == null || hint.isBlank()) {
-            List<HarnessState.Finding> open = lastSentBack(s);
-            s.openIssuesAtDelivery = open.isEmpty() ? (int) s.findings.stream().filter(HarnessState.Finding::blocking).count()
-                    : open.size();
+            s.openIssuesAtDelivery = openIssues(s);
             run.note("你确认可以交付，剩下的问题不再修");
             s.stopReason = null;
             for (String key : List.of(REVIEW, ACCEPT)) {
@@ -2040,6 +2038,19 @@ public class CodingHarness implements TaskHarness {
     }
 
     /** What the agent decided about a waiting step from the user's message: go on, and with what hint. */
+    /** The review's problems still open: those last sent back to the developer, else every blocking one. */
+    private static int openIssues(CodingState s) {
+        List<HarnessState.Finding> open = lastSentBack(s);
+        return open.isEmpty() ? (int) s.findings.stream().filter(HarnessState.Finding::blocking).count() : open.size();
+    }
+
+    /** The user had the review skipped: what it still had open is delivered with the work. */
+    private static void skippingReview(CodingState s, HarnessState.Step step) {
+        if (step.key.equals(REVIEW) && step.status != Status.DONE) {
+            s.openIssuesAtDelivery = openIssues(s);
+        }
+    }
+
     private record Flow(boolean go, String hint) {
         /** Reads the decision and clears it: it is used once. */
         static Flow take(CodingState s) {
@@ -2121,6 +2132,7 @@ public class CodingHarness implements TaskHarness {
             HarnessState.Step target = s.steps.stream()
                     .filter(st -> st.key.equals(key) && st.status != Status.DONE).findFirst().orElse(null);
             if (target != null && (key.equals(VERIFY) || key.equals(REVIEW))) {
+                skippingReview(s, target);
                 run.note("按你的要求跳过「" + target.name + "」" + (reason.isBlank() ? "" : "：" + reason));
                 run.done(target, "按你的要求跳过" + (reason.isBlank() ? "" : "：" + reason));
                 changed = true;
@@ -2139,7 +2151,10 @@ public class CodingHarness implements TaskHarness {
                 }
                 for (String key : List.of(VERIFY, REVIEW)) {
                     s.steps.stream().filter(st -> st.key.equals(key) && st.status != Status.DONE)
-                            .forEach(st -> run.done(st, "按你的要求直接交付"));
+                            .forEach(st -> {
+                                skippingReview(s, st);
+                                run.done(st, "按你的要求直接交付");
+                            });
                 }
                 changed = true;
             }
