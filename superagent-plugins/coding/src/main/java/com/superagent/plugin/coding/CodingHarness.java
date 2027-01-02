@@ -732,7 +732,9 @@ public class CodingHarness implements TaskHarness {
             s.fixBudget = FIX_ROUNDS; // the user asked for more rounds
             s.fixUnrelated = true; // and for the fix to go on into a test of a module this change can't affect
         }
-        CodingState.Round previousFailure = flow.go() && "CHECK_EXHAUSTED".equals(s.waitKind)
+        boolean nothingChanged = "CHECK_EXHAUSTED".equals(s.waitKind) || s.specClash;
+        s.specClash = false;
+        CodingState.Round previousFailure = flow.go() && nothingChanged
                 && s.rounds != null && !s.rounds.isEmpty() ? s.rounds.get(s.rounds.size() - 1) : null;
         if (previousFailure != null && previousFailure.passed()) previousFailure = null;
         verifyChecks(run, step, ws, hint, previousFailure, true);
@@ -802,6 +804,15 @@ public class CodingHarness implements TaskHarness {
             hint = null;
             if (turn.cancelled()) {
                 run.stopped(step);
+                return false;
+            }
+            if (CodingPrompts.specClash(turn.text())) {
+                // Code can't satisfy both sides: another round would only bend a test or a criterion. A person decides.
+                s.fixBudget++;
+                s.specClash = true;
+                run.host().quality(run.task(), com.superagent.core.observability.QualityType.SPEC_CLASH, 1, "CODING_VERIFY");
+                run.waitFor(step, CodingPrompts.specClashMessage(turn.text()),
+                        com.superagent.core.advancement.WaitKind.BLOCKED, null);
                 return false;
             }
             ws.commitAll(s, "修复验证失败（第 " + round.round() + " 轮）");

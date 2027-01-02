@@ -259,11 +259,27 @@ class CodingPromptsTest {
         assertThat(Git.diagnostic("plain failure", 300)).isEqualTo("plain failure");
     }
 
-    @Test
-
     @org.junit.jupiter.api.Test
     void outcomeLineSaysPassedOrHowManyIssuesWereLeft() {
         org.assertj.core.api.Assertions.assertThat(CodingPrompts.outcomeLine(0)).isEqualTo("结果：通过（验证和独立审查都通过）");
         org.assertj.core.api.Assertions.assertThat(CodingPrompts.outcomeLine(2)).isEqualTo("结果：带问题交付，2 个审查问题经你确认不修");
+    }
+
+    @org.junit.jupiter.api.Test
+    void aSpecClashIsAWholeLineMarker() {
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.specClash("说明\n`CONFLICT: SPEC`\n原因")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.specClash("**conflict: spec**")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.specClash("我没有遇到 CONFLICT: SPEC 的情况")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.specClashMessage("两条矛盾。\nCONFLICT: SPEC\n推荐改标准。"))
+                .contains("两条矛盾。", "推荐改标准。", "需要你决定").doesNotContain("CONFLICT: SPEC");
+    }
+
+    @org.junit.jupiter.api.Test
+    void theFixPromptOffersTheSpecClashWayOut() {
+        CodingState s = new CodingState();
+        CodingState.Round round = new CodingState.Round(1, java.time.Instant.now(), false,
+                java.util.List.of(new CodingState.Check("npm test", 1, 10, "1 failing")), null);
+        org.assertj.core.api.Assertions.assertThat(CodingPrompts.fix(s, round))
+                .contains(CodingPrompts.SPEC_CLASH, "验收标准、测试和需求互相矛盾");
     }
 }

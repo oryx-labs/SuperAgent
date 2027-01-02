@@ -215,8 +215,28 @@ final class CodingPrompts {
         return """
                 平台在工作区里跑了验证命令（第 %d 轮），下面这些没有通过。找到原因并修好代码（不要改验证命令、不要删测试来让它通过），\
                 修完只重跑失败的那几个测试或命令（平台随后会再跑全套），然后用一两句话说明改了什么。
+                如果发现验收标准、测试和需求互相矛盾，改代码满足不了其中一方：不要改测试或标准去迁就，什么都别改，\
+                说明哪几条矛盾、你推荐以哪条为准，最后单独一行写 `%s`，交给人决定。
                 %s
-                %s""".formatted(round.round(), failing, TOOL_USE);
+                %s""".formatted(round.round(), SPEC_CLASH, failing, TOOL_USE);
+    }
+
+    static final String SPEC_CLASH = "CONFLICT: SPEC";
+
+    /** Whether the fixer stopped because the criteria, the tests and the request can't all hold. */
+    static boolean specClash(String text) {
+        return text != null && text.lines().anyMatch(CodingPrompts::isSpecClashLine);
+    }
+
+    private static boolean isSpecClashLine(String line) {
+        return line.strip().replaceAll("[`*]", "").equalsIgnoreCase(SPEC_CLASH);
+    }
+
+    /** What the person is asked when the fixer reports a clash: its explanation, without the marker line. */
+    static String specClashMessage(String text) {
+        String said = text.lines().filter(l -> !isSpecClashLine(l)).collect(java.util.stream.Collectors.joining("\n")).strip();
+        return "修复时发现验收标准、测试和需求互相矛盾，改代码解决不了，需要你决定：\n\n" + said
+                + "\n\n👉 下一步：回复你的决定（以哪条为准，测试或标准该怎么改）";
     }
 
     private static final String FOCUS = """
