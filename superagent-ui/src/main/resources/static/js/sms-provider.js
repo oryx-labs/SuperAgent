@@ -50,7 +50,7 @@ function smsRenderCredFields(fields) {
       smsEl.credFields.appendChild(err);
     }
   });
-  applyI18n(smsEl.credFields);
+  window.I18N.apply(smsEl.credFields);
 }
 
 function smsPopulateProviderDropdown(options, currentProvider) {
